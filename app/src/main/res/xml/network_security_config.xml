@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 允许明文 HTTP：用户常把模型或 ComfyUI 跑在局域网或本机上（Ollama、LM Studio 之类）。 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

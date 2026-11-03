@@ -1,0 +1,106 @@
+package dev.gorp.app.plugin
+
+import dev.gorp.app.chat.Agent
+import dev.gorp.app.chat.Stages
+import dev.gorp.app.chat.Tags
+import dev.gorp.app.data.card.CardSetups
+import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.db.MessageEntity
+import dev.gorp.app.data.memory.MemoryStore
+import dev.gorp.app.data.story.StoryScripts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+
+/**
+ * 内置插件：和外部插件同一套清单、开关和钩子顺序，只是用 Kotlin 写、直接拿 App 里的服务。
+ * 总开关在插件页（默认开），每张卡的细项仍在卡设置里，两边都开才生效。
+ */
+interface BuiltinPlugin {
+    val manifest: PluginManifest
+
+    /** 正文之前：要加进构思指引和正文注记的一段话。 */
+    suspend fun prompt(turn: Turn): String? = null
+
+    /** 给构思和正文 agent 的工具（只在卡开了工具时用）。 */
+    fun tools(turn: Turn): List<Agent.Tool> = emptyList()
+
+    /** 正文落楼之后。出错只记日志，不挡后面的插件。 */
+    suspend fun afterReply(turn: Turn) {}
+
+    /** 设置面板，和外部插件同一套声明式节点；没有就是空。 */
+    suspend fun panel(action: String?, values: Map<String, JsonElement>): List<PanelNode> = emptyList()
+
+    /**
+     * 一轮的上下文。[memory] 是轮次开始时读好的记忆（落楼后的钩子里是 null，要用自己读），
+     * [replyId] 只在落楼后有，[phase] 切换界面上显示的阶段名。
+     */
+    class Turn(
+        val chatId: String,
+        val cardId: String,
+        val card: CharacterCard,
+        val setup: CardSetups.Setup,
+        val history: List<MessageEntity>,
+        val ctx: PluginHost.Ctx,
+        val memory: MemoryStore.Memory? = null,
+        val replyId: Long? = null,
+        val phase: (String) -> Unit = {},
+    ) {
+        val alive: Set<Long> get() = history.map { it.id }.toSet()
+    }
+}
+
+object Builtins {
+    private fun manifest(id: String, name: String, description: String, hooks: Set<String>, vararg permissions: Permission) =
+        PluginManifest(id, name, "内置", description, permissions.toSet(), hooks, emptyList(), emptyList(), builtin = true)
+
+    val SCRIPT = manifest("script", "剧本", "按进度把剧本片段交给构思和正文，每轮往后推一段", setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.STORAGE)
+    val OPTIONS = manifest("options", "候选选项", "每轮结束给玩家几条接下来可以做的事", setOf("reply"), Permission.CHAT, Permission.MODEL)
+
+    val IMAGE = manifest("image", "插图", "落楼后用分镜模型挑瞬间配图，或照正文里的出图块画", setOf("reply"), Permission.CHAT, Permission.MODEL, Permission.NET)
+
+    /** 插件页上的顺序，也是钩子的执行顺序；外部插件排在这些后面。 */
+    val ALL = listOf(SCRIPT, OPTIONS, IMAGE)
+    val IDS = ALL.map { it.id }.toSet()
+}
+
+/** 剧本：正文前给当前进度的片段，落楼后推进一段；重试结算时同一楼不重复推。 */
+class ScriptPlugin(private val scripts: StoryScripts, private val memory: MemoryStore) : BuiltinPlugin {
+    override val manifest = Builtins.SCRIPT
+
+    override suspend fun prompt(turn: BuiltinPlugin.Turn): String? {
+        val name = turn.setup.script ?: return null
+        val text = withContext(Dispatchers.IO) { scripts.text(name) } ?: return null
+        val offset = turn.memory?.scriptOffset ?: withContext(Dispatchers.IO) { memory.load(turn.chatId, turn.alive).scriptOffset }
+        if (offset >= text.length) return null
+        val excerpt = StoryScripts.excerpt(text, offset, turn.setup.scriptStep).ifBlank { return null }
+        return Stages.script(name, excerpt, offset * 100 / text.length.coerceAtLeast(1))
+    }
+
+    override suspend fun afterReply(turn: BuiltinPlugin.Turn) = withContext(Dispatchers.IO) {
+        val replyId = turn.replyId ?: return@withContext
+        val text = scripts.text(turn.setup.script ?: return@withContext) ?: return@withContext
+        val marks = memory.load(turn.chatId, turn.alive).script
+        if (marks.any { it.at == replyId }) return@withContext
+        val from = marks.lastOrNull { it.at < replyId }?.offset ?: 0
+        memory.putScript(turn.chatId, turn.alive, MemoryStore.ScriptMark(replyId, StoryScripts.align(text, from + turn.setup.scriptStep).coerceAtMost(text.length)))
+    }
+}
+
+/**
+ * 候选选项：回复自带 <options> 块就直接记下（[keep]），不调模型；否则卡开了自动选项时让辅助模型给几条（[suggest]，生成还在 ChatEngine）。
+ */
+class OptionsPlugin(
+    private val keep: suspend (BuiltinPlugin.Turn, List<String>) -> Unit,
+    private val suggest: suspend (BuiltinPlugin.Turn) -> Unit,
+) : BuiltinPlugin {
+    override val manifest = Builtins.OPTIONS
+
+    override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
+        val own = turn.history.lastOrNull()?.takeIf { it.role != "user" }?.let { Tags.options(it.content) }.orEmpty()
+        if (own.isNotEmpty()) return keep(turn, own)
+        if (!turn.setup.options.enabled) return
+        turn.phase("候选选项")
+        suggest(turn)
+    }
+}

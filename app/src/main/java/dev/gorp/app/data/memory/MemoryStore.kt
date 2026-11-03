@@ -1,0 +1,104 @@
+package dev.gorp.app.data.memory
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * 对话的长期记忆：每攒够几轮写一段总结，每轮更新一次记录表格。都按楼层 id 记账：
+ * 回退、重新生成删掉的楼层，对应的总结和表格快照读出来时自动作废，状态回到那一楼之前。
+ * 存在 memory/<对话 id>.json。
+ */
+class MemoryStore(private val root: File) {
+    /** 覆盖 [from]..[to] 这些楼层（id 闭区间）的总结。 */
+    @Serializable
+    data class Summary(val from: Long, val to: Long, val text: String)
+
+    /** 第 [at] 楼（回复）填表后的全部表格。 */
+    @Serializable
+    data class Tables(val at: Long, val data: TableData)
+
+    /** 第 [at] 楼（回复）之后给玩家的候选行动。 */
+    @Serializable
+    data class Options(val at: Long, val items: List<String>)
+
+    /** 第 [at] 楼（回复）之后剧本读到的位置（字数）。 */
+    @Serializable
+    data class ScriptMark(val at: Long, val offset: Int)
+
+    @Serializable
+    data class Memory(
+        val summaries: List<Summary> = emptyList(),
+        val tables: List<Tables> = emptyList(),
+        val options: Options? = null,
+        val script: List<ScriptMark> = emptyList(),
+    ) {
+        /** 剧本当前读到哪：最后一个还在的标记，没有就从头。 */
+        val scriptOffset: Int get() = script.lastOrNull()?.offset ?: 0
+
+        val latestTables: TableData get() = tables.lastOrNull()?.data.orEmpty()
+
+        /** 第 [before] 楼之前最近一次填表的结果，重做那一楼时从这里算起。 */
+        fun tablesBefore(before: Long): TableData = tables.lastOrNull { it.at < before }?.data.orEmpty()
+    }
+
+    /** 只留 [alive] 里楼层还在的部分。 */
+    @Synchronized
+    fun load(chatId: String, alive: Set<Long>): Memory {
+        val stored = read(chatId)
+        return Memory(
+            stored.summaries.filter { it.from in alive && it.to in alive },
+            stored.tables.filter { it.at in alive },
+            stored.options?.takeIf { it.at in alive },
+            stored.script.filter { it.at in alive },
+        )
+    }
+
+    @Synchronized
+    fun addSummary(chatId: String, alive: Set<Long>, summary: Summary) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(summaries = memory.summaries.filter { it.to < summary.from } + summary))
+    }
+
+    @Synchronized
+    fun putTables(chatId: String, alive: Set<Long>, tables: Tables) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(tables = (memory.tables.filter { it.at < tables.at } + tables).takeLast(KEEP_TABLES)))
+    }
+
+    @Synchronized
+    fun putOptions(chatId: String, alive: Set<Long>, options: Options?) {
+        write(chatId, load(chatId, alive).copy(options = options))
+    }
+
+    /** 记下第 [mark].at 楼之后剧本读到的位置；同一楼再记就覆盖。 */
+    @Synchronized
+    fun putScript(chatId: String, alive: Set<Long>, mark: ScriptMark) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(script = (memory.script.filter { it.at < mark.at } + mark).takeLast(KEEP_TABLES * 4)))
+    }
+
+    @Synchronized
+    fun delete(chatId: String) {
+        file(chatId).delete()
+    }
+
+    private fun read(chatId: String): Memory =
+        file(chatId).takeIf { it.exists() }?.let { runCatching { json.decodeFromString<Memory>(it.readText()) }.getOrNull() } ?: Memory()
+
+    private fun write(chatId: String, memory: Memory) {
+        val file = file(chatId)
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeText(json.encodeToString(Memory.serializer(), memory))
+        if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+    }
+
+    private fun file(chatId: String) = File(root, "$chatId.json")
+
+    private companion object {
+        /** 表格快照只留最近这么多轮：回退再远就从空表重新记。 */
+        const val KEEP_TABLES = 40
+        val json = Json { ignoreUnknownKeys = true }
+    }
+}

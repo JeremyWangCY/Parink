@@ -1,0 +1,790 @@
+package dev.gorp.app.ui.chat
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import android.app.Application
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import dev.gorp.app.chat.Swipes
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.TipsAndUpdates
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.gorp.app.GoRPApp
+import dev.gorp.app.chat.CardFrames
+import dev.gorp.app.chat.CardRegex
+import dev.gorp.app.chat.Illustrator
+import dev.gorp.app.chat.Mvu
+import dev.gorp.app.data.db.MessageEntity
+import dev.gorp.app.data.image.Record
+import dev.gorp.app.ui.settings.CardSetupSheet
+import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.Radius
+import dev.gorp.app.ui.theme.page
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, covered: Boolean = false, onOpenChat: (String) -> Unit = {}) {
+    val application = LocalContext.current.applicationContext as Application
+    val model: ChatViewModel = viewModel(key = "chat:$chatId") { ChatViewModel(application, chatId) }
+    val messages by model.messages.collectAsStateWithLifecycle()
+    val generation by model.generation.collectAsStateWithLifecycle()
+    val running = generation?.running == true
+    var editing by remember { mutableStateOf<MessageEntity?>(null) }
+    var tree by remember { mutableStateOf<List<dev.gorp.app.chat.Branches.Node>?>(null) }
+    val treeScope = rememberCoroutineScope()
+    var rewinding by remember { mutableStateOf<MessageEntity?>(null) }
+    var configuring by remember { mutableStateOf(false) }
+    var rewriting by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<Pair<java.io.File, Record>?>(null) }
+    var prompting by remember { mutableStateOf<Record?>(null) }
+    var debugging by remember { mutableStateOf<MessageEntity?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    var plugging by remember { mutableStateOf(false) }
+    val round by model.round.collectAsStateWithLifecycle()
+    var stats by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var toolbox by remember { mutableStateOf(false) }
+    /** ⋮ 里打开的状态面板：摘要，或变量和表格。 */
+    var peeking by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    val listScope = rememberCoroutineScope()
+    // 新的一楼、开始生成时滚到底（反向列表的 0 号）。
+    val newest = messages.lastOrNull()?.id
+    LaunchedEffect(newest, generation != null) { if (list.firstVisibleItemIndex <= 3) list.animateScrollToItem(0) else if (generation != null) list.animateScrollToItem(0) }
+    val gorp = LocalContext.current.applicationContext as GoRPApp
+    val setupRevision by gorp.setups.revision.collectAsStateWithLifecycle()
+    val scripted = remember(model.setup, setupRevision) { model.setup?.first?.let { gorp.setups.get(it).script } != null }
+    // 最后一楼是回复时可以重新生成；是玩家消息（失败后关掉了错误）时可以重试。
+    val replayable = messages.lastOrNull()?.takeIf { generation == null && it.role != "opening" }
+
+    // 第一次发消息时要通知权限：生成在后台跑时通知栏要能显示。只问一次。
+    val context = LocalContext.current
+    val notify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    val askNotifications = {
+        val prefs = context.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked_notifications", false) &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            prefs.edit().putBoolean("asked_notifications", true).apply()
+            notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    debugging?.let { DebugSheet(chatId, it.id) { debugging = null } }
+    peeking?.let { section ->
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { peeking = null }, containerColor = LocalTones.current.pageBottom) {
+            StatePanel(chatId, Modifier.fillMaxWidth().heightIn(min = 160.dp), summaries = section == "摘要", state = section != "摘要")
+        }
+    }
+    if (reading) ScriptSheet(chatId) { reading = false }
+    val installed by gorp.plugins.store.all.collectAsStateWithLifecycle()
+    val panels = remember(installed) { installed.filter { it.enabled && it.manifest.allows(dev.gorp.app.plugin.Permission.UI) }.map { it.manifest } }
+    if (plugging && panels.isNotEmpty()) PluginSheet(gorp, chatId, panels) { plugging = false }
+    model.inspector?.let { PromptInspector(it, onDismiss = model::closeInspector, onSave = model::saveEntry) }
+    model.setup?.takeIf { configuring }?.let { (cardId, mvu) ->
+        CardSetupSheet(cardId, mvu, onDismiss = { configuring = false }, onAllSettings = { configuring = false; onSettings() })
+    }
+
+    val exporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/jsonl")) { uri ->
+        uri?.let(model::writeExport)
+    }
+    val novel = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/html")) { uri ->
+        uri?.let(model::writeExport)
+    }
+
+    if (model.scripts.isNotEmpty()) model.scriptData()?.let { initial -> ScriptOverlay(model, initial, visible = !covered) }
+
+    Scaffold(
+        containerColor = Color.Transparent,
+        modifier = Modifier.page(),
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text(model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
+                actions = {
+                    if (panels.isNotEmpty()) IconButton(onClick = { plugging = true }) { Icon(Icons.Outlined.Extension, contentDescription = "插件") }
+                    Box {
+                        IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = Radius.md) {
+                            DropdownMenuItem(text = { Text("摘要") }, leadingIcon = { Icon(Icons.Outlined.Summarize, null) }, onClick = { more = false; peeking = "摘要" })
+                            DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
+                            DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
+                            messages.lastOrNull { it.role != "user" }?.let { last ->
+                                DropdownMenuItem(text = { Text("日志") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
+                            }
+                            DropdownMenuItem(text = { Text("卡设置") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { more = false; configuring = true })
+                            if (scripted) DropdownMenuItem(text = { Text("剧本进度") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; reading = true })
+                            DropdownMenuItem(text = { Text("导出对话") }, leadingIcon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = { more = false; model.prepareExport(exporter::launch) })
+                            DropdownMenuItem(text = { Text("分支") }, leadingIcon = { Icon(Icons.Outlined.AccountTree, null) }, onClick = { more = false; treeScope.launch { tree = model.branchTree() } })
+                            DropdownMenuItem(text = { Text("导出小说") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; model.prepareNovel(novel::launch) })
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
+        },
+        bottomBar = {
+            Column(Modifier.navigationBarsPadding().imePadding()) {
+                if (model.options.isNotEmpty() && generation == null) Chips(model.options) { model.input = it }
+                if (model.scriptButtons.isNotEmpty()) ScriptButtons(model.scriptButtons, model::clickScriptButton)
+                val last = messages.lastOrNull()
+                if (!running && model.input.isBlank() && last != null && last.role != "user") QuickBar(
+                    onContinue = { model.input = "继续"; model.send() },
+                    onRegenerate = { model.regenerate() },
+                    onIllustrate = { model.illustrate(last) },
+                )
+                Composer(
+                    text = model.input,
+                    onText = { model.input = it },
+                    running = running,
+                    onSend = { askNotifications(); model.send() },
+                    onStop = model::stop,
+                    onTools = { toolbox = true },
+                )
+            }
+        },
+    ) { padding ->
+        val illustrations by model.illustrations.collectAsStateWithLifecycle()
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(
+            state = list,
+            reverseLayout = true,
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 16.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            generation?.let { current ->
+                item(key = "generation") {
+                    Box(Modifier.padding(top = 20.dp)) {
+                        when {
+                            current.error != null -> ErrorRow(current.error, onRetry = model::retry, onDismiss = model::dismissError)
+                            else -> {
+                                // 流式中的正文也过统一标签表；只剩思维链、选项这类隐藏块时仍显示等待。
+                                val shown = remember(current.text) { dev.gorp.app.chat.Tags.display(Mvu.strip(current.text)) }
+                                if (shown.isEmpty()) Breathing(current.phase) else RichText(shown)
+                            }
+                        }
+                    }
+                }
+            }
+            val showRound = generation == null && round != null && messages.lastOrNull()?.role != "user"
+            if (showRound) item(key = "round") {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterStart) { RoundPill(round!!, onClick = { stats = true }) }
+            }
+            val frameData = model.frameData
+            val images = illustrations
+            val reversed = messages.asReversed()
+            itemsIndexed(reversed, key = { _, it -> it.id }) { index, message ->
+                // 换轮（回复 → 下一条玩家消息）留大间距，同一轮内部留小间距。
+                val newer = reversed.getOrNull(index - 1)
+                val gap = if (newer == null) 0.dp else if (newer.role == "user") 28.dp else 14.dp
+                MessageItem(
+                    message,
+                    shown = model.shown[message.id] ?: listOf(CardRegex.Segment.Text(Mvu.strip(message.content))),
+                    frame = { html ->
+                        frameData?.let {
+                            key(html) {
+                                CardFrame(
+                                    html,
+                                    CardFrames.forMessage(it, messages.indexOf(message)),
+                                    model::frameAction,
+                                )
+                            }
+                        }
+                    },
+                    canRegenerate = message == replayable,
+                    onRegenerate = if (message.role == "user") model::retry else { { model.regenerate() } },
+                    onRewrite = { rewriting = true },
+                    onSwipe = { step -> model.swipe(message, step) },
+                    onSuggest = model::suggestOptions,
+                    onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
+                    onDebug = { debugging = message },
+                    images = images[messages.indexOf(message)].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
+                    onImage = { viewing = it },
+                    onImageAction = { record, action ->
+                        when (action) {
+                            ImageAction.Redraw -> model.redraw(record)
+                            ImageAction.Prompt -> prompting = record
+                            ImageAction.Save -> model.saveToGallery(record)
+                            ImageAction.Delete -> model.deleteIllustration(record)
+                        }
+                    },
+                    onEdit = { editing = message },
+                    onRewind = { rewinding = message },
+                    onFork = { model.fork(message, onOpenChat) },
+                    modifier = Modifier.padding(bottom = gap),
+                )
+            }
+        }
+        // 右边的楼层导航：玩家每说一次一枚标记。列表是倒排的，消息 i 在第 header + (size-1-i) 项。
+        val userAt = remember(messages) { messages.indices.filter { messages[it].role == "user" } }
+        if (userAt.size >= RAIL_MIN) {
+            val header = (if (generation != null) 1 else 0) + (if (generation == null && round != null && messages.lastOrNull()?.role != "user") 1 else 0)
+            val current by remember(userAt, header) {
+                derivedStateOf {
+                    val top = list.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
+                    val position = messages.size - 1 - (top - header)
+                    userAt.indexOfLast { it <= position }.coerceAtLeast(0)
+                }
+            }
+            TurnRail(
+                turns = userAt.map { messages[it].content.trim().replace('\n', ' ') },
+                current = current,
+                onJump = { turn ->
+                    listScope.launch {
+                        val index = header + (messages.size - 1 - userAt[turn])
+                        // 倒排时 offset 从底边量起；把这一项的顶边挪到可视区顶边，让这一轮的玩家输入出现在顶上、回复在下面。
+                        // 中间的卡片框（WebView）进屏幕后才加载、高度会变，所以挪完隔一会儿再量，偏了就再校正。
+                        // 至少校正 1.2 秒、连续三次不动才停；玩家自己拖了就不再管。
+                        val started = System.currentTimeMillis()
+                        var steady = 0
+                        repeat(24) {
+                            if (list.isScrollInProgress) return@launch
+                            val info = list.layoutInfo
+                            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+                            if (item == null) { list.scrollToItem(index); steady = 0 } else {
+                                val room = info.viewportEndOffset - info.afterContentPadding - (item.offset + item.size)
+                                if (abs(room) > 4) { steady = 0; list.scrollBy(-room.toFloat()) }
+                                else if (++steady >= 3 && System.currentTimeMillis() - started > 1200) return@launch
+                            }
+                            delay(150)
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 72.dp),
+            )
+        }
+        // 往上翻了就出现回到底部的小圆钮。
+        val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+        androidx.compose.animation.AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            SmallFloatingActionButton(
+                onClick = { listScope.launch { list.animateScrollToItem(0) } },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp),
+            ) { Icon(Icons.Filled.ArrowDownward, contentDescription = "回到底部", modifier = Modifier.size(18.dp)) }
+        }
+        }
+    }
+
+    if (stats) round?.let { RoundSheet(it, onDismiss = { stats = false }) } ?: run { stats = false }
+    if (toolbox) Toolbox(
+        onDismiss = { toolbox = false },
+        tools = listOfNotNull(
+            Tool("候选行动", Icons.Outlined.TipsAndUpdates) { model.suggestOptions() },
+            Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { generation == null && messages.any { it.role != "user" } },
+            Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
+            Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
+            Tool("提示词", Icons.Outlined.Insights) { model.openInspector() },
+            Tool("卡设置", Icons.Outlined.Tune) { configuring = true },
+            Tool("导出", Icons.Outlined.FileDownload) { model.prepareExport(exporter::launch) },
+        ),
+    )
+
+    editing?.let { message ->
+        var text by remember(message.id) { mutableStateOf(message.content) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            text = { OutlinedTextField(text, { text = it }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) },
+            confirmButton = { TextButton(onClick = { model.edit(message, text); editing = null }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } },
+        )
+    }
+    if (rewriting) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { rewriting = false },
+            text = { OutlinedTextField(text, { text = it }, placeholder = { Text("重写要求") }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) },
+            confirmButton = { TextButton(onClick = { model.regenerate(text); rewriting = false }) { Text("重写") } },
+            dismissButton = { TextButton(onClick = { rewriting = false }) { Text("取消") } },
+        )
+    }
+    prompting?.let { record ->
+        var text by remember(record.id) { mutableStateOf(record.prompt) }
+        AlertDialog(
+            onDismissRequest = { prompting = null },
+            text = { OutlinedTextField(text, { text = it }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) },
+            confirmButton = { TextButton(onClick = { model.redraw(record, text); prompting = null }) { Text("重画") } },
+            dismissButton = { TextButton(onClick = { prompting = null }) { Text("取消") } },
+        )
+    }
+    viewing?.let { (file, record) -> ImageViewer(file, record.prompt, onDismiss = { viewing = null }) }
+    tree?.let { nodes -> BranchTree(nodes, onOpen = { tree = null; onOpenChat(it) }) { tree = null } }
+
+    rewinding?.let { message ->
+        val after = messages.count { it.seq > message.seq }
+        AlertDialog(
+            onDismissRequest = { rewinding = null },
+            title = { Text(if (after > 0) "删除这一楼和之后的 $after 楼？" else "删除这一楼？", style = MaterialTheme.typography.titleMedium) },
+            confirmButton = { TextButton(onClick = { model.rewind(message); rewinding = null }) { Text("删除") } },
+            dismissButton = { TextButton(onClick = { rewinding = null }) { Text("取消") } },
+        )
+    }
+}
+
+/** 输入框下面的胶囊开关：开着是浅蓝底蓝字。 */
+
+/** 工具箱里的一格。 */
+class Tool(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+
+/**
+ * DeepSeek 式输入框：浅灰大圆角盒子，上面是文字，右下是工具箱和圆形发送键（生成中变停止键）。
+ * 构思、联网、配图这些开关都在卡片设置里，开了就一直开，不放在输入框。
+ */
+@Composable
+private fun Composer(
+    text: String,
+    onText: (String) -> Unit,
+    running: Boolean,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onTools: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tones = LocalTones.current
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .padding(12.dp, 4.dp, 12.dp, 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(tones.raised)
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 8.dp)) {
+            if (text.isEmpty()) Text("说点什么，或者描述你的行动", style = MaterialTheme.typography.bodyLarge, color = tones.faint)
+            BasicTextField(
+                value = text,
+                onValueChange = onText,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onTools, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.AddCircleOutline, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
+            }
+            val enabled = running || text.isNotBlank()
+            Box(
+                Modifier
+                    .padding(start = 6.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) colors.primary else colors.surfaceContainerHighest)
+                    .clickable(enabled = enabled, onClick = if (running) onStop else onSend),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
+                    contentDescription = if (running) "停止" else "发送",
+                    tint = if (enabled) colors.onPrimary else tones.faint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 工具箱：底部弹出的四列图标格。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Toolbox(tools: List<Tool>, onDismiss: () -> Unit) {
+    val tones = LocalTones.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
+            contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            items(tools.size) { index ->
+                val tool = tools[index]
+                Column(
+                    Modifier.clip(Radius.md).clickable { onDismiss(); tool.onClick() }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(52.dp).clip(Radius.md).background(tones.raised), contentAlignment = Alignment.Center) {
+                        Icon(tool.icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    Text(tool.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    }
+}
+
+/** 酒馆助手脚本的按钮，一行横排在输入框上方。 */
+/** 候选行动：竖排的描边圆角条，点一下填进输入框，可以改了再发。超过两条可以展开。 */
+/** 分支树：缩进表示从哪一楼分出来，当前对话加粗，点别的切过去。 */
+@Composable
+private fun BranchTree(nodes: List<dev.gorp.app.chat.Branches.Node>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
+    val tones = LocalTones.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                if (nodes.size <= 1) Text("长按某一楼选「从这里分支」", style = MaterialTheme.typography.bodySmall, color = tones.faint)
+                nodes.forEach { node ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(Radius.md).clickable(enabled = !node.current) { onOpen(node.chatId) }.padding(start = (node.depth * 16).dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            node.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            fontWeight = if (node.current) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                        )
+                        node.floor?.let { Text("第 ${it + 1} 楼", style = MaterialTheme.typography.labelSmall, color = tones.faint) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 输入框上方一排常用操作：最后一楼是角色说的、输入框空着时才出现。 */
+@Composable
+private fun QuickBar(onContinue: () -> Unit, onRegenerate: () -> Unit, onIllustrate: () -> Unit) {
+    val tones = LocalTones.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("继续" to onContinue, "重写" to onRegenerate, "配图" to onIllustrate).forEach { (label, action) ->
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = tones.faint,
+                modifier = Modifier.clip(CircleShape).border(1.dp, tones.rule, CircleShape).clickable(onClick = action).padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Chips(items: List<String>, onPick: (String) -> Unit) {
+    val tones = LocalTones.current
+    var all by remember(items) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (if (all) items else items.take(2)).forEach { item ->
+            Row(
+                Modifier
+                    .clip(Radius.md)
+                    .border(1.dp, tones.rule, Radius.md)
+                    .clickable { onPick(item) }
+                    .padding(12.dp, 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(item, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 4.dp).size(16.dp))
+            }
+        }
+        if (items.size > 2 && !all) Text(
+            "还有 ${items.size - 2} 条",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clip(CircleShape).clickable { all = true }.padding(8.dp, 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ScriptButtons(buttons: Map<String, List<String>>, onClick: (String, String) -> Unit) {
+    val tones = LocalTones.current
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        buttons.forEach { (script, names) ->
+            names.forEach { name ->
+                Text(
+                    name,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(Radius.md)
+                        .background(tones.raised)
+                        .border(1.dp, tones.rule, Radius.md)
+                        .clickable { onClick(script, name) }
+                        .padding(12.dp, 7.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 等首字时：小转圈、在跑哪一步、已经多少秒，放在一个浅灰胶囊里。 */
+@Composable
+private fun Breathing(phase: String?) {
+    val tones = LocalTones.current
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
+    Row(
+        Modifier.clip(CircleShape).background(tones.raised).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+        Text(
+            listOfNotNull(phase ?: "思考中", "${seconds} 秒".takeIf { seconds > 0 }).joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium,
+            color = tones.faint,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageItem(
+    message: MessageEntity,
+    shown: List<CardRegex.Segment>,
+    /** 这一楼的插图：文件和记录。 */
+    images: List<Pair<java.io.File, Record>>,
+    frame: @Composable (String) -> Unit,
+    canRegenerate: Boolean,
+    onRegenerate: () -> Unit,
+    onRewrite: () -> Unit,
+    /** 切上一版 / 下一版；最后一版再往右就重新生成。 */
+    onSwipe: (Int) -> Unit,
+    onSuggest: () -> Unit,
+    onIllustrate: (() -> Unit)?,
+    onDebug: () -> Unit,
+    onImage: (Pair<java.io.File, Record>) -> Unit,
+    onImageAction: (Record, ImageAction) -> Unit,
+    onEdit: () -> Unit,
+    onRewind: () -> Unit,
+    onFork: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val user = message.role == "user"
+    val copy = { clipboard.setText(AnnotatedString(Mvu.strip(message.content))) }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
+        Box {
+            val press = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
+            if (user) {
+                Surface(
+                    color = LocalTones.current.bubble,
+                    shape = Radius.lg,
+                    modifier = Modifier.padding(start = 48.dp).widthIn(max = 320.dp).clip(Radius.lg).then(press),
+                ) {
+                    Column(Modifier.padding(16.dp, 10.dp)) { Segments(shown, frame) }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().then(press), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val show: @Composable (Pair<java.io.File, Record>) -> Unit = { image -> Illustration(image.first, image.second, onClick = { onImage(image) }, onAction = { onImageAction(image.second, it) }) }
+                    // 插图 agent 的图按锚点插在那一段后面；正文自带出图块的图在块原处；都找不到位置的放楼尾。
+                    val (pieces, loose) = remember(shown, images) {
+                        Illustrator.weave(shown, images.filter { it.second.block == null && it.second.anchor != null }.map { it.second.anchor!! to it })
+                    }
+                    pieces.forEach { piece ->
+                        when (piece) {
+                            is Illustrator.Piece.Picture -> show(piece.image)
+                            is Illustrator.Piece.Part -> Segments(listOf(piece.segment), frame) { block ->
+                                images.firstOrNull { it.second.block == block.index }?.let { show(it) }
+                                    ?: Text(block.title.ifBlank { "插图" }, style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint)
+                            }
+                        }
+                    }
+                    (images.filter { (it.second.block == null && it.second.anchor == null) || (it.second.block != null && shown.none { segment -> segment is CardRegex.Segment.Image && segment.index == it.second.block }) } + loose).forEach { show(it) }
+                }
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
+                DropdownMenuItem(text = { Text("复制") }, onClick = { copy(); menu = false })
+                DropdownMenuItem(text = { Text("编辑") }, onClick = { onEdit(); menu = false })
+                if (canRegenerate && !user) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
+                onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
+                DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
+                DropdownMenuItem(text = { Text("从这里分支") }, onClick = { onFork(); menu = false })
+                DropdownMenuItem(text = { Text("从这里删除") }, onClick = { onRewind(); menu = false })
+            }
+        }
+        if (canRegenerate) {
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (!user) Action(Icons.Outlined.ContentCopy, "复制", copy)
+                Action(Icons.Outlined.Refresh, if (user) "重试" else "重新生成", onRegenerate)
+                if (!user) Action(Icons.Outlined.EditNote, "按要求重写", onRewrite)
+                if (!user) Action(Icons.Outlined.TipsAndUpdates, "给我几个选项", onSuggest)
+                if (!user) {
+                    val count = Swipes.decode(message.swipes).size.coerceAtLeast(1)
+                    val current = message.swipeId.coerceIn(0, count - 1)
+                    if (count > 1) {
+                        Action(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
+                        Text("${current + 1}/$count", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.align(Alignment.CenterVertically))
+                    }
+                    Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, if (current < count - 1) "下一版" else "再生成一版", { onSwipe(1) })
+                }
+            }
+        }
+    }
+}
+
+enum class ImageAction { Redraw, Prompt, Save, Delete }
+
+/** 一张楼层插图：圆角、限高；点开看大图，长按重画、改提示词、存相册、删除。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit, onAction: (ImageAction) -> Unit) {
+    if (!file.exists()) return
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        coil.compose.AsyncImage(
+            // 重画后文件名不变，按时间换缓存键。
+            model = coil.request.ImageRequest.Builder(LocalContext.current).data(file).memoryCacheKey("${record.id}:${record.createdAt}").diskCacheKey("${record.id}:${record.createdAt}").build(),
+            contentDescription = record.prompt,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).clip(Radius.lg).combinedClickable(onClick = onClick, onLongClick = { menu = true }),
+        )
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
+            listOf(ImageAction.Redraw to "重画", ImageAction.Prompt to "改提示词重画", ImageAction.Save to "存到相册", ImageAction.Delete to "删除").forEach { (action, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { onAction(action); menu = false })
+            }
+        }
+    }
+}
+
+/** 全屏看图，点任意处关闭。 */
+@Composable
+private fun ImageViewer(file: java.io.File, prompt: String, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+            coil.compose.AsyncImage(model = file, contentDescription = prompt, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+@Composable
+private fun Action(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
+        Icon(icon, contentDescription = label, tint = LocalTones.current.faint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun Segments(segments: List<CardRegex.Segment>, frame: @Composable (String) -> Unit, image: @Composable (CardRegex.Segment.Image) -> Unit = {}) {
+    segments.forEach { segment ->
+        when (segment) {
+            is CardRegex.Segment.Text -> RichText(segment.text)
+            is CardRegex.Segment.Html -> frame(segment.html)
+            is CardRegex.Segment.Image -> image(segment)
+        }
+    }
+}
+
+@Composable
+private fun ErrorRow(error: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = Radius.md) {
+        Column(Modifier.padding(16.dp, 12.dp, 8.dp, 4.dp)) {
+            Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            Row(Modifier.align(Alignment.End)) {
+                TextButton(onClick = onDismiss) { Text("关闭") }
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
+        }
+    }
+}
+
+private const val RAIL_MIN = 4

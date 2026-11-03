@@ -1,0 +1,68 @@
+package dev.gorp.app
+
+import android.app.Application
+import dev.gorp.app.chat.ChatEngine
+import dev.gorp.app.chat.FrameCalls
+import dev.gorp.app.data.card.Worldbooks
+import dev.gorp.app.data.card.CardLibrary
+import dev.gorp.app.data.card.CardSetups
+import dev.gorp.app.chat.Workbench
+import dev.gorp.app.data.card.CardProfiles
+import dev.gorp.app.data.memory.MemoryStore
+import dev.gorp.app.data.memory.SheetStore
+import dev.gorp.app.data.db.GoRPDatabase
+import dev.gorp.app.data.llm.LlmClient
+import dev.gorp.app.data.llm.ModelSettings
+import dev.gorp.app.data.preset.PresetStore
+import dev.gorp.app.template.GlobalVariables
+import dev.gorp.app.template.SandboxTemplateEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import dev.gorp.app.data.web.Web
+import dev.gorp.app.data.image.ImageSettings
+import dev.gorp.app.data.image.Illustrations
+import java.io.File
+
+class GoRPApp : Application() {
+    val database by lazy { GoRPDatabase.open(this) }
+    val cards by lazy { CardLibrary(File(filesDir, "cards"), database.cards()) }
+    val settings by lazy { ModelSettings(this) }
+    val presets by lazy { PresetStore(this) }
+    val setups by lazy { CardSetups(File(filesDir, "setups")) }
+    val profiles by lazy { CardProfiles(File(filesDir, "profiles")) }
+    val sheets by lazy { SheetStore(this) }
+    val memory by lazy { MemoryStore(File(filesDir, "memory")) }
+    val branches by lazy { dev.gorp.app.chat.Branches(File(filesDir, "branches.json"), database.chats(), database.messages()) }
+    val appearance by lazy { dev.gorp.app.ui.theme.Appearance(this) }
+
+    /** 生成任务的作用域：主线程调度，活得和进程一样长。 */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val client by lazy { LlmClient() }
+    private val templates by lazy { SandboxTemplateEngine(this) }
+    private val globals by lazy { GlobalVariables(File(filesDir, "variables/global.json")) }
+    val books by lazy { Worldbooks(File(filesDir, "worldbooks")) }
+    private val web by lazy { Web() }
+    val images by lazy { ImageSettings(this, settings) }
+    val scripts by lazy { dev.gorp.app.data.story.StoryScripts(File(filesDir, "scripts")) }
+    val skills by lazy { dev.gorp.app.data.story.WritingSkills(File(filesDir, "skills")) }
+    private val illustrations by lazy { Illustrations(File(filesDir, "illustrations")) }
+    val plugins by lazy {
+        dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings).also {
+            it.bind(dev.gorp.app.plugin.ScriptPlugin(scripts, memory))
+        }
+    }
+    private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
+    val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }
+    val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope) }
+    val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
+    val frameCalls by lazy { FrameCalls(chats, books, settings, client, templates, globals) }
+
+    override fun onCreate() {
+        super.onCreate()
+        KeepAlive.watch(this, scope)
+    }
+
+    /** 某张插图的文件。 */
+    fun illustrationFile(chatId: String, id: String) = File(File(filesDir, "illustrations/$chatId"), "$id.png")
+}

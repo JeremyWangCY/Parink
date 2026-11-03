@@ -1,0 +1,309 @@
+package dev.gorp.app.ui.chat
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.gorp.app.GoRPApp
+import dev.gorp.app.chat.CardFrames
+import dev.gorp.app.chat.CardRegex
+import dev.gorp.app.chat.Macros
+import dev.gorp.app.chat.MessageRenderer
+import dev.gorp.app.chat.Mvu
+import dev.gorp.app.data.db.MessageEntity
+import dev.gorp.app.template.FloorVariables
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.util.Objects
+
+class ChatViewModel(application: Application, val chatId: String) : AndroidViewModel(application) {
+    private val app = application as GoRPApp
+    private val engine = app.chats
+
+    val messages = engine.observeMessages(chatId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val generation = engine.generations.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /** 最近一轮的计量（请求、token、耗时），生成结束后显示在最新一楼下面。 */
+    val round = engine.lastRounds.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    var title by mutableStateOf("")
+        private set
+    /** 这个对话的卡 id 和它是否用 MVU，卡设置面板要用；加载完之前为 null。 */
+    var setup by mutableStateOf<Pair<String, Boolean>?>(null)
+        private set
+    var input by mutableStateOf("")
+
+    /** 每楼的显示：模板渲染、显示侧正则之后拆成正文和 HTML。不在这里的楼层显示原文。 */
+    val shown = mutableStateMapOf<Long, List<CardRegex.Segment>>()
+
+    /** 每楼的插图，按楼层序号。生成完一轮会变，界面订阅它。 */
+    val illustrations = MutableStateFlow<Map<Int, List<dev.gorp.app.data.image.Record>>>(emptyMap())
+
+    /** 最后一楼的候选行动；空就不显示。 */
+    var options by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** 这张卡的酒馆助手脚本，在对话的脚本层（[ScriptOverlay]）里跑；卡加载完之前为空。 */
+    var scripts by mutableStateOf<List<dev.gorp.app.chat.ScriptLayer.Script>>(emptyList())
+        private set
+
+    /** 脚本按钮（脚本名 → 按钮名），画在输入框上方；脚本层报上来才有。 */
+    var scriptButtons by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+
+    /** 卡片 HTML 页面和脚本层共享的聊天和变量；两者都没有时不算。 */
+    var frameData by mutableStateOf<JsonObject?>(null)
+        private set
+
+    /** 发给脚本层执行的 JS：按钮点击、生成事件。 */
+    val scriptCommands = MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    /** 脚本层的页面数据：当前楼层是最后一楼。 */
+    fun scriptData(): String? = frameData?.let { CardFrames.forMessage(it, messages.value.lastIndex) }
+
+    private val templated = mutableMapOf<Long, Pair<Int, String?>>()
+
+    /** 每楼正则和分段的结果：长楼层在真机上过一遍正则要几秒，原文、深度、规则和变量都没变就不重跑。 */
+    private val regexed = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, List<CardRegex.Segment>>>()
+
+    /** 提示词面板；null 为关闭。 */
+    var inspector by mutableStateOf<Inspector?>(null)
+        private set
+
+    fun openInspector() {
+        viewModelScope.launch { inspector = loadInspector(engine, chatId, messages.value) }
+    }
+
+    fun closeInspector() {
+        inspector = null
+    }
+
+    /** 世界书条目改动整本写回，然后刷新面板；[entry] 为 null 是删除。 */
+    fun saveEntry(book: String, uid: Int, entry: JsonObject?) {
+        val current = inspector?.books?.firstOrNull { it.name == book } ?: return
+        viewModelScope.launch {
+            try {
+                app.frameCalls.call(chatId, "replaceWorldbook", JsonObject(mapOf("name" to JsonPrimitive(book), "entries" to replaced(current, uid, entry))))
+                if (inspector != null) inspector = loadInspector(engine, chatId, messages.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("GoRP", "世界书写入失败", e)
+            }
+        }
+    }
+
+    init {
+        // 换预设、改卡设置也要重算显示：预设带着自己的美化正则。
+        viewModelScope.launch {
+            combine(messages, app.presets.active, app.presets.revision, app.setups.revision, app.profiles.revision) { list, _, _, _, _ -> list }.collectLatest(::renderDisplay)
+        }
+        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引。
+        viewModelScope.launch {
+            generation.map { it?.running == true }.distinctUntilChanged().collectLatest { running ->
+                if (!running) illustrations.value = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
+            }
+        }
+        // 候选行动：楼层变了或一轮结束时重读；生成中不显示。
+        viewModelScope.launch {
+            combine(messages, generation.map { it?.running == true }.distinctUntilChanged()) { list, running -> list.lastOrNull()?.id to running }
+                .distinctUntilChanged().collectLatest { (_, running) -> options = if (running) emptyList() else engine.options(chatId) }
+        }
+        // 脚本层的生成事件（对照酒馆的 tavern_events）。
+        viewModelScope.launch {
+            var was = false
+            generation.map { it?.running == true }.distinctUntilChanged().collect { running ->
+                if (scripts.isEmpty()) return@collect
+                if (running) scriptEvent("generation_started")
+                else if (was) {
+                    val id = messages.value.lastIndex
+                    listOf("message_received", "character_message_rendered", "generation_ended").forEach { scriptEvent(it, id) }
+                }
+                was = running
+            }
+        }
+        // 插件的效果：提示、填输入框、发送。只收这个对话的和全局的。
+        viewModelScope.launch {
+            app.plugins.effects.collect { notice ->
+                if (notice.chatId != null && notice.chatId != chatId) return@collect
+                when (val effect = notice.effect) {
+                    is dev.gorp.app.plugin.PluginEffect.Toast -> android.widget.Toast.makeText(app, "${notice.plugin}：${effect.text}", android.widget.Toast.LENGTH_SHORT).show()
+                    is dev.gorp.app.plugin.PluginEffect.Input -> input = effect.text
+                    is dev.gorp.app.plugin.PluginEffect.Send -> if (generation.value?.running != true) engine.send(chatId, effect.text)
+                }
+            }
+        }
+        viewModelScope.launch {
+            val chat = engine.chat(chatId) ?: return@launch
+            title = app.database.cards().get(chat.cardId)?.name ?: chat.title
+            setup = chat.cardId to Mvu.enabled(engine.card(chat.cardId))
+            scripts = engine.scriptLayer(chat.cardId)
+            if (scripts.isNotEmpty() && frameData == null) frameData = engine.frameData(chatId, messages.value)
+        }
+    }
+
+    private suspend fun renderDisplay(list: List<MessageEntity>) {
+        val chat = engine.chat(chatId) ?: return
+        val card = engine.card(chat.cardId)
+        val scripts = CardRegex.scripts(card, engine.preset(chat.cardId))
+        // 每一楼用自己那一份变量快照展开宏：卡的正则里常见 {{体力}} 这类写法，靠 stat_data 取值。
+        fun macrosAt(index: Int) = Macros(
+            app.settings.userName.value, card.name,
+            values = Mvu.macroValues(FloorVariables.decode(list.take(index + 1).lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject),
+        )
+        for (index in (list.size - MessageRenderer.DEPTH).coerceAtLeast(0) until list.size) {
+            val message = list[index]
+            // 内容或所用的变量快照变了才重跑模板。
+            val source = Objects.hash(message.content, list.take(index + 1).lastOrNull { it.variables != null }?.variables)
+            if (templated[message.id]?.first == source) continue
+            templated[message.id] = source to engine.display(chatId, list, index)
+        }
+        var html = false
+        val next = withContext(Dispatchers.Default) {
+            list.mapIndexed { index, message ->
+                // 先过卡片正则（它可能把变量块换成日志面板），没被处理的变量块再去掉，统一标签再按表拆包或隐藏。
+                val text = templated[message.id]?.second ?: message.content
+                val depth = list.lastIndex - index
+                val key = Objects.hash(text, message.role, depth, scripts, list.take(index + 1).lastOrNull { it.variables != null }?.variables, app.settings.userName.value)
+                val segments = regexed[message.id]?.takeIf { it.first == key }?.second
+                    ?: CardRegex.segments(dev.gorp.app.chat.Tags.display(Mvu.strip(CardRegex.apply(text, scripts, message.role == "user", depth, display = true, macrosAt(index)))))
+                        .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
+                        .also { regexed[message.id] = key to it }
+                if (segments.any { it is CardRegex.Segment.Html }) html = true
+                message.id to segments
+            }
+        }
+        frameData = if (html || this.scripts.isNotEmpty()) engine.frameData(chatId, list) else null
+        shown.keys.retainAll(list.map { it.id }.toSet())
+        regexed.keys.retainAll(list.map { it.id }.toSet())
+        next.forEach { (id, segments) -> if (shown[id] != segments) shown[id] = segments }
+    }
+
+    /** 卡片页面发来的动作（对照 triggerSlash 的 /send、/setinput、/trigger）。 */
+    fun frameAction(action: FrameAction) {
+        when (action) {
+            is FrameAction.Send -> if (action.trigger) engine.send(chatId, action.text) else input = action.text
+            is FrameAction.Input -> input = action.text
+            FrameAction.Trigger -> engine.retry(chatId)
+            is FrameAction.Call -> viewModelScope.launch {
+                try {
+                    action.reply(app.frameCalls.call(chatId, action.method, action.args), null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    action.reply(null, e.message ?: e.javaClass.simpleName)
+                }
+            }
+            is FrameAction.SetMessage -> viewModelScope.launch { engine.setMessage(chatId, action.index, action.text, action.swipe) }
+            // 酒馆助手脚本层报的按钮清单；可点区域（Hit）由脚本层自己收。
+            is FrameAction.Buttons -> scriptButtons = action.list.groupBy({ it.first }, { it.second })
+            is FrameAction.Hit -> Unit
+        }
+    }
+
+    /** 点脚本按钮：脚本层发出以按钮名为名的事件。 */
+    fun clickScriptButton(script: String, name: String) {
+        scriptCommands.tryEmit("window.__gorpButton&&__gorpButton(${JsonPrimitive(script)},${JsonPrimitive(name)})")
+    }
+
+    private fun scriptEvent(name: String, vararg args: Int) {
+        scriptCommands.tryEmit("window.__gorpScriptEvent&&__gorpScriptEvent(" + (listOf(JsonPrimitive(name).toString()) + args.map(Int::toString)).joinToString(",") + ")")
+    }
+
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty()) return
+        engine.send(chatId, text)
+        input = ""
+    }
+
+    fun stop() = engine.stop(chatId)
+    fun retry() = engine.retry(chatId)
+    fun regenerate(feedback: String? = null) = engine.regenerate(chatId, feedback)
+    fun swipe(message: MessageEntity, step: Int) = viewModelScope.launch {
+        if (!engine.swipe(chatId, message.id, step) && step > 0) engine.regenerate(chatId)
+    }
+    fun suggestOptions() = engine.suggestOptions(chatId)
+    fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
+    fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
+
+    fun deleteIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        engine.deleteIllustration(chatId, record.id)
+        illustrations.value = engine.illustrations(chatId).groupBy { it.floor ?: -1 }
+    }
+
+    /** 插图存进系统相册（Pictures/GoRP）。 */
+    fun saveToGallery(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        val file = app.illustrationFile(chatId, record.id)
+        val ok = withContext(Dispatchers.IO) { runCatching { Gallery.save(app, file, "GoRP_${record.id.take(8)}.png") }.isSuccess }
+        android.widget.Toast.makeText(app, if (ok) "已存到相册" else "保存失败", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun dismissError() = engine.dismissError(chatId)
+
+    private var pendingExport: String? = null
+
+    /** 先备好 jsonl 和文件名，名字交给系统的「另存为」。 */
+    fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
+        val (name, text) = engine.exportChat(chatId)
+        pendingExport = text
+        onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
+    }
+
+    /** 导出成 HTML 小说：去掉变量块，插图按锚点插回原处。 */
+    fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
+        val chat = engine.chat(chatId) ?: return@launch
+        val card = engine.card(chat.cardId)
+        val list = messages.value
+        val html = withContext(Dispatchers.IO) {
+            val records = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
+            val floors = list.mapIndexed { index, message ->
+                val pictures = records[index].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
+                    app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, it.readBytes()) }
+                }
+                dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
+            }
+            dev.gorp.app.chat.NovelExport.html(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
+        }
+        pendingExport = html
+        onName((chat.title.ifBlank { card.name } + ".html").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
+    }
+
+    fun writeExport(uri: android.net.Uri) = viewModelScope.launch {
+        val text = pendingExport ?: return@launch
+        pendingExport = null
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("写不进去") }.isSuccess
+        }
+        android.widget.Toast.makeText(app, if (ok) "已导出" else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /** 从这一楼分出一局新对话，打开它。 */
+    fun fork(message: MessageEntity, onOpen: (String) -> Unit) = viewModelScope.launch {
+        val floor = messages.value.indexOfFirst { it.id == message.id }.takeIf { it >= 0 } ?: return@launch
+        runCatching { app.branches.fork(chatId, floor) }
+            .onSuccess(onOpen)
+            .onFailure { android.widget.Toast.makeText(app, "分支失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    suspend fun branchTree(): List<dev.gorp.app.chat.Branches.Node> = app.branches.tree(chatId)
+
+    fun rewind(message: MessageEntity) = viewModelScope.launch {
+        engine.rewind(chatId, message.id)?.let { if (input.isBlank()) input = it }
+    }
+
+    fun edit(message: MessageEntity, text: String) = viewModelScope.launch { engine.edit(message.id, text) }
+}

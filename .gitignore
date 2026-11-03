@@ -1,0 +1,50 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# JVM 崩溃日志
+hs_err_pid*.log
+replay_pid*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 密钥、签名、含 API key 的配置
+*.jks
+*.keystore
+*.pem
+*.p12
+.env
+.env.*
+secrets.properties
+keystore.properties
+google-services.json
+*apikey*
+*api-key*
+*api_key*
+
+# 参考资料、测试数据等本地缓存（含示例卡、dsh/TavernDB 资料）
+.cache/
+
+# 用户的私有素材：预设、角色卡、TavernDB 模板、插图配置
+/*.png
+/*.json
+*Izumi*
+*izumi*
+*插图*.json
+private/

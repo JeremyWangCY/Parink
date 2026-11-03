@@ -1,0 +1,180 @@
+package dev.gorp.app.chat
+
+import dev.gorp.app.data.card.CardProfiles
+import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.memory.Sheet
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorkbenchTest {
+    private val base = listOf(Sheet("人物", "CREATE TABLE people (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT NOT NULL UNIQUE -- 姓名\n);"))
+
+    @Test
+    fun parsesJsonFromFenceOrBraces() {
+        assertEquals(JsonPrimitive("a"), (Workbench.parseJson("好的\n```json\n{\"plan\":\"a\"}\n```") as JsonObject)["plan"])
+        assertEquals(2, (Workbench.parseJson("结果：[1, 2] 完") as JsonArray).size)
+        val nested = "```json\n[{\"replaceString\":\"```html\\n<div/>\\n```\"}]\n```"
+        assertEquals(1, (Workbench.parseJson(nested) as JsonArray).size)
+    }
+
+    @Test
+    fun sheetsPlanThenEachTable() {
+        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力"}]"""), base)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.sheetPlan(Workbench.parseJson("""[{"name":"地点","action":"edit"}]"""), base) }
+        val state = Workbench.sheet(
+            Workbench.parseJson("""{"name":"别名","ddl":"CREATE TABLE state (\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号\n  hp INTEGER NOT NULL -- 体力\n);","note":"一行"}"""),
+            "状态",
+        )
+        assertEquals("状态", state.name)
+        assertEquals(1, state.schema.maxRows)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.sheet(Workbench.parseJson("""{"name":"坏表","ddl":"随便写"}"""), "坏表") }
+        val sheets = Workbench.assemble(plan, base, mapOf("状态" to state))
+        assertEquals(listOf("人物", "状态"), sheets.map { it.name })
+        assertThrows(IllegalArgumentException::class.java) { Workbench.assemble(plan, base, mapOf("状态" to base[0].copy(name = "状态"))) }
+    }
+
+    @Test
+    fun regexDecisionsApplyToOriginal() {
+        val original = Json.parseToJsonElement(
+            """[{"scriptName":"隐藏变量","findRegex":"/<UpdateVariable>[\\s\\S]*?<\/UpdateVariable>/g","replaceString":"","placement":[2]},
+                {"scriptName":"状态栏","findRegex":"/<status>/g","replaceString":"<div>很长</div>","placement":[2],"markdownOnly":true}]""",
+        ) as JsonArray
+        val reply = """[{"index":0,"action":"drop","reason":"后台结算"},{"index":1,"action":"edit","findRegex":"/<status\\/?>/g"},
+            {"action":"add","scriptName":"选项","findRegex":"/<options>([\\s\\S]*?)<\/options>/g","replaceString":"$1","placement":[2]}]"""
+        val result = Workbench.regex(Workbench.parseJson(reply), original)
+        assertEquals(2, result.size)
+        val status = result[0] as JsonObject
+        assertEquals("/<status\\/?>/g", (status["findRegex"] as JsonPrimitive).content)
+        assertEquals("<div>很长</div>", (status["replaceString"] as JsonPrimitive).content)
+        assertTrue((result[1] as JsonObject)["id"] != null)
+        val broken = """[{"index":1,"action":"edit","findRegex":"/(未闭合/g"}]"""
+        assertThrows(IllegalArgumentException::class.java) { Workbench.regex(Workbench.parseJson(broken), original) }
+    }
+
+    @Test
+    fun chunksStayUnderLimit() {
+        val parts = List(5) { "x".repeat(Workbench.CHUNK / 2) } + "y".repeat(Workbench.CHUNK * 2)
+        val chunks = Workbench.chunks(parts)
+        assertTrue(chunks.all { it.length <= Workbench.CHUNK })
+        assertEquals(parts.sumOf { it.length }, chunks.sumOf { it.replace("\n\n", "").length })
+    }
+
+    private val card = CharacterCard.from(
+        Json.parseToJsonElement(
+            """{"spec":"chara_card_v2","data":{"name":"艾拉","first_mes":"夜深了。<initvar>{\"体力\":1}</initvar>\n<status/>",
+            "character_book":{"entries":[{"comment":"[mvu_update]规则","constant":true,"content":"体力下降"},{"comment":"王都","keys":["王都"],"content":"城"},{"comment":"旧","enabled":false,"content":"x"}]},
+            "extensions":{"tavern_helper":{"scripts":[{"name":"按钮"}]},"regex_scripts":[
+              {"scriptName":"状态栏","findRegex":"/<status\\/>/g","replaceString":"<div>栏</div>","placement":[2],"markdownOnly":true},
+              {"scriptName":"清理","findRegex":"/<think>[\\s\\S]*?<\\/think>/g","replaceString":"","placement":[2],"promptOnly":true}]}}}""",
+        ).jsonObject,
+    )
+
+    @Test
+    fun inventoryCountsParts() {
+        val inventory = Workbench.inventory(card)
+        assertEquals("MVU 变量卡 + 前端卡", inventory.type)
+        assertEquals(listOf("status"), inventory.markers)
+        assertTrue(inventory.facts.any { it == "世界书 3 条：常驻 1、关键词触发 1、关闭 1" })
+        assertTrue(inventory.facts.any { it.startsWith("酒馆助手脚本 1 个") })
+    }
+
+    @Test
+    fun checksAndContract() {
+        val inventory = Workbench.inventory(card)
+        val run = Workbench.Run("m", guidance = Workbench.Guidance("a", "b", "", "d"))
+        val checks = Workbench.checks(card, inventory, run)
+        assertFalse(checks.first { it.item == "阶段要求齐全" }.pass)
+        assertTrue(checks.first { it.item.startsWith("开场白") }.pass)
+        val dropped = JsonArray(emptyList())
+        assertFalse(Workbench.checks(card, inventory, run.copy(regex = dropped)).first { it.item.startsWith("开场白") }.pass)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.contract(Workbench.parseJson("""{"goal":"","keep":[],"accept":["x"]}""")) }
+        assertEquals(listOf("x", Tags.ACCEPT), Workbench.contract(Workbench.parseJson("""{"goal":"g","keep":["k",""],"accept":["x"]}""")).accept)
+        assertEquals(listOf("用统一标签"), Workbench.contract(Workbench.parseJson("""{"goal":"g","keep":["k"],"accept":["用统一标签"]}""")).accept)
+        val review = Workbench.review(Workbench.parseJson("""[{"item":"x","pass":false,"note":"没做"}]"""))
+        assertEquals("没做", review.single().note)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.review(Workbench.parseJson("""[{"item":"x"}]""")) }
+    }
+
+    @Test
+    fun unifiedTagChecks() {
+        val old = CharacterCard.from(
+            Json.parseToJsonElement(
+                """{"spec":"chara_card_v2","data":{"name":"测","first_mes":"<game>开场</game>",
+                "character_book":{"entries":[{"comment":"格式","constant":true,"content":"正文写在 <game></game> 里"}]},
+                "extensions":{"regex_scripts":[{"scriptName":"正文","findRegex":"/<game>([\\s\\S]*?)<\\/game>/g","replaceString":"$1","placement":[2],"markdownOnly":true}]}}}""",
+            ).jsonObject,
+        )
+        val inventory = Workbench.inventory(old)
+        assertTrue(inventory.facts.any { it == "要统一的旧标签：<game>→<content>" })
+        val run = Workbench.Run("m", guidance = Workbench.Guidance("a", "正文包在 <content> 里", "c", "d"))
+        assertFalse(Workbench.checks(old, inventory, run).first { it.item.startsWith("正文要求写明") }.pass)
+        assertTrue(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(write = "正文包在 <content> 里，选项包在 <options> 里"))).first { it.item.startsWith("正文要求写明") }.pass)
+        val before = Workbench.checks(old, inventory, run)
+        assertFalse(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        assertFalse(before.first { it.item == "正则认 <content>（原 <game>）" }.pass)
+        // 改名时把正则整条删掉也不行：旧楼层没人显示了。
+        val dropped = Workbench.checks(old, inventory, run.copy(regex = JsonArray(emptyList())))
+        assertTrue(dropped.first { it.item == "正则认 <content>（原 <game>）" }.note.contains("被删了"))
+        val fixed = run.copy(
+            book = BookEdits.parse(Workbench.parseJson("""[{"index":0,"action":"edit","content":"正文写在 <content></content> 里"}]"""), old.book!!.entries),
+            regex = Workbench.regex(Workbench.parseJson("""[{"index":0,"action":"edit","findRegex":"/<(game|content)>([\\s\\S]*?)<\\/\\1>/g","replaceString":"$2"}]"""), old.extensions["regex_scripts"] as JsonArray),
+        )
+        val after = Workbench.checks(old, inventory, fixed)
+        assertTrue(after.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        assertTrue(after.first { it.item == "正则认 <content>（原 <game>）" }.pass)
+        assertTrue(after.first { it.item.startsWith("开场白") }.pass)
+    }
+
+    @Test
+    fun openingsRewriteTagsOnly() {
+        val old = CharacterCard.from(
+            Json.parseToJsonElement(
+                """{"spec":"chara_card_v2","data":{"name":"测","first_mes":"<game class=\"a\">雨夜。</game>\n<choice>\n1. 进门\n</choice>",
+                "alternate_greetings":["<content>好</content>","清晨，{{user}}醒来。<tucao>哈</tucao>"]}}""",
+            ).jsonObject,
+        )
+        assertEquals("<content class=\"a\">雨夜。</content>\n<options>\n1. 进门\n</options>", Tags.rewrite(old.firstMes))
+        val drafts = Workbench.openingDrafts(old)
+        // 已经是统一标签、有 <content> 的不动；没有 <content> 的要整理格式。
+        assertEquals(setOf("primary", "alternate:1"), drafts.keys)
+        val reply = """{"primary":"<content>雨夜！</content>","alternate:1":"<content>\n清晨，{{user}}醒来。\n</content>\n<tucao>哈</tucao>"}"""
+        val openings = Workbench.openings(Workbench.parseJson(reply), drafts)
+        // 改了剧情（。→！）的作废，退回只换标签的底稿。
+        assertEquals(drafts["primary"], openings["primary"])
+        assertEquals("<content>\n清晨，{{user}}醒来。\n</content>\n<tucao>哈</tucao>", openings["alternate:1"])
+        assertTrue(Workbench.openingChecks(old, openings).all { it.pass })
+        val bad = Workbench.openingChecks(old, mapOf("primary" to "<game>雨夜</game>"))
+        assertFalse(bad.first { it.item.endsWith("没有旧标签") }.pass)
+        assertFalse(bad.first { it.item.endsWith("剧情没改") }.pass)
+        val card = old.withOpenings(openings)
+        assertEquals(openings["primary"], card.openings.first().text)
+        assertEquals("<content>好</content>", card.alternateGreetings[0])
+    }
+
+    @Test
+    fun originalFloorsKeepEarliest() {
+        val profile = CardProfiles.Profile(
+            beforeFloors = mapOf("a" to "初始化前"),
+            customs = listOf(
+                CardProfiles.Custom("r1", "", 1, beforeFloors = mapOf("a" to "改造1前", "b" to "b改造1前")),
+                CardProfiles.Custom("r2", "", 2, beforeFloors = mapOf("b" to "b改造2前", "c" to "c改造2前")),
+            ),
+        )
+        assertEquals(mapOf("a" to "初始化前", "b" to "b改造1前", "c" to "c改造2前"), Workbench.originalFloors(profile))
+    }
+
+    @Test fun judgeVerdictClampsScoreAndDropsBlankIssues() {
+        val verdict = Workbench.verdict(Json.parseToJsonElement("""{"score": 12.5, "issues": ["新人物没有关键词", " ", "和红线冲突"]}"""))
+        assertEquals(10, verdict.score)
+        assertEquals(listOf("新人物没有关键词", "和红线冲突"), verdict.issues)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.verdict(Json.parseToJsonElement("""{"issues": []}""")) }
+    }
+}

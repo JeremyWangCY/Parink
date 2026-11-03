@@ -1,0 +1,101 @@
+package dev.gorp.app.chat
+
+import dev.gorp.app.chat.Agent.Companion.string
+import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.llm.ModelConfig
+import dev.gorp.app.data.llm.Provider
+import dev.gorp.app.data.llm.ToolCall
+import dev.gorp.app.data.llm.ToolReply
+import dev.gorp.app.data.llm.ToolWire
+import dev.gorp.app.data.llm.Turn
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentTest {
+    private val config = ModelConfig(apiKey = "k")
+    private val echo = Agent.tool("echo", "回声", mapOf("text" to ("string" to "文本")), describe = { "回声：${it.string("text")}" }) { "听到 ${it.string("text")}" }
+
+    @Test
+    fun loopsThroughToolsThenRetriesBadAnswer() = runBlocking {
+        val seen = mutableListOf<List<Turn>>()
+        val replies = ArrayDeque(
+            listOf(
+                ToolReply("", listOf(ToolCall("c1", "echo", JsonObject(mapOf("text" to JsonPrimitive("龙"))))), null, "tool_calls"),
+                ToolReply("不是数字", emptyList(), null, "stop"),
+                ToolReply("42", emptyList(), null, "stop"),
+            ),
+        )
+        val calls = mutableListOf<String>()
+        val agent = Agent { _, _, turns, _, _ -> seen += turns.toList(); replies.removeFirst() }
+        val answer = agent.run(config, "sys", "任务", listOf(echo), onCall = { calls += it }) { it.trim().toInt() }
+        assertEquals(42, answer)
+        assertEquals(listOf("回声：龙"), calls)
+        val results = seen[1].last() as Turn.Results
+        assertEquals("听到 龙", results.results.single().second)
+        assertTrue((seen[2].last() as Turn.User).text.startsWith("上面的结果有问题"))
+    }
+
+    @Test
+    fun stopsOfferingToolsAfterLimit() = runBlocking {
+        var offered = -1
+        val agent = Agent { _, _, _, tools, _ ->
+            offered = tools.size
+            if (tools.isEmpty()) ToolReply("好", emptyList(), null, "stop")
+            else ToolReply("", listOf(ToolCall("c", "nope", JsonObject(emptyMap()))), null, "tool_calls")
+        }
+        assertEquals("好", agent.run(config, "", "t", listOf(echo), maxCalls = 2) { it })
+        assertEquals(0, offered)
+    }
+
+    @Test
+    fun wireRoundTripsOpenAiToolCalls() {
+        val body = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","reasoning_content":"想想",
+            "tool_calls":[{"id":"call_1","type":"function","function":{"name":"web_search","arguments":"{\"query\": \"龙族\"}"}}],"provider_specific_fields":{}}}]}"""
+        val reply = ToolWire.reply(Provider.OPENAI, body)
+        assertEquals("龙族", reply.calls.single().arguments["query"]!!.jsonPrimitive.content)
+        val turns = listOf(Turn.User("查"), Turn.Assistant(reply.text, reply.calls, reply.raw), Turn.Results(listOf(reply.calls.single() to "结果"), "够了"))
+        val request = ToolWire.request(config, "sys", turns, listOf(echo.spec))
+        val sent = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        val messages = sent["messages"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("system", "user", "assistant", "tool", "user"), messages.map { it["role"]!!.jsonPrimitive.content })
+        assertEquals("想想", messages[2]["reasoning_content"]!!.jsonPrimitive.content)
+        assertTrue("provider_specific_fields" !in messages[2])
+        assertEquals("call_1", messages[3]["tool_call_id"]!!.jsonPrimitive.content)
+        assertEquals("echo", sent["tools"]!!.jsonArray[0].jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun wireReadsClaudeAndGemini() {
+        val claude = ToolWire.reply(Provider.CLAUDE, """{"content":[{"type":"text","text":"查一下"},{"type":"tool_use","id":"t1","name":"echo","input":{"text":"a"}}],"stop_reason":"tool_use"}""")
+        assertEquals("查一下", claude.text)
+        assertEquals("t1", claude.calls.single().id)
+        assertTrue(claude.raw is JsonArray)
+        val gemini = ToolWire.reply(Provider.GEMINI, """{"candidates":[{"content":{"role":"model","parts":[{"text":"想","thought":true},{"functionCall":{"name":"echo","args":{"text":"b"}},"thoughtSignature":"sig"}]},"finishReason":"STOP"}]}""")
+        assertEquals("", gemini.text)
+        assertEquals("echo", gemini.calls.single().name)
+        val request = ToolWire.request(config.copy(provider = Provider.GEMINI), "", listOf(Turn.User("q"), Turn.Assistant("", gemini.calls, gemini.raw)), emptyList())
+        assertTrue(Buffer().also { request.body!!.writeTo(it) }.readUtf8().contains("thoughtSignature"))
+    }
+
+    @Test
+    fun workbenchToolsSearchReadAndTest() = runBlocking {
+        val card = CharacterCard.from(Json.parseToJsonElement("""{"spec":"chara_card_v2","data":{"name":"艾拉","first_mes":"夜深了 <status/>","description":"卡塞尔学院的学生"}}""").jsonObject)
+        val tools = WorkbenchTools(card, Workbench.material(card), null, { null })
+        assertTrue(tools.search("卡塞尔").startsWith("#0"))
+        assertTrue(tools.read(1, 0).contains("夜深了"))
+        assertTrue(tools.webTools.isEmpty())
+        val tested = tools.testRegex.run(JsonObject(mapOf("findRegex" to JsonPrimitive("/<status\\/>/g"), "replaceString" to JsonPrimitive("[栏]"), "sample" to JsonPrimitive("a<status/>"))))
+        assertEquals("a[栏]", tested)
+        assertTrue(tools.checkSheet.run(JsonObject(mapOf("ddl" to JsonPrimitive("CREATE TABLE people (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT -- 名字\n);")))).startsWith("表 people"))
+    }
+}
