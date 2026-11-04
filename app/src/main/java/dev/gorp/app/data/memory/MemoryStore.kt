@@ -97,8 +97,8 @@ class MemoryStore(private val root: File) {
     private fun file(chatId: String) = File(root, "$chatId.json")
 
     private companion object {
-        /** 表格快照只留最近这么多轮：回退再远就从空表重新记。 */
-        const val KEEP_TABLES = 40
+        /** 表格快照保留量：与 Review.Log.KEEP 对齐，长线玩回退到几十楼前仍能取回当时的快照。 */
+        const val KEEP_TABLES = 200
         val json = Json { ignoreUnknownKeys = true }
     }
 }
