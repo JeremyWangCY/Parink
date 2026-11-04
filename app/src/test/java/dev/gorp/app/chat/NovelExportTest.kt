@@ -107,6 +107,13 @@ class NovelExportTest {
         assertEquals(2, images.size)
         assertEquals(a.toList(), images[0].second.toList())
         assertEquals(b.toList(), images[1].second.toList())
+        // 图片直存不压缩：STORED、size 与原始字节数一致、读回逐字节相等
+        listOf(a, b).forEachIndexed { index, original ->
+            val entry = images[index].first
+            assertEquals("第 $index 张图应直存", java.util.zip.ZipEntry.STORED, entry.method)
+            assertEquals("第 $index 张图 size 应是原始字节数", original.size.toLong(), entry.size)
+            assertEquals("第 $index 张图读回应逐字节相等", original.toList(), images[index].second.toList())
+        }
         val text = all.filter { it.first.name.startsWith("OEBPS/text/") }.joinToString("") { String(it.second, Charsets.UTF_8) }
         assertTrue(text.contains("<img src=\"../images/img-"))
         assertFalse(text.contains("base64"))
@@ -210,8 +217,8 @@ class NovelExportTest {
         assertTrue(named.contains("阿青："))
     }
 
-    /** 临时用例：把真实 EPUB 落到磁盘，供外部工具做 zip/EPUB 规范校验（产物在 build/tmp，不进 git）。 */
-    @Test fun writesSampleForExternalCheck() {
+    /** 落盘一份样本，方便人工用阅读器或外部工具抽查（产物在 build/tmp，不进 git）。 */
+    @Test fun epubSampleLandsOnDisk() {
         val out = java.io.File("build/tmp/gorp-epub-sample.epub")
         out.parentFile?.mkdirs()
         out.writeBytes(epubBytes())

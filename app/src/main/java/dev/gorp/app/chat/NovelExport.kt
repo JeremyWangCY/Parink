@@ -79,7 +79,10 @@ object NovelExport {
         }
     }
 
-    /** EPUB 3（带 NCX 回退）：插图是 OEBPS/images 下的独立文件，不在正文里 base64。 */
+    /**
+     * EPUB 3（带 NCX 回退）：插图是 OEBPS/images 下的独立文件，不在正文里 base64。
+     * 图片已是压缩格式，直存不压缩，避免导出时白烧 CPU。
+     */
     fun epub(title: String, userName: String, floors: List<Floor>, modified: Long = System.currentTimeMillis()): ByteArray {
         val book = chapters(floors)
         // author 只给 dc:creator 用；玩家引语里的自称是 speaker，用户名为空时说「我」。
@@ -156,10 +159,9 @@ object NovelExport {
                 zip.write(body.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
+            // 图片（PNG/JPEG/WebP）本身已是压缩格式，再 DEFLATE 几乎不减小体积，直存省一轮压缩。
             images.forEach { image ->
-                zip.putNextEntry(ZipEntry("OEBPS/images/${image.name}"))
-                zip.write(image.bytes)
-                zip.closeEntry()
+                zip.stored("OEBPS/images/${image.name}", image.bytes)
             }
         }
         return out.toByteArray()
