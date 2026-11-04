@@ -326,7 +326,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         // 纯文本叙事格式不承载状态、也不带插图文件，导出前明确告知：插图请用整库 zip 备份。
-        android.widget.Toast.makeText(app, "本格式（HTML 小说）不含记录表/纪要/插图；插图请用设置里的「备份全部数据」整库 zip 备份（含全部抽卡版本），记录表等状态请用 jsonl 导出。", android.widget.Toast.LENGTH_LONG).show()
+        android.widget.Toast.makeText(app, "导出的 EPUB 不含记录表/纪要，插图只带每楼当前选中的那一版；想连全部抽卡版本一起留，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
