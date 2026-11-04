@@ -308,53 +308,66 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     }
     fun dismissError() = engine.dismissError(chatId)
 
-    private var pendingExport: ByteArray? = null
+    /** 待写的导出临时文件；用户确认保存位置后拷进 Uri，然后删掉。 */
+    private var pendingExport: java.io.File? = null
 
     /** 导出的是不是小说 EPUB（决定写完后的提示文案）。 */
     private var pendingNovel = false
 
-    /** 先备好 jsonl 和文件名，名字交给系统的「另存为」。 */
+    /** 上次取消保存留下的 export-*.tmp 先清掉，免得堆垃圾。 */
+    private fun clearExportTemps() {
+        app.cacheDir.listFiles { f -> f.name.startsWith("export-") && f.name.endsWith(".tmp") }?.forEach { it.delete() }
+    }
+
+    /** 先备好 jsonl 和文件名，名字交给系统的「另存为」；正文落临时文件，不留在堆上。 */
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
+        clearExportTemps()
         val (name, text) = engine.exportChat(chatId) {
             android.widget.Toast.makeText(app, "状态段写入失败，本次 jsonl 不含记录表/纪要等状态；插图一律不进 jsonl，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         }
-        pendingExport = text.toByteArray()
+        val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
+        withContext(Dispatchers.IO) { file.writeText(text) }
+        pendingExport = file
         pendingNovel = false
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
     /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
+        clearExportTemps()
         // 纯文本叙事格式不承载状态、也不带插图文件，导出前明确告知：插图请用整库 zip 备份。
         android.widget.Toast.makeText(app, "导出的 EPUB 不含记录表/纪要，插图只带每楼当前选中的那一版；想连全部抽卡版本一起留，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
-        val bytes = withContext(Dispatchers.IO) {
+        val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
+        withContext(Dispatchers.IO) {
             val records = engine.selectedByMessage(chatId, list.map { it.id })
             val floors = list.map { message ->
+                // 图片只带文件引用，写 zip 时才按需读单张，避免上百张插图同时驻留内存。
                 val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
-                    app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, it.readBytes()) }
+                    app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, file = it) }
                 }
                 dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
             }
-            dev.gorp.app.chat.NovelExport.epub(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
+            java.io.FileOutputStream(file).use { dev.gorp.app.chat.NovelExport.writeEpub(it, chat.title.ifBlank { card.name }, app.settings.userName.value, floors) }
         }
-        pendingExport = bytes
+        pendingExport = file
         pendingNovel = true
         onName((chat.title.ifBlank { card.name } + ".epub").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
     fun writeExport(uri: android.net.Uri) = viewModelScope.launch {
-        val bytes = pendingExport ?: return@launch
+        val src = pendingExport ?: return@launch
         val novel = pendingNovel
         pendingExport = null
         pendingNovel = false
         val ok = withContext(Dispatchers.IO) {
-            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("写不进去") }.isSuccess
+            runCatching {
+                app.contentResolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } } ?: error("写不进去")
+            }.also { src.delete() }.isSuccess
         }
-        val done = if (novel) "已导出 EPUB（含选中版本插图）" else "已导出"
-        android.widget.Toast.makeText(app, if (ok) done else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(app, if (ok) { if (novel) "已导出 EPUB（含选中版本插图）" else "已导出" } else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** 从这一楼分出一局新对话，打开它。 */

@@ -14,11 +14,18 @@ import java.util.zip.ZipOutputStream
  * [html] 是一页 HTML（base64 内嵌，单文件好分享）；[epub] 是 EPUB 3（插图作为独立图片文件，阅读器里能正常翻页）。
  */
 object NovelExport {
-    data class Picture(val anchor: String?, val bytes: ByteArray, val mime: String = "image/png")
+    data class Picture(
+        val anchor: String?,
+        val bytes: ByteArray = ByteArray(0),
+        val mime: String = "image/png",
+        /** 大图直接从磁盘读：设置后写 zip 时按需读取，[bytes] 留空，避免整本图片同时驻留内存。 */
+        val file: java.io.File? = null,
+    )
 
     data class Floor(val user: Boolean, val text: String, val pictures: List<Picture> = emptyList())
 
-    private data class Img(val name: String, val mime: String, val bytes: ByteArray)
+    /** 只记图片在 zip 里的名字和来源，字节留到真正写 entry 时再取。 */
+    private data class Img(val name: String, val mime: String, val picture: Picture)
 
     /** 一章：标题 + 这一章的楼层（玩家楼是章节的第一楼）。 */
     data class Chapter(val title: String, val floors: List<Floor>)
@@ -82,8 +89,10 @@ object NovelExport {
     /**
      * EPUB 3（带 NCX 回退）：插图是 OEBPS/images 下的独立文件，不在正文里 base64。
      * 图片已是压缩格式，直存不压缩，避免导出时白烧 CPU。
+     * 整本边写边出：直接写 [out]，不在内存里攒整份 zip。
+     * 这里只管写完 flush，不 close 外层的 [out]——流的生命周期归调用方。
      */
-    fun epub(title: String, userName: String, floors: List<Floor>, modified: Long = System.currentTimeMillis()): ByteArray {
+    fun writeEpub(out: java.io.OutputStream, title: String, userName: String, floors: List<Floor>, modified: Long = System.currentTimeMillis()) {
         val book = chapters(floors)
         // author 只给 dc:creator 用；玩家引语里的自称是 speaker，用户名为空时说「我」。
         val author = userName.ifBlank { "GoRP" }
@@ -139,33 +148,39 @@ object NovelExport {
             append("</navMap>\n</ncx>\n")
         }
 
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zip ->
-            zip.stored("mimetype", "application/epub+zip".toByteArray(Charsets.US_ASCII))
-            zip.putNextEntry(ZipEntry("META-INF/container.xml"))
-            zip.write(
-                ("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
-                    "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n" +
-                    "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>\n" +
-                    "</container>\n").toByteArray(Charsets.UTF_8),
-            )
+        val zip = ZipOutputStream(out)
+        zip.stored("mimetype", "application/epub+zip".toByteArray(Charsets.US_ASCII))
+        zip.putNextEntry(ZipEntry("META-INF/container.xml"))
+        zip.write(
+            ("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n" +
+                "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>\n" +
+                "</container>\n").toByteArray(Charsets.UTF_8),
+        )
+        zip.closeEntry()
+        zip.putNextEntry(ZipEntry("OEBPS/content.opf")); zip.write(opf.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+        zip.putNextEntry(ZipEntry("OEBPS/nav.xhtml")); zip.write(nav.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+        zip.putNextEntry(ZipEntry("OEBPS/toc.ncx")); zip.write(ncx.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+        zip.putNextEntry(ZipEntry("OEBPS/style.css")); zip.write(CSS.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+        bodies.forEachIndexed { index, body ->
+            zip.putNextEntry(ZipEntry("OEBPS/text/ch${index + 1}.xhtml"))
+            zip.write(body.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
-            zip.putNextEntry(ZipEntry("OEBPS/content.opf")); zip.write(opf.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-            zip.putNextEntry(ZipEntry("OEBPS/nav.xhtml")); zip.write(nav.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-            zip.putNextEntry(ZipEntry("OEBPS/toc.ncx")); zip.write(ncx.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-            zip.putNextEntry(ZipEntry("OEBPS/style.css")); zip.write(CSS.toByteArray(Charsets.UTF_8)); zip.closeEntry()
-            bodies.forEachIndexed { index, body ->
-                zip.putNextEntry(ZipEntry("OEBPS/text/ch${index + 1}.xhtml"))
-                zip.write(body.toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-            }
-            // 图片（PNG/JPEG/WebP）本身已是压缩格式，再 DEFLATE 几乎不减小体积，直存省一轮压缩。
-            images.forEach { image ->
-                zip.stored("OEBPS/images/${image.name}", image.bytes)
-            }
         }
-        return out.toByteArray()
+        // 图片（PNG/JPEG/WebP）本身已是压缩格式，再 DEFLATE 几乎不减小体积，直存省一轮压缩。
+        // 每张图在这一刻才读进来，写完就离开作用域——同一时间只有一张图驻留内存。
+        images.forEach { image ->
+            val data = image.picture.file?.readBytes() ?: image.picture.bytes
+            zip.stored("OEBPS/images/${image.name}", data)
+        }
+        // 只收尾不 close：close 会连调用方的流一起关掉，生命周期由调用方负责。
+        zip.finish()
+        zip.flush()
     }
+
+    /** 旧入口：整本在内存里拼出来，留作测试与小数据调用方的包装。 */
+    fun epub(title: String, userName: String, floors: List<Floor>, modified: Long = System.currentTimeMillis()): ByteArray =
+        ByteArrayOutputStream().also { writeEpub(it, title, userName, floors, modified) }.toByteArray()
 
     /** 一章的 xhtml：玩家引语在前（自称是 speaker，不是书名作者），正文按段排，命中锚点的图紧跟该段。 */
     private fun chapterXhtml(chapter: Chapter, speaker: String, images: MutableList<Img>): String = buildString {
@@ -192,7 +207,7 @@ object NovelExport {
 
     private fun StringBuilder.figure(picture: Picture, images: MutableList<Img>) {
         val name = "img-${images.size + 1}.${extension(picture.mime)}"
-        images += Img(name, picture.mime, picture.bytes)
+        images += Img(name, picture.mime, picture)
         append("<figure><img src=\"../images/").append(name).append("\" alt=\"\"/></figure>\n")
     }
 

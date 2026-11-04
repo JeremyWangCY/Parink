@@ -217,6 +217,53 @@ class NovelExportTest {
         assertTrue(named.contains("阿青："))
     }
 
+    /** 图片只给磁盘文件、bytes 留空时，写 zip 那一刻才读盘，读出的字节要和文件一致。 */
+    @Test fun writeEpubStreamsPicturesFromFileWithoutBytes() {
+        val pngBytes = png(21, 22, 23, 24, 25)
+        val temp = java.io.File.createTempFile("gorp-pic", ".png")
+        try {
+            temp.writeBytes(pngBytes)
+            val bytes = NovelExport.epub(
+                "雨夜", "阿青",
+                listOf(
+                    NovelExport.Floor(
+                        false, "她推开门。\n风灌进来，吹乱了她的银发。",
+                        listOf(NovelExport.Picture("风灌进来，吹乱了她的银发。", file = temp)),
+                    ),
+                ),
+            )
+            val images = entries(bytes).filter { it.first.name.startsWith("OEBPS/images/") }
+            assertEquals(1, images.size)
+            assertEquals("图片字节应与磁盘文件一致", pngBytes.toList(), images.single().second.toList())
+            assertEquals(pngBytes.size.toLong(), images.single().first.size)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** 直接写进目标流：过程中会多次 write，事后能当合法 zip 解开（不是先在内存攒完一次吐出）。 */
+    @Test fun writeEpubWritesDirectlyToStream() {
+        val sink = java.io.ByteArrayOutputStream()
+        var calls = 0
+        val counting = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                calls += 1
+                sink.write(b)
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                calls += 1
+                sink.write(b, off, len)
+            }
+        }
+        NovelExport.writeEpub(counting, "雨夜", "阿青", book(), 1_700_000_000_000L)
+        assertTrue("应多次写入目标流，实际 $calls 次", calls > 1)
+        val all = entries(sink.toByteArray())
+        assertEquals("mimetype", all.first().first.name)
+        assertTrue(all.any { it.first.name == "OEBPS/content.opf" })
+        assertEquals(2, all.count { it.first.name.startsWith("OEBPS/images/") })
+    }
+
     /** 落盘一份样本，方便人工用阅读器或外部工具抽查（产物在 build/tmp，不进 git）。 */
     @Test fun epubSampleLandsOnDisk() {
         val out = java.io.File("build/tmp/gorp-epub-sample.epub")
