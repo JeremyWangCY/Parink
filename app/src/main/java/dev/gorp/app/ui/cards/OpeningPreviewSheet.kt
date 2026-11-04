@@ -69,6 +69,19 @@ fun OpeningPreviewSheet(
         // decorFitsSystemWindows=false：窗口自己铺满整屏，再由下面的 Row 用 insets padding 让开系统栏。
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.LaunchedEffect(dialogView) {
+            // Dialog 的 Window 默认避开状态栏（实测从 y=128 起），这里强制铺满整屏，
+            // 再由内容自己的 statusBarsPadding / navigationBarsPadding 让开系统栏。
+            // 背景用透明：Surface 自带主题色，写死黑会在打开瞬间闪黑。
+            (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.apply {
+                setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            }
+        }
         Surface(color = tones.pageBottom, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // 顶部：「开场白 N / 共 M」+ 卡名。窗口不再避让状态栏，这里自己让开。

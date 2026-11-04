@@ -89,6 +89,18 @@ fun IllustrationDetail(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(dialogView) {
+            // Dialog 的 Window 默认避开状态栏（实测从 y=128 起），这里强制铺满整屏，
+            // 再由内容自己的 statusBarsPadding / navigationBarsPadding 让开系统栏。
+            (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.apply {
+                setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+            }
+        }
         Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // 1. 顶部：关闭 + 提示词 + 删整槽图标（最右侧）+ 版本 / 状态标记
