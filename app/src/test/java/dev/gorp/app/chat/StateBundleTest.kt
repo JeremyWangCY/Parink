@@ -2,11 +2,6 @@ package dev.gorp.app.chat
 
 import dev.gorp.app.data.memory.MemoryStore
 import dev.gorp.app.data.memory.TableData
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,7 +14,8 @@ import org.junit.rules.TemporaryFolder
  * 也不碰用户真实卡 / 模板 / 预设。
  *
  * 合成场景：3 楼（旧 id 10/20/30 → 新 id 101/205/399，故意非连续以抓 off-by-one）、
- * 2 份表、1 条纪要、1 组选项、1 条伏笔，外加剧本 mark、评审记录、插图索引各一。
+ * 2 份表、1 条纪要、1 组选项、1 条伏笔，外加剧本 mark、评审记录各一。
+ * 另专门验「jsonl 私有段不含插图、导入不写回插图索引」，避免产生裂图的幽灵图。
  */
 class StateBundleTest {
     @get:Rule val folder = TemporaryFolder()
@@ -195,42 +191,35 @@ class StateBundleTest {
         assertEquals(2, Transcript.parse(reExported).size)
     }
 
-    /** 插图扩展位：List<Record> 整体透传（含 selected / version），带 messageId 的走 id 映射，
-     *  没有 messageId 的老格式 Record 原样保留；不感知 / 不定义 Record 结构。 */
-    @Test fun illustrationsRoundTrip_carriesSelectedAndRemapsMessageId() {
-        val withId = buildJsonObject {
-            put("id", "p1")
-            put("messageId", JsonPrimitive(11L))
-            put("selected", JsonPrimitive(true))
-            put("version", JsonPrimitive(2))
-        }
-        val legacy = buildJsonObject {   // gallery 之前的老 Record，没有 messageId
-            put("id", "p2")
-            put("selected", JsonPrimitive(false))
-        }
+    /** 私有段只承载按楼层 id 记账的状态，绝不含插图；mes 保持 SillyTavern 纯文本。 */
+    @Test fun privateSegment_neverCarriesIllustrations_andMesStaysPlainText() {
         val state = StateBundle.GorpState(
-            floorIds = listOf(11L, 22L, 33L),
-            illustrations = JsonArray(listOf(withId, legacy)),
+            floorIds = listOf(11L, 22L),
+            memory = MemoryStore.Memory(
+                tables = listOf(MemoryStore.Tables(11, table("表"))),
+                summaries = listOf(MemoryStore.Summary(11, 22, "纪要")),
+                options = MemoryStore.Options(22, listOf("选项")),
+                script = listOf(MemoryStore.ScriptMark(22, 3)),
+            ),
+            threads = listOf(Threads.Thread(1, "伏笔", opened = 0)),
+            reviews = mapOf(22L to Review.Log.Entry("原文")),
         )
-        val jsonl = Transcript.export("你", "卡", listOf(Transcript.Floor("assistant", "正文")), 0L, StateBundle.encode(state))
-        val decoded = StateBundle.readState(jsonl) ?: error("应读到私有段")
+        val gorp = StateBundle.encode(state)
+        // 只可能是这几类状态（branches 是可扩展位），绝不会出现 illustrations
+        val allowed = setOf("floorIds", "memory", "threads", "reviews", "branches")
+        assertTrue("私有段只能含状态类：${gorp.keys}", gorp.keys.all { it in allowed })
+        assertTrue("私有段不能含 illustrations 键", !gorp.containsKey("illustrations"))
 
-        assertEquals(2, decoded.illustrations.size)
-        val round = decoded.illustrations[0] as JsonObject
-        assertEquals(JsonPrimitive(true), round["selected"])   // selected 原样带上
-        assertEquals(JsonPrimitive(2), round["version"])
-        assertEquals(JsonPrimitive(11L), round["messageId"])
-
-        val idMap = StateBundle.buildIdMap(decoded.floorIds, listOf(101L, 102L, 103L))
-        val remapped = StateBundle.remapIllustrations(decoded.illustrations, idMap)
-        val one = remapped[0] as JsonObject
-        assertEquals(JsonPrimitive(101L), one["messageId"])    // 走了 id 映射
-        assertEquals(JsonPrimitive(true), one["selected"])     // 其余字段不动
-        // 不带 messageId 的记录原样保留
-        assertEquals(legacy, remapped[1])
+        val jsonl = Transcript.export("你", "卡", listOf(Transcript.Floor("assistant", "纯文本正文")), 0L, gorp)
+        val head = jsonl.lineSequence().map(String::trim).first { it.isNotEmpty() }
+        assertTrue("jsonl 首行不能出现 illustrations 字段", "illustrations" !in head)
+        assertTrue("jsonl 首行不能出现插图书签", listOf("selected", "messageId", "png", "slotId").none { it in head })
+        // mes 仍是纯文本，私有段照常读回
+        assertEquals("纯文本正文", Transcript.parse(jsonl).single().text)
+        assertEquals(state.floorIds, StateBundle.readState(jsonl)!!.floorIds)
     }
 
-    /** 真实写回路径：restore 按新楼 id 写盘，collect 能从同样的 Store 路径读回来。 */
+    /** 真实写回路径：restore 按新楼 id 写盘，collect 能从同样的 Store 路径读回来；且不产生幽灵图索引。 */
     @Test fun collectRestore_writesRemappedStateFilesReadableByCollect() {
         val files = folder.root
         val oldIds = listOf(7L, 8L, 9L)
@@ -243,11 +232,6 @@ class StateBundleTest {
             ),
             threads = listOf(Threads.Thread(1, "伏笔", opened = 0)),
             reviews = mapOf(8L to Review.Log.Entry("原文")),
-            illustrations = JsonArray(listOf(buildJsonObject {
-                put("id", "p")
-                put("messageId", JsonPrimitive(8L))
-                put("selected", JsonPrimitive(true))
-            })),
         )
         val newIds = listOf(70L, 80L, 90L)
         StateBundle.restore(files, "new", state, StateBundle.buildIdMap(oldIds, newIds))
@@ -260,8 +244,7 @@ class StateBundleTest {
         assertEquals(listOf("选项"), read.memory.options!!.items)
         assertEquals(listOf(1), read.threads.map { it.id })
         assertEquals(setOf(80L), read.reviews.keys)
-        val pic = read.illustrations[0] as JsonObject
-        assertEquals(80L, (pic["messageId"] as JsonPrimitive).content.toLong())
-        assertEquals(JsonPrimitive(true), pic["selected"])
+        // 关键：导入绝不写 illustrations/<chatId>/index.json，避免「有 Record 没 PNG」的幽灵图。
+        assertTrue(!java.io.File(files, "illustrations/new/index.json").exists())
     }
 }

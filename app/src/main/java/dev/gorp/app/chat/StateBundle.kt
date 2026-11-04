@@ -6,8 +6,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.io.File
 
 /**
@@ -18,9 +16,14 @@ import java.io.File
  * 重写。这里把 id 重映射、序列化抽成不依赖数据库和 Android 的纯函数，放进 JVM 单测直接验；
  * 文件读写集中在文件末尾，路径与 MemoryStore / Review.Log / Threads / Illustrations / Branches 保持一致。
  * Branches.fork 与 ChatEngine 的 export/import 都复用本对象，避免两处各写一套。
+ *
+ * 插图不进 jsonl：Transcript 是 SillyTavern 的纯文本格式，mes 里从来不带图；往私有段塞索引却不带
+ * PNG 二进制，只会造出「有 Record、没图片」的幽灵图。插图与抽卡版本链由整库 zip 备份
+ * （data/Backup.kt 打包整个 files/，restore 能还原完整版本链）承担；HTML 小说导出只用 selected
+ * 版本由 gallery 分支保证。本对象只在 G01 分支时把 illustrations/<chatId>/ 整目录拷贝过去。
  */
 object StateBundle {
-    /** jsonl 首行 chat_metadata 里的 GoRP 私有段。 */
+    /** jsonl 首行 chat_metadata 里的 GoRP 私有段：只承载按楼层 id 记账的状态，绝不含插图。 */
     @Serializable
     data class GorpState(
         /** 导出时按楼层顺序记下的旧楼 id；导入时和新楼 id 一一对应，用来重映射。 */
@@ -28,11 +31,7 @@ object StateBundle {
         val memory: MemoryStore.Memory = MemoryStore.Memory(),
         val threads: List<Threads.Thread> = emptyList(),
         val reviews: Map<Long, Review.Log.Entry> = emptyMap(),
-        /** 插图 List<Record> 的整体序列化（只带索引元数据，不含 png 二进制），作为「可扩展位置」。
-         *  用原始 JsonArray 透传：gallery 分支给 Record 加的 messageId / groupId / version / selected
-         *  等字段会随 index.json 原样带过来，这里既不定义也不感知结构，只把带 messageId 的走 id 映射。 */
-        val illustrations: JsonArray = JsonArray(emptyList()),
-        /** 分支树 branches.json 的原始数组（同样是可扩展位置）。单聊导入无法重建跨对话父子关系，
+        /** 分支树 branches.json 的原始数组（可扩展位）。单聊导入无法重建跨对话父子关系，
          *  所以只随私有段导出、不在 restore 时写回，见结果报告的「未做项与取舍」。 */
         val branches: JsonArray = JsonArray(emptyList()),
     )
@@ -68,17 +67,6 @@ object StateBundle {
     fun rewindThreads(threads: List<Threads.Thread>, floor: Int): List<Threads.Thread> =
         threads.filter { it.opened <= floor }.map { if ((it.closed ?: 0) > floor) it.copy(closed = null) else it }
 
-    /** 插图记录整体透传，只把带 messageId 的按「旧楼 id → 新楼 id」重写；没有该字段或映射不到就原样保留。
-     *  不感知 Record 的结构，gallery 分支新增字段（含 selected）都不会丢。 */
-    fun remapIllustrations(illustrations: JsonArray, idMap: Map<Long, Long>): JsonArray =
-        JsonArray(illustrations.map { element ->
-            val obj = element as? JsonObject ?: return@map element
-            val raw = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return@map element
-            val old = raw.toLongOrNull() ?: return@map element
-            val new = idMap[old] ?: return@map element
-            JsonObject(obj.toMap() + ("messageId" to JsonPrimitive(new)))
-        })
-
     fun encode(state: GorpState): JsonObject =
         json.parseToJsonElement(json.encodeToString(GorpState.serializer(), state)) as JsonObject
 
@@ -100,7 +88,6 @@ object StateBundle {
     private fun threadsFile(files: File, chatId: String) = File(files, "notes/threads/$chatId.json")
     private fun reviewsFile(files: File, chatId: String) = File(files, "notes/reviews/$chatId.json")
     private fun illustrationsDir(files: File, chatId: String) = File(files, "illustrations/$chatId")
-    private fun illustrationsIndex(files: File, chatId: String) = File(illustrationsDir(files, chatId), "index.json")
     private fun branchesFile(files: File) = File(files, "branches.json")
 
     private fun write(file: File, text: String) {
@@ -122,35 +109,31 @@ object StateBundle {
         runCatching { json.decodeFromString<Map<Long, Review.Log.Entry>>(it.readText()) }.getOrNull()
     } ?: emptyMap()
 
-    /** 直接读 index.json / branches.json 的原始数组，等价于 illustrations.list(chatId) 的序列化结果，
-     *  但完全不依赖 Record 的 Kotlin 结构（gallery 分支改字段也不会造成共享文件 Conflicting import）。 */
+    /** 读 branches.json 的原始数组作可扩展位；不感知 Link 结构。 */
     private fun readArray(file: File): JsonArray = file.takeIf(File::exists)?.let {
         runCatching { json.parseToJsonElement(it.readText()) as? JsonArray }.getOrNull()
     } ?: JsonArray(emptyList())
 
-    /** 导出 / 分支前收集这一局的全部状态。 */
+    /** 导出 / 分支前收集这一局的全部状态（不含插图）。 */
     fun collect(files: File, chatId: String, floorIds: List<Long>): GorpState = GorpState(
         floorIds = floorIds,
         memory = readMemory(memoryFile(files, chatId)),
         threads = readThreads(threadsFile(files, chatId)),
         reviews = readReviews(reviewsFile(files, chatId)),
-        illustrations = readArray(illustrationsIndex(files, chatId)),
         branches = readArray(branchesFile(files)),
     )
 
     /** 导入：按新楼 id 重映射后写回各 Store 的数据文件。
-     *  插图只写回索引元数据（png 二进制不进 jsonl），带 messageId 的走 id 映射；
-     *  branches.json 故意不写回 —— 单聊导入重建不了跨对话的父子树，见结果报告的取舍。 */
+     *  不写 illustrations/<chatId>/index.json —— jsonl 不带 PNG，只写索引会造出裂图的幽灵图；
+     *  branches.json 也故意不写回 —— 单聊导入重建不了跨对话的父子树，见结果报告的取舍。 */
     fun restore(files: File, chatId: String, state: GorpState, idMap: Map<Long, Long>) {
         write(memoryFile(files, chatId), json.encodeToString(remapMemory(state.memory, idMap)))
         write(threadsFile(files, chatId), json.encodeToString(state.threads))
         write(reviewsFile(files, chatId), json.encodeToString(remapReviews(state.reviews, idMap)))
-        if (state.illustrations.isNotEmpty()) {
-            write(illustrationsIndex(files, chatId), remapIllustrations(state.illustrations, idMap).toString())
-        }
     }
 
-    /** 分支：复制 memory / 评审 / 伏笔（各自按楼 id 或楼层序号重写），插图整目录复制并把索引里的 messageId 换成新楼 id。 */
+    /** 分支：复制 memory / 评审 / 伏笔（各自按楼 id 或楼层序号重写），插图整目录原样复制。
+     *  只按目录整体拷贝，不解析、不改写 index.json 里的 Record 结构（字段由 gallery 分支定义）。 */
     fun forkState(files: File, oldChatId: String, newChatId: String, idMap: Map<Long, Long>, floor: Int) {
         write(memoryFile(files, newChatId), json.encodeToString(remapMemory(readMemory(memoryFile(files, oldChatId)), idMap)))
         write(reviewsFile(files, newChatId), json.encodeToString(remapReviews(readReviews(reviewsFile(files, oldChatId)), idMap)))
@@ -160,9 +143,6 @@ object StateBundle {
             val dst = illustrationsDir(files, newChatId)
             dst.deleteRecursively()
             src.copyRecursively(dst, overwrite = true)
-            // index.json 随目录一起拷过来了；按新楼 id 重写带 messageId 的记录（gallery 字段）。
-            val index = illustrationsIndex(files, newChatId)
-            if (index.exists()) write(index, remapIllustrations(readArray(index), idMap).toString())
         }
     }
 }
