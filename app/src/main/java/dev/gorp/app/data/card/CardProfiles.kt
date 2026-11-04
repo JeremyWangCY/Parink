@@ -56,7 +56,30 @@ class CardProfiles(private val root: File) {
         /** 改之前的改写开场白，和这次同步过首楼的对话的旧首楼（对话 id → 原文），撤销时一起恢复。 */
         val beforeOpenings: Map<String, String>? = null,
         val beforeFloors: Map<String, String>? = null,
+        /** 这次改造的用量，按阶段（改造、评审、开场白）。 */
+        val spent: Map<String, Spent> = emptyMap(),
     )
+
+    /** 工作台一步花掉的：请求、工具调用、输入/输出 token、耗时（毫秒）。 */
+    @Serializable
+    data class Spent(val requests: Int = 0, val tools: Int = 0, val input: Int = 0, val output: Int = 0, val millis: Long = 0) {
+        operator fun plus(other: Spent) = Spent(requests + other.requests, tools + other.tools, input + other.input, output + other.output, millis + other.millis)
+
+        /** 「12.3k/1.2k · 45s」；拿不到 token 时只给次数和时间。 */
+        fun brief(): String {
+            fun k(n: Int) = if (n >= 1000) "%.1fk".format(n / 1000.0) else "$n"
+            val time = if (millis >= 60_000) "${millis / 60_000}m${millis / 1000 % 60}s" else "${millis / 1000}s"
+            return (if (input + output > 0) "${k(input)}/${k(output)}" else "$requests 次") + " · " + time
+        }
+
+        companion object {
+            fun of(stage: dev.gorp.app.data.llm.Meter.Stage) = Spent(stage.requests, stage.tools, stage.input, stage.output, stage.millis)
+
+            /** 把这次运行的计量按阶段名累加到之前的上。 */
+            fun merge(base: Map<String, Spent>, round: dev.gorp.app.data.llm.Meter.Round): Map<String, Spent> =
+                round.stages.fold(base) { acc, stage -> acc + (stage.name to (acc[stage.name] ?: Spent()) + of(stage)) }
+        }
+    }
 
     @Serializable
     data class Contract(val goal: String = "", val keep: List<String> = emptyList(), val accept: List<String> = emptyList())

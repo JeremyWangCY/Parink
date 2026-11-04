@@ -310,6 +310,16 @@ class ChatEngine(
         if (current?.settlement == true) launchSettlement(chatId) else launchTurn(chatId) {}
     }
 
+    /** 一楼的评审记录和现在的楼层原文；[last] 时才能按问题重写。 */
+    data class Reviewed(val entry: Review.Log.Entry, val current: String, val last: Boolean)
+
+    suspend fun reviewed(chatId: String, messageId: Long): Reviewed? = withContext(Dispatchers.IO) {
+        val entry = reviews?.get(chatId, messageId) ?: return@withContext null
+        val all = messages.all(chatId)
+        val message = all.firstOrNull { it.id == messageId } ?: return@withContext null
+        Reviewed(entry, message.content, all.last().id == messageId)
+    }
+
     /** 删掉最后一轮的回复，用同一条玩家输入重新生成；[feedback] 是玩家对这次重写的要求。 */
     fun regenerate(chatId: String, feedback: String? = null) = launchTurn(chatId, feedback?.trim()?.ifBlank { null }) {
         val all = messages.all(chatId)

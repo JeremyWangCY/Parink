@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.ChatEngine
 import dev.gorp.app.chat.Debugger
+import dev.gorp.app.chat.Review
+import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.data.story.StoryScripts
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
@@ -65,11 +67,14 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     var report by remember { mutableStateOf<Debugger.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var applied by remember { mutableStateOf(false) }
+    var reviewed by remember { mutableStateOf<ChatEngine.Reviewed?>(null) }
+    LaunchedEffect(chatId, messageId) { reviewed = app.chats.reviewed(chatId, messageId) }
     ModalBottomSheet(onDismissRequest = { job?.cancel(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            reviewed?.let { ReviewDiff(it) { feedback -> app.chats.regenerate(chatId, feedback); job?.cancel(); onDismiss() } }
             OutlinedTextField(
                 problem, { problem = it },
                 label = { Text("哪里不对") },
@@ -123,6 +128,45 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                             }
                         }
                     }) { Text(if (report == null) "开始调试" else "重新调试") }
+                }
+            }
+        }
+    }
+}
+
+/** 评审：分数、改不掉的问题、改前改后对照；最后一楼可以按问题重写。 */
+@Composable
+private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRewrite: (String) -> Unit) {
+    val tones = LocalTones.current
+    val added = androidx.compose.ui.graphics.Color(0xFF22A06B)
+    val removed = MaterialTheme.colorScheme.error
+    val entry = reviewed.entry
+    val hunks = remember(reviewed) { TextDiff.hunks(TextDiff.lines(entry.original, reviewed.current)) }
+    var open by remember { mutableStateOf(false) }
+    val low = (entry.score ?: Review.PASS) < Review.PASS
+    Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "评审 ${entry.score?.let { "$it 分" } ?: "—"} · 改 ${entry.applied} 处",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (low) removed else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        if (reviewed.last && entry.issues.isNotEmpty()) {
+            TextButton(onClick = { onRewrite(entry.issues.joinToString("；")) }) { Text("按问题重写") }
+        }
+    }
+    entry.issues.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = if (low) removed else tones.faint) }
+    if (open) SelectionContainer {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(Radius.md).background(tones.bubble).verticalScroll(rememberScrollState()).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            hunks.forEach { line ->
+                when (line?.kind) {
+                    null -> Text("…", style = MaterialTheme.typography.bodySmall, color = tones.faint)
+                    TextDiff.Kind.SAME -> Text(line.text, style = MaterialTheme.typography.bodySmall, color = tones.faint)
+                    TextDiff.Kind.ADDED -> Text("+ " + line.text, style = MaterialTheme.typography.bodySmall, color = added)
+                    TextDiff.Kind.REMOVED -> Text("- " + line.text, style = MaterialTheme.typography.bodySmall, color = removed)
                 }
             }
         }

@@ -108,6 +108,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
                 }
             }
             PresetPick(!status.running)
+            ChatPresetPick(cardId, !status.running)
             FilledField(
                 request, { request = it },
                 placeholder = { Text(if (initialized) "加一个世界观、人物……" else "要求（可空）") },
@@ -123,7 +124,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
                 Row(Modifier.fillMaxWidth().clickable { diffing = customs.lastIndex - index }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(custom.request, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(custom.score?.let { "$it 分 · " }.orEmpty() + custom.result, style = MaterialTheme.typography.labelMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.takeIf { it.isNotEmpty() }?.reduce { a, b -> a + b }?.let { it.brief() + " · " }.orEmpty() + custom.result, style = MaterialTheme.typography.labelMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (index == 0 && !status.running) IconButton(onClick = { scope.launch { bench.undoCustom(cardId) } }) {
                         Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销", tint = tones.faint)
@@ -151,7 +152,8 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
                         }
                     }
                     Text(step.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                    val note = status.action.takeIf { current && status.running } ?: run?.let { detail(it, step) }
+                    val note = status.action.takeIf { current && status.running }
+                        ?: run?.let { listOfNotNull(detail(it, step), it.spent[step.name]?.brief()).joinToString(" · ").ifEmpty { null } }
                     note?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).widthIn(max = 220.dp)) }
                 }
             }
@@ -315,12 +317,29 @@ private fun PresetPick(enabled: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Pick(
             chosen,
-            listOf<Pair<String?, String>>(null to "预设：内置") + names.map { it to "预设：$it" } + (NEW_PRESET to "新建预设…"),
+            listOf<Pair<String?, String>>(null to "工作台预设：内置") + names.map { it to "工作台预设：$it" } + (NEW_PRESET to "新建工作台预设…"),
             Modifier.weight(1f), enabled,
         ) { if (it == NEW_PRESET) editing = "" else app.workbench.choosePreset(it) }
         if (chosen != null) IconButton(onClick = { editing = chosen }, enabled = enabled) { Icon(Icons.Outlined.Edit, contentDescription = "编辑预设", tint = tones.faint) }
     }
     editing?.let { name -> PresetEditor(name.ifEmpty { null }, names) { editing = null } }
+}
+
+/** 这张卡写正文用的聊天预设（和卡设置里「正文」那一项是同一个）：初始化要读它，没选时在这里就能选。 */
+@Composable
+private fun ChatPresetPick(cardId: String, enabled: Boolean) {
+    val app = LocalContext.current.applicationContext as GoRPApp
+    val names by app.presets.all.collectAsStateWithLifecycle()
+    val active by app.presets.active.collectAsStateWithLifecycle()
+    val revision by app.setups.revision.collectAsStateWithLifecycle()
+    val setup = remember(cardId, revision) { app.setups.get(cardId) }
+    val none = setup.write.preset == "" || (setup.write.preset == null && active == null)
+    Pick(
+        setup.write.preset,
+        listOf<Pair<String?, String>>(null to "聊天预设：默认（${active?.name ?: "未选"}）", "" to "聊天预设：不用") + names.map { it to "聊天预设：$it" },
+        Modifier.fillMaxWidth(), enabled,
+    ) { app.setups.put(cardId, setup.copy(write = setup.write.copy(preset = it))) }
+    if (none) Text("未选聊天预设，初始化不会对齐预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

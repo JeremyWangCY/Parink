@@ -160,6 +160,37 @@ class WorkbenchTest {
     }
 
     @Test
+    fun presetIsMaterial() {
+        val preset = Preset.parse(
+            "测预设",
+            Json.parseToJsonElement(
+                """{"prompts":[{"identifier":"a","name":"格式","role":"system","content":"正文写在 <game> 里"},{"identifier":"b","name":"关掉的","content":"x"}],
+                "prompt_order":[{"character_id":100001,"order":[{"identifier":"a","enabled":true},{"identifier":"b","enabled":false}]}]}""",
+            ).jsonObject,
+        )
+        val parts = Workbench.material(card, preset)
+        assertTrue(parts.any { it.startsWith("【聊天预设「测预设」条目「格式」") })
+        assertFalse(parts.any { it.contains("关掉的") })
+        val inventory = Workbench.inventory(card, preset)
+        assertTrue(inventory.facts.any { it.startsWith("聊天预设「测预设」：启用条目 1 条") })
+        assertTrue(inventory.facts.any { it == "要统一的旧标签：<game>→<content>" })
+        assertTrue(Workbench.inventory(card).facts.any { it.startsWith("没选聊天预设") })
+    }
+
+    @Test
+    fun spentMergesByStage() {
+        val meter = dev.gorp.app.data.llm.Meter()
+        meter.stage = "READ"
+        meter.request(dev.gorp.app.data.llm.Usage(1000, 0, 200), 1500, null)
+        meter.stage = "JUDGE"
+        meter.request(null, 500, null)
+        val merged = CardProfiles.Spent.merge(mapOf("READ" to CardProfiles.Spent(1, 0, 500, 100, 1000)), meter.round())
+        assertEquals(CardProfiles.Spent(2, 0, 1500, 300, 2500), merged["READ"])
+        assertEquals("1 次 · 0s", merged["JUDGE"]!!.brief())
+        assertEquals("1.5k/300 · 2s", merged["READ"]!!.brief().replace(',', '.'))
+    }
+
+    @Test
     fun originalFloorsKeepEarliest() {
         val profile = CardProfiles.Profile(
             beforeFloors = mapOf("a" to "初始化前"),

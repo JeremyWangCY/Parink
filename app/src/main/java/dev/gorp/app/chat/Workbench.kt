@@ -4,6 +4,8 @@ import android.util.Log
 import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CardProfiles.Check
 import dev.gorp.app.data.card.CardProfiles.Contract
+import dev.gorp.app.data.card.CardProfiles.Spent
+import dev.gorp.app.data.llm.Meter
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.WorldEntry
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -137,6 +140,8 @@ class Workbench(
         val fixes: List<Fix> = emptyList(),
         /** 回修没有进展（没改动或未过项没减少），不再回修。 */
         val fixStopped: Boolean = false,
+        /** 各步的用量，按步骤名，中断后接着跑也累加。 */
+        val spent: Map<String, Spent> = emptyMap(),
         /** 改写成统一标签的开场白（id → 全文），只含改了的；null 表示不用改。 */
         val openings: Map<String, String>? = null,
         val openingsDone: Boolean = false,
@@ -176,21 +181,26 @@ class Workbench(
         val config = settings.resolve(modelId)
         if (!config.ready) { state.update { it + (cardId to Status(error = "先在设置里填好模型和 API Key")) }; return }
         state.update { it + (cardId to Status(running = true)) }
-        jobs[cardId] = scope.launch {
+        // 计量挂在协程上：LlmClient 和 Agent 自己往里记，按步骤名分开，落盘时累加到之前跑过的用量上。
+        val meter = Meter()
+        jobs[cardId] = scope.launch(meter) {
             try {
                 var run = (if (fresh) null else withContext(Dispatchers.IO) { load(cardId) })?.let { it.copy(model = config.label, web = online, request = request ?: it.request) } ?: Run(config.label, web = online, request = request.orEmpty())
+                spentBase[cardId] = run.spent
                 // 已保存但验收没过：这次是用户手动点「回修」，重置止损、再给几轮。
                 if (run.saved && run.review?.any { !it.pass } == true) run = run.copy(saved = false, fixStopped = false, fixes = emptyList())
                 save(cardId, run)
                 val system = system(run.request)
                 val card = engine.baseCard(cardId)
+                // 卡选的聊天预设（启用的条目和正则）也是材料：阶段要求要和它对得上，它用的旧标签也要统一。
+                val preset = engine.preset(cardId)
                 if (run.inventory == null) {
                     step(cardId, Step.INVENTORY)
-                    run = run.copy(inventory = withContext(Dispatchers.Default) { inventory(card) })
+                    run = run.copy(inventory = withContext(Dispatchers.Default) { inventory(card, preset) })
                     save(cardId, run)
                 }
                 val inventory = run.inventory!!
-                val parts = withContext(Dispatchers.Default) { material(card) }
+                val parts = withContext(Dispatchers.Default) { material(card, preset) }
                 val chunks = chunks(parts)
                 val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book })
 
@@ -228,7 +238,7 @@ class Workbench(
                 // 后面每步都带着契约：先是分析，再是目标、红线和验收项。
                 val analysis = run.analysis!! + "\n\n" + describe(contract)
                 if (run.guidance == null) {
-                    val guidanceResult = work(Step.GUIDE, guideTask(card, analysis)) { reply -> json.decodeFromJsonElement(Guidance.serializer(), parseJson(reply)) }
+                    val guidanceResult = work(Step.GUIDE, guideTask(card, analysis, preset)) { reply -> json.decodeFromJsonElement(Guidance.serializer(), parseJson(reply)) }
                     run = run.copy(guidance = guidanceResult)
                     save(cardId, run)
                 }
@@ -271,7 +281,7 @@ class Workbench(
                 }
                 suspend fun verify(): List<Check> {
                     step(cardId, Step.VERIFY)
-                    val checks = withContext(Dispatchers.Default) { checks(card, inventory, run) }
+                    val checks = withContext(Dispatchers.Default) { checks(card, inventory, run, preset) }
                     return checks + work(Step.VERIFY, reviewTask(card, contract, run, checks), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)) { reply -> review(parseJson(reply)) }
                 }
                 if (run.review == null) {
@@ -334,6 +344,8 @@ class Workbench(
             } catch (e: Exception) {
                 Log.w(TAG, "工作台：${e.message}")
                 state.update { it + (cardId to Status(step = it[cardId]?.step, error = e.message ?: e.javaClass.simpleName)) }
+            } finally {
+                logSpent(meter.round())
             }
         }
     }
@@ -348,12 +360,13 @@ class Workbench(
         val config = settings.resolve(modelId)
         if (!config.ready) { state.update { it + (cardId to Status(error = "先在设置里填好模型和 API Key")) }; return }
         state.update { it + (cardId to Status(running = true, step = Step.CUSTOM)) }
-        jobs[cardId] = scope.launch {
+        val meter = Meter()
+        jobs[cardId] = scope.launch(meter) {
             try {
                 val card = engine.baseCard(cardId)
                 val entries = card.book?.entries.orEmpty()
                 val previous = profile.book.orEmpty()
-                val parts = withContext(Dispatchers.Default) { material(card) }
+                val parts = withContext(Dispatchers.Default) { material(card, engine.preset(cardId)) }
                 // 改造和评审是两个 agent：改造的交结果，评审的独立打分挑错；没过线就带着意见重做一次。
                 var draft = previous
                 val tools = WorkbenchTools(card, parts, if (online) web else null, { profile.regex }, { draft })
@@ -361,6 +374,7 @@ class Workbench(
                 val task = customTask(card, profile, request.trim(), current)
                 suspend fun make(extra: String): Change {
                     draft = previous
+                    meter.stage = Step.CUSTOM.name
                     state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "改造")) }
                     return agent.run(
                         config, system(), task + extra + "\n\n【卡材料目录】\n" + tools.toc(),
@@ -371,6 +385,7 @@ class Workbench(
                 }
                 suspend fun review(change: Change): Pair<Verdict, Change?> {
                     draft = change.book
+                    meter.stage = JUDGE_STAGE
                     state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "评审")) }
                     return agent.run(
                         config, JUDGE, judgeTask(card, request.trim(), change, current) + "\n\n【卡材料目录】\n" + tools.toc(),
@@ -385,13 +400,14 @@ class Workbench(
                 val change = fixed?.takeIf { verdict.score < JUDGE_PASS } ?: first
                 val write = listOf(profile.write, change.write).filter(String::isNotBlank).joinToString("\n")
                 // 顺带把开场白里还剩的旧标签改掉（剧情不动），已有对话的首楼一起同步；改之前的都记进这次改造，撤销时恢复。
+                meter.stage = Step.OPENING.name
                 val rewritten = rewriteOpenings(config, system(), card.withOpenings(profile.openings), write, tools) { action ->
                     state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "开场白 · $action")) }
                 }
                 val openings = profile.openings.orEmpty().plus(rewritten.orEmpty()).ifEmpty { null }
                 val record = CardProfiles.Custom(
                     request.trim(), change.result, System.currentTimeMillis(), profile.book, profile.plan, profile.write, verdict.score, verdict.issues,
-                    beforeOpenings = profile.openings,
+                    beforeOpenings = profile.openings, spent = Spent.merge(emptyMap(), meter.round()),
                 )
                 withContext(Dispatchers.IO) {
                     val next = profile.copy(
@@ -411,6 +427,8 @@ class Workbench(
             } catch (e: Exception) {
                 Log.w(TAG, "改造：${e.message}")
                 state.update { it + (cardId to Status(step = Step.CUSTOM, error = e.message ?: e.javaClass.simpleName)) }
+            } finally {
+                logSpent(meter.round())
             }
         }
     }
@@ -457,9 +475,20 @@ class Workbench(
         state.update { it - cardId }
     }
 
-    private fun step(cardId: String, step: Step) = state.update { it + (cardId to Status(running = true, step = step)) }
+    private suspend fun step(cardId: String, step: Step) {
+        currentCoroutineContext()[Meter]?.stage = step.name
+        state.update { it + (cardId to Status(running = true, step = step)) }
+    }
 
-    private suspend fun save(cardId: String, run: Run) {
+    /** 每次开跑前已经记下的用量，落盘时把这次的计量加上去。 */
+    private val spentBase = mutableMapOf<String, Map<String, Spent>>()
+
+    private fun logSpent(round: Meter.Round) = round.stages.forEach { stage ->
+        Log.i(TAG, "工作台 用量 step=${stage.name} in=${stage.input} out=${stage.output} ms=${stage.millis}")
+    }
+
+    private suspend fun save(cardId: String, unmetered: Run) {
+        val run = currentCoroutineContext()[Meter]?.let { unmetered.copy(spent = Spent.merge(spentBase[cardId].orEmpty(), it.round())) } ?: unmetered
         withContext(Dispatchers.IO) {
             val file = file(cardId)
             file.parentFile?.mkdirs()
@@ -521,7 +550,7 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
 """ + Tags.guide()
 
         /** 卡的全部材料，按条目切好，便于分块。 */
-        fun material(card: CharacterCard): List<String> = buildList {
+        fun material(card: CharacterCard, preset: Preset? = null): List<String> = buildList {
             add(
                 listOf(
                     "名字" to card.name, "描述" to card.description, "性格" to card.personality, "情境" to card.scenario,
@@ -539,6 +568,15 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             }
             (card.extensions["regex_scripts"] as? JsonArray).orEmpty().forEachIndexed { index, item ->
                 add("【正则 $index】\n" + describeRegex(item))
+            }
+            // 卡选的聊天预设：只读启用的条目和预设正则（预设是用户的文件，工作台不改它，只让阶段要求和正则跟它对得上）。
+            preset?.let { chat ->
+                chat.enabled.filter { !it.marker && it.content.isNotBlank() }.forEach { item ->
+                    add("【聊天预设「${chat.name}」条目「${item.name}」 ${item.role}】\n${item.content}")
+                }
+                chat.regex.forEachIndexed { index, script ->
+                    add("【聊天预设正则 $index「${script.name}」】\n${script.find} → ${script.replace.take(REPLACE_PREVIEW)}")
+                }
             }
         }.filter { it.isNotBlank() }
 
@@ -588,7 +626,8 @@ ${describe(inventory)}
 
 """ + notes.mapIndexed { index, note -> "【笔记 ${index + 1}】\n$note" }.joinToString("\n\n")
 
-        private fun guideTask(card: CharacterCard, analysis: String) = """根据结构分析，为「${card.name}」写四个阶段的本卡要求，每段 100-500 字，具体、可执行，不要空话：
+        private fun guideTask(card: CharacterCard, analysis: String, preset: Preset?) = """根据结构分析，为「${card.name}」写四个阶段的本卡要求，每段 100-500 字，具体、可执行，不要空话：
+${preset?.let { "- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条），要求要和它对得上：预设已有的文风、思维链、格式规范不重复；预设用的旧标签（<game>、<choice> 之类）在 write 里写明以统一标签为准；\n" }.orEmpty()}
 - plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；
 - write：写正文的要求（文风、视角、篇幅、必须保留的格式标记；格式标记一律写统一标签，必须写明正文包在 <content>…</content> 里、要出选项时包在 <options>…</options> 里（一行一条），卡原文用的是旧标签时写明以统一标签为准；变量和表格由后台处理，正文不要输出变量更新块）；
 - update：填表和变量结算时的注意点（本卡特有的状态如何记录、易错之处）；
@@ -879,7 +918,7 @@ $analysis
         }
 
         /** 盘点卡的部件，不用模型。 */
-        fun inventory(card: CharacterCard): Inventory {
+        fun inventory(card: CharacterCard, preset: Preset? = null): Inventory {
             val entries = card.book?.entries.orEmpty()
             val scripts = CardRegex.scripts(card)
             val helper = ((card.extensions["tavern_helper"] as? JsonObject)?.get("scripts") as? JsonArray).orEmpty()
@@ -900,7 +939,8 @@ $analysis
                 if (helper.isNotEmpty()) add("酒馆助手脚本 ${helper.size} 个：${helper.joinToString("、").take(200)}")
                 if (ejs > 0) add("EJS 模板 $ejs 处")
                 if (markers.isNotEmpty()) add("正则认的输出标记：" + markers.joinToString(" ") { "<$it>" })
-                val old = Tags.aliases(material(card).joinToString("\n"))
+                add(preset?.let { "聊天预设「${it.name}」：启用条目 ${it.enabled.count { item -> !item.marker && item.content.isNotBlank() }} 条、正则 ${it.regex.size} 条" } ?: "没选聊天预设（用内置提示词）")
+                val old = Tags.aliases(material(card, preset).joinToString("\n"))
                 if (old.isNotEmpty()) add("要统一的旧标签：" + old.joinToString(" "))
             }
             return Inventory(type, facts, markers)
@@ -920,7 +960,7 @@ $analysis
         }
 
         /** 程序能查的：阶段要求齐不齐、表有没有规则和索引列、开场白用新正则显示后还有没有漏渲染的标记。 */
-        fun checks(card: CharacterCard, inventory: Inventory, run: Run): List<Check> = buildList {
+        fun checks(card: CharacterCard, inventory: Inventory, run: Run, preset: Preset? = null): List<Check> = buildList {
             val guidance = run.guidance
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
@@ -962,7 +1002,7 @@ $analysis
             add(Check("正文要求写明 <content> 和 <options>", "<content>" in write && "<options>" in write, listOf("<content>", "<options>").filter { it !in write }.joinToString(" ", "缺：").takeIf { "缺：" != it }.orEmpty()))
             // 每处改名逐条查：原卡认旧标签的正则改完后要新旧都认，也不能整条删掉没了下文。
             val original = CardRegex.scripts(card)
-            Tags.renames(material(card).joinToString("\n")).forEach { rename ->
+            Tags.renames(material(card, preset).joinToString("\n")).forEach { rename ->
                 val wanted = original.filter { script -> CardRegex.compile(script.find)?.first?.containsMatchIn("<${rename.old}>\n样例\n</${rename.old}>") == true }
                 if (wanted.isEmpty()) return@forEach
                 val misses = Tags.regexMisses(scripts, rename)
@@ -978,6 +1018,8 @@ $analysis
         }
 
         internal const val OPENING_CHECK = "改写后的开场白"
+        /** 改造里评审 agent 的计量阶段名。 */
+        const val JUDGE_STAGE = "JUDGE"
         private val CONTENT_OPEN = Regex("<content(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE)
 
         /** 要改写的开场白和它们只换了标签的底稿：换了名的，或还没有 <content> 块的。 */
