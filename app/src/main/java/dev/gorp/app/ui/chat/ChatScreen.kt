@@ -164,7 +164,12 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     val listScope = rememberCoroutineScope()
     // 新的一楼、开始生成时滚到底（反向列表的 0 号）。
     val newest = messages.lastOrNull()?.id
-    LaunchedEffect(newest, generation != null) { if (list.firstVisibleItemIndex <= 3) list.animateScrollToItem(0) else if (generation != null) list.animateScrollToItem(0) }
+    // 带锚点进来时先别自动滚底，交给下面的定位；定位只做一次，之后继续对话不再拉回。
+    var jumped by remember(targetMessageId) { mutableStateOf(false) }
+    LaunchedEffect(newest, generation != null) {
+        if (targetMessageId != null && !jumped) return@LaunchedEffect
+        if (list.firstVisibleItemIndex <= 3) list.animateScrollToItem(0) else if (generation != null) list.animateScrollToItem(0)
+    }
     // 按 messageId 把倒排列表滚到那一楼：正序下标 → 倒排 item index，再逐帧校正（WebView 卡片进屏后高度会变）。
     // TurnRail.onJump 与图库导航共用这一段换算，避免两套滚动校正逻辑。
     suspend fun scrollToMessage(targetId: Long) {
@@ -174,8 +179,9 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         list.scrollToItem(item)
         val started = System.currentTimeMillis()
         var steady = 0
-        repeat(24) {
-            if (list.isScrollInProgress) return
+        repeat(24) { round ->
+            // 第一轮刚 scrollToItem 完，isScrollInProgress 可能还是 true，只有后续轮次才因用户滚动放弃。
+            if (round > 0 && list.isScrollInProgress) return
             val info = list.layoutInfo
             val vi = info.visibleItemsInfo.firstOrNull { it.index == item }
             if (vi == null) { list.scrollToItem(item); steady = 0 } else {
@@ -187,8 +193,12 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         }
     }
     // 从图库「回到那一层」：route 带进来的 targetMessageId（chat:<id>#<mid>），命中即滚到那一楼。
+    // 只定位一次：之后对话继续落楼（messages.size 变）不再把人拉回那一层。
     LaunchedEffect(targetMessageId, messages.size) {
-        if (targetMessageId != null && messages.isNotEmpty()) scrollToMessage(targetMessageId)
+        if (!jumped && targetMessageId != null && messages.isNotEmpty()) {
+            jumped = true
+            scrollToMessage(targetMessageId)
+        }
     }
     val gorp = LocalContext.current.applicationContext as GoRPApp
     val setupRevision by gorp.setups.revision.collectAsStateWithLifecycle()

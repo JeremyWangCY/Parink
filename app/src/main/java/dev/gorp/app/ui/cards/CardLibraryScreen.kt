@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -331,7 +332,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
     val tones = LocalTones.current
     val pages = listOf(
         Triple("模型", Icons.Outlined.SmartToy, 0), Triple("预设", Icons.Outlined.Description, 1), Triple("用户", Icons.Outlined.Person, 6),
-        Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.Image, SETTINGS_GALLERY), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
+        Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.PhotoLibrary, SETTINGS_GALLERY), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
         Triple("插件", Icons.Outlined.Extension, 5), Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
     )
     ModalDrawerSheet(drawerContainerColor = tones.side, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {

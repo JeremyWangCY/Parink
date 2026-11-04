@@ -87,6 +87,25 @@ class IllustrationsTest {
         assertEquals(2, store.list("c").size)  // 全版本仍在，图库用
     }
 
+    /** 旧数据 slotId 为空时，putVersion 必须落到 base 自己的 id 上，不能另开槽位留下两个 selected。 */
+    @Test fun putVersion_fallsBackToBaseIdWhenSlotIdBlank() {
+        store.put("c", pngA, rec("base").copy(slotId = ""))
+        // put 原样写入，不改写 slotId：磁盘上仍是空串（list() 只是读时兜底）
+        assertTrue(File(File(root, "c"), "index.json").readText().replace(" ", "").contains("\"slotId\":\"\""))
+        val base = rec("base").copy(slotId = "")
+        val saved = store.putVersion("c", pngB, base)
+        val all = store.list("c")
+        // ① 新旧两条 slotId 相同，且等于 base.id
+        assertEquals("base", saved.slotId)
+        assertEquals(setOf("base"), all.map { it.slotId }.toSet())
+        // ② 只有一条 selected
+        assertEquals(1, all.count { it.selected })
+        assertEquals(saved.id, all.single { it.selected }.id)
+        // ③ slot() 能查到两条
+        assertEquals(setOf("base", saved.id), store.slot("c", "base").map { it.id }.toSet())
+        assertEquals(2, store.slot("c", "base").size)
+    }
+
     @Test fun selectedOnlyReturnsSelected() {
         store.put("c", pngA, rec("a", slot = 0, selected = true))
         store.put("c", pngA, rec("b", slot = 1, selected = false))

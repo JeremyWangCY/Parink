@@ -122,7 +122,7 @@ class Illustrations(private val root: File) {
      */
     fun putVersion(chatId: String, bytes: ByteArray, base: Record): Record {
         val all = list(chatId)
-        val sid = base.slotId.ifEmpty { UUID.randomUUID().toString() }
+        val sid = base.slotId.ifEmpty { base.id.ifEmpty { UUID.randomUUID().toString() } }
         val prepared = all.map { r -> if (r.slotId == sid) r.copy(selected = false) else r }
         val id = UUID.randomUUID().toString()
         val saved = base.copy(id = id, slotId = sid, selected = true, createdAt = System.currentTimeMillis())

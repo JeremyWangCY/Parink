@@ -37,7 +37,7 @@ import dev.gorp.app.ui.theme.tight
 
 /**
  * 开场白全文预览：全屏 Dialog（卡详情本身在 bottom sheet 里，这里独立成窗，避免嵌套、
- * 滚动互不干扰；全屏弹层的写法和 ChatScreen 的 ImageViewer 一致）。
+ * 滚动互不干扰；全屏弹层的写法和 ChatScreen 的 [dev.gorp.app.ui.chat.IllustrationDetail] 一致）。
  *
  * 正文走楼层渲染管线：显示正则 + Tags.content → [CardRegex.segments] → [RichText] / [CardFrame]，
  * 所以卡里写 HTML / 前端的开场白能正常渲染，而不是把标签糊成纯文本。

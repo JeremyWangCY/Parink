@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.TableChart
@@ -94,7 +95,7 @@ import dev.gorp.app.ui.theme.page
 private val PAGES = listOf(
     "模型" to Icons.Outlined.SmartToy, "预设" to Icons.Outlined.Description, "表格" to Icons.Outlined.TableChart,
     "插图" to Icons.Outlined.Image, "写作" to Icons.Outlined.EditNote, "插件" to Icons.Outlined.Extension, "用户" to Icons.Outlined.Person, "通用" to Icons.Outlined.Settings,
-    "图库" to Icons.Outlined.Image,
+    "图库" to Icons.Outlined.PhotoLibrary,
 )
 
 /**
@@ -157,6 +158,7 @@ private fun SettingsRoot(app: GoRPApp, onOpen: (Int) -> Unit) {
         0 to remember(models) { app.settings.config.label },
         1 to (preset?.name ?: "不用"),
         2 to (sheets ?: "不填"),
+        8 to "全部对话的插图",
     )
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
         listOf(0..4, 5..8).forEach { range ->
