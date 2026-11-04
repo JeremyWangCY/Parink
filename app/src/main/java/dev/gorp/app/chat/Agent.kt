@@ -38,8 +38,10 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         onCall: (String) -> Unit = {},
         maxCalls: Int = MAX_CALLS,
         stop: () -> Boolean = { false },
+        /** 不为 null 就走流式；工作台传空回调，只为让中转网关一直有数据、不因长时间没响应掐断（504）。 */
+        onText: ((String) -> Unit)? = null,
         parse: (String) -> T,
-    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, null, maxCalls, stop, parse)
+    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, parse)
 
     /** [onText] 收到的是这一轮到目前为止的全文；这一轮转去调工具时收到空串。[stop] 为真（例如用量到了预算）时同工具次数用完：不再给工具。 */
     suspend fun <T> run(
@@ -66,6 +68,10 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
             val reply = try {
                 complete(config, base, turns, offer, stream)
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                // 网络和接口错误：临时的 LlmClient 已经退避重试过，到这里就是重试也没好；原样抛出，
+                // 不占「产出不合格」的修正次数，调用方也能分清是连不上还是结果不对。
                 throw e
             } catch (e: Exception) {
                 feedback = e.message ?: e.javaClass.simpleName

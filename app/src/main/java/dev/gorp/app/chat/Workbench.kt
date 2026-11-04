@@ -11,6 +11,7 @@ import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.WorldEntry
 import dev.gorp.app.data.llm.ContextWindow
 import dev.gorp.app.data.llm.LlmClient
+import dev.gorp.app.data.llm.LlmException
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.llm.ModelSettings
 import dev.gorp.app.data.llm.Prompt
@@ -44,6 +45,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import java.io.File
+import java.io.IOException
 
 /**
  * 初始化工作台：让一个强模型分步吃透一张卡，改造成 GoRP 每轮多阶段的结构，结果写进 [CardProfiles]。
@@ -251,6 +253,7 @@ class Workbench(
                         },
                         maxCalls = maxCalls,
                         stop = { budget != null && (meter.of(step.name)?.input ?: 0) - before >= budget },
+                        onText = KEEP_STREAMING,
                         parse = parse,
                     )
                     // 每步按需读过的条目都记下，验收查「改了的条目读没读过」。
@@ -295,9 +298,12 @@ class Workbench(
                 }
                 // 产出类的步骤（记录表、世界书、正则、评审、回修）：校验错误先交回 agent 改（Agent 内部），几次还不过就记下这步失败、
                 // 用原样（模板 / 原书 / 原正则）接着往下跑，验收里列成未过项，不让整个初始化挂掉。
+                // 网络 / 接口错误（重试过还不行）不算这步失败：照常抛出，这步不标完成，「继续」时从这步重跑。
                 suspend fun <T> attempt(step: Step, block: suspend () -> T): T? = try {
                     block()
                 } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
                     throw e
                 } catch (e: Exception) {
                     val message = e.message ?: e.javaClass.simpleName
@@ -351,6 +357,8 @@ class Workbench(
                             fix(parseJson(reply), run, entries, originalRegex)
                         }
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IOException) {
                         throw e
                     } catch (e: Exception) {
                         invalid = e.message ?: e.javaClass.simpleName
@@ -413,10 +421,14 @@ class Workbench(
                 meter.onChange = null
                 logSpent(meter.round())
                 // 中断或出错时，上次落盘之后跑掉的用量（没跑完的那步）也记进进度文件，「继续」接着累加。
-                val spent = Spent.merge(spentBase[cardId].orEmpty(), meter.round())
-                withContext(NonCancellable + Dispatchers.IO) { keepSpent(file(cardId), spent) }
-                runs.update { all -> all[cardId]?.let { all + (cardId to it.copy(spent = spent)) } ?: all }
-                mark(cardId, null)
+                // 整段收尾都在 NonCancellable 里：被「停止」取消时，切回原调度器那一下会抛 CancellationException，
+                // 之后的删标记就跳过了，覆盖安装后又被自动续跑（P8）。
+                withContext(NonCancellable) {
+                    val spent = Spent.merge(spentBase[cardId].orEmpty(), meter.round())
+                    withContext(Dispatchers.IO) { keepSpent(file(cardId), spent) }
+                    runs.update { all -> all[cardId]?.let { all + (cardId to it.copy(spent = spent)) } ?: all }
+                    mark(cardId, null)
+                }
             }
         }
     }
@@ -455,6 +467,7 @@ class Workbench(
                         config, system(), task + extra + "\n\n【卡材料目录】\n" + tools.toc(),
                         tools.readCard + tools.webTools + tools.testBook,
                         onCall = { action -> state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = action)) } },
+                        onText = KEEP_STREAMING,
                         parse = { reply -> custom(parseJson(reply), previous, entries) },
                     )
                 }
@@ -466,6 +479,7 @@ class Workbench(
                         config, JUDGE, judgeTask(card, request.trim(), change, current) + "\n\n【卡材料目录】\n" + tools.toc(),
                         tools.readCard + tools.testBook,
                         onCall = { action -> state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "评审 · $action")) } },
+                        onText = KEEP_STREAMING,
                         parse = { reply -> verdict(parseJson(reply)).let { it to it.fixed?.let { fix -> custom(fix, previous, entries) } } },
                     )
                 }
@@ -526,8 +540,10 @@ class Workbench(
         if (drafts.isEmpty()) return null
         if (drafts.values.all { CONTENT_OPEN.containsMatchIn(it) }) return drafts
         return try {
-            agent.run(config, system, openingTask(card, write, drafts) + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard, onCall = onCall) { reply -> openings(parseJson(reply), drafts) }
+            agent.run(config, system, openingTask(card, write, drafts) + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard, onCall = onCall, onText = KEEP_STREAMING) { reply -> openings(parseJson(reply), drafts) }
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "开场白整理格式失败，只换标签：${e.message}")
@@ -604,11 +620,27 @@ class Workbench(
 
     private fun file(cardId: String) = File(root, "$cardId.json")
 
+    /**
+     * 不带工具的一次流式请求（精读一次全给）。临时错误 [LlmClient] 已经重发过；正常结束却没有正文（推理模型想完就停）时
+     * 在任务末尾补一句「直接输出」再要，最多 [Agent] 同样的 3 次。
+     */
     private suspend fun ask(config: ModelConfig, prompt: Prompt): String {
-        val reply = StringBuilder()
-        client.stream(config, prompt).collect { reply.append(it) }
-        if (reply.isBlank()) throw IllegalStateException("模型没有返回内容")
-        return reply.toString()
+        var current = prompt
+        var model = config
+        repeat(EMPTY_ATTEMPTS) { attempt ->
+            val reply = StringBuilder()
+            try {
+                client.stream(model, current).collect { reply.append(it) }
+            } catch (e: LlmException) {
+                if (!e.empty || attempt == EMPTY_ATTEMPTS - 1) throw e
+                Log.w(TAG, "工作台：${e.message}，提示后重要（第 ${attempt + 1} 次）")
+                current = nudged(prompt)
+                model = relaxed(model, e)
+                return@repeat
+            }
+            if (reply.isNotBlank()) return reply.toString()
+        }
+        throw IllegalStateException("模型没有返回内容")
     }
 
     companion object {
@@ -616,6 +648,28 @@ class Workbench(
         private const val LOG_LIMIT = 60
         /** 最多回修几轮。 */
         const val FIX_ROUNDS = 2
+        private const val EMPTY_ATTEMPTS = 3
+        /**
+         * 工作台的 agent 请求一律流式：中转网关（如 tokenrhythm）对一次生成太久、一直没数据的非流式请求会 504 掐断。
+         * 回调本身不显示；正文开始流出后断开就不再重发（[Retry]），只有思考阶段断开会重发。
+         */
+        private val KEEP_STREAMING: (String) -> Unit = {}
+        private const val EMPTY_NUDGE = "（上次只在思考里写完就停了，正文是空的。这次思考从简，把结果直接写在正文里。）"
+
+        /**
+         * 没有正文时重要用的配置：开了思考档就降到「低」；额度被思考用完（结束原因 length）再把输出上限翻倍、至少 32k、最多 64k。
+         * 没设思考档（模型默认思考）不硬塞 reasoning_effort，有的接口不认。
+         */
+        internal fun relaxed(config: ModelConfig, e: LlmException): ModelConfig = config.copy(
+            reasoning = config.reasoning?.let { if (it.ordinal > dev.gorp.app.data.llm.Reasoning.LOW.ordinal) dev.gorp.app.data.llm.Reasoning.LOW else it },
+            maxTokens = if (e.outOfTokens) (config.maxTokens * 2).coerceIn(32_768, 65_536).coerceAtLeast(config.maxTokens) else config.maxTokens,
+        )
+
+        /** 没有正文时重要用的提示：接在最后一条用户消息末尾，不加新轮次。 */
+        internal fun nudged(prompt: Prompt): Prompt {
+            val last = prompt.messages.lastOrNull()?.takeIf { it.role == "user" } ?: return prompt.copy(messages = prompt.messages + PromptMessage("user", EMPTY_NUDGE))
+            return prompt.copy(messages = prompt.messages.dropLast(1) + last.copy(text = last.text + "\n\n" + EMPTY_NUDGE))
+        }
         const val READ_WHOLE = "full"
         const val READ_INDEX = "index"
         /** 模型没填上下文长度、按名字也猜不出时按这么多估。 */
