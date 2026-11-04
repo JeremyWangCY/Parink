@@ -43,9 +43,10 @@ class KeepAlive : Service() {
             scope.launch {
                 combine(app.chats.generations, app.workbench.status) { chats, bench ->
                     val chat = chats.values.firstOrNull { it.running }
+                    val card = bench.values.firstOrNull { it.running }
                     when {
                         chat != null -> chat.phase?.substringBefore(" · ") ?: "正在生成"
-                        bench.values.any { it.running } -> "正在改造角色卡"
+                        card != null -> "正在改造角色卡" + card.step?.let { " · ${it.label}" }.orEmpty()
                         else -> null
                     }
                 }.distinctUntilChanged().collect { text ->

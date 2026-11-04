@@ -1,7 +1,10 @@
 package dev.gorp.app.chat
 
 import dev.gorp.app.data.card.CardProfiles
+import dev.gorp.app.data.card.CardProfiles.Spent
 import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.llm.Meter
+import dev.gorp.app.data.llm.Usage
 import dev.gorp.app.data.memory.Sheet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -320,5 +324,51 @@ class WorkbenchTest {
         assertEquals(10, verdict.score)
         assertEquals(listOf("新人物没有关键词", "和红线冲突"), verdict.issues)
         assertThrows(IllegalArgumentException::class.java) { Workbench.verdict(Json.parseToJsonElement("""{"issues": []}""")) }
+    }
+
+    @Test
+    fun fixTaskTrustsAnalysisInsteadOfRereading() {
+        val run = Workbench.Run("m", analysis = "龙族分三支，主角是混血种", guidance = Workbench.Guidance("a", "b", "c", "d"))
+        val task = Workbench.fixTask(card, CardProfiles.Contract("g", listOf("k"), listOf("x")), run, listOf(CardProfiles.Check("x", false, "没做")), emptyList())
+        assertTrue("不要重读整卡" in task)
+        assertTrue("龙族分三支" in task.substringAfter("【结构分析】"))
+        assertTrue(Workbench.FIX_CALLS < Agent.MAX_CALLS)
+    }
+
+    @Test
+    fun activeMarkersSurviveUntilCleared() {
+        val file = java.io.File(kotlin.io.path.createTempDirectory("bench").toFile(), "active.json")
+        Workbench.writeActive(file, "a", Workbench.Active(modelId = "m1", online = false, fresh = true))
+        Workbench.writeActive(file, "b", Workbench.Active(custom = true, request = "加个人物", resumes = 2))
+        // 进程被杀后重新读：两张卡的活都还在，参数原样。
+        val read = Workbench.readActives(file)
+        assertEquals(setOf("a", "b"), read.keys)
+        assertEquals(Workbench.Active(modelId = "m1", online = false, fresh = true), read["a"])
+        assertEquals("加个人物", read["b"]!!.request)
+        Workbench.writeActive(file, "a", null)
+        Workbench.writeActive(file, "b", null)
+        assertFalse(file.exists())
+        assertTrue(Workbench.readActives(file).isEmpty())
+    }
+
+    @Test
+    fun spentKeptWhenInterruptedAndAccumulatedOnResume() {
+        val file = java.io.File.createTempFile("run", ".json").apply { deleteOnExit() }
+        val json = Json { encodeDefaults = false }
+        // 上次落盘时精读已经跑完；之后结构分析跑到一半被停。
+        val base = mapOf("READ" to Spent(requests = 1, input = 5000))
+        file.writeText(json.encodeToString(Workbench.Run.serializer(), Workbench.Run("m", total = 1, spent = base)))
+        val first = Meter().apply { stage = "ANALYZE"; request(Usage(1000, 0, 200), 50, null) }
+        Workbench.keepSpent(file, Spent.merge(base, first.round()))
+        val stopped = json.decodeFromString(Workbench.Run.serializer(), file.readText())
+        assertEquals(1, stopped.total)
+        assertEquals(5000, stopped.spent["READ"]!!.input)
+        assertEquals(1000, stopped.spent["ANALYZE"]!!.input)
+        // 点「继续」：在文件里的用量上接着加，不从零算。
+        val second = Meter().apply { stage = "ANALYZE"; request(Usage(300, 0, 10), 5, null) }
+        val resumed = Spent.merge(stopped.spent, second.round())
+        assertEquals(1300, resumed["ANALYZE"]!!.input)
+        assertEquals(5000, resumed["READ"]!!.input)
+        assertNull(Workbench.keepSpent(file, stopped.spent))
     }
 }

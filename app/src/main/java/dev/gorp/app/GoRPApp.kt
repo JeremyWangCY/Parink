@@ -61,6 +61,8 @@ class GoRPApp : Application() {
     override fun onCreate() {
         super.onCreate()
         KeepAlive.watch(this, scope)
+        // 上次进程被杀（覆盖安装、系统回收）时没跑完的初始化/改造，接着跑。
+        workbench.resume()
     }
 
     /** 某张插图的文件。 */
