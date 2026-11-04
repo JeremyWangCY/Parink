@@ -44,4 +44,20 @@ object ContextWindow {
         }
         return if (messages.size == prompt.messages.size) prompt else prompt.copy(messages = messages)
     }
+
+    /**
+     * 没填上下文长度时按模型名猜常见值（取各系列偏小的那档），猜不出返回 0。只用来决定「放不放得下」，不拿它裁聊天记录。
+     * 名字可能带中转站前缀或日期后缀（如 deepseek-v4.1-flash-1017），按包含匹配。
+     */
+    fun guess(model: String): Int {
+        val name = model.lowercase()
+        return GUESSES.firstOrNull { (keys, _) -> keys.any { it in name } }?.second ?: 0
+    }
+
+    private val GUESSES = listOf(
+        listOf("gemini") to 1_000_000,
+        listOf("claude") to 200_000,
+        listOf("gpt-5", "gpt-4.1") to 200_000,
+        listOf("gpt-4o", "deepseek", "qwen", "glm", "kimi", "moonshot", "grok", "mistral", "llama-3", "llama3", "mimo", "doubao") to 128_000,
+    )
 }

@@ -9,7 +9,9 @@ import dev.gorp.app.data.llm.Meter
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.WorldEntry
+import dev.gorp.app.data.llm.ContextWindow
 import dev.gorp.app.data.llm.LlmClient
+import dev.gorp.app.data.llm.LlmException
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.llm.ModelSettings
 import dev.gorp.app.data.llm.Prompt
@@ -22,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -39,6 +45,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import java.io.File
+import java.io.IOException
 
 /**
  * 初始化工作台：让一个强模型分步吃透一张卡，改造成 GoRP 每轮多阶段的结构，结果写进 [CardProfiles]。
@@ -110,6 +117,16 @@ class Workbench(
     @Serializable
     data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "")
 
+    /**
+     * 在跑的活（初始化或改造）。正常结束、出错、用户停下都会删掉；进程被杀（覆盖安装、系统回收）时来不及删，
+     * 下次进程起来按它续跑。[resumes] 是没有进展的连续自动续跑次数，[fresh] 在头一次落盘前为真（那之前续跑也要丢掉旧进度）。
+     */
+    @Serializable
+    data class Active(
+        val custom: Boolean = false, val modelId: String? = null, val online: Boolean = true, val request: String = "",
+        val fresh: Boolean = false, val resumes: Int = 0,
+    )
+
     /** 一次初始化的进度和各步产出。 */
     @Serializable
     data class Run(
@@ -121,6 +138,10 @@ class Workbench(
         val inventory: Inventory? = null,
         val total: Int = 0,
         val notes: List<String> = emptyList(),
+        /** 精读方式：[READ_WHOLE] 一次全给，[READ_INDEX] 目录 + 按需读；空是旧版切块。 */
+        val readMode: String = "",
+        /** agent 读过全文的世界书条目序号（一次全给时是全部），验收查改动覆盖。 */
+        val readEntries: Set<Int> = emptySet(),
         val analysis: String? = null,
         val contract: Contract? = null,
         val guidance: Guidance? = null,
@@ -140,6 +161,8 @@ class Workbench(
         val fixes: List<Fix> = emptyList(),
         /** 回修没有进展（没改动或未过项没减少），不再回修。 */
         val fixStopped: Boolean = false,
+        /** 产出几次都没过校验、按原样跳过的步骤：步骤名 → 最后的错误；验收里列成未过项，回修补上了就去掉。 */
+        val errors: Map<String, String> = emptyMap(),
         /** 各步的用量，按步骤名，中断后接着跑也累加。 */
         val spent: Map<String, Spent> = emptyMap(),
         /** 改写成统一标签的开场白（id → 全文），只含改了的；null 表示不用改。 */
@@ -176,17 +199,25 @@ class Workbench(
         .also { run -> runs.update { it + (cardId to run) } }
 
     /** 开始或接着跑；[fresh] 时丢掉之前的进度。换了模型也接着跑，后面的步骤用新模型。 */
-    fun start(cardId: String, modelId: String?, fresh: Boolean, online: Boolean = true, request: String? = null) {
-        if (jobs[cardId]?.isActive == true) return
+    fun start(cardId: String, modelId: String?, fresh: Boolean, online: Boolean = true, request: String? = null, resumes: Int = 0) {
+        val previous = jobs[cardId]
+        if (previous?.isActive == true) return
         val config = settings.resolve(modelId)
         if (!config.ready) { state.update { it + (cardId to Status(error = "先在设置里填好模型和 API Key")) }; return }
         state.update { it + (cardId to Status(running = true)) }
         // 计量挂在协程上：LlmClient 和 Agent 自己往里记，按步骤名分开，落盘时累加到之前跑过的用量上。
         val meter = Meter()
         jobs[cardId] = scope.launch(meter) {
+            // 刚停下的那次可能还在收尾（把用量落盘、删标记），等它做完再读进度、打标记。
+            previous?.join()
+            mark(cardId, Active(modelId = modelId, online = online, request = request.orEmpty(), fresh = fresh, resumes = resumes))
             try {
                 var run = (if (fresh) null else withContext(Dispatchers.IO) { load(cardId) })?.let { it.copy(model = config.label, web = online, request = request ?: it.request) } ?: Run(config.label, web = online, request = request.orEmpty())
                 spentBase[cardId] = run.spent
+                // 推给界面（和缓存）的进度都带上本次计量：「继续」先读缓存，缓存里的 spent 不能是开跑前的旧值。
+                fun show() = runs.update { it + (cardId to run.copy(spent = Spent.merge(spentBase[cardId].orEmpty(), meter.round()))) }
+                // 每记一笔用量就推一次，跑着的那一步也能看到输入/输出和耗时（不落盘）。
+                meter.onChange = { show() }
                 // 已保存但验收没过：这次是用户手动点「回修」，重置止损、再给几轮。
                 if (run.saved && run.review?.any { !it.pass } == true) run = run.copy(saved = false, fixStopped = false, fixes = emptyList())
                 save(cardId, run)
@@ -201,27 +232,50 @@ class Workbench(
                 }
                 val inventory = run.inventory!!
                 val parts = withContext(Dispatchers.Default) { material(card, preset) }
-                val chunks = chunks(parts)
-                val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book })
+                val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book }, run.readEntries)
 
-                suspend fun <T> work(step: Step, task: String, extra: List<Agent.Tool> = emptyList(), parse: (String) -> T): T {
+                // 精读之后各步共用同一个前缀：工具全集 + 系统提示（带材料目录），每步只有后面的任务不同，
+                // 提示词缓存（OpenAI/DeepSeek 自动前缀、Claude 的 cache_control）跨步骤也能命中这一大段。工具都是只读的测试工具，多给无害。
+                val shared = tools.readCard + tools.webTools + listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)
+                val sharedSystem = system + "\n\n【卡材料目录】（$TRUST_NOTES）\n" + tools.toc()
+
+                suspend fun <T> work(step: Step, task: String, toc: Boolean = true, maxCalls: Int = Agent.MAX_CALLS, parse: (String) -> T): T {
                     step(cardId, step)
-                    return agent.run(
-                        config, system, task + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard + tools.webTools + extra,
+                    // 这一次调用的输入用量到了这步的预算就不再给工具，让它凭已有资料作答。
+                    val before = meter.of(step.name)?.input ?: 0
+                    val budget = STEP_BUDGET[step]
+                    val result = agent.run(
+                        config, if (toc) sharedSystem else system, task, if (toc) shared else tools.readCard + tools.webTools,
                         onCall = { action ->
                             run = run.copy(log = run.log + (step.name to (run.log[step.name].orEmpty() + action).takeLast(LOG_LIMIT)))
-                            runs.update { it + (cardId to run) }
+                            show()
                             state.update { it + (cardId to Status(running = true, step = step, action = action)) }
                         },
+                        maxCalls = maxCalls,
+                        stop = { budget != null && (meter.of(step.name)?.input ?: 0) - before >= budget },
+                        onText = KEEP_STREAMING,
                         parse = parse,
                     )
+                    // 每步按需读过的条目都记下，验收查「改了的条目读没读过」。
+                    run = run.copy(readEntries = run.readEntries + tools.readEntries)
+                    return result
                 }
 
-                if (run.total != chunks.size) run = run.copy(total = chunks.size, notes = run.notes.take(chunks.size))
-                for (index in run.notes.size until chunks.size) {
+                // 精读：材料放得进模型上下文就一次全给；放不下给目录和必读全文，其余由 agent 按需读。都只出一份笔记，后面各步照旧。
+                // 旧版切块精读没读完的进度作废，重读一次。
+                if (run.total == 0 || run.notes.size < run.total) {
                     step(cardId, Step.READ)
-                    val note = ask(config, Prompt(system, listOf(PromptMessage("user", readTask(card, index, chunks.size, chunks[index])))))
-                    run = run.copy(notes = run.notes + note.trim())
+                    val whole = fits(parts, config)
+                    val entries = card.book?.entries.orEmpty()
+                    val note = if (whole) ask(config, Prompt(system, listOf(PromptMessage("user", readAllTask(card, parts.joinToString("\n\n"))))))
+                    else work(Step.READ, readIndexTask(card, catalog(card, preset, parts, engine.bookSpans(cardId)), given(card, parts).joinToString("\n\n") { parts[it] }), toc = false) { reply ->
+                        reply.trim().ifEmpty { throw IllegalArgumentException("笔记是空的") }
+                    }
+                    val givenEntries = entries.indices.filter { entries[it].constant && entries[it].enabled }
+                    run = run.copy(
+                        total = 1, notes = listOf(note.trim()), readMode = if (whole) READ_WHOLE else READ_INDEX,
+                        readEntries = if (whole) entries.indices.toSet() else run.readEntries + givenEntries,
+                    )
                     save(cardId, run)
                 }
                 if (run.analysis == null) {
@@ -242,47 +296,49 @@ class Workbench(
                     run = run.copy(guidance = guidanceResult)
                     save(cardId, run)
                 }
+                // 产出类的步骤（记录表、世界书、正则、评审、回修）：校验错误先交回 agent 改（Agent 内部），几次还不过就记下这步失败、
+                // 用原样（模板 / 原书 / 原正则）接着往下跑，验收里列成未过项，不让整个初始化挂掉。
+                // 网络 / 接口错误（重试过还不行）不算这步失败：照常抛出，这步不标完成，「继续」时从这步重跑。
+                suspend fun <T> attempt(step: Step, block: suspend () -> T): T? = try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    throw e
+                } catch (e: Exception) {
+                    val message = e.message ?: e.javaClass.simpleName
+                    Log.w(TAG, "工作台：${step.label}没成：$message")
+                    run = run.copy(errors = run.errors + (step.name to message))
+                    null
+                }
+
                 if (!run.sheetsDone) {
                     val base = setups.get(cardId).sheets?.ifEmpty { null }?.let(sheetStore::get) ?: sheetStore.resolve(null).orEmpty()
-                    if (run.sheetPlan == null) {
-                        val sheetPlanResult = work(Step.SHEETS, sheetPlanTask(analysis, base), listOf(tools.checkSheet)) { reply -> sheetPlan(parseJson(reply), base) }
-                        run = run.copy(sheetPlan = sheetPlanResult)
-                        save(cardId, run)
-                    }
-                    val plan = run.sheetPlan!!
-                    for (item in plan.filter { (it.action == "edit" || it.action == "new") && it.name !in run.sheetDraft }) {
-                        val others = plan.filter { it.action != "drop" && it.name != item.name }.map { it.name }
-                        val sheet = work(Step.SHEETS, sheetTask(analysis, item, base.firstOrNull { it.name == item.name }, others), listOf(tools.checkSheet)) { reply -> sheet(parseJson(reply), item.name) }
-                        run = run.copy(sheetDraft = run.sheetDraft + (item.name to sheet))
-                        save(cardId, run)
-                    }
-                    val sheets = try {
-                        assemble(plan, base, run.sheetDraft)
-                    } catch (e: IllegalArgumentException) {
-                        save(cardId, run.copy(sheetPlan = null, sheetDraft = emptyMap()))
-                        throw e
-                    }
-                    run = run.copy(sheets = sheets, sheetsDone = true)
+                    // 一个 agent 一次设计全部表：规划和每张表的建表语句一起出，共用同一份上下文。
+                    val design = attempt(Step.SHEETS) { work(Step.SHEETS, sheetsTask(analysis, base)) { reply -> design(parseJson(reply), base) } }
+                    run = run.copy(sheetPlan = design?.first, sheetDraft = emptyMap(), sheets = design?.second, sheetsDone = true)
                     save(cardId, run)
                 }
                 if (!run.bookDone) {
                     step(cardId, Step.BOOK)
                     val entries = card.book?.entries.orEmpty()
-                    val book = if (entries.isEmpty()) null else work(Step.BOOK, bookTask(card, analysis, run.sheets, entries), listOf(tools.testBook)) { reply -> BookEdits.parse(parseJson(reply), entries) }
+                    val book = if (entries.isEmpty()) null else attempt(Step.BOOK) { work(Step.BOOK, bookTask(card, analysis, run.sheets, entries)) { reply -> BookEdits.parse(parseJson(reply), entries) } }
                     run = run.copy(book = book, bookDone = true)
                     save(cardId, run)
                 }
                 if (!run.regexDone) {
                     step(cardId, Step.REGEX)
                     val original = card.extensions["regex_scripts"] as? JsonArray
-                    val regex = if (original.isNullOrEmpty()) null else work(Step.REGEX, regexTask(analysis, original, Tags.renames(parts.joinToString("\n"))),listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay)) { reply -> regex(parseJson(reply), original) }
+                    val regex = if (original.isNullOrEmpty()) null else attempt(Step.REGEX) { work(Step.REGEX, regexTask(analysis, original, Tags.renames(parts.joinToString("\n")))) { reply -> regex(parseJson(reply), original) } }
                     run = run.copy(regex = regex, regexDone = true)
                     save(cardId, run)
                 }
                 suspend fun verify(): List<Check> {
                     step(cardId, Step.VERIFY)
                     val checks = withContext(Dispatchers.Default) { checks(card, inventory, run, preset) }
-                    return checks + work(Step.VERIFY, reviewTask(card, contract, run, checks), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)) { reply -> review(parseJson(reply)) }
+                    val review = attempt(Step.VERIFY) { work(Step.VERIFY, reviewTask(card, contract, run, checks)) { reply -> review(parseJson(reply)) } }
+                    run = run.copy(errors = run.errors - Step.VERIFY.name)
+                    return checks + (review ?: listOf(Check("模型评审", false, "评审没给出可用结果，只有程序检查")))
                 }
                 if (run.review == null) {
                     run = run.copy(review = verify())
@@ -295,8 +351,25 @@ class Workbench(
                 while (run.fixable) {
                     val failed = run.review!!.filter { !it.pass }
                     val best = run
-                    val patch = work(Step.FIX, fixTask(card, contract, run, failed, entries), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)) { reply ->
-                        fix(parseJson(reply), run, entries, originalRegex)
+                    var invalid: String? = null
+                    val patch = try {
+                        work(Step.FIX, fixTask(card, contract, run, failed, entries), maxCalls = FIX_CALLS) { reply ->
+                            fix(parseJson(reply), run, entries, originalRegex)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IOException) {
+                        throw e
+                    } catch (e: Exception) {
+                        invalid = e.message ?: e.javaClass.simpleName
+                        null
+                    }
+                    // 回修的产出几次都过不了校验（例如建表语句不合法）：这轮作废、不再回修，接着改写开场白和保存。
+                    if (invalid != null) {
+                        Log.w(TAG, "工作台：回修产出不合格：$invalid")
+                        run = best.copy(log = run.log, fixStopped = true, fixes = best.fixes + Fix(failed.size, failed.size, "回修产出没过校验：$invalid", kept = false, failed.map { it.item }))
+                        save(cardId, run)
+                        break
                     }
                     if (patch == null) {
                         run = run.copy(fixStopped = true, fixes = run.fixes + Fix(failed.size, failed.size, "没有能改的", kept = false))
@@ -345,7 +418,17 @@ class Workbench(
                 Log.w(TAG, "工作台：${e.message}")
                 state.update { it + (cardId to Status(step = it[cardId]?.step, error = e.message ?: e.javaClass.simpleName)) }
             } finally {
+                meter.onChange = null
                 logSpent(meter.round())
+                // 中断或出错时，上次落盘之后跑掉的用量（没跑完的那步）也记进进度文件，「继续」接着累加。
+                // 整段收尾都在 NonCancellable 里：被「停止」取消时，切回原调度器那一下会抛 CancellationException，
+                // 之后的删标记就跳过了，覆盖安装后又被自动续跑（P8）。
+                withContext(NonCancellable) {
+                    val spent = Spent.merge(spentBase[cardId].orEmpty(), meter.round())
+                    withContext(Dispatchers.IO) { keepSpent(file(cardId), spent) }
+                    runs.update { all -> all[cardId]?.let { all + (cardId to it.copy(spent = spent)) } ?: all }
+                    mark(cardId, null)
+                }
             }
         }
     }
@@ -354,14 +437,18 @@ class Workbench(
      * 初始化之后按用户的要求改卡：加世界观、加人物之类。和初始化一样是 agent（能查卡、联网、试世界书触发），
      * 改动叠在初始化结果上（世界书改动合并、阶段要求追加），原卡不动，每次都能撤销。
      */
-    fun customize(cardId: String, modelId: String?, request: String, online: Boolean = true) {
-        if (jobs[cardId]?.isActive == true || request.isBlank()) return
+    fun customize(cardId: String, modelId: String?, request: String, online: Boolean = true, resumes: Int = 0) {
+        val running = jobs[cardId]
+        if (running?.isActive == true || request.isBlank()) return
         val profile = profiles.get(cardId) ?: run { state.update { it + (cardId to Status(error = "先初始化")) }; return }
         val config = settings.resolve(modelId)
         if (!config.ready) { state.update { it + (cardId to Status(error = "先在设置里填好模型和 API Key")) }; return }
         state.update { it + (cardId to Status(running = true, step = Step.CUSTOM)) }
         val meter = Meter()
         jobs[cardId] = scope.launch(meter) {
+            running?.join()
+            // 改造到最后才写进档案，没有半截；被杀了就整个重跑。
+            mark(cardId, Active(custom = true, modelId = modelId, online = online, request = request, resumes = resumes))
             try {
                 val card = engine.baseCard(cardId)
                 val entries = card.book?.entries.orEmpty()
@@ -380,6 +467,7 @@ class Workbench(
                         config, system(), task + extra + "\n\n【卡材料目录】\n" + tools.toc(),
                         tools.readCard + tools.webTools + tools.testBook,
                         onCall = { action -> state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = action)) } },
+                        onText = KEEP_STREAMING,
                         parse = { reply -> custom(parseJson(reply), previous, entries) },
                     )
                 }
@@ -391,6 +479,7 @@ class Workbench(
                         config, JUDGE, judgeTask(card, request.trim(), change, current) + "\n\n【卡材料目录】\n" + tools.toc(),
                         tools.readCard + tools.testBook,
                         onCall = { action -> state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "评审 · $action")) } },
+                        onText = KEEP_STREAMING,
                         parse = { reply -> verdict(parseJson(reply)).let { it to it.fixed?.let { fix -> custom(fix, previous, entries) } } },
                     )
                 }
@@ -429,6 +518,7 @@ class Workbench(
                 state.update { it + (cardId to Status(step = Step.CUSTOM, error = e.message ?: e.javaClass.simpleName)) }
             } finally {
                 logSpent(meter.round())
+                mark(cardId, null)
             }
         }
     }
@@ -450,8 +540,10 @@ class Workbench(
         if (drafts.isEmpty()) return null
         if (drafts.values.all { CONTENT_OPEN.containsMatchIn(it) }) return drafts
         return try {
-            agent.run(config, system, openingTask(card, write, drafts) + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard, onCall = onCall) { reply -> openings(parseJson(reply), drafts) }
+            agent.run(config, system, openingTask(card, write, drafts) + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard, onCall = onCall, onText = KEEP_STREAMING) { reply -> openings(parseJson(reply), drafts) }
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "开场白整理格式失败，只换标签：${e.message}")
@@ -463,7 +555,8 @@ class Workbench(
 
     /** 删掉进度和改造结果，卡回到原样。 */
     suspend fun reset(cardId: String) {
-        jobs[cardId]?.cancel()
+        // 等它收尾（落盘用量）完再删，免得删完又被写回来。
+        jobs[cardId]?.cancelAndJoin()
         withContext(Dispatchers.IO) {
             val floors = originalFloors(profiles.get(cardId))
             file(cardId).delete()
@@ -480,11 +573,37 @@ class Workbench(
         state.update { it + (cardId to Status(running = true, step = step)) }
     }
 
+    private val activeFile = File(root, "active.json")
+
+    private fun mark(cardId: String, active: Active?) = synchronized(activeFile) { writeActive(activeFile, cardId, active) }
+
+    /**
+     * 进程起来时调用：上次被杀时还在跑的活接着跑。初始化从最后落盘的那步接着，改造整个重来。
+     * 连续 [RESUME_LIMIT] 次自动续跑都没往前走（多半是跑着就崩）就不再自动续，留给用户点「继续」。
+     */
+    fun resume() {
+        val all = synchronized(activeFile) { readActives(activeFile) }
+        all.forEach { (cardId, active) ->
+            if (active.resumes >= RESUME_LIMIT) {
+                mark(cardId, null)
+                state.update { it + (cardId to Status(error = "被中断后自动续跑了 $RESUME_LIMIT 次都没往前走，点继续再试")) }
+                return@forEach
+            }
+            // 落盘「已保存」和删标记之间被杀：其实已经跑完了。
+            if (!active.custom && !active.fresh && load(cardId)?.saved == true) { mark(cardId, null); return@forEach }
+            Log.i(TAG, "工作台：上次没跑完，自动续跑 $cardId（第 ${active.resumes + 1} 次）")
+            if (active.custom) customize(cardId, active.modelId, active.request, active.online, active.resumes + 1)
+            else start(cardId, active.modelId, active.fresh, active.online, active.request.ifEmpty { null }, active.resumes + 1)
+        }
+    }
+
     /** 每次开跑前已经记下的用量，落盘时把这次的计量加上去。 */
     private val spentBase = mutableMapOf<String, Map<String, Spent>>()
 
     private fun logSpent(round: Meter.Round) = round.stages.forEach { stage ->
-        Log.i(TAG, "工作台 用量 step=${stage.name} in=${stage.input} out=${stage.output} ms=${stage.millis}")
+        val budget = Step.entries.firstOrNull { it.name == stage.name }?.let { STEP_BUDGET[it] }
+        val hit = if (stage.input > 0) stage.cached * 100 / stage.input else 0
+        Log.i(TAG, "工作台 用量 step=${stage.name} req=${stage.requests} in=${stage.input} cached=${stage.cached} hit=$hit% out=${stage.output} ms=${stage.millis} tools=${stage.tools}" + budget?.let { " budget=$it" }.orEmpty())
     }
 
     private suspend fun save(cardId: String, unmetered: Run) {
@@ -493,17 +612,35 @@ class Workbench(
             val file = file(cardId)
             file.parentFile?.mkdirs()
             file.writeText(json.encodeToString(Run.serializer(), run))
+            // 落盘就是有进展：旧进度已被覆盖，续跑不再算 fresh，没进展的续跑次数也清零。
+            synchronized(activeFile) { readActives(activeFile)[cardId]?.takeIf { it.fresh || it.resumes > 0 }?.let { writeActive(activeFile, cardId, it.copy(fresh = false, resumes = 0)) } }
         }
         runs.update { it + (cardId to run) }
     }
 
     private fun file(cardId: String) = File(root, "$cardId.json")
 
+    /**
+     * 不带工具的一次流式请求（精读一次全给）。临时错误 [LlmClient] 已经重发过；正常结束却没有正文（推理模型想完就停）时
+     * 在任务末尾补一句「直接输出」再要，最多 [Agent] 同样的 3 次。
+     */
     private suspend fun ask(config: ModelConfig, prompt: Prompt): String {
-        val reply = StringBuilder()
-        client.stream(config, prompt).collect { reply.append(it) }
-        if (reply.isBlank()) throw IllegalStateException("模型没有返回内容")
-        return reply.toString()
+        var current = prompt
+        var model = config
+        repeat(EMPTY_ATTEMPTS) { attempt ->
+            val reply = StringBuilder()
+            try {
+                client.stream(model, current).collect { reply.append(it) }
+            } catch (e: LlmException) {
+                if (!e.empty || attempt == EMPTY_ATTEMPTS - 1) throw e
+                Log.w(TAG, "工作台：${e.message}，提示后重要（第 ${attempt + 1} 次）")
+                current = nudged(prompt)
+                model = relaxed(model, e)
+                return@repeat
+            }
+            if (reply.isNotBlank()) return reply.toString()
+        }
+        throw IllegalStateException("模型没有返回内容")
     }
 
     companion object {
@@ -511,8 +648,53 @@ class Workbench(
         private const val LOG_LIMIT = 60
         /** 最多回修几轮。 */
         const val FIX_ROUNDS = 2
-        /** 每块材料的字数上限。 */
-        const val CHUNK = 30_000
+        private const val EMPTY_ATTEMPTS = 3
+        /**
+         * 工作台的 agent 请求一律流式：中转网关（如 tokenrhythm）对一次生成太久、一直没数据的非流式请求会 504 掐断。
+         * 回调本身不显示；正文开始流出后断开就不再重发（[Retry]），只有思考阶段断开会重发。
+         */
+        private val KEEP_STREAMING: (String) -> Unit = {}
+        private const val EMPTY_NUDGE = "（上次只在思考里写完就停了，正文是空的。这次思考从简，把结果直接写在正文里。）"
+
+        /**
+         * 没有正文时重要用的配置：开了思考档就降到「低」；额度被思考用完（结束原因 length）再把输出上限翻倍、至少 32k、最多 64k。
+         * 没设思考档（模型默认思考）不硬塞 reasoning_effort，有的接口不认。
+         */
+        internal fun relaxed(config: ModelConfig, e: LlmException): ModelConfig = config.copy(
+            reasoning = config.reasoning?.let { if (it.ordinal > dev.gorp.app.data.llm.Reasoning.LOW.ordinal) dev.gorp.app.data.llm.Reasoning.LOW else it },
+            maxTokens = if (e.outOfTokens) (config.maxTokens * 2).coerceIn(32_768, 65_536).coerceAtLeast(config.maxTokens) else config.maxTokens,
+        )
+
+        /** 没有正文时重要用的提示：接在最后一条用户消息末尾，不加新轮次。 */
+        internal fun nudged(prompt: Prompt): Prompt {
+            val last = prompt.messages.lastOrNull()?.takeIf { it.role == "user" } ?: return prompt.copy(messages = prompt.messages + PromptMessage("user", EMPTY_NUDGE))
+            return prompt.copy(messages = prompt.messages.dropLast(1) + last.copy(text = last.text + "\n\n" + EMPTY_NUDGE))
+        }
+        const val READ_WHOLE = "full"
+        const val READ_INDEX = "index"
+        /** 模型没填上下文长度、按名字也猜不出时按这么多估。 */
+        private const val DEFAULT_CONTEXT = 64_000
+        /**
+         * 一次全给最多占上下文的比例，再扣掉回复和系统提示的余量。[estimateTokens] 按一字一 token 算中文，
+         * 比 DeepSeek 实际多算约一倍（6.5 万字的材料实测约 3.4 万 token），所以比例不用再压得很低。
+         */
+        private const val FIT_RATIO = 0.7
+        private const val FIT_RESERVE = 8_000
+        /** 精读笔记的回复余量。 */
+        private const val READ_REPLY = 8_000
+        private const val CATALOG_KEYS = 80
+        /** 精读之后各步的目录前面都带这句：笔记已经覆盖全文，只按需查。 */
+        private const val TRUST_NOTES = "精读笔记和结构分析已覆盖全文，不要逐部分重读整卡；只在要核对或要改的具体原文时，用 search_card、read_entries 或 read_part 读那几处"
+        /**
+         * 每步一次 agent 调用的输入 token 预算（多轮工具调用累计）；到了就不再给工具，让它凭已有资料作答。
+         * 按 18 万字的卡实测：分析、契约、阶段要求各自把整卡重读一遍，每步 20 万上下；记录表逐张跑 6 个 agent 共 55 万。
+         */
+        val STEP_BUDGET = mapOf(
+            Step.READ to 300_000, Step.ANALYZE to 120_000, Step.CONTRACT to 60_000, Step.GUIDE to 80_000, Step.SHEETS to 120_000,
+            Step.BOOK to 150_000, Step.REGEX to 120_000, Step.VERIFY to 100_000, Step.FIX to 80_000,
+        )
+        /** 回修一轮最多几次工具：只改未过项，用不着默认的 24 次。 */
+        const val FIX_CALLS = 12
         private const val REPLACE_PREVIEW = 600
         private const val NOTE_PREVIEW = 120
         private const val ANALYSIS_PREVIEW = 6000
@@ -528,7 +710,29 @@ class Workbench(
         )
         private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = false }
 
-        private val SYSTEM = """你是 GoRP 的角色卡改造工程师。GoRP 是原生的互动小说应用，每一轮分几个阶段，各用自己的模型和预设：
+        /** 被杀后连续自动续跑几次没进展就不再续。 */
+        const val RESUME_LIMIT = 3
+
+        internal fun readActives(file: File): Map<String, Active> =
+            runCatching { json.decodeFromString(MapSerializer(String.serializer(), Active.serializer()), file.readText()) }.getOrNull().orEmpty()
+
+        /** [active] 为 null 时删掉这张卡的标记；都删完就删文件。 */
+        internal fun writeActive(file: File, cardId: String, active: Active?) {
+            val all = readActives(file).let { if (active == null) it - cardId else it + (cardId to active) }
+            if (all.isEmpty()) { file.delete(); return }
+            file.parentFile?.mkdirs()
+            file.writeText(json.encodeToString(MapSerializer(String.serializer(), Active.serializer()), all))
+        }
+
+        /** 只把用量写回进度文件（其他字段以文件为准，不拿可能更旧的内存进度覆盖）；文件不在或没变时返回 null。 */
+        internal fun keepSpent(file: File, spent: Map<String, Spent>): Run? {
+            if (!file.exists()) return null
+            val run = runCatching { json.decodeFromString<Run>(file.readText()) }.getOrNull() ?: return null
+            if (run.spent == spent) return null
+            return run.copy(spent = spent).also { file.writeText(json.encodeToString(Run.serializer(), it)) }
+        }
+
+        private val SYSTEM ="""你是 GoRP 的角色卡改造工程师。GoRP 是原生的互动小说应用，每一轮分几个阶段，各用自己的模型和预设：
 1. 构思：列出与本轮相关的前情（人物、地点、伏笔），规划本轮走向；
 2. 正文：只写小说正文，以及卡要求的格式标记（状态栏占位、选项块等，由卡的正则在显示时渲染成 HTML）；<initvar>、<UpdateVariable> 这类变量协议块 GoRP 在显示和发送时自动去掉，不用为它们写正则；
 3. 填表：用 SQL 更新记录表（TavernDB 风格：建表语句定列和约束，每张表有填表规则）；MVU 卡同时由后台按 [mvu_update] 规则结算变量；
@@ -580,17 +784,69 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             }
         }.filter { it.isNotBlank() }
 
-        /** 拼成不超过 [CHUNK] 字的块；单条太长的切开。 */
-        fun chunks(parts: List<String>): List<String> {
-            val out = mutableListOf<String>()
-            val current = StringBuilder()
-            for (part in parts.flatMap { if (it.length > CHUNK) it.chunked(CHUNK) else listOf(it) }) {
-                if (current.isNotEmpty() && current.length + part.length + 2 > CHUNK) { out += current.toString(); current.clear() }
-                if (current.isNotEmpty()) current.append("\n\n")
-                current.append(part)
+        /** 粗估 token：中日韩字一字一个，其余约三字一个。 */
+        fun estimateTokens(text: String): Int {
+            val cjk = text.count { it.code in 0x2E80..0x9FFF || it.code in 0xAC00..0xD7AF || it.code in 0xF900..0xFAFF || it.code in 0xFF00..0xFFEF }
+            return cjk + ((text.length - cjk) * 0.3).toInt()
+        }
+
+        /** 全部材料一次放得进模型上下文（留足余量）就不用目录和工具。 */
+        fun fits(parts: List<String>, contextSize: Int, maxTokens: Int): Boolean {
+            // 笔记最多 4000 字，回复只需留 [READ_REPLY]，不用扣满 maxTokens（设成 16k、32k 时会把能全给的卡挤进目录模式）。
+            val budget = (contextSize.takeIf { it > 0 } ?: DEFAULT_CONTEXT) * FIT_RATIO - minOf(maxTokens, READ_REPLY) - FIT_RESERVE - estimateTokens(SYSTEM)
+            return parts.sumOf { estimateTokens(it) + 2 } <= budget
+        }
+
+        /** 没填上下文长度时按模型名猜（[ContextWindow.guess]）；实测 6.5 万字的卡按 64k 算进了目录模式，6 次请求重发对话花了 16.5 万输入。 */
+        private fun fits(parts: List<String>, config: ModelConfig) =
+            fits(parts, config.contextSize.takeIf { it > 0 } ?: ContextWindow.guess(config.model), config.maxTokens)
+
+        /** 目录模式下直接给全文的部分（[material] 的下标）：基本信息、第一个开场白、启用的常驻条目。 */
+        fun given(card: CharacterCard, parts: List<String>): List<Int> {
+            val entries = card.book?.entries.orEmpty()
+            val constant = entries.indices.filter { entries[it].constant && entries[it].enabled }.map { "【世界书 $it「" }
+            return parts.indices.filter { index ->
+                index == 0 || parts[index].startsWith("【开场白 1】") || constant.any { parts[index].startsWith(it) }
             }
-            if (current.isNotEmpty()) out += current.toString()
-            return out.ifEmpty { listOf("（空卡）") }
+        }
+
+        /** 给 agent 的材料目录：世界书每条的序号、标题、关键词、常驻/关闭/重复、字数、所属书；正则、预设条目、开场白的概况。 */
+        fun catalog(card: CharacterCard, preset: Preset?, parts: List<String>, spans: List<Pair<String, Int>> = emptyList()): String = buildString {
+            val entries = card.book?.entries.orEmpty()
+            // 合并后的条目按书连续排；数目对不上（书改过）就不标。
+            val owners = if (spans.sumOf { it.second } == entries.size) spans.flatMap { (name, count) -> List(count) { name } } else emptyList()
+            val seen = mutableMapOf<String, Int>()
+            appendLine("世界书 ${entries.size} 条（常驻且启用的已给全文，其余用 read_entries 按序号或关键词批量读）：")
+            entries.forEachIndexed { index, entry ->
+                val text = entry.content.trim()
+                val first = if (text.isEmpty()) null else seen.putIfAbsent(text, index)
+                val flags = listOfNotNull(
+                    if (entry.constant) "常驻" else entry.keys.takeIf { it.isNotEmpty() }?.joinToString(",")?.let { "关键词：" + it.take(CATALOG_KEYS) },
+                    "关闭".takeIf { !entry.enabled },
+                    first?.let { "重复#$it" },
+                    "${entry.content.length} 字",
+                    owners.getOrNull(index)?.let { "书：$it" },
+                )
+                appendLine("#$index「${entry.comment}」 ${flags.joinToString(" · ")}")
+            }
+            val regex = (card.extensions["regex_scripts"] as? JsonArray).orEmpty()
+            if (regex.isNotEmpty()) {
+                appendLine("正则 ${regex.size} 条（read_part 读详情）：")
+                regex.forEachIndexed { index, item ->
+                    val raw = item as? JsonObject
+                    fun str(key: String) = (raw?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    appendLine("$index「${str("scriptName")}」 查找：${str("findRegex").take(CATALOG_KEYS)}")
+                }
+            }
+            preset?.let { chat ->
+                val items = chat.enabled.filter { !it.marker && it.content.isNotBlank() }
+                appendLine("聊天预设「${chat.name}」启用条目 ${items.size} 条、正则 ${chat.regex.size} 条（read_part 读）：")
+                items.forEach { appendLine("「${it.name}」 ${it.role} · ${it.content.length} 字") }
+            }
+            if (card.openings.isNotEmpty()) {
+                appendLine("开场白 ${card.openings.size} 个（第 1 个已给全文，其余 read_part 读）：" + card.openings.mapIndexed { index, it -> "${index + 1}:${it.text.length}字" }.joinToString(" "))
+            }
+            append("材料共 ${parts.size} 部分，read_part 的序号：" + parts.indices.joinToString(" ") { index -> "$index=" + parts[index].substringBefore('\n').take(24) }.take(4000))
         }
 
         internal fun describeRegex(item: JsonElement): String {
@@ -606,15 +862,30 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             }
         }
 
-        private fun readTask(card: CharacterCard, index: Int, total: Int, chunk: String) = """这是角色卡「${card.name}」材料的第 ${index + 1}/$total 块。精读后写阅读笔记（不超过 1500 字），供之后整体分析：
-- 世界观、主要人物和关系、剧情主线与可能的走向；
+        private const val READ_POINTS = """- 世界观、主要人物和关系、剧情主线与可能的走向；
 - 卡的机制：变量（MVU 的 initvar / mvu_update 规则、变量结构）、状态栏和选项等输出格式、需要模型输出的特殊标记（记下每种输出用的包裹标签，对应统一标签里的哪个）；
-- 世界书的组织方式（常驻与触发、作用）；正则在做什么（隐藏、渲染 HTML、清理发送内容）；
+- 世界书的组织方式（常驻与触发、作用，按序号点出关键条目）；正则在做什么（隐藏、渲染 HTML、清理发送内容）；
 - 哪些信息适合用记录表跟踪，哪些适合放进纪要；
 - 对构思、正文、填表、总结各阶段有启发的要求。
-只写笔记，不复述原文。
+只写笔记，不复述原文。"""
 
-$chunk"""
+        private fun readAllTask(card: CharacterCard, material: String) = """以下是角色卡「${card.name}」的全部材料。精读后写阅读笔记（不超过 4000 字），供之后整体分析：
+$READ_POINTS
+
+$material"""
+
+        private fun readIndexTask(card: CharacterCard, catalog: String, given: String) = """角色卡「${card.name}」材料太多，下面先给目录和必读的全文（基本信息、第一个开场白、常驻条目）。
+按目录挑要紧的用工具读：read_entries 按世界书序号（如 "3,5-8"）或关键词批量读条目，read_part 读开场白、正则、预设条目，search_card 搜原文。
+每轮请求都会把之前读到的全文重发一遍，读得越碎越贵：先看完目录，把要读的条目一次列全用一个 read_entries 读完（同一轮可以并排发多个工具调用），争取一两轮读完就写笔记。
+机制相关的（变量规则、状态栏、输出格式、正则涉及的）和撑起世界观、主要人物的条目要读到；标了「关闭」「重复」的可以跳过。之后要改的条目必须先读过原文。
+读够了写阅读笔记（不超过 4000 字），供之后整体分析：
+$READ_POINTS
+
+【目录】
+$catalog
+
+【必读全文】
+$given"""
 
         private fun analyzeTask(card: CharacterCard, inventory: Inventory, notes: List<String>) = """以下是角色卡「${card.name}」的部件盘点和各块的阅读笔记。整合成一份结构分析（2000 字以内），作为后续改造的依据。笔记有疑问或缺细节时用工具查卡原文；卡改编自已有作品时联网核对原作的人物和设定。分节写：
 1. 卡的类型与玩法；2. 世界观与人物要点；3. 输出格式约定（正文里要有哪些标记、状态栏/选项怎么出；列出旧标签到统一标签的改写表，以及卡里哪些地方用到它们）；
@@ -637,37 +908,22 @@ ${preset?.let { "- 这张卡用聊天预设「${it.name}」写正文（材料里
 【结构分析】
 $analysis"""
 
-        private fun sheetPlanTask(analysis: String, base: List<Sheet>) = buildString {
-            append("根据结构分析，规划这张卡的记录表。记录表由后台每轮用 SQL 更新，用来跟踪正文里会变的状态。\n")
+        /** 记录表一次设计完：逐张决定 keep / edit / drop / new，edit 和 new 的同时给出整张表。 */
+        private fun sheetsTask(analysis: String, base: List<Sheet>) = buildString {
+            append("根据结构分析，一次设计好这张卡的全部记录表。记录表由后台每轮用 SQL 更新，用来跟踪正文里会变的状态。\n")
             if (base.isNotEmpty()) {
-                append("下面是用户选用的模板（只列概要）。逐张决定：keep 原样保留；edit 按本卡改写（改列或改规则）；drop 去掉（本卡用不上）。缺的状态用 new 加表。\n\n【模板】\n")
-                base.forEach { sheet ->
-                    val flags = listOfNotNull("随总结".takeIf { sheet.periodic }, "按行触发".takeIf { sheet.keyed }, sheet.schema.maxRows?.let { "最多 $it 行" })
-                    append("- ${sheet.name}（${sheet.schema.columns.drop(1).joinToString("、") { it.label }}）${flags.joinToString(" · ")}：${sheet.note.replace('\n', ' ').take(NOTE_PREVIEW)}\n")
-                }
+                append("下面是用户选用的模板。逐张决定：keep 原样保留；edit 按本卡改写（改列或改规则）；drop 去掉（本卡用不上）。缺的状态用 new 加表。\n\n【模板】\n")
+                base.forEach { sheet -> append(json.encodeToString(Sheet.serializer(), sheet)).append('\n') }
             } else {
                 append("没有模板，设计 4-8 张表，全部用 new。\n")
             }
             append(
                 """
-只输出 JSON 数组，每张表一项，why 一句话：[{"name":"表名","action":"keep|edit|drop|new","why":"…"}]
-
-【结构分析】
-$analysis""",
-            )
-        }
-
-        private fun sheetTask(analysis: String, item: SheetPlan, template: Sheet?, others: List<String>) = buildString {
-            append(
-                if (template != null) "按本卡改写记录表「${item.name}」：${item.why}\n\n【模板原表】\n${json.encodeToString(Sheet.serializer(), template)}\n"
-                else "为本卡设计记录表「${item.name}」：${item.why}\n",
-            )
-            append(
-                """
-其他表：${others.joinToString("、").ifEmpty { "无" }}（不要和它们重复）。
-ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，第一列必须是 row_id INTEGER PRIMARY KEY（单行表加 CHECK(row_id = 1)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
-periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。
-只输出这一张表的 JSON：{"name":"${item.name}","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}
+edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，第一列必须是 row_id INTEGER PRIMARY KEY（单行表加 CHECK(row_id = 1)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
+periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
+拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
+只输出 JSON 数组，每张表一项，why 一句话：
+[{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"new","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
 
 【结构分析】
 $analysis""",
@@ -677,7 +933,8 @@ $analysis""",
         private fun contractTask(card: CharacterCard, inventory: Inventory, analysis: String) = """动手改造「${card.name}」之前先定契约，后面每一步都要遵守，最后逐项验收：
 - goal：一两句话，这次改造要达成什么、明确不做什么；
 - keep：红线 3-8 条，改造中绝不能破坏的东西（核心设定、人设锚点、关键的格式标记和显示效果、作者的明确要求），写出具体名字；
-- accept：验收项 3-8 条，只针对工作台能产出的东西：四段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、正则（开场白和变量结构不改）；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
+- accept：验收项 3-8 条，只针对工作台能产出的东西：四段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则（开场白和变量结构不改）；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
+  聊天预设不在产出范围：预设文件（条目和预设正则）工作台不改，预设里的旧标签由 GoRP 运行时统一（显示和发给后台阶段时都认旧写法），验收项不要涉及改预设；
   其中固定一条：${Tags.ACCEPT}。
 只输出 JSON：{"goal":"…","keep":["…"],"accept":["…"]}
 
@@ -689,6 +946,7 @@ $analysis"""
 
         private fun reviewTask(card: CharacterCard, contract: Contract, run: Run, checks: List<Check>) = buildString {
             append("你是独立的验收人，对「${card.name}」的改造结果挑错。逐条对照契约的验收项和红线判断，没把握就判不通过，note 写依据或问题（一句话）。\n")
+            append("产出只有阶段要求、记录表、世界书改动、卡的正则：聊天预设不归工作台改，预设里的旧标签由 GoRP 运行时统一，验收项要求改预设的判通过并在 note 注明不在范围；文字里说明性地提到旧标签（如「把 <game> 改写为 <content>」）不算残留。\n")
             // 显示的真实顺序，免得把引擎本来就会做的事当成缺陷。
             append(
                 "GoRP 显示一楼时的顺序：先按该楼变量快照展开变量宏（stat_data 里的顶层变量名可以直接写 {{体力}}，带说明的 [值,\"说明\"] 只取 值，嵌套的写 {{角色.艾拉.好感度}}），" +
@@ -713,12 +971,16 @@ $analysis"""
             checks.forEach { append(if (it.pass) "通过：" else "未过：").append(it.item).append(it.note.takeIf(String::isNotBlank)?.let { "（$it）" }.orEmpty()).append('\n') }
         }
 
-        private fun fixTask(card: CharacterCard, contract: Contract, run: Run, failed: List<Check>, entries: List<WorldEntry>) = buildString {
+        internal fun fixTask(card: CharacterCard, contract: Contract, run: Run, failed: List<Check>, entries: List<WorldEntry>) = buildString {
             append("「${card.name}」的改造结果验收没过。针对下面的未过项回修，只改和它们有关的地方，已经通过的不要动，红线不能碰。\n")
             append("能改的只有四样：阶段要求、记录表、世界书改动、正则。开场白、变量结构、原卡内容改不了；某项只能靠这些改的，就不管它。\n")
-            append("改之前用工具核实（test_regex / render_opening 看显示，test_book 看触发，check_sheet 校验表）。\n\n【未过项】\n")
+            append("改之前用测试工具核实（test_regex / render_opening 看显示，test_book 看触发，check_sheet 校验表）。\n")
+            // 实测回修 24 次工具里 15 次在重读整卡：结构分析和现在的改造结果都在下面，卡只按未过项点名的地方查。
+            append("不要重读整卡：下面的结构分析和改造结果已经是全文的结论；只有某个未过项点名的条目或原文要对一下时，用 read_entries 或 search_card 读那一两处。\n\n【未过项】\n")
             failed.forEach { append("- ").append(it.item).append(it.note.takeIf(String::isNotBlank)?.let { note -> "：$note" }.orEmpty()).append('\n') }
-            append("\n").append(describe(contract)).append("\n\n【现在的改造结果】\n")
+            append("\n").append(describe(contract))
+            run.analysis?.let { append("\n\n【结构分析】\n").append(it.take(ANALYSIS_PREVIEW)) }
+            append("\n\n【现在的改造结果】\n")
             append(reviewTask(card, contract, run, emptyList()).substringAfter("【阶段要求】").substringBefore("【程序检查】").let { "【阶段要求】$it" })
             val book = BookEdits.apply(card.book, run.book)?.entries.orEmpty()
             if (book.size > entries.size) {
@@ -778,6 +1040,9 @@ $analysis"""
                 changes += "正则 ${items.size} 处"
             }
             if (changes.isEmpty()) return null
+            // 回修补上了之前没成的步骤，就不再算它失败。
+            val patched = listOfNotNull(Step.SHEETS.name.takeIf { out.sheets !== run.sheets }, Step.BOOK.name.takeIf { out.book !== run.book }, Step.REGEX.name.takeIf { out.regex !== run.regex })
+            out = out.copy(errors = out.errors - patched.toSet())
             val note = (obj["note"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
             return out to (changes.joinToString("；") + note?.let { "\n$it" }.orEmpty())
         }
@@ -962,6 +1227,10 @@ $analysis
         /** 程序能查的：阶段要求齐不齐、表有没有规则和索引列、开场白用新正则显示后还有没有漏渲染的标记。 */
         fun checks(card: CharacterCard, inventory: Inventory, run: Run, preset: Preset? = null): List<Check> = buildList {
             val guidance = run.guidance
+            run.errors.forEach { (step, message) ->
+                val label = Step.entries.firstOrNull { it.name == step }?.label ?: step
+                add(Check("${label}产出可用", false, "几次都没过校验，沿用原样：$message"))
+            }
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
             run.sheets?.let { sheets ->
@@ -993,10 +1262,13 @@ $analysis
                 val left = MACRO.findAll(shown).map { it.value }.distinct().take(8).toList()
                 add(Check("显示文本里没有没展开的宏", left.isEmpty(), left.joinToString(" ").takeIf { left.isNotEmpty() }?.let { "还留着：$it" }.orEmpty()))
             }
-            // 统一标签：能改的地方（阶段要求、启用的世界书条目）不该再有旧写法；正则要连统一标签一起认。
+            // 统一标签：只查工作台自己写的（阶段要求、改了内容或新增的启用条目），没动的原文和聊天预设靠运行时认旧写法；
+            // 「把 <game> 改写为 <content>」这类说明性的提及不算残留。正则要连统一标签一起认。
+            val before = card.book?.entries.orEmpty().size
+            val rewritten = run.book.orEmpty().filter { it.action == "edit" && "content" in it.fields }.mapNotNull { it.index }.toSet()
             val texts = listOfNotNull(guidance?.plan, guidance?.write, guidance?.update, guidance?.summary) +
-                book?.entries.orEmpty().filter { it.enabled }.map { it.content }
-            val old = Tags.aliases(texts.joinToString("\n"))
+                book?.entries.orEmpty().filterIndexed { index, entry -> entry.enabled && (index in rewritten || index >= before) }.map { it.content }
+            val old = Tags.leftovers(texts.joinToString("\n"))
             add(Check("阶段要求和世界书用统一标签", old.isEmpty(), old.joinToString(" ").takeIf { old.isNotEmpty() }?.let { "还有旧标签：$it" }.orEmpty()))
             val write = guidance?.write.orEmpty()
             add(Check("正文要求写明 <content> 和 <options>", "<content>" in write && "<options>" in write, listOf("<content>", "<options>").filter { it !in write }.joinToString(" ", "缺：").takeIf { "缺：" != it }.orEmpty()))
@@ -1013,6 +1285,11 @@ $analysis
                     else -> ""
                 }
                 add(Check("正则认 <${rename.name}>（原 <${rename.old}>）", note.isEmpty(), note))
+            }
+            // 目录 + 按需读：改动和关闭的世界书条目得是 agent 读过原文的（一次全给时全算读过）。
+            if (run.readMode.isNotEmpty()) {
+                val unread = run.book.orEmpty().filter { it.action != "add" }.mapNotNull { it.index }.distinct().filter { it !in run.readEntries }
+                add(Check("改动的世界书条目都读过", unread.isEmpty(), unread.joinToString("、", "没读过就改了：") { "#$it" }.takeIf { unread.isNotEmpty() }.orEmpty()))
             }
             addAll(openingChecks(card, run.openings))
         }
@@ -1124,6 +1401,20 @@ $analysis
             val duplicate = sheets.groupingBy { it.schema.table }.eachCount().filterValues { it > 1 }.keys
             if (duplicate.isNotEmpty()) throw IllegalArgumentException("表名 ${duplicate.joinToString()} 重复")
             return sheets
+        }
+
+        /** 一次设计的全部表：先按 [sheetPlan] 校验规划，再逐张校验 edit / new 带的 sheet，错误一起报，最后按规划拼好。 */
+        fun design(element: JsonElement, base: List<Sheet>): Pair<List<SheetPlan>, List<Sheet>> {
+            val plan = sheetPlan(element, base)
+            val items = (element as JsonArray).mapNotNull { it as? JsonObject }
+            val errors = mutableListOf<String>()
+            val drafts = plan.filter { it.action == "edit" || it.action == "new" }.mapNotNull { item ->
+                val raw = items.firstOrNull { (it["name"] as? JsonPrimitive)?.contentOrNull == item.name }?.get("sheet")
+                if (raw == null) { errors += "「${item.name}」是 ${item.action}，要带 sheet"; return@mapNotNull null }
+                runCatching { item.name to sheet(raw, item.name) }.getOrElse { errors += "「${item.name}」${it.message}"; null }
+            }.toMap()
+            if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
+            return plan to assemble(plan, base, drafts)
         }
 
         /** 按逐条的 keep / drop / edit / add 改出新的 regex_scripts；查找式都要能编译。 */

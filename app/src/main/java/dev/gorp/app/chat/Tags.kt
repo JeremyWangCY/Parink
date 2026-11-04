@@ -3,7 +3,8 @@ package dev.gorp.app.chat
 /**
  * GoRP 的统一输出标签。各家预设和卡给同一种输出起的名字五花八门（正文 <game> / <content>，选项 <options> / <choice>，
  * 思维链 <thinking> / <think_nya~> …），工作台初始化和改造时把卡、世界书、正则、阶段要求里的写法都改成这一套。
- * 引擎只认这一套：显示时卡正则没处理掉的，按 [Tag.shown] 拆掉标签或整块隐藏；发给模型时按 [Tag.sent] 保留或整块去掉。
+ * 引擎按这一套处理（旧写法 [Tag.aliases] 也认，聊天预设不改，靠这里兜底）：显示时卡正则没处理掉的，按 [Tag.shown] 拆掉标签或整块隐藏；
+ * 发给模型时按 [Tag.sent] 保留或整块去掉；后台阶段按 [content] 取正文。
  * 变量协议（<UpdateVariable>、<initvar>、<StatusPlaceHolderImpl/>）和出图块（<imgthink>、image###）沿用原名，不在这里。
  * 吐槽、弹幕、小剧场这类非通用块（<tucao>、<danmu>…）各家功能不同，也不统一：保持原名，显示和发送照卡自己的正则走。
  */
@@ -30,14 +31,20 @@ object Tags {
 
     operator fun get(name: String): Tag = byName.getValue(name)
 
-    private fun open(name: String) = "<${Regex.escape(name)}(?:\\s[^<>]*)?>"
-    private fun close(name: String) = "</${Regex.escape(name)}\\s*>"
+    /**
+     * 运行时统一名和旧写法都认：聊天预设工作台不改，预设叫模型写 <game>、<choice> 时，显示、回传和后台阶段取正文照样按统一标签处理。
+     * 长的写在前，免得 <think> 先吃掉 <think_nya~> 的前缀。
+     */
+    private fun names(tag: Tag) = (listOf(tag.name) + tag.aliases).sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+    private fun open(tag: Tag) = "<(?:${names(tag)})(?:\\s[^<>]*)?>"
+    private fun close(tag: Tag) = "</(?:${names(tag)})\\s*>"
     /** 整块；没收尾的（还在流式输出、或模型忘了收）吃到结尾。 */
-    private fun block(name: String) = Regex(open(name) + "[\\s\\S]*?(?:" + close(name) + "|$)", RegexOption.IGNORE_CASE)
-    private fun bare(name: String) = Regex(open(name) + "|" + close(name), RegexOption.IGNORE_CASE)
+    private fun block(tag: Tag) = Regex(open(tag) + "[\\s\\S]*?(?:" + close(tag) + "|$)", RegexOption.IGNORE_CASE)
+    private fun bare(tag: Tag) = Regex(open(tag) + "|" + close(tag), RegexOption.IGNORE_CASE)
 
-    private val blocks = ALL.associate { it.name to block(it.name) }
-    private val bares = ALL.associate { it.name to bare(it.name) }
+    private val blocks = ALL.associate { it.name to block(it) }
+    private val bares = ALL.associate { it.name to bare(it) }
+    private val spellings = ALL.associate { tag -> tag.name to listOf(tag.name) + tag.aliases }
     private val aliasPatterns = ALL.flatMap { tag -> tag.aliases.map { alias -> Triple(alias, tag.name, Regex("</?${Regex.escape(alias)}(?=[\\s>/])", RegexOption.IGNORE_CASE)) } }
     private val BLANKS = Regex("(?:[ \\t]*\\r?\\n){3,}")
 
@@ -51,7 +58,7 @@ object Tags {
         if (!text.contains('<')) return text
         var out = text
         for (tag in ALL) {
-            if (!out.contains("<" + tag.name, ignoreCase = true) && !out.contains("</" + tag.name, ignoreCase = true)) continue
+            if (spellings.getValue(tag.name).none { out.contains("<$it", ignoreCase = true) || out.contains("</$it", ignoreCase = true) }) continue
             val (regex, replacement) = rule(tag) ?: continue
             out = out.replace(regex, replacement)
         }
@@ -61,8 +68,8 @@ object Tags {
     /** 契约里固定的一条验收项：初始化时定死，之后验收和改造都按它查。 */
     val ACCEPT = "输出使用统一标签：正文包在 <content>…</content> 里，选项包在 <options>…</options> 里，其余输出也用统一标签表里的名字"
 
-    private val CONTENT_BLOCK = Regex("<content(?:\\s[^<>]*)?>([\\s\\S]*?)(?:</content\\s*>|$)", RegexOption.IGNORE_CASE)
-    private val OPTIONS_BLOCK = Regex("<options(?:\\s[^<>]*)?>([\\s\\S]*?)</options\\s*>", RegexOption.IGNORE_CASE)
+    private val CONTENT_BLOCK = Regex(open(get("content")) + "([\\s\\S]*?)(?:" + close(get("content")) + "|$)", RegexOption.IGNORE_CASE)
+    private val OPTIONS_BLOCK = Regex(open(get("options")) + "([\\s\\S]*?)" + close(get("options")), RegexOption.IGNORE_CASE)
     /** 选项行前面的编号、项目符号、「选项一：」之类。 */
     private val OPTION_PREFIX = Regex("^(?:[-*+•>]\\s*|\\d{1,2}[.、)）:：]\\s*|[A-Da-d][.、)）:：]\\s*|选项\\s*[一二三四五六七八九十\\d]+\\s*[:：.、]?\\s*|<option(?:\\s[^<>]*)?>)+")
 
@@ -108,6 +115,14 @@ object Tags {
 
     /** 同 [renames]，"<game>→<content>" 这样的文字。 */
     fun aliases(text: String): List<String> = renames(text).map(Rename::toString)
+
+    /** 说明改名的话：「把 <game> 改写为 <content>」「不要用 <choice>」「以统一标签为准」。 */
+    private val EXPLAIN = Regex("旧|改写|改成|改为|换成|替换|代替|取代|不要|别用|不再|而非|而不是|兼容|都认|为准|→|->")
+
+    /** 真正还在用的旧标签：去掉说明性的提及（同一行在讲改名，或同一行写了对应的统一标签）。格式同 [aliases]。 */
+    fun leftovers(text: String): List<String> = text.lines().flatMap { line ->
+        renames(line).filter { rename -> !EXPLAIN.containsMatchIn(line) && !Regex("</?${rename.name}(?=[\\s>/])", RegexOption.IGNORE_CASE).containsMatchIn(line) }
+    }.distinct().map(Rename::toString)
 
     /**
      * 一处改名之后正则跟上了没有：拿 `<旧>样例</旧>` 和 `<新>样例</新>` 各试一次，认旧写法的正则都得也认新写法，

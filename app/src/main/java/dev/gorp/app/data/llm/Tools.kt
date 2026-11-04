@@ -165,8 +165,10 @@ object ToolWire {
                     if (!thinking) temperature?.let { put("temperature", it) }
                     if (!thinking) sampling.topP?.let { put("top_p", it) }
                     if (!thinking) sampling.topK?.let { put("top_k", it) }
-                    if (system.isNotBlank()) put("system", system)
-                    put("messages", JsonArray(merge(list, "content", ::claudeBlocks)))
+                    // Claude 的提示词缓存要显式打断点：系统提示一个（连同前面的工具一起缓存，工作台各步共用），
+                    // 最后一条消息一个（工具循环每轮只在末尾追加，上一轮整段都能命中）。不到起步长度时服务端自己忽略。
+                    if (system.isNotBlank()) putJsonArray("system") { addJsonObject { put("type", "text"); put("text", system); put("cache_control", EPHEMERAL) } }
+                    put("messages", JsonArray(cacheLast(merge(list, "content", ::claudeBlocks))))
                     if (tools.isNotEmpty()) putJsonArray("tools") {
                         tools.forEach { tool -> addJsonObject { put("name", tool.name); put("description", tool.description); put("input_schema", tool.parameters) } }
                     }
@@ -227,6 +229,19 @@ object ToolWire {
             out[out.lastIndex] = JsonObject(last + (key to joined))
         }
         return out
+    }
+
+    private val EPHEMERAL = buildJsonObject { put("type", "ephemeral") }
+
+    /** 给最后一条消息的最后一块打上缓存断点。 */
+    private fun cacheLast(messages: List<JsonObject>): List<JsonObject> {
+        val last = messages.lastOrNull() ?: return messages
+        val blocks = claudeBlocks(last["content"] ?: return messages)
+        val tail = blocks.lastOrNull() as? JsonObject ?: return messages
+        // 思维块不能打断点。
+        if ((tail["type"] as? JsonPrimitive)?.content?.endsWith("thinking") == true) return messages
+        val marked = JsonArray(blocks.dropLast(1) + JsonObject(tail + ("cache_control" to EPHEMERAL)))
+        return messages.dropLast(1) + JsonObject(last + ("content" to marked))
     }
 
     private fun claudeBlocks(content: JsonElement): JsonArray = when (content) {

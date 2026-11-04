@@ -219,6 +219,15 @@ class ChatEngine(
         card.copy(book = (card.book ?: CharacterBook(names[0], emptyList())).copy(name = names[0], entries = entries))
     }
 
+    /** [baseCard] 合并世界书的顺序：每本书的名字和条目数（工作台目录标所属书用）；只有卡内置一本时返回空表。 */
+    suspend fun bookSpans(cardId: String): List<Pair<String, Int>> = withContext(Dispatchers.IO) {
+        val card = rawCard(cardId)
+        val binding = books.binding(cardId)
+        val names = listOf(binding.primary ?: primaryBook(card)) + binding.additional
+        if (names.size == 1 && binding.primary == null && !books.exists(names[0])) return@withContext emptyList()
+        names.distinct().map { name -> name to bookEntries(cardId, card, name).orEmpty().count { it is JsonObject } }
+    }
+
     suspend fun create(cardId: String, opening: Opening?): String {
         val card = card(cardId)
         val now = System.currentTimeMillis()

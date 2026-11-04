@@ -22,9 +22,17 @@ class WorkbenchTools(
     private val web: Web?,
     private val draft: () -> JsonArray?,
     private val bookDraft: () -> List<BookEdits.Edit>? = { null },
+    alreadyRead: Set<Int> = emptySet(),
 ) {
-    /** 卡材料目录：每部分一行，给 agent 定位用。 */
-    fun toc(): String = parts.mapIndexed { index, part -> "#$index ${part.lineSequence().first().take(TITLE)}（${part.length} 字）" }.joinToString("\n")
+    /** 世界书条目序号 → 它在 [parts] 里的部分编号。 */
+    private val entryParts: Map<Int, Int> = parts.withIndex().mapNotNull { (at, part) -> ENTRY.find(part)?.groupValues?.get(1)?.toIntOrNull()?.let { it to at } }.toMap()
+
+    /** agent 读过全文的世界书条目序号（read_part 读到条目、read_entries），验收查改动覆盖用。 */
+    val readEntries: MutableSet<Int> = alreadyRead.toMutableSet()
+
+    /** 卡材料目录：每部分一行，给 agent 定位用；部分太多时只列前 [TOC_LINES] 行，其余靠搜索和按序号读。 */
+    fun toc(): String = parts.take(TOC_LINES).mapIndexed { index, part -> "#$index ${part.lineSequence().first().take(TITLE)}（${part.length} 字）" }.joinToString("\n") +
+        if (parts.size > TOC_LINES) "\n……共 ${parts.size} 部分，其余用 search_card 找、用 read_entries 按世界书序号或关键词批量读" else ""
 
     val readCard = listOf(
         tool(
@@ -38,6 +46,12 @@ class WorkbenchTools(
             required = listOf("index"),
             describe = { "读卡：#${it.int("index")}" },
         ) { args -> read(args.int("index") ?: throw IllegalArgumentException("缺参数 index"), args.int("offset") ?: 0) },
+        tool(
+            "read_entries", "批量读世界书条目全文：indices 按世界书序号（如 \"3,5-8\"），或 keyword 按标题、关键词、内容找。一次最多约 ${PAGE * 2} 字，读不完会列出剩下的序号。",
+            mapOf("indices" to ("string" to "世界书序号，逗号分隔，可写区间"), "keyword" to ("string" to "按字面找条目，不区分大小写")),
+            required = emptyList(),
+            describe = { "读条目：" + (it.optString("indices") ?: it.optString("keyword")).orEmpty().take(30) },
+        ) { args -> entries(args.optString("indices"), args.optString("keyword")) },
     )
 
     val webTools = WebTools.of(web)
@@ -147,8 +161,38 @@ class WorkbenchTools(
         return if (hits.isEmpty()) "没有找到「$query」" else hits.joinToString("\n") + if (hits.size >= MAX_HITS) "\n（只列前 $MAX_HITS 处）" else ""
     }
 
+    /** 按序号或关键词读世界书条目全文，记进 [readEntries]。 */
+    fun entries(indices: String?, keyword: String?): String {
+        val wanted = when {
+            !indices.isNullOrBlank() -> indices.split(',', '，', ' ').filter(String::isNotBlank).flatMap { item ->
+                val range = item.split('-').mapNotNull { it.trim().toIntOrNull() }
+                when (range.size) {
+                    1 -> listOf(range[0])
+                    2 -> (range[0]..range[1]).take(MAX_ENTRIES)
+                    else -> throw IllegalArgumentException("看不懂序号：$item")
+                }
+            }.distinct()
+            !keyword.isNullOrBlank() -> entryParts.entries.sortedBy { it.key }.filter { parts[it.value].contains(keyword, ignoreCase = true) }.map { it.key }
+            else -> throw IllegalArgumentException("indices 和 keyword 至少给一个")
+        }
+        if (wanted.isEmpty()) return "没有找到「$keyword」"
+        val missing = wanted.filter { it !in entryParts }
+        val out = StringBuilder()
+        val left = mutableListOf<Int>()
+        for (index in wanted.filter { it in entryParts }) {
+            val part = parts[entryParts.getValue(index)]
+            if (out.isNotEmpty() && out.length + part.length > PAGE * 2) { left += index; continue }
+            out.append(part.take(PAGE * 2)).append("\n\n")
+            readEntries += index
+        }
+        if (missing.isNotEmpty()) out.append("没有这些序号：").append(missing.joinToString(",")).append('\n')
+        if (left.isNotEmpty()) out.append("还没读：").append(left.joinToString(",")).append("（再调一次 read_entries）")
+        return out.toString().trim()
+    }
+
     fun read(index: Int, offset: Int): String {
         val part = parts.getOrNull(index) ?: throw IllegalArgumentException("部分编号 0-${parts.lastIndex}")
+        entryParts.entries.firstOrNull { it.value == index }?.let { readEntries += it.key }
         val start = offset.coerceIn(0, part.length)
         val end = (start + PAGE).coerceAtMost(part.length)
         return part.substring(start, end) + if (end < part.length) "\n（未完，下一段 offset=$end，共 ${part.length} 字）" else ""
@@ -159,6 +203,9 @@ class WorkbenchTools(
         private const val MAX_HITS = 20
         private const val CONTEXT = 60
         private const val PAGE = 6000
+        private const val TOC_LINES = 400
+        private const val MAX_ENTRIES = 200
+        private val ENTRY = Regex("^【世界书 (\\d+)「")
         const val PREVIEW = 4000
         private val SQL_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
         /** 显示后还留着的宏；{{// 注释}} 和 {{trim}} 一类不是变量，不算。花括号在 ICU 上必须转义。 */

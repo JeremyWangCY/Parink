@@ -1,7 +1,10 @@
 package dev.gorp.app.chat
 
 import dev.gorp.app.data.card.CardProfiles
+import dev.gorp.app.data.card.CardProfiles.Spent
 import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.llm.Meter
+import dev.gorp.app.data.llm.Usage
 import dev.gorp.app.data.memory.Sheet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,12 +63,128 @@ class WorkbenchTest {
         assertThrows(IllegalArgumentException::class.java) { Workbench.regex(Workbench.parseJson(broken), original) }
     }
 
+    private val library = CharacterCard.from(
+        Json.parseToJsonElement(
+            """{"spec":"chara_card_v2","data":{"name":"测试卡","description":"设定","first_mes":"开场一","alternate_greetings":["开场二长一些"],
+            "character_book":{"entries":[{"comment":"总纲","constant":true,"content":"常驻内容"},{"comment":"城市","keys":["城","都"],"content":"城市内容"},
+              {"comment":"废弃","enabled":false,"content":"旧的"},{"comment":"城市副本","keys":["城"],"content":"城市内容"},{"comment":"关常驻","constant":true,"enabled":false,"content":"关了"}]}}}""",
+        ).jsonObject,
+    )
+
     @Test
-    fun chunksStayUnderLimit() {
-        val parts = List(5) { "x".repeat(Workbench.CHUNK / 2) } + "y".repeat(Workbench.CHUNK * 2)
-        val chunks = Workbench.chunks(parts)
-        assertTrue(chunks.all { it.length <= Workbench.CHUNK })
-        assertEquals(parts.sumOf { it.length }, chunks.sumOf { it.replace("\n\n", "").length })
+    fun catalogMarksEntries() {
+        val parts = Workbench.material(library)
+        val catalog = Workbench.catalog(library, null, parts, listOf("主书" to 3, "附加" to 2))
+        val lines = catalog.lines()
+        assertTrue(lines.first { it.startsWith("#0「总纲」") }.let { "常驻" in it && "书：主书" in it && "4 字" in it })
+        assertTrue(lines.first { it.startsWith("#1「城市」") }.let { "关键词：城,都" in it && "重复" !in it })
+        assertTrue(lines.first { it.startsWith("#2「废弃」") }.contains("关闭"))
+        assertTrue(lines.first { it.startsWith("#3「城市副本」") }.let { "重复#1" in it && "书：附加" in it })
+        assertTrue("开场白 2 个" in catalog)
+        // 书的条目数对不上就不标所属书。
+        assertFalse("书：" in Workbench.catalog(library, null, parts, listOf("主书" to 1)))
+        // 必读全文：基本信息、第一个开场白、启用的常驻条目（关掉的常驻不给）。
+        val given = Workbench.given(library, parts).map { parts[it].substringBefore('\n') }
+        assertEquals(listOf("【名字】", "【开场白 1】"), given.take(2))
+        assertEquals(1, given.count { it.startsWith("【世界书") })
+        assertTrue(given.last().startsWith("【世界书 0「总纲」"))
+    }
+
+    @Test
+    fun readEntriesByIndexOrKeyword() {
+        val parts = Workbench.material(library)
+        val tools = WorkbenchTools(library, parts, null, { null }, alreadyRead = setOf(0))
+        val byRange = tools.entries("1-2, 9", null)
+        assertTrue("城市内容" in byRange && "旧的" in byRange && "没有这些序号：9" in byRange)
+        assertEquals(setOf(0, 1, 2), tools.readEntries)
+        val byKeyword = tools.entries(null, "城市")
+        assertTrue("城市副本" in byKeyword)
+        assertEquals(setOf(0, 1, 2, 3), tools.readEntries)
+        assertTrue(tools.entries(null, "没有的词").startsWith("没有找到"))
+        assertThrows(IllegalArgumentException::class.java) { tools.entries(null, null) }
+        // read_part 读到条目也算读过。
+        tools.read(parts.indexOfFirst { it.startsWith("【世界书 4「") }, 0)
+        assertTrue(4 in tools.readEntries)
+    }
+
+    @Test
+    fun fitsEstimatesByModelContext() {
+        assertEquals(1000, Workbench.estimateTokens("字".repeat(1000)))
+        assertEquals(300, Workbench.estimateTokens("a".repeat(1000)))
+        val small = listOf("字".repeat(10_000))
+        assertTrue(Workbench.fits(small, 0, 4096))
+        assertFalse(Workbench.fits(small, 16_000, 4096))
+        val huge = List(50) { "字".repeat(10_000) }
+        assertFalse(Workbench.fits(huge, 0, 4096))
+        assertTrue(Workbench.fits(huge, 1_000_000, 8192))
+        // maxTokens 设得大也只留笔记的余量：6 万字在 128k 上下文里一次全给。
+        assertTrue(Workbench.fits(listOf("字".repeat(60_000)), 128_000, 16_384))
+        assertEquals(128_000, dev.gorp.app.data.llm.ContextWindow.guess("deepseek-v4.1-flash-1017"))
+        assertEquals(200_000, dev.gorp.app.data.llm.ContextWindow.guess("claude-opus-5-5"))
+        assertEquals(0, dev.gorp.app.data.llm.ContextWindow.guess("my-local-model"))
+    }
+
+    @Test
+    fun coverageCheckNeedsReadEntries() {
+        val edits = listOf(BookEdits.Edit("edit", 1, "城市"), BookEdits.Edit("drop", 2, "废弃"), BookEdits.Edit("add"))
+        fun coverage(run: Workbench.Run) = Workbench.checks(library, Workbench.inventory(library), run).firstOrNull { it.item == "改动的世界书条目都读过" }
+        val unread = coverage(Workbench.Run("m", book = edits, readMode = Workbench.READ_INDEX, readEntries = setOf(0, 1)))!!
+        assertFalse(unread.pass)
+        assertTrue("#2" in unread.note && "#1" !in unread.note)
+        assertTrue(coverage(Workbench.Run("m", book = edits, readMode = Workbench.READ_INDEX, readEntries = setOf(1, 2)))!!.pass)
+        // 旧版切块精读的记录没有已读信息，不查。
+        assertEquals(null, coverage(Workbench.Run("m", book = edits)))
+    }
+
+    private val ddl = "CREATE TABLE state (\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号\n  hp INTEGER NOT NULL -- 体力\n);"
+
+    @Test
+    fun sheetsDesignedInOneReply() {
+        val reply = """[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力","sheet":{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}}]"""
+        val (plan, sheets) = Workbench.design(Workbench.parseJson(reply), base)
+        assertEquals(listOf("keep", "new"), plan.map { it.action })
+        assertEquals(listOf("人物", "状态"), sheets.map { it.name })
+        // 建表语句不合法、漏了 sheet：错误一起交回去改。
+        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"CREATE TABLE people (\n  name TEXT -- 姓名\n);"}},{"name":"状态","action":"new"}]"""
+        val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), base) }
+        assertTrue("row_id" in error.message!! && "要带 sheet" in error.message!!)
+    }
+
+    @Test
+    fun failedStepsBecomeChecksUntilFixed() {
+        val run = Workbench.Run("m", errors = mapOf(Workbench.Step.SHEETS.name to "建表语句：缺 row_id 列"))
+        val failed = Workbench.checks(library, Workbench.inventory(library), run).first { it.item == "记录表产出可用" }
+        assertFalse(failed.pass)
+        assertTrue("row_id" in failed.note)
+        val patch = Workbench.parseJson("""{"sheets":[{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}]}""")
+        val fixed = Workbench.fix(patch, run, library.book!!.entries, null)!!.first
+        assertTrue(fixed.errors.isEmpty())
+        assertTrue(Workbench.checks(library, Workbench.inventory(library), fixed).none { it.item == "记录表产出可用" })
+    }
+
+    @Test
+    fun unifiedTagCheckOnlyLooksAtOwnOutput() {
+        val old = CharacterCard.from(
+            Json.parseToJsonElement(
+                """{"spec":"chara_card_v2","data":{"name":"旧卡","first_mes":"开场",
+                "character_book":{"entries":[{"comment":"格式","constant":true,"content":"正文写在 <game> 里"},{"comment":"选项","constant":true,"content":"选项写在 <choice> 里"}]}}}""",
+            ).jsonObject,
+        )
+        fun unified(run: Workbench.Run) = Workbench.checks(old, Workbench.inventory(old), run).first { it.item == "阶段要求和世界书用统一标签" }
+        val guidance = Workbench.Guidance("构思", "正文包在 <content> 里，选项包在 <options> 里；卡原文的 <game> 以统一标签为准", "填表", "总结")
+        // 没动的原条目不查（运行时认旧写法），说明性的提及不算。
+        assertTrue(unified(Workbench.Run("m", guidance = guidance)).pass)
+        // 工作台改写过的条目还留着旧标签就不过。
+        val edit = BookEdits.Edit("edit", 1, "选项", "选项写在 <choice> 里".hashCode(), fields = JsonObject(mapOf("content" to JsonPrimitive("每轮给三个选项，写在 <choice> 里"))))
+        val failed = unified(Workbench.Run("m", guidance = guidance, book = listOf(edit)))
+        assertFalse(failed.pass)
+        assertTrue("<choice>" in failed.note && "<game>" !in failed.note)
+    }
+
+    @Test
+    fun everyAgentStepHasBudget() {
+        val agentSteps = listOf(Workbench.Step.ANALYZE, Workbench.Step.CONTRACT, Workbench.Step.GUIDE, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY, Workbench.Step.FIX)
+        assertTrue(agentSteps.all { (Workbench.STEP_BUDGET[it] ?: 0) > 0 })
     }
 
     private val card = CharacterCard.from(
@@ -118,7 +238,9 @@ class WorkbenchTest {
         assertFalse(Workbench.checks(old, inventory, run).first { it.item.startsWith("正文要求写明") }.pass)
         assertTrue(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(write = "正文包在 <content> 里，选项包在 <options> 里"))).first { it.item.startsWith("正文要求写明") }.pass)
         val before = Workbench.checks(old, inventory, run)
-        assertFalse(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        // 没动的原条目不归工作台查（运行时认旧写法）；阶段要求里实打实用旧标签才不过。
+        assertTrue(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        assertFalse(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(plan = "每轮先在 <game> 里写场景"))).first { it.item == "阶段要求和世界书用统一标签" }.pass)
         assertFalse(before.first { it.item == "正则认 <content>（原 <game>）" }.pass)
         // 改名时把正则整条删掉也不行：旧楼层没人显示了。
         val dropped = Workbench.checks(old, inventory, run.copy(regex = JsonArray(emptyList())))
@@ -187,7 +309,7 @@ class WorkbenchTest {
         val merged = CardProfiles.Spent.merge(mapOf("READ" to CardProfiles.Spent(1, 0, 500, 100, 1000)), meter.round())
         assertEquals(CardProfiles.Spent(2, 0, 1500, 300, 2500), merged["READ"])
         assertEquals("1 次 · 0s", merged["JUDGE"]!!.brief())
-        assertEquals("1.5k/300 · 2s", merged["READ"]!!.brief().replace(',', '.'))
+        assertEquals("1.5k/300 · 命中 0% · 2s", merged["READ"]!!.brief().replace(',', '.'))
     }
 
     @Test
@@ -207,5 +329,51 @@ class WorkbenchTest {
         assertEquals(10, verdict.score)
         assertEquals(listOf("新人物没有关键词", "和红线冲突"), verdict.issues)
         assertThrows(IllegalArgumentException::class.java) { Workbench.verdict(Json.parseToJsonElement("""{"issues": []}""")) }
+    }
+
+    @Test
+    fun fixTaskTrustsAnalysisInsteadOfRereading() {
+        val run = Workbench.Run("m", analysis = "龙族分三支，主角是混血种", guidance = Workbench.Guidance("a", "b", "c", "d"))
+        val task = Workbench.fixTask(card, CardProfiles.Contract("g", listOf("k"), listOf("x")), run, listOf(CardProfiles.Check("x", false, "没做")), emptyList())
+        assertTrue("不要重读整卡" in task)
+        assertTrue("龙族分三支" in task.substringAfter("【结构分析】"))
+        assertTrue(Workbench.FIX_CALLS < Agent.MAX_CALLS)
+    }
+
+    @Test
+    fun activeMarkersSurviveUntilCleared() {
+        val file = java.io.File(kotlin.io.path.createTempDirectory("bench").toFile(), "active.json")
+        Workbench.writeActive(file, "a", Workbench.Active(modelId = "m1", online = false, fresh = true))
+        Workbench.writeActive(file, "b", Workbench.Active(custom = true, request = "加个人物", resumes = 2))
+        // 进程被杀后重新读：两张卡的活都还在，参数原样。
+        val read = Workbench.readActives(file)
+        assertEquals(setOf("a", "b"), read.keys)
+        assertEquals(Workbench.Active(modelId = "m1", online = false, fresh = true), read["a"])
+        assertEquals("加个人物", read["b"]!!.request)
+        Workbench.writeActive(file, "a", null)
+        Workbench.writeActive(file, "b", null)
+        assertFalse(file.exists())
+        assertTrue(Workbench.readActives(file).isEmpty())
+    }
+
+    @Test
+    fun spentKeptWhenInterruptedAndAccumulatedOnResume() {
+        val file = java.io.File.createTempFile("run", ".json").apply { deleteOnExit() }
+        val json = Json { encodeDefaults = false }
+        // 上次落盘时精读已经跑完；之后结构分析跑到一半被停。
+        val base = mapOf("READ" to Spent(requests = 1, input = 5000))
+        file.writeText(json.encodeToString(Workbench.Run.serializer(), Workbench.Run("m", total = 1, spent = base)))
+        val first = Meter().apply { stage = "ANALYZE"; request(Usage(1000, 0, 200), 50, null) }
+        Workbench.keepSpent(file, Spent.merge(base, first.round()))
+        val stopped = json.decodeFromString(Workbench.Run.serializer(), file.readText())
+        assertEquals(1, stopped.total)
+        assertEquals(5000, stopped.spent["READ"]!!.input)
+        assertEquals(1000, stopped.spent["ANALYZE"]!!.input)
+        // 点「继续」：在文件里的用量上接着加，不从零算。
+        val second = Meter().apply { stage = "ANALYZE"; request(Usage(300, 0, 10), 5, null) }
+        val resumed = Spent.merge(stopped.spent, second.round())
+        assertEquals(1300, resumed["ANALYZE"]!!.input)
+        assertEquals(5000, resumed["READ"]!!.input)
+        assertNull(Workbench.keepSpent(file, stopped.spent))
     }
 }

@@ -47,10 +47,19 @@ class Meter : AbstractCoroutineContextElement(Key) {
     /** 当前阶段，之后的请求和工具调用记在它名下。 */
     @Volatile var stage: String = "正文"
 
-    @Synchronized private fun edit(change: (Stage) -> Stage) {
-        val name = stage
-        stages[name] = change(stages[name] ?: Stage(name))
+    /** 每记一笔就叫一次（不在锁里），界面用它实时刷新用量。 */
+    @Volatile var onChange: (() -> Unit)? = null
+
+    private fun edit(change: (Stage) -> Stage) {
+        synchronized(this) {
+            val name = stage
+            stages[name] = change(stages[name] ?: Stage(name))
+        }
+        onChange?.invoke()
     }
+
+    /** 某阶段到目前为止的用量。 */
+    @Synchronized fun of(name: String): Stage? = stages[name]
 
     fun request(usage: Usage?, millis: Long, firstToken: Long?, model: String = "") = edit { current ->
         current.copy(

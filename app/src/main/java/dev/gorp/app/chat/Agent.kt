@@ -37,10 +37,13 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         tools: List<Tool>,
         onCall: (String) -> Unit = {},
         maxCalls: Int = MAX_CALLS,
+        stop: () -> Boolean = { false },
+        /** 不为 null 就走流式；工作台传空回调，只为让中转网关一直有数据、不因长时间没响应掐断（504）。 */
+        onText: ((String) -> Unit)? = null,
         parse: (String) -> T,
-    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, null, maxCalls, parse)
+    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, parse)
 
-    /** [onText] 收到的是这一轮到目前为止的全文；这一轮转去调工具时收到空串。 */
+    /** [onText] 收到的是这一轮到目前为止的全文；这一轮转去调工具时收到空串。[stop] 为真（例如用量到了预算）时同工具次数用完：不再给工具。 */
     suspend fun <T> run(
         config: ModelConfig,
         base: Prompt,
@@ -48,6 +51,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         onCall: (String) -> Unit = {},
         onText: ((String) -> Unit)? = null,
         maxCalls: Int = MAX_CALLS,
+        stop: () -> Boolean = { false },
         parse: (String) -> T,
     ): T {
         val byName = tools.associateBy { it.spec.name }
@@ -58,12 +62,16 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         val seen = mutableSetOf<String>()
         var feedback: String? = null
         while (true) {
-            val offer = if (calls < maxCalls) tools.map { it.spec } else emptyList()
+            val offer = if (calls < maxCalls && !stop()) tools.map { it.spec } else emptyList()
             val shown = StringBuilder()
             val stream = onText?.let { show -> { delta: String -> shown.append(delta); show(shown.toString()) } }
             val reply = try {
                 complete(config, base, turns, offer, stream)
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                // 网络和接口错误：临时的 LlmClient 已经退避重试过，到这里就是重试也没好；原样抛出，
+                // 不占「产出不合格」的修正次数，调用方也能分清是连不上还是结果不对。
                 throw e
             } catch (e: Exception) {
                 feedback = e.message ?: e.javaClass.simpleName
@@ -80,7 +88,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
                     else execute(tool, call, onCall).also { seen += key }
                 }
                 calls += reply.calls.size
-                turns += Turn.Results(results, if (calls >= maxCalls) "工具次数用完了，根据已有的资料直接给出最终结果。" else null)
+                turns += Turn.Results(results, if (calls >= maxCalls || stop()) "工具次数用完了，根据已有的资料直接给出最终结果。" else null)
                 continue
             }
             if (reply.text.isBlank()) {

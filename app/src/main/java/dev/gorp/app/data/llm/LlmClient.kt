@@ -6,6 +6,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -34,14 +35,71 @@ data class PromptMessage(val role: String, val text: String)
 /** [sampling] 来自预设，覆盖模型设置里的温度；最大输出取两者中小的。 */
 data class Prompt(val system: String, val messages: List<PromptMessage>, val sampling: Sampling? = null)
 
-class LlmException(message: String) : IOException(message)
+/**
+ * 接口报错；[code] 是 HTTP 状态码（不是 HTTP 错误时为 0），[retryAfter] 是 429/503 带的 Retry-After（毫秒）。
+ * [emptyFinish]：请求正常结束但一个正文字都没有时的结束原因（推理模型把输出全写进了思考）；原样重发多半一样，由调用方调整后再要。
+ */
+class LlmException(message: String, val code: Int = 0, val retryAfter: Long? = null, val emptyFinish: String? = null) : IOException(message) {
+    val empty get() = emptyFinish != null
+    /** 空正文是因为输出额度被思考用完（OpenAI length、Claude max_tokens、Gemini MAX_TOKENS）。 */
+    val outOfTokens get() = emptyFinish?.lowercase() in setOf("length", "max_tokens")
+}
+
+/**
+ * 临时错误重试：408、429、5xx、超时、连接被重置这类过一会儿多半就好的错，按 1s、2s、4s（带抖动）退避重发，最多 [TIMES] 次；
+ * 429/503 带了 Retry-After 就照它等（最多 [MAX_WAIT]）。只重发失败的这一次请求，调用方（agent 的轮次、聊天的上下文）不受影响。
+ */
+object Retry {
+    const val TIMES = 3
+    private const val MAX_WAIT = 60_000L
+
+    fun transient(e: Throwable): Boolean = when (e) {
+        is LlmException -> e.code == 408 || e.code == 429 || e.code >= 500
+        is java.net.SocketTimeoutException, is java.net.SocketException, is java.io.InterruptedIOException, is java.io.EOFException -> true
+        is java.net.UnknownHostException -> false
+        is IOException -> e.message?.let { "reset" in it.lowercase() || "unexpected end of stream" in it.lowercase() } == true
+        else -> false
+    }
+
+    /** 第 [attempt] 次重试前等多久（attempt 从 0 起）。 */
+    fun wait(attempt: Int, e: Throwable, jitter: Double = Math.random()): Long =
+        (e as? LlmException)?.retryAfter?.coerceIn(0, MAX_WAIT) ?: ((1000L shl attempt) * (0.75 + jitter * 0.5)).toLong()
+
+    /** Retry-After 是秒数（HTTP 日期格式不认，按退避算）。 */
+    fun retryAfter(header: String?): Long? = header?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.times(1000)
+
+    /** [canRetry] 为假时不重试（流式已经吐出过正文，再发一次会重复）。 */
+    suspend fun <T> run(canRetry: () -> Boolean = { true }, sleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }, block: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt >= TIMES || !transient(e) || !canRetry()) throw e
+                sleep(wait(attempt, e))
+                attempt++
+            }
+        }
+    }
+}
+
+private fun httpFailure(response: Response) = LlmException(
+    LlmWire.httpError(response.code, response.body?.string().orEmpty()), response.code, Retry.retryAfter(response.header("Retry-After")),
+)
 
 /** 三家接口的流式调用：OpenAI 兼容（含 DeepSeek）、Claude Messages、Gemini streamGenerateContent。 */
 class LlmClient(
     private val http: OkHttpClient = OkHttpClient.Builder().readTimeout(5, TimeUnit.MINUTES).build(),
 ) {
-    /** 逐段吐出正文增量；收集方取消时请求随之取消。一个正文字都没有时报错，带上结束原因。 */
-    fun stream(config: ModelConfig, prompt: Prompt): Flow<String> = callbackFlow {
+    /** 逐段吐出正文增量；收集方取消时请求随之取消。一个正文字都没有时报错，带上结束原因。还没吐出正文前遇到临时错误会重发（[Retry]）。 */
+    fun stream(config: ModelConfig, prompt: Prompt): Flow<String> = flow {
+        var emitted = false
+        Retry.run({ !emitted }) { streamOnce(config, prompt).collect { emitted = true; emit(it) } }
+    }
+
+    private fun streamOnce(config: ModelConfig, prompt: Prompt): Flow<String> = callbackFlow {
         val meter = coroutineContext[Meter]
         val sent = System.currentTimeMillis()
         val call = http.newCall(LlmWire.request(config, prompt))
@@ -53,7 +111,7 @@ class LlmClient(
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     try {
-                        if (!response.isSuccessful) throw LlmException(LlmWire.httpError(response.code, response.body?.string().orEmpty()))
+                        if (!response.isSuccessful) throw httpFailure(response)
                         val source = response.body!!.source()
                         var empty = true
                         var finish: String? = null
@@ -74,7 +132,7 @@ class LlmClient(
                             }
                         }
                         meter?.request(usage.result(), System.currentTimeMillis() - sent, first, config.model)
-                        if (empty) throw LlmException("模型没有返回正文（${finish?.let { "结束原因：$it" } ?: "连接在结束前断开"}）")
+                        if (empty) throw LlmException("模型没有返回正文（${finish?.let { "结束原因：$it" } ?: "连接在结束前断开"}）", emptyFinish = finish)
                         close()
                     } catch (e: IOException) {
                         close(if (call.isCanceled()) null else e)
@@ -90,6 +148,13 @@ class LlmClient(
      * 给了 [onText] 就流式请求，正文增量边到边交给它（在网络线程上调用）；否则一次性取回。
      */
     suspend fun complete(config: ModelConfig, base: Prompt, turns: List<Turn>, tools: List<ToolSpec>, onText: ((String) -> Unit)? = null): ToolReply {
+        // 临时错误只重发这一次请求（agent 已有的轮次不动）；流式已经吐出正文就不重发，免得界面上重复。
+        val emitted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val text = onText?.let { show -> { delta: String -> if (delta.isNotEmpty()) emitted.set(true); show(delta) } }
+        return Retry.run({ !emitted.get() }) { completeOnce(config, base, turns, tools, text) }
+    }
+
+    private suspend fun completeOnce(config: ModelConfig, base: Prompt, turns: List<Turn>, tools: List<ToolSpec>, onText: ((String) -> Unit)?): ToolReply {
         val meter = kotlin.coroutines.coroutineContext[Meter]
         val sent = System.currentTimeMillis()
         return suspendCancellableCoroutine { cont ->
@@ -103,7 +168,7 @@ class LlmClient(
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
                         val result = runCatching {
-                            if (!response.isSuccessful) throw LlmException(LlmWire.httpError(response.code, response.body?.string().orEmpty()))
+                            if (!response.isSuccessful) throw httpFailure(response)
                             val usage = UsageReader(config.provider)
                             if (onText == null) {
                                 val body = response.body?.string().orEmpty()

@@ -58,6 +58,32 @@ class AgentTest {
     }
 
     @Test
+    fun stopsOfferingToolsWhenBudgetSpent() = runBlocking {
+        val offered = mutableListOf<Int>()
+        var spent = 0
+        val agent = Agent { _, _, _, tools, _ ->
+            offered += tools.size
+            spent += 100
+            if (tools.isEmpty()) ToolReply("好", emptyList(), null, "stop")
+            else ToolReply("", listOf(ToolCall("c$spent", "echo", JsonObject(mapOf("text" to JsonPrimitive("$spent"))))), null, "tool_calls")
+        }
+        assertEquals("好", agent.run(config, "", "t", listOf(echo), stop = { spent >= 200 }) { it })
+        assertEquals(listOf(1, 1, 0), offered)
+    }
+
+    @Test
+    fun meterNotifiesEachRecord() {
+        val meter = dev.gorp.app.data.llm.Meter()
+        var changes = 0
+        meter.onChange = { changes++; meter.round() }
+        meter.stage = "BOOK"
+        meter.request(dev.gorp.app.data.llm.Usage(1000, 0, 50), 10, null)
+        meter.tool()
+        assertEquals(2, changes)
+        assertEquals(1000, meter.of("BOOK")?.input)
+    }
+
+    @Test
     fun wireRoundTripsOpenAiToolCalls() {
         val body = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","reasoning_content":"想想",
             "tool_calls":[{"id":"call_1","type":"function","function":{"name":"web_search","arguments":"{\"query\": \"龙族\"}"}}],"provider_specific_fields":{}}}]}"""
@@ -72,6 +98,33 @@ class AgentTest {
         assertTrue("provider_specific_fields" !in messages[2])
         assertEquals("call_1", messages[3]["tool_call_id"]!!.jsonPrimitive.content)
         assertEquals("echo", sent["tools"]!!.jsonArray[0].jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun claudeToolRequestsMarkCacheBreakpoints() {
+        val call = ToolCall("t1", "echo", JsonObject(mapOf("text" to JsonPrimitive("a"))))
+        val turns = listOf(Turn.User("任务"), Turn.Assistant("", listOf(call), null), Turn.Results(listOf(call to "结果"), null))
+        val request = ToolWire.request(config.copy(provider = Provider.CLAUDE), "系统提示", turns, listOf(echo.spec))
+        val sent = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        val system = sent["system"]!!.jsonArray.single().jsonObject
+        assertEquals("系统提示", system["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", system["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        val last = sent["messages"]!!.jsonArray.last().jsonObject["content"]!!.jsonArray.last().jsonObject
+        assertEquals("tool_result", last["type"]!!.jsonPrimitive.content)
+        assertTrue("cache_control" in last)
+        // 只在末尾打一个，前面的消息不动。
+        assertTrue(sent["messages"]!!.jsonArray.dropLast(1).none { "cache_control" in it.toString() })
+    }
+
+    @Test
+    fun spentKeepsCacheHits() {
+        val meter = dev.gorp.app.data.llm.Meter()
+        meter.stage = "ANALYZE"
+        meter.request(dev.gorp.app.data.llm.Usage(1000, 800, 50), 10, null)
+        val spent = dev.gorp.app.data.card.CardProfiles.Spent.merge(emptyMap(), meter.round())["ANALYZE"]!!
+        assertEquals(800, spent.cached)
+        assertEquals(80, spent.hitRate)
+        assertTrue("命中 80%" in spent.brief())
     }
 
     @Test
