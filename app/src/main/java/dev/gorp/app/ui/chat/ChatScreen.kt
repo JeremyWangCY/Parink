@@ -225,7 +225,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     val exporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/jsonl")) { uri ->
         uri?.let(model::writeExport)
     }
-    val novel = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/html")) { uri ->
+    val novel = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/epub+zip")) { uri ->
         uri?.let(model::writeExport)
     }
 
@@ -253,7 +253,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             if (scripted) DropdownMenuItem(text = { Text("剧本进度") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; reading = true })
                             DropdownMenuItem(text = { Text("导出对话") }, leadingIcon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = { more = false; model.prepareExport(exporter::launch) })
                             DropdownMenuItem(text = { Text("分支") }, leadingIcon = { Icon(Icons.Outlined.AccountTree, null) }, onClick = { more = false; treeScope.launch { tree = model.branchTree() } })
-                            DropdownMenuItem(text = { Text("导出小说") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; model.prepareNovel(novel::launch) })
+                            DropdownMenuItem(text = { Text("导出小说（EPUB）") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; model.prepareNovel(novel::launch) })
                             DropdownMenuItem(text = { Text("插图库") }, leadingIcon = { Icon(Icons.Outlined.Image, null) }, onClick = { more = false; chatGallery = true })
                         }
                     }

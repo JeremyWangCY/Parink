@@ -289,21 +289,25 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     }
     fun dismissError() = engine.dismissError(chatId)
 
-    private var pendingExport: String? = null
+    private var pendingExport: ByteArray? = null
+
+    /** 导出的是不是小说 EPUB（决定写完后的提示文案）。 */
+    private var pendingNovel = false
 
     /** 先备好 jsonl 和文件名，名字交给系统的「另存为」。 */
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
         val (name, text) = engine.exportChat(chatId)
-        pendingExport = text
+        pendingExport = text.toByteArray()
+        pendingNovel = false
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
-    /** 导出成 HTML 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
+    /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
-        val html = withContext(Dispatchers.IO) {
+        val bytes = withContext(Dispatchers.IO) {
             val records = engine.selectedByMessage(chatId, list.map { it.id })
             val floors = list.map { message ->
                 val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
@@ -311,19 +315,23 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 }
                 dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
             }
-            dev.gorp.app.chat.NovelExport.html(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
+            dev.gorp.app.chat.NovelExport.epub(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
         }
-        pendingExport = html
-        onName((chat.title.ifBlank { card.name } + ".html").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
+        pendingExport = bytes
+        pendingNovel = true
+        onName((chat.title.ifBlank { card.name } + ".epub").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
     fun writeExport(uri: android.net.Uri) = viewModelScope.launch {
-        val text = pendingExport ?: return@launch
+        val bytes = pendingExport ?: return@launch
+        val novel = pendingNovel
         pendingExport = null
+        pendingNovel = false
         val ok = withContext(Dispatchers.IO) {
-            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("写不进去") }.isSuccess
+            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("写不进去") }.isSuccess
         }
-        android.widget.Toast.makeText(app, if (ok) "已导出" else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
+        val done = if (novel) "已导出 EPUB（含选中版本插图）" else "已导出"
+        android.widget.Toast.makeText(app, if (ok) done else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** 从这一楼分出一局新对话，打开它。 */
