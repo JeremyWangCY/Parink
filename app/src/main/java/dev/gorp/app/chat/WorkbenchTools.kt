@@ -125,6 +125,7 @@ class WorkbenchTools(
         fun line(entry: WorldEntry) = "${book.entries.indexOf(entry)}「${entry.comment}」"
         "常驻：" + activation.constant.joinToString("、", transform = ::line).ifEmpty { "无" } +
             "\n触发：" + activation.triggered.joinToString("、", transform = ::line).ifEmpty { "无" } +
+            activation.overflow.takeIf { it.isNotEmpty() }?.joinToString("、", "\n超预算未注入（世界书预算 ${book.tokenBudget} token 放不下）：", transform = ::line).orEmpty() +
             book.entries.filter { it.enabled && WorldBook.isMvuUpdate(it) }.takeIf { it.isNotEmpty() }
                 ?.joinToString("、", "\n变量规则（不进正文提示词，只给后台结算变量，总是生效）：", transform = ::line).orEmpty()
     }
