@@ -82,7 +82,12 @@ fun IllustrationDetail(
     // 底部栏按钮统一内边距：横向 8dp、纵向 12dp，配合 M3 自带的 48dp 最小交互尺寸，不额外撑高行。
     val actionsPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 12.dp)
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // 窗口自己铺满并接管 insets：decorFitsSystemWindows=false 让窗口 bounds 从 y=0 开始，
+    // 否则窗口会从状态栏下方起步、Compose 仍按整屏高布局，内容整体下移、底部被裁。
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // 1. 顶部：关闭 + 提示词 + 版本 / 状态标记
