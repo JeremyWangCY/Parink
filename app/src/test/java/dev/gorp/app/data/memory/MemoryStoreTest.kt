@@ -73,6 +73,25 @@ class MemoryStoreTest {
         assertEquals(table("二"), memory.latestTables)
     }
 
+    @Test fun keptSnapshotLimitIsAKnownBoundary() {
+        val store = store()
+        // 连续填 50 楼：putTables 只保留最近 KEEP_TABLES(40) 份快照，早期的 at=1..10 会被裁掉。
+        for (at in 1L..50L) {
+            store.putTables("c", (1L..at).toSet(), MemoryStore.Tables(at, table("$at")))
+        }
+        // 没超过上限时：仍留有完整的 40 份，latestTables 是最新楼。
+        val recent = store.load("c", (11L..50L).toSet())
+        assertEquals(40, recent.tables.size)
+        assertEquals(table("50"), recent.latestTables)
+        // 回退到前 10 楼时，它们对应的快照早已被裁掉（文件里只剩 at=11..50），
+        // 且这些楼都不在 alive 里，于是 load 得到空表 —— 这是 KEEP_TABLES 的已知边界，
+        // 不是回退 bug：从空表重新记即可（见 MemoryStore.putTables 的注释）。
+        val memory = store.load("c", (1L..10L).toSet())
+        assertTrue(memory.tables.isEmpty())
+        assertTrue(memory.latestTables.isEmpty())
+        assertTrue(memory.tablesBefore(11).isEmpty())
+    }
+
     // —— 重填计划（纯函数）：从哪个 base 起、写到哪一楼、中间楼拒绝 ——
 
     private fun fullMemory() = MemoryStore.Memory(
