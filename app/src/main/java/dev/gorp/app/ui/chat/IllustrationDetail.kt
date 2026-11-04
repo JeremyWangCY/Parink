@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -44,11 +43,12 @@ import java.io.File
 
 /**
  * 共用插图详情弹层：单对话图库（[ChatGallerySheet]）与全局图库（[dev.gorp.app.ui.gallery.GalleryScreen]）都用这一个。
- * 版式是「顶部两行 + 图片 + 底部一行」。真机实测：Dialog 窗口从 y=128 起、到 2400 止，
- * 但 Compose 仍按 2400 布局，**底部最后 128px 永远落在窗口外被裁**，底部再挤两行必有一行被压成 0。
- * 所以操作按钮全部搬到顶部（顶部区域实测完全可见，statusBarsPadding 返回 0，不会双倍偏移）：
- * 第 1 行「关闭 + 提示词 + 删整槽」，第 2 行「重画 / 回到这一层 / 用这张 / 删除」四个等宽按钮，
- * 中间图片 `weight(1f)` 吸收剩余高度，底部只留一行版本导航（左右箭头 + 张数）。
+ * 版式是「顶部三行 + 图片」，底部完全留空。真机实测：Dialog 窗口从 y=128 起、到 2400 止，
+ * 但 Compose 仍按 2400 布局，**底部最后 128px 永远落在窗口外被裁**，任何贴在底部的行都不可见。
+ * 所以全部控件搬到顶部（顶部区域实测完全可见，statusBarsPadding 返回 0，不会双倍偏移），
+ * 三行统一包在一个半透明 Surface 里，保证白字落在浅色插图上也能读清：
+ * 第 1 行「关闭 + 提示词 + 删整槽」，第 2 行「‹ 第 k 张，共 n 张 ›」版本导航，
+ * 第 3 行「重画 / 回到这一层 / 用这张 / 删除」四个等宽按钮，中间图片 `weight(1f)` 吸收剩余高度。
  *
  * 「预览」和「当前生效版本」是两件事：[initialId] 指定打开时定位到被点的那张（[dev.gorp.app.data.image.initialPreviewId] 兜底到选中 / 第一张），
  * 左右箭头只切预览、**不改**槽位的 selected；要真正换版本必须点「用这张（设为当前版本）」[onSelect]。
@@ -91,55 +91,70 @@ fun IllustrationDetail(
     ) {
         Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                // 1. 顶部：关闭 + 提示词 + 删整槽图标（最右侧）+ 版本 / 状态标记
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
-                    Column(Modifier.weight(1f)) {
-                        Text(current.prompt, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                        dev.gorp.app.data.image.versionBadge(n, isSelected)?.let {
-                            Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                // 顶部三行统一包一层半透明底，保证白字落在浅色插图上也能读清。
+                Surface(color = Color.Black.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        // 1. 关闭 + 提示词 + 删整槽图标（最右侧）+ 版本 / 状态标记
+                        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
+                            IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
+                            Column(Modifier.weight(1f)) {
+                                Text(current.prompt, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                dev.gorp.app.data.image.versionBadge(n, isSelected)?.let {
+                                    Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            // 删整槽放在顶部最右侧：小图标 + 原有二次确认，不占操作行的格子。
+                            if (n > 1) {
+                                IconButton(onClick = { confirmSlot = true }) {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = "删除整个槽位（共 $n 版）", tint = Color.White.copy(alpha = 0.85f))
+                                }
+                            }
                         }
-                    }
-                    // 删整槽放在顶部最右侧：小图标 + 原有二次确认，不占操作行的格子。
-                    if (n > 1) {
-                        IconButton(onClick = { confirmSlot = true }) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = "删除整个槽位（共 $n 版）", tint = Color.White.copy(alpha = 0.85f))
+                        // 2. 版本导航：原来贴在底部（不可见），整体搬到顶部第 2 行，横向居中。
+                        //    左右箭头只切预览、不改 selected；高度就一行 IconButton，不再加 navigationBarsPadding。
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { if (index > 0) previewId = versions[index - 1].id }, enabled = index > 0) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一张", tint = Color.White)
+                                }
+                                Text("第 ${index + 1} 张，共 $n 张", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                IconButton(onClick = { if (index < n - 1) previewId = versions[index + 1].id }, enabled = index < n - 1) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一张", tint = Color.White)
+                                }
+                            }
+                        }
+                        // 3. 操作行：四格等宽，纵向 12dp 内边距不额外撑高行。
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                                Text("重画", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            }
+                            TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                Text("回到这一层", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            }
+                            if (isSelected) {
+                                // 已生效：占同宽格子但不可点，避免点到自己把自己再选一遍。
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "当前版本",
+                                        color = Color.White.copy(alpha = 0.4f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            } else {
+                                TextButton(onClick = { onSelect(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                    Text("用这张", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                            }
+                            TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                Text("删除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            }
                         }
                     }
                 }
-                // 2. 操作行：原来在底部栏的第 2 行，整体搬到顶部第 2 行（顶部完全可见，底部最后 128px 会被裁）。
-                //    半透明底保证白字落在浅色插图上也能看清；四格等宽，纵向 12dp 内边距不额外撑高行。
-                Surface(color = Color.Black.copy(alpha = 0.35f), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
-                            Text("重画", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-                        TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
-                            Text("回到这一层", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-                        if (isSelected) {
-                            // 已生效：占同宽格子但不可点，避免点到自己把自己再选一遍。
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                Text(
-                                    "当前版本",
-                                    color = Color.White.copy(alpha = 0.4f),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                        } else {
-                            TextButton(onClick = { onSelect(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
-                                Text("用这张", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                            }
-                        }
-                        TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Text("删除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-                    }
-                }
-                // 3. 图片：吸收剩余高度（weight 给图片，底部一行才拿得到内在高度）。点图关闭。
+                // 4. 图片：吸收剩余高度。点图关闭。底部不再放任何内容（窗口最底部永远被裁）。
                 Box(Modifier.fillMaxWidth().weight(1f).clickable(onClick = onDismiss)) {
                     coil.compose.AsyncImage(
                         model = coil.request.ImageRequest.Builder(context).data(fileFor(current))
@@ -149,21 +164,6 @@ fun IllustrationDetail(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
-                // 4. 底部：只剩一行版本导航（上一张 / 第 k 张，共 n 张 / 下一张），一行约 126px，落在实测可见的 258px 里。
-                Surface(color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { if (index > 0) previewId = versions[index - 1].id }, enabled = index > 0) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一张", tint = Color.White)
-                        }
-                        Text("第 ${index + 1} 张，共 $n 张", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        IconButton(onClick = { if (index < n - 1) previewId = versions[index + 1].id }, enabled = index < n - 1) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一张", tint = Color.White)
-                        }
-                    }
                 }
             }
         }
