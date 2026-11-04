@@ -13,9 +13,10 @@ import java.util.UUID
 
 /**
  * 分支：从某一楼复制出一局新对话接着玩，原对话不动。父子关系记在 branches.json 里（不改数据库表），
- * 对话页按它画成一棵树。记录表、纪要按楼层 id 记，复制后 id 变了，所以分支从那一楼起重新积累。
+ * 对话页按它画成一棵树。记录表、纪要、选项、剧本按楼层 id 记，伏笔、评审、插图按对话 id 分文件；
+ * 复制楼层的同时按「旧楼 id → 新楼 id」重写并复制这些状态（见 [StateBundle]），右侧状态面板才不会空掉。
  */
-class Branches(private val file: File, private val chats: ChatDao, private val messages: MessageDao) {
+class Branches(private val file: File, private val chats: ChatDao, private val messages: MessageDao, private val files: File? = null) {
     @Serializable
     data class Link(val child: String, val parent: String, val floor: Int, val at: Long)
 
@@ -40,7 +41,10 @@ class Branches(private val file: File, private val chats: ChatDao, private val m
         val now = System.currentTimeMillis()
         val siblings = links().count { it.parent == chatId } + 1
         chats.insert(ChatEntity(id, chat.cardId, "${chat.title} · 分支 $siblings", chat.openingId, now, now))
-        history.take(floor + 1).forEach { messages.insert(it.copy(id = 0, chatId = id)) }
+        val kept = history.take(floor + 1)
+        val oldIds = kept.map { it.id }
+        val newIds = kept.map { messages.insert(it.copy(id = 0, chatId = id)) }
+        files?.let { StateBundle.forkState(it, chatId, id, StateBundle.buildIdMap(oldIds, newIds), floor) }
         save(links() + Link(id, chatId, floor, now))
         id
     }

@@ -92,6 +92,8 @@ class ChatEngine(
     /** 伏笔表和评审记录的目录；null 时这两样都不存。 */
     private val notes: java.io.File? = null,
     private val branches: Branches? = null,
+    /** App 的 filesDir：导出导入时读写 memory / notes / illustrations 用；拿不到时降级成老格式。 */
+    private val files: java.io.File? = null,
 ) {
     private val agent = Agent(client)
     private val reviews = notes?.let { Review.Log(java.io.File(it, "reviews")) }
@@ -277,31 +279,46 @@ class ChatEngine(
         return before
     }
 
-    /** 整段对话导出成 ST 的 jsonl：楼层原文和每楼的 MVU 变量。 */
-    suspend fun exportChat(chatId: String): Pair<String, String> {
+    /** 整段对话导出成 ST 的 jsonl：楼层原文、每楼的 MVU 变量，外加首行 gorp_state 私有段（状态写不进时降级成老格式）。 */
+    suspend fun exportChat(chatId: String, onStateMissing: (() -> Unit)? = null): Pair<String, String> {
         val chat = chats.get(chatId) ?: error("对话不存在")
         val card = card(chat.cardId)
         fun vars(text: String?) = text?.let { FloorVariables.decode(it).message.takeIf { vars -> vars.isNotEmpty() } }
-        val floors = messages.all(chatId).map { message ->
+        val all = messages.all(chatId)
+        val floors = all.map { message ->
             val versions = Swipes.of(message).takeIf { it.size > 1 }.orEmpty()
             Transcript.Floor(message.role, message.content, vars(message.variables), message.createdAt, versions.map { it.content to vars(it.variables) }, message.swipeId)
         }
+        val root = files ?: notes?.parentFile
+        val state = if (root == null) null else withContext(Dispatchers.IO) {
+            runCatching { StateBundle.collect(root, chatId, all.map { it.id }) }.getOrNull()
+        }
+        val gorpState = state?.let { runCatching { StateBundle.encode(it) }.getOrNull() }
+        if (gorpState == null) onStateMissing?.invoke()
         val name = if (chat.title == card.name) card.name else "${card.name} - ${chat.title}"
-        return "$name.jsonl" to Transcript.export(settings.userName.value.ifBlank { "你" }, card.name, floors, chat.createdAt)
+        return "$name.jsonl" to Transcript.export(settings.userName.value.ifBlank { "你" }, card.name, floors, chat.createdAt, gorpState)
     }
 
-    /** 把 ST 的 jsonl 导成这张卡的一段新对话，返回对话 id。 */
+    /** 把 ST 的 jsonl 导成这张卡的一段新对话，返回对话 id。带 gorp_state 私有段时按新楼 id 重映射写回各 Store。 */
     suspend fun importChat(cardId: String, text: String): String {
         val floors = Transcript.parse(text)
         check(floors.isNotEmpty()) { "没有可导入的楼层" }
+        val state = StateBundle.readState(text)
         val card = card(cardId)
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
         chats.insert(ChatEntity(id, cardId, "导入 · ${card.name}", IMPORTED_OPENING, now, now))
-        floors.forEachIndexed { index, floor ->
+        val newIds = floors.mapIndexed { index, floor ->
             val variables = floor.variables?.let { FloorVariables(message = it).encode() }
             val swipes = Swipes.encode(floor.swipes.map { (text, vars) -> Swipes.Version(text, vars?.let { FloorVariables(message = it).encode() }) })
             messages.insert(MessageEntity(chatId = id, seq = index, role = floor.role, content = floor.text, createdAt = now, variables = variables, swipes = swipes, swipeId = floor.swipeId))
+        }
+        if (state != null) {
+            val root = files ?: notes?.parentFile
+            if (root != null) {
+                val idMap = StateBundle.buildIdMap(state.floorIds, newIds)
+                withContext(Dispatchers.IO) { runCatching { StateBundle.restore(root, id, state, idMap) } }
+            }
         }
         return id
     }

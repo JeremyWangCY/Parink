@@ -29,16 +29,17 @@ object Transcript {
         val swipeId: Int = 0,
     )
 
-    /** 导出：[floors] 的 role 取 user / assistant / opening。 */
-    fun export(userName: String, charName: String, floors: List<Floor>, createdAt: Long): String = buildString {
-        appendLine(
-            buildJsonObject {
-                put("user_name", userName)
-                put("character_name", charName)
-                put("create_date", date(createdAt))
-                putJsonObject("chat_metadata") {}
-            }.toString(),
-        )
+    /** 导出：[floors] 的 role 取 user / assistant / opening；[gorpState] 写进首行 chat_metadata 的 GoRP 私有段。 */
+    fun export(userName: String, charName: String, floors: List<Floor>, createdAt: Long, gorpState: kotlinx.serialization.json.JsonObject? = null): String = buildString {
+        // 私有段作为 JSON 对象放进头；不传（老格式或写入失败）时仍是一个空的 chat_metadata，导入照旧。
+        val meta: Map<String, kotlinx.serialization.json.JsonElement> =
+            gorpState?.let { mapOf("gorp_state" to it) } ?: emptyMap()
+        val head = buildJsonObject {
+            put("user_name", userName)
+            put("character_name", charName)
+            put("create_date", date(createdAt))
+        }.toMap() + ("chat_metadata" to kotlinx.serialization.json.JsonObject(meta))
+        appendLine(kotlinx.serialization.json.JsonObject(head).toString())
         floors.forEach { floor ->
             val user = floor.role == "user"
             appendLine(

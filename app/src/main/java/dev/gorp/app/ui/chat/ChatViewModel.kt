@@ -264,13 +264,17 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 先备好 jsonl 和文件名，名字交给系统的「另存为」。 */
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
-        val (name, text) = engine.exportChat(chatId)
+        val (name, text) = engine.exportChat(chatId) {
+            android.widget.Toast.makeText(app, "状态段写入失败，本次 jsonl 不含记录表/纪要等状态；插图一律不进 jsonl，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
+        }
         pendingExport = text
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
     /** 导出成 HTML 小说：去掉变量块，插图按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
+        // 纯文本叙事格式不承载状态、也不带插图文件，导出前明确告知：插图请用整库 zip 备份。
+        android.widget.Toast.makeText(app, "本格式（HTML 小说）不含记录表/纪要/插图；插图请用设置里的「备份全部数据」整库 zip 备份（含全部抽卡版本），记录表等状态请用 jsonl 导出。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
