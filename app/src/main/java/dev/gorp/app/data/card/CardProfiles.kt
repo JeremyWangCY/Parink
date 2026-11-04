@@ -62,18 +62,21 @@ class CardProfiles(private val root: File) {
 
     /** 工作台一步花掉的：请求、工具调用、输入/输出 token、耗时（毫秒）。 */
     @Serializable
-    data class Spent(val requests: Int = 0, val tools: Int = 0, val input: Int = 0, val output: Int = 0, val millis: Long = 0) {
-        operator fun plus(other: Spent) = Spent(requests + other.requests, tools + other.tools, input + other.input, output + other.output, millis + other.millis)
+    data class Spent(val requests: Int = 0, val tools: Int = 0, val input: Int = 0, val output: Int = 0, val millis: Long = 0, val cached: Int = 0) {
+        operator fun plus(other: Spent) = Spent(requests + other.requests, tools + other.tools, input + other.input, output + other.output, millis + other.millis, cached + other.cached)
 
-        /** 「12.3k/1.2k · 45s」；拿不到 token 时只给次数和时间。 */
+        /** 输入里缓存命中的比例（0–100）；没拿到输入用量时 null。 */
+        val hitRate: Int? get() = if (input > 0) cached * 100 / input else null
+
+        /** 「12.3k/1.2k · 命中 80% · 45s」；拿不到 token 时只给次数和时间。 */
         fun brief(): String {
             fun k(n: Int) = if (n >= 1000) "%.1fk".format(n / 1000.0) else "$n"
             val time = if (millis >= 60_000) "${millis / 60_000}m${millis / 1000 % 60}s" else "${millis / 1000}s"
-            return (if (input + output > 0) "${k(input)}/${k(output)}" else "$requests 次") + " · " + time
+            return (if (input + output > 0) "${k(input)}/${k(output)} · 命中 $hitRate%" else "$requests 次") + " · " + time
         }
 
         companion object {
-            fun of(stage: dev.gorp.app.data.llm.Meter.Stage) = Spent(stage.requests, stage.tools, stage.input, stage.output, stage.millis)
+            fun of(stage: dev.gorp.app.data.llm.Meter.Stage) = Spent(stage.requests, stage.tools, stage.input, stage.output, stage.millis, stage.cached)
 
             /** 把这次运行的计量按阶段名累加到之前的上。 */
             fun merge(base: Map<String, Spent>, round: dev.gorp.app.data.llm.Meter.Round): Map<String, Spent> =

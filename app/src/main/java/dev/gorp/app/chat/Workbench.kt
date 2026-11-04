@@ -9,6 +9,7 @@ import dev.gorp.app.data.llm.Meter
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.WorldEntry
+import dev.gorp.app.data.llm.ContextWindow
 import dev.gorp.app.data.llm.LlmClient
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.llm.ModelSettings
@@ -231,13 +232,18 @@ class Workbench(
                 val parts = withContext(Dispatchers.Default) { material(card, preset) }
                 val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book }, run.readEntries)
 
-                suspend fun <T> work(step: Step, task: String, extra: List<Agent.Tool> = emptyList(), toc: Boolean = true, maxCalls: Int = Agent.MAX_CALLS, parse: (String) -> T): T {
+                // 精读之后各步共用同一个前缀：工具全集 + 系统提示（带材料目录），每步只有后面的任务不同，
+                // 提示词缓存（OpenAI/DeepSeek 自动前缀、Claude 的 cache_control）跨步骤也能命中这一大段。工具都是只读的测试工具，多给无害。
+                val shared = tools.readCard + tools.webTools + listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)
+                val sharedSystem = system + "\n\n【卡材料目录】（$TRUST_NOTES）\n" + tools.toc()
+
+                suspend fun <T> work(step: Step, task: String, toc: Boolean = true, maxCalls: Int = Agent.MAX_CALLS, parse: (String) -> T): T {
                     step(cardId, step)
                     // 这一次调用的输入用量到了这步的预算就不再给工具，让它凭已有资料作答。
                     val before = meter.of(step.name)?.input ?: 0
                     val budget = STEP_BUDGET[step]
                     val result = agent.run(
-                        config, system, task + if (toc) "\n\n【卡材料目录】（$TRUST_NOTES）\n" + tools.toc() else "", tools.readCard + tools.webTools + extra,
+                        config, if (toc) sharedSystem else system, task, if (toc) shared else tools.readCard + tools.webTools,
                         onCall = { action ->
                             run = run.copy(log = run.log + (step.name to (run.log[step.name].orEmpty() + action).takeLast(LOG_LIMIT)))
                             show()
@@ -303,28 +309,28 @@ class Workbench(
                 if (!run.sheetsDone) {
                     val base = setups.get(cardId).sheets?.ifEmpty { null }?.let(sheetStore::get) ?: sheetStore.resolve(null).orEmpty()
                     // 一个 agent 一次设计全部表：规划和每张表的建表语句一起出，共用同一份上下文。
-                    val design = attempt(Step.SHEETS) { work(Step.SHEETS, sheetsTask(analysis, base), listOf(tools.checkSheet)) { reply -> design(parseJson(reply), base) } }
+                    val design = attempt(Step.SHEETS) { work(Step.SHEETS, sheetsTask(analysis, base)) { reply -> design(parseJson(reply), base) } }
                     run = run.copy(sheetPlan = design?.first, sheetDraft = emptyMap(), sheets = design?.second, sheetsDone = true)
                     save(cardId, run)
                 }
                 if (!run.bookDone) {
                     step(cardId, Step.BOOK)
                     val entries = card.book?.entries.orEmpty()
-                    val book = if (entries.isEmpty()) null else attempt(Step.BOOK) { work(Step.BOOK, bookTask(card, analysis, run.sheets, entries), listOf(tools.testBook)) { reply -> BookEdits.parse(parseJson(reply), entries) } }
+                    val book = if (entries.isEmpty()) null else attempt(Step.BOOK) { work(Step.BOOK, bookTask(card, analysis, run.sheets, entries)) { reply -> BookEdits.parse(parseJson(reply), entries) } }
                     run = run.copy(book = book, bookDone = true)
                     save(cardId, run)
                 }
                 if (!run.regexDone) {
                     step(cardId, Step.REGEX)
                     val original = card.extensions["regex_scripts"] as? JsonArray
-                    val regex = if (original.isNullOrEmpty()) null else attempt(Step.REGEX) { work(Step.REGEX, regexTask(analysis, original, Tags.renames(parts.joinToString("\n"))), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay)) { reply -> regex(parseJson(reply), original) } }
+                    val regex = if (original.isNullOrEmpty()) null else attempt(Step.REGEX) { work(Step.REGEX, regexTask(analysis, original, Tags.renames(parts.joinToString("\n")))) { reply -> regex(parseJson(reply), original) } }
                     run = run.copy(regex = regex, regexDone = true)
                     save(cardId, run)
                 }
                 suspend fun verify(): List<Check> {
                     step(cardId, Step.VERIFY)
                     val checks = withContext(Dispatchers.Default) { checks(card, inventory, run, preset) }
-                    val review = attempt(Step.VERIFY) { work(Step.VERIFY, reviewTask(card, contract, run, checks), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook)) { reply -> review(parseJson(reply)) } }
+                    val review = attempt(Step.VERIFY) { work(Step.VERIFY, reviewTask(card, contract, run, checks)) { reply -> review(parseJson(reply)) } }
                     run = run.copy(errors = run.errors - Step.VERIFY.name)
                     return checks + (review ?: listOf(Check("模型评审", false, "评审没给出可用结果，只有程序检查")))
                 }
@@ -341,7 +347,7 @@ class Workbench(
                     val best = run
                     var invalid: String? = null
                     val patch = try {
-                        work(Step.FIX, fixTask(card, contract, run, failed, entries), listOf(tools.testRegex, tools.renderOpening, tools.checkDisplay, tools.checkSheet, tools.testBook), maxCalls = FIX_CALLS) { reply ->
+                        work(Step.FIX, fixTask(card, contract, run, failed, entries), maxCalls = FIX_CALLS) { reply ->
                             fix(parseJson(reply), run, entries, originalRegex)
                         }
                     } catch (e: CancellationException) {
@@ -580,7 +586,8 @@ class Workbench(
 
     private fun logSpent(round: Meter.Round) = round.stages.forEach { stage ->
         val budget = Step.entries.firstOrNull { it.name == stage.name }?.let { STEP_BUDGET[it] }
-        Log.i(TAG, "工作台 用量 step=${stage.name} in=${stage.input} out=${stage.output} ms=${stage.millis} tools=${stage.tools}" + budget?.let { " budget=$it" }.orEmpty())
+        val hit = if (stage.input > 0) stage.cached * 100 / stage.input else 0
+        Log.i(TAG, "工作台 用量 step=${stage.name} req=${stage.requests} in=${stage.input} cached=${stage.cached} hit=$hit% out=${stage.output} ms=${stage.millis} tools=${stage.tools}" + budget?.let { " budget=$it" }.orEmpty())
     }
 
     private suspend fun save(cardId: String, unmetered: Run) {
@@ -611,11 +618,16 @@ class Workbench(
         const val FIX_ROUNDS = 2
         const val READ_WHOLE = "full"
         const val READ_INDEX = "index"
-        /** 模型没填上下文长度时按这么多估。 */
+        /** 模型没填上下文长度、按名字也猜不出时按这么多估。 */
         private const val DEFAULT_CONTEXT = 64_000
-        /** 一次全给最多占上下文的比例，再扣掉回复和系统提示的余量。 */
-        private const val FIT_RATIO = 0.6
+        /**
+         * 一次全给最多占上下文的比例，再扣掉回复和系统提示的余量。[estimateTokens] 按一字一 token 算中文，
+         * 比 DeepSeek 实际多算约一倍（6.5 万字的材料实测约 3.4 万 token），所以比例不用再压得很低。
+         */
+        private const val FIT_RATIO = 0.7
         private const val FIT_RESERVE = 8_000
+        /** 精读笔记的回复余量。 */
+        private const val READ_REPLY = 8_000
         private const val CATALOG_KEYS = 80
         /** 精读之后各步的目录前面都带这句：笔记已经覆盖全文，只按需查。 */
         private const val TRUST_NOTES = "精读笔记和结构分析已覆盖全文，不要逐部分重读整卡；只在要核对或要改的具体原文时，用 search_card、read_entries 或 read_part 读那几处"
@@ -726,11 +738,14 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
 
         /** 全部材料一次放得进模型上下文（留足余量）就不用目录和工具。 */
         fun fits(parts: List<String>, contextSize: Int, maxTokens: Int): Boolean {
-            val budget = (contextSize.takeIf { it > 0 } ?: DEFAULT_CONTEXT) * FIT_RATIO - maxTokens - FIT_RESERVE - estimateTokens(SYSTEM)
+            // 笔记最多 4000 字，回复只需留 [READ_REPLY]，不用扣满 maxTokens（设成 16k、32k 时会把能全给的卡挤进目录模式）。
+            val budget = (contextSize.takeIf { it > 0 } ?: DEFAULT_CONTEXT) * FIT_RATIO - minOf(maxTokens, READ_REPLY) - FIT_RESERVE - estimateTokens(SYSTEM)
             return parts.sumOf { estimateTokens(it) + 2 } <= budget
         }
 
-        private fun fits(parts: List<String>, config: ModelConfig) = fits(parts, config.contextSize, config.maxTokens)
+        /** 没填上下文长度时按模型名猜（[ContextWindow.guess]）；实测 6.5 万字的卡按 64k 算进了目录模式，6 次请求重发对话花了 16.5 万输入。 */
+        private fun fits(parts: List<String>, config: ModelConfig) =
+            fits(parts, config.contextSize.takeIf { it > 0 } ?: ContextWindow.guess(config.model), config.maxTokens)
 
         /** 目录模式下直接给全文的部分（[material] 的下标）：基本信息、第一个开场白、启用的常驻条目。 */
         fun given(card: CharacterCard, parts: List<String>): List<Int> {
@@ -807,6 +822,7 @@ $material"""
 
         private fun readIndexTask(card: CharacterCard, catalog: String, given: String) = """角色卡「${card.name}」材料太多，下面先给目录和必读的全文（基本信息、第一个开场白、常驻条目）。
 按目录挑要紧的用工具读：read_entries 按世界书序号（如 "3,5-8"）或关键词批量读条目，read_part 读开场白、正则、预设条目，search_card 搜原文。
+每轮请求都会把之前读到的全文重发一遍，读得越碎越贵：先看完目录，把要读的条目一次列全用一个 read_entries 读完（同一轮可以并排发多个工具调用），争取一两轮读完就写笔记。
 机制相关的（变量规则、状态栏、输出格式、正则涉及的）和撑起世界观、主要人物的条目要读到；标了「关闭」「重复」的可以跳过。之后要改的条目必须先读过原文。
 读够了写阅读笔记（不超过 4000 字），供之后整体分析：
 $READ_POINTS

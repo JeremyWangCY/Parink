@@ -101,6 +101,33 @@ class AgentTest {
     }
 
     @Test
+    fun claudeToolRequestsMarkCacheBreakpoints() {
+        val call = ToolCall("t1", "echo", JsonObject(mapOf("text" to JsonPrimitive("a"))))
+        val turns = listOf(Turn.User("任务"), Turn.Assistant("", listOf(call), null), Turn.Results(listOf(call to "结果"), null))
+        val request = ToolWire.request(config.copy(provider = Provider.CLAUDE), "系统提示", turns, listOf(echo.spec))
+        val sent = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+        val system = sent["system"]!!.jsonArray.single().jsonObject
+        assertEquals("系统提示", system["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", system["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        val last = sent["messages"]!!.jsonArray.last().jsonObject["content"]!!.jsonArray.last().jsonObject
+        assertEquals("tool_result", last["type"]!!.jsonPrimitive.content)
+        assertTrue("cache_control" in last)
+        // 只在末尾打一个，前面的消息不动。
+        assertTrue(sent["messages"]!!.jsonArray.dropLast(1).none { "cache_control" in it.toString() })
+    }
+
+    @Test
+    fun spentKeepsCacheHits() {
+        val meter = dev.gorp.app.data.llm.Meter()
+        meter.stage = "ANALYZE"
+        meter.request(dev.gorp.app.data.llm.Usage(1000, 800, 50), 10, null)
+        val spent = dev.gorp.app.data.card.CardProfiles.Spent.merge(emptyMap(), meter.round())["ANALYZE"]!!
+        assertEquals(800, spent.cached)
+        assertEquals(80, spent.hitRate)
+        assertTrue("命中 80%" in spent.brief())
+    }
+
+    @Test
     fun wireReadsClaudeAndGemini() {
         val claude = ToolWire.reply(Provider.CLAUDE, """{"content":[{"type":"text","text":"查一下"},{"type":"tool_use","id":"t1","name":"echo","input":{"text":"a"}}],"stop_reason":"tool_use"}""")
         assertEquals("查一下", claude.text)

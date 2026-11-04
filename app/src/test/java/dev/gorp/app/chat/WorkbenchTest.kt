@@ -117,6 +117,11 @@ class WorkbenchTest {
         val huge = List(50) { "字".repeat(10_000) }
         assertFalse(Workbench.fits(huge, 0, 4096))
         assertTrue(Workbench.fits(huge, 1_000_000, 8192))
+        // maxTokens 设得大也只留笔记的余量：6 万字在 128k 上下文里一次全给。
+        assertTrue(Workbench.fits(listOf("字".repeat(60_000)), 128_000, 16_384))
+        assertEquals(128_000, dev.gorp.app.data.llm.ContextWindow.guess("deepseek-v4.1-flash-1017"))
+        assertEquals(200_000, dev.gorp.app.data.llm.ContextWindow.guess("claude-opus-5-5"))
+        assertEquals(0, dev.gorp.app.data.llm.ContextWindow.guess("my-local-model"))
     }
 
     @Test
@@ -304,7 +309,7 @@ class WorkbenchTest {
         val merged = CardProfiles.Spent.merge(mapOf("READ" to CardProfiles.Spent(1, 0, 500, 100, 1000)), meter.round())
         assertEquals(CardProfiles.Spent(2, 0, 1500, 300, 2500), merged["READ"])
         assertEquals("1 次 · 0s", merged["JUDGE"]!!.brief())
-        assertEquals("1.5k/300 · 2s", merged["READ"]!!.brief().replace(',', '.'))
+        assertEquals("1.5k/300 · 命中 0% · 2s", merged["READ"]!!.brief().replace(',', '.'))
     }
 
     @Test
