@@ -59,12 +59,72 @@ class WorkbenchTest {
         assertThrows(IllegalArgumentException::class.java) { Workbench.regex(Workbench.parseJson(broken), original) }
     }
 
+    private val library = CharacterCard.from(
+        Json.parseToJsonElement(
+            """{"spec":"chara_card_v2","data":{"name":"测试卡","description":"设定","first_mes":"开场一","alternate_greetings":["开场二长一些"],
+            "character_book":{"entries":[{"comment":"总纲","constant":true,"content":"常驻内容"},{"comment":"城市","keys":["城","都"],"content":"城市内容"},
+              {"comment":"废弃","enabled":false,"content":"旧的"},{"comment":"城市副本","keys":["城"],"content":"城市内容"},{"comment":"关常驻","constant":true,"enabled":false,"content":"关了"}]}}}""",
+        ).jsonObject,
+    )
+
     @Test
-    fun chunksStayUnderLimit() {
-        val parts = List(5) { "x".repeat(Workbench.CHUNK / 2) } + "y".repeat(Workbench.CHUNK * 2)
-        val chunks = Workbench.chunks(parts)
-        assertTrue(chunks.all { it.length <= Workbench.CHUNK })
-        assertEquals(parts.sumOf { it.length }, chunks.sumOf { it.replace("\n\n", "").length })
+    fun catalogMarksEntries() {
+        val parts = Workbench.material(library)
+        val catalog = Workbench.catalog(library, null, parts, listOf("主书" to 3, "附加" to 2))
+        val lines = catalog.lines()
+        assertTrue(lines.first { it.startsWith("#0「总纲」") }.let { "常驻" in it && "书：主书" in it && "4 字" in it })
+        assertTrue(lines.first { it.startsWith("#1「城市」") }.let { "关键词：城,都" in it && "重复" !in it })
+        assertTrue(lines.first { it.startsWith("#2「废弃」") }.contains("关闭"))
+        assertTrue(lines.first { it.startsWith("#3「城市副本」") }.let { "重复#1" in it && "书：附加" in it })
+        assertTrue("开场白 2 个" in catalog)
+        // 书的条目数对不上就不标所属书。
+        assertFalse("书：" in Workbench.catalog(library, null, parts, listOf("主书" to 1)))
+        // 必读全文：基本信息、第一个开场白、启用的常驻条目（关掉的常驻不给）。
+        val given = Workbench.given(library, parts).map { parts[it].substringBefore('\n') }
+        assertEquals(listOf("【名字】", "【开场白 1】"), given.take(2))
+        assertEquals(1, given.count { it.startsWith("【世界书") })
+        assertTrue(given.last().startsWith("【世界书 0「总纲」"))
+    }
+
+    @Test
+    fun readEntriesByIndexOrKeyword() {
+        val parts = Workbench.material(library)
+        val tools = WorkbenchTools(library, parts, null, { null }, alreadyRead = setOf(0))
+        val byRange = tools.entries("1-2, 9", null)
+        assertTrue("城市内容" in byRange && "旧的" in byRange && "没有这些序号：9" in byRange)
+        assertEquals(setOf(0, 1, 2), tools.readEntries)
+        val byKeyword = tools.entries(null, "城市")
+        assertTrue("城市副本" in byKeyword)
+        assertEquals(setOf(0, 1, 2, 3), tools.readEntries)
+        assertTrue(tools.entries(null, "没有的词").startsWith("没有找到"))
+        assertThrows(IllegalArgumentException::class.java) { tools.entries(null, null) }
+        // read_part 读到条目也算读过。
+        tools.read(parts.indexOfFirst { it.startsWith("【世界书 4「") }, 0)
+        assertTrue(4 in tools.readEntries)
+    }
+
+    @Test
+    fun fitsEstimatesByModelContext() {
+        assertEquals(1000, Workbench.estimateTokens("字".repeat(1000)))
+        assertEquals(300, Workbench.estimateTokens("a".repeat(1000)))
+        val small = listOf("字".repeat(10_000))
+        assertTrue(Workbench.fits(small, 0, 4096))
+        assertFalse(Workbench.fits(small, 16_000, 4096))
+        val huge = List(50) { "字".repeat(10_000) }
+        assertFalse(Workbench.fits(huge, 0, 4096))
+        assertTrue(Workbench.fits(huge, 1_000_000, 8192))
+    }
+
+    @Test
+    fun coverageCheckNeedsReadEntries() {
+        val edits = listOf(BookEdits.Edit("edit", 1, "城市"), BookEdits.Edit("drop", 2, "废弃"), BookEdits.Edit("add"))
+        fun coverage(run: Workbench.Run) = Workbench.checks(library, Workbench.inventory(library), run).firstOrNull { it.item == "改动的世界书条目都读过" }
+        val unread = coverage(Workbench.Run("m", book = edits, readMode = Workbench.READ_INDEX, readEntries = setOf(0, 1)))!!
+        assertFalse(unread.pass)
+        assertTrue("#2" in unread.note && "#1" !in unread.note)
+        assertTrue(coverage(Workbench.Run("m", book = edits, readMode = Workbench.READ_INDEX, readEntries = setOf(1, 2)))!!.pass)
+        // 旧版切块精读的记录没有已读信息，不查。
+        assertEquals(null, coverage(Workbench.Run("m", book = edits)))
     }
 
     private val card = CharacterCard.from(

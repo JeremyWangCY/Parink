@@ -121,6 +121,10 @@ class Workbench(
         val inventory: Inventory? = null,
         val total: Int = 0,
         val notes: List<String> = emptyList(),
+        /** 精读方式：[READ_WHOLE] 一次全给，[READ_INDEX] 目录 + 按需读；空是旧版切块。 */
+        val readMode: String = "",
+        /** agent 读过全文的世界书条目序号（一次全给时是全部），验收查改动覆盖。 */
+        val readEntries: Set<Int> = emptySet(),
         val analysis: String? = null,
         val contract: Contract? = null,
         val guidance: Guidance? = null,
@@ -201,13 +205,12 @@ class Workbench(
                 }
                 val inventory = run.inventory!!
                 val parts = withContext(Dispatchers.Default) { material(card, preset) }
-                val chunks = chunks(parts)
-                val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book })
+                val tools = WorkbenchTools(card, parts, if (run.web) web else null, { run.regex }, { run.book }, run.readEntries)
 
-                suspend fun <T> work(step: Step, task: String, extra: List<Agent.Tool> = emptyList(), parse: (String) -> T): T {
+                suspend fun <T> work(step: Step, task: String, extra: List<Agent.Tool> = emptyList(), toc: Boolean = true, parse: (String) -> T): T {
                     step(cardId, step)
-                    return agent.run(
-                        config, system, task + "\n\n【卡材料目录】\n" + tools.toc(), tools.readCard + tools.webTools + extra,
+                    val result = agent.run(
+                        config, system, task + if (toc) "\n\n【卡材料目录】\n" + tools.toc() else "", tools.readCard + tools.webTools + extra,
                         onCall = { action ->
                             run = run.copy(log = run.log + (step.name to (run.log[step.name].orEmpty() + action).takeLast(LOG_LIMIT)))
                             runs.update { it + (cardId to run) }
@@ -215,13 +218,26 @@ class Workbench(
                         },
                         parse = parse,
                     )
+                    // 每步按需读过的条目都记下，验收查「改了的条目读没读过」。
+                    run = run.copy(readEntries = run.readEntries + tools.readEntries)
+                    return result
                 }
 
-                if (run.total != chunks.size) run = run.copy(total = chunks.size, notes = run.notes.take(chunks.size))
-                for (index in run.notes.size until chunks.size) {
+                // 精读：材料放得进模型上下文就一次全给；放不下给目录和必读全文，其余由 agent 按需读。都只出一份笔记，后面各步照旧。
+                // 旧版切块精读没读完的进度作废，重读一次。
+                if (run.total == 0 || run.notes.size < run.total) {
                     step(cardId, Step.READ)
-                    val note = ask(config, Prompt(system, listOf(PromptMessage("user", readTask(card, index, chunks.size, chunks[index])))))
-                    run = run.copy(notes = run.notes + note.trim())
+                    val whole = fits(parts, config)
+                    val entries = card.book?.entries.orEmpty()
+                    val note = if (whole) ask(config, Prompt(system, listOf(PromptMessage("user", readAllTask(card, parts.joinToString("\n\n"))))))
+                    else work(Step.READ, readIndexTask(card, catalog(card, preset, parts, engine.bookSpans(cardId)), given(card, parts).joinToString("\n\n") { parts[it] }), toc = false) { reply ->
+                        reply.trim().ifEmpty { throw IllegalArgumentException("笔记是空的") }
+                    }
+                    val givenEntries = entries.indices.filter { entries[it].constant && entries[it].enabled }
+                    run = run.copy(
+                        total = 1, notes = listOf(note.trim()), readMode = if (whole) READ_WHOLE else READ_INDEX,
+                        readEntries = if (whole) entries.indices.toSet() else run.readEntries + givenEntries,
+                    )
                     save(cardId, run)
                 }
                 if (run.analysis == null) {
@@ -511,8 +527,14 @@ class Workbench(
         private const val LOG_LIMIT = 60
         /** 最多回修几轮。 */
         const val FIX_ROUNDS = 2
-        /** 每块材料的字数上限。 */
-        const val CHUNK = 30_000
+        const val READ_WHOLE = "full"
+        const val READ_INDEX = "index"
+        /** 模型没填上下文长度时按这么多估。 */
+        private const val DEFAULT_CONTEXT = 64_000
+        /** 一次全给最多占上下文的比例，再扣掉回复和系统提示的余量。 */
+        private const val FIT_RATIO = 0.6
+        private const val FIT_RESERVE = 8_000
+        private const val CATALOG_KEYS = 80
         private const val REPLACE_PREVIEW = 600
         private const val NOTE_PREVIEW = 120
         private const val ANALYSIS_PREVIEW = 6000
@@ -580,17 +602,66 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             }
         }.filter { it.isNotBlank() }
 
-        /** 拼成不超过 [CHUNK] 字的块；单条太长的切开。 */
-        fun chunks(parts: List<String>): List<String> {
-            val out = mutableListOf<String>()
-            val current = StringBuilder()
-            for (part in parts.flatMap { if (it.length > CHUNK) it.chunked(CHUNK) else listOf(it) }) {
-                if (current.isNotEmpty() && current.length + part.length + 2 > CHUNK) { out += current.toString(); current.clear() }
-                if (current.isNotEmpty()) current.append("\n\n")
-                current.append(part)
+        /** 粗估 token：中日韩字一字一个，其余约三字一个。 */
+        fun estimateTokens(text: String): Int {
+            val cjk = text.count { it.code in 0x2E80..0x9FFF || it.code in 0xAC00..0xD7AF || it.code in 0xF900..0xFAFF || it.code in 0xFF00..0xFFEF }
+            return cjk + ((text.length - cjk) * 0.3).toInt()
+        }
+
+        /** 全部材料一次放得进模型上下文（留足余量）就不用目录和工具。 */
+        fun fits(parts: List<String>, contextSize: Int, maxTokens: Int): Boolean {
+            val budget = (contextSize.takeIf { it > 0 } ?: DEFAULT_CONTEXT) * FIT_RATIO - maxTokens - FIT_RESERVE - estimateTokens(SYSTEM)
+            return parts.sumOf { estimateTokens(it) + 2 } <= budget
+        }
+
+        private fun fits(parts: List<String>, config: ModelConfig) = fits(parts, config.contextSize, config.maxTokens)
+
+        /** 目录模式下直接给全文的部分（[material] 的下标）：基本信息、第一个开场白、启用的常驻条目。 */
+        fun given(card: CharacterCard, parts: List<String>): List<Int> {
+            val entries = card.book?.entries.orEmpty()
+            val constant = entries.indices.filter { entries[it].constant && entries[it].enabled }.map { "【世界书 $it「" }
+            return parts.indices.filter { index ->
+                index == 0 || parts[index].startsWith("【开场白 1】") || constant.any { parts[index].startsWith(it) }
             }
-            if (current.isNotEmpty()) out += current.toString()
-            return out.ifEmpty { listOf("（空卡）") }
+        }
+
+        /** 给 agent 的材料目录：世界书每条的序号、标题、关键词、常驻/关闭/重复、字数、所属书；正则、预设条目、开场白的概况。 */
+        fun catalog(card: CharacterCard, preset: Preset?, parts: List<String>, spans: List<Pair<String, Int>> = emptyList()): String = buildString {
+            val entries = card.book?.entries.orEmpty()
+            // 合并后的条目按书连续排；数目对不上（书改过）就不标。
+            val owners = if (spans.sumOf { it.second } == entries.size) spans.flatMap { (name, count) -> List(count) { name } } else emptyList()
+            val seen = mutableMapOf<String, Int>()
+            appendLine("世界书 ${entries.size} 条（常驻且启用的已给全文，其余用 read_entries 按序号或关键词批量读）：")
+            entries.forEachIndexed { index, entry ->
+                val text = entry.content.trim()
+                val first = if (text.isEmpty()) null else seen.putIfAbsent(text, index)
+                val flags = listOfNotNull(
+                    if (entry.constant) "常驻" else entry.keys.takeIf { it.isNotEmpty() }?.joinToString(",")?.let { "关键词：" + it.take(CATALOG_KEYS) },
+                    "关闭".takeIf { !entry.enabled },
+                    first?.let { "重复#$it" },
+                    "${entry.content.length} 字",
+                    owners.getOrNull(index)?.let { "书：$it" },
+                )
+                appendLine("#$index「${entry.comment}」 ${flags.joinToString(" · ")}")
+            }
+            val regex = (card.extensions["regex_scripts"] as? JsonArray).orEmpty()
+            if (regex.isNotEmpty()) {
+                appendLine("正则 ${regex.size} 条（read_part 读详情）：")
+                regex.forEachIndexed { index, item ->
+                    val raw = item as? JsonObject
+                    fun str(key: String) = (raw?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    appendLine("$index「${str("scriptName")}」 查找：${str("findRegex").take(CATALOG_KEYS)}")
+                }
+            }
+            preset?.let { chat ->
+                val items = chat.enabled.filter { !it.marker && it.content.isNotBlank() }
+                appendLine("聊天预设「${chat.name}」启用条目 ${items.size} 条、正则 ${chat.regex.size} 条（read_part 读）：")
+                items.forEach { appendLine("「${it.name}」 ${it.role} · ${it.content.length} 字") }
+            }
+            if (card.openings.isNotEmpty()) {
+                appendLine("开场白 ${card.openings.size} 个（第 1 个已给全文，其余 read_part 读）：" + card.openings.mapIndexed { index, it -> "${index + 1}:${it.text.length}字" }.joinToString(" "))
+            }
+            append("材料共 ${parts.size} 部分，read_part 的序号：" + parts.indices.joinToString(" ") { index -> "$index=" + parts[index].substringBefore('\n').take(24) }.take(4000))
         }
 
         internal fun describeRegex(item: JsonElement): String {
@@ -606,15 +677,29 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             }
         }
 
-        private fun readTask(card: CharacterCard, index: Int, total: Int, chunk: String) = """这是角色卡「${card.name}」材料的第 ${index + 1}/$total 块。精读后写阅读笔记（不超过 1500 字），供之后整体分析：
-- 世界观、主要人物和关系、剧情主线与可能的走向；
+        private const val READ_POINTS = """- 世界观、主要人物和关系、剧情主线与可能的走向；
 - 卡的机制：变量（MVU 的 initvar / mvu_update 规则、变量结构）、状态栏和选项等输出格式、需要模型输出的特殊标记（记下每种输出用的包裹标签，对应统一标签里的哪个）；
-- 世界书的组织方式（常驻与触发、作用）；正则在做什么（隐藏、渲染 HTML、清理发送内容）；
+- 世界书的组织方式（常驻与触发、作用，按序号点出关键条目）；正则在做什么（隐藏、渲染 HTML、清理发送内容）；
 - 哪些信息适合用记录表跟踪，哪些适合放进纪要；
 - 对构思、正文、填表、总结各阶段有启发的要求。
-只写笔记，不复述原文。
+只写笔记，不复述原文。"""
 
-$chunk"""
+        private fun readAllTask(card: CharacterCard, material: String) = """以下是角色卡「${card.name}」的全部材料。精读后写阅读笔记（不超过 4000 字），供之后整体分析：
+$READ_POINTS
+
+$material"""
+
+        private fun readIndexTask(card: CharacterCard, catalog: String, given: String) = """角色卡「${card.name}」材料太多，下面先给目录和必读的全文（基本信息、第一个开场白、常驻条目）。
+按目录挑要紧的用工具读：read_entries 按世界书序号（如 "3,5-8"）或关键词批量读条目，read_part 读开场白、正则、预设条目，search_card 搜原文。
+机制相关的（变量规则、状态栏、输出格式、正则涉及的）和撑起世界观、主要人物的条目要读到；标了「关闭」「重复」的可以跳过。之后要改的条目必须先读过原文。
+读够了写阅读笔记（不超过 4000 字），供之后整体分析：
+$READ_POINTS
+
+【目录】
+$catalog
+
+【必读全文】
+$given"""
 
         private fun analyzeTask(card: CharacterCard, inventory: Inventory, notes: List<String>) = """以下是角色卡「${card.name}」的部件盘点和各块的阅读笔记。整合成一份结构分析（2000 字以内），作为后续改造的依据。笔记有疑问或缺细节时用工具查卡原文；卡改编自已有作品时联网核对原作的人物和设定。分节写：
 1. 卡的类型与玩法；2. 世界观与人物要点；3. 输出格式约定（正文里要有哪些标记、状态栏/选项怎么出；列出旧标签到统一标签的改写表，以及卡里哪些地方用到它们）；
@@ -1013,6 +1098,11 @@ $analysis
                     else -> ""
                 }
                 add(Check("正则认 <${rename.name}>（原 <${rename.old}>）", note.isEmpty(), note))
+            }
+            // 目录 + 按需读：改动和关闭的世界书条目得是 agent 读过原文的（一次全给时全算读过）。
+            if (run.readMode.isNotEmpty()) {
+                val unread = run.book.orEmpty().filter { it.action != "add" }.mapNotNull { it.index }.distinct().filter { it !in run.readEntries }
+                add(Check("改动的世界书条目都读过", unread.isEmpty(), unread.joinToString("、", "没读过就改了：") { "#$it" }.takeIf { unread.isNotEmpty() }.orEmpty()))
             }
             addAll(openingChecks(card, run.openings))
         }
