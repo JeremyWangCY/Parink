@@ -342,6 +342,7 @@ class ChatEngine(
         if (lastUser >= 0 && lastUser < all.lastIndex) {
             all[lastUser + 1].takeIf { it.role == "assistant" }?.let { keptSwipes[chatId] = Swipes.of(it) }
             messages.truncate(chatId, all[lastUser + 1].seq)
+            pruneIllustrations(chatId)
         }
     }
 
@@ -375,6 +376,7 @@ class ChatEngine(
         val kept = messages.all(chatId).indexOfFirst { it.id == messageId }
         if (kept >= 0) threadsFile(chatId)?.let { file -> withContext(Dispatchers.IO) { Threads.rewind(file, kept) } }
         messages.truncate(chatId, message.seq)
+        pruneIllustrations(chatId)
         chats.touch(chatId, System.currentTimeMillis())
         dismissError(chatId)
         return message.content.takeIf { message.role == "user" }
@@ -1043,17 +1045,18 @@ class ChatEngine(
     /** 已经解析好的脚本（没有就返回空，由调用方先 [scriptLayer] 预热）。 */
     fun cachedScripts(cardId: String): List<ScriptLayer.Script> = scriptCache[cardId].orEmpty()
 
-    /** 某一楼当前生效的插图（只认 selected）：正文渲染、小说导出按它，历史版本不进正文。 */
-    fun illustrations(chatId: String): List<Record> = dev.gorp.app.data.image.exportable(illustrator.list(chatId))
+    /** 当前生效的插图（只认 selected）：正文渲染、小说导出按它，历史版本不进正文。 */
+    fun illustrations(chatId: String): List<Record> = illustrator.selected(chatId)
 
     /** 一个对话的全部插图（含历史版本），供单对话图库用。 */
     fun gallery(chatId: String): List<Record> = illustrator.list(chatId)
 
     /** 全局图库：按对话分组的全部插图（含历史版本）。 */
-    fun allGallery(): Map<String, List<Record>> = illustrator.chatIds().associateWith { illustrator.list(it) }
+    fun allGallery(): Map<String, List<Record>> = illustrator.allChatIds().associateWith { illustrator.list(it) }
 
-    /** 把旧独立图归组，返回稳定的版本组 id；图库点开详情时先调它。 */
-    suspend fun ensureGroup(chatId: String, id: String): String? = withContext(Dispatchers.IO) { illustrator.ensureGroup(chatId, id) }
+    /** 按楼的消息 id 归档的选中插图（旧数据 floor 回退）：正文渲染 / 小说导出共用，且不依赖 Android，便于 JVM 单测。 */
+    fun selectedByMessage(chatId: String, messageIds: List<Long>): Map<Long, List<Record>> =
+        dev.gorp.app.data.image.associateSelectedByMessage(illustrator.list(chatId), messageIds)
 
     /** 玩家点某一楼「配图」：不在生成时才画，失败显示在对话底部。 */
     fun illustrateFloor(chatId: String, messageId: Long) = launchSide(chatId, "插图") {
@@ -1081,6 +1084,15 @@ class ChatEngine(
 
     /** 删一个版本；删掉生效版本时数据层会自动选中相邻版本。 */
     suspend fun deleteIllustration(chatId: String, id: String) = withContext(Dispatchers.IO) { illustrator.delete(chatId, id) }
+
+    /** 删整个槽位的全部版本（详情弹层「删除整个槽位共 N 版」）。 */
+    suspend fun deleteSlot(chatId: String, slotId: String) = withContext(Dispatchers.IO) { illustrator.deleteSlot(chatId, slotId) }
+
+    /** regenerate / rewind 的 truncate 之后清理失效楼层的插图（含该楼所有版本的 PNG）。旧数据 messageId 为 null 保守保留。 */
+    private suspend fun pruneIllustrations(chatId: String) = withContext(Dispatchers.IO) {
+        val live = messages.all(chatId).map { it.id }.toSet()
+        illustrator.prune(chatId, live)
+    }
 
     /** 生成之外的单件事（配图、重画）：占用对话的任务槽，能停止；出错显示在底部，重试只是关掉。 */
     private fun launchSide(chatId: String, label: String, block: suspend () -> Unit) {

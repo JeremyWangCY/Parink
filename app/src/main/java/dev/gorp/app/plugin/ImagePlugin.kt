@@ -91,7 +91,7 @@ class ImagePlugin(
                 Record(
                     id = "", prompt = composed.positive, negative = composed.negative, model = config.label, floor = floor, slot = first + drawn,
                     createdAt = System.currentTimeMillis(), characters = composed.captions, anchor = Illustrator.anchor(paragraphs[shot.after - 1]), seed = seed,
-                    messageId = messageId, groupId = java.util.UUID.randomUUID().toString(), version = 0, selected = true,
+                    messageId = messageId, slotId = java.util.UUID.randomUUID().toString(), selected = true,
                 ),
             )
             drawn++
@@ -121,7 +121,7 @@ class ImagePlugin(
                     id = "", prompt = payload.scene, negative = negative, model = config.label, floor = floor, slot = block,
                     createdAt = System.currentTimeMillis(), characters = payload.characters, block = block,
                     messageId = turn.replyId ?: turn.history.getOrNull(floor)?.id,
-                    groupId = java.util.UUID.randomUUID().toString(), version = 0, selected = true,
+                    slotId = java.util.UUID.randomUUID().toString(), selected = true,
                 ),
             )
         }

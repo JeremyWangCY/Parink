@@ -128,7 +128,7 @@ import dev.gorp.app.ui.theme.page
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, covered: Boolean = false, onOpenChat: (String) -> Unit = {}) {
+fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, covered: Boolean = false, onOpenChat: (String) -> Unit = {}, targetMessageId: Long? = null) {
     val application = LocalContext.current.applicationContext as Application
     val model: ChatViewModel = viewModel(key = "chat:$chatId") { ChatViewModel(application, chatId) }
     val messages by model.messages.collectAsStateWithLifecycle()
@@ -152,9 +152,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var plugging by remember { mutableStateOf(false) }
     val round by model.round.collectAsStateWithLifecycle()
     val galleryAll by model.gallery.collectAsStateWithLifecycle()
-    val detailGroupId by model.detailGroupId.collectAsStateWithLifecycle()
-    val navFocus by dev.gorp.app.ui.gallery.GalleryNav.focus.collectAsStateWithLifecycle()
-    val galleryModel: dev.gorp.app.ui.gallery.GalleryViewModel = viewModel(key = "gallery:$chatId")
+    val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
     var stats by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var toolbox by remember { mutableStateOf(false) }
@@ -165,31 +163,30 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     // 新的一楼、开始生成时滚到底（反向列表的 0 号）。
     val newest = messages.lastOrNull()?.id
     LaunchedEffect(newest, generation != null) { if (list.firstVisibleItemIndex <= 3) list.animateScrollToItem(0) else if (generation != null) list.animateScrollToItem(0) }
-    // 从图库「回到那一层」：拿到目标楼的消息 id，把倒排列表滚到那一楼（老数据按 floor 回退）。
-    LaunchedEffect(navFocus, messages.size) {
-        val target = navFocus ?: return@LaunchedEffect
-        if (target.chatId != chatId || messages.isEmpty()) return@LaunchedEffect
-        val id = target.messageId ?: target.floor?.let { messages.getOrNull(it)?.id }
-        val r = id?.let { messages.asReversed().indexOfFirst { m -> m.id == it } } ?: -1
-        if (r < 0) return@LaunchedEffect
-        dev.gorp.app.ui.gallery.GalleryNav.consume()
+    // 按 messageId 把倒排列表滚到那一楼：正序下标 → 倒排 item index，再逐帧校正（WebView 卡片进屏后高度会变）。
+    // TurnRail.onJump 与图库导航共用这一段换算，避免两套滚动校正逻辑。
+    suspend fun scrollToMessage(targetId: Long) {
+        val index = messages.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: return
         val header = (if (generation != null) 1 else 0) + (if (generation == null && round != null && messages.lastOrNull()?.role != "user") 1 else 0)
-        val index = header + r
-        list.scrollToItem(index)
-        // 卡片框（WebView）进屏幕后高度会变，隔一会儿再量，偏了就校正；最多约 1.2 秒。
-        var steady = 0
+        val item = header + (messages.size - 1 - index)
+        list.scrollToItem(item)
         val started = System.currentTimeMillis()
-        repeat(16) {
-            delay(150)
-            if (list.isScrollInProgress) return@LaunchedEffect
+        var steady = 0
+        repeat(24) {
+            if (list.isScrollInProgress) return
             val info = list.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
-            if (item == null) { list.scrollToItem(index); steady = 0 } else {
-                val room = info.viewportEndOffset - info.afterContentPadding - (item.offset + item.size)
+            val vi = info.visibleItemsInfo.firstOrNull { it.index == item }
+            if (vi == null) { list.scrollToItem(item); steady = 0 } else {
+                val room = info.viewportEndOffset - info.afterContentPadding - (vi.offset + vi.size)
                 if (abs(room) > 4) { steady = 0; list.scrollBy(-room.toFloat()) }
-                else if (++steady >= 3 && System.currentTimeMillis() - started > 1200) return@LaunchedEffect
+                else if (++steady >= 3 && System.currentTimeMillis() - started > 1200) return
             }
+            delay(150)
         }
+    }
+    // 从图库「回到那一层」：route 带进来的 targetMessageId（chat:<id>#<mid>），命中即滚到那一楼。
+    LaunchedEffect(targetMessageId, messages.size) {
+        if (targetMessageId != null && messages.isNotEmpty()) scrollToMessage(targetMessageId)
     }
     val gorp = LocalContext.current.applicationContext as GoRPApp
     val setupRevision by gorp.setups.revision.collectAsStateWithLifecycle()
@@ -341,12 +338,17 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onSuggest = model::suggestOptions,
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
                     onDebug = { debugging = message },
-                    images = images[messages.indexOf(message)].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
+                    images = images[message.id].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
                     onImage = { image -> model.openDetail(image.second) },
                     onImageAction = { record, action ->
                         when (action) {
                             ImageAction.Reroll -> model.reroll(record)
                             ImageAction.Prompt -> prompting = record
+                            ImageAction.Detail -> model.openDetail(record)
+                            ImageAction.Navigate -> {
+                                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                                id?.let { listScope.launch { scrollToMessage(it) } }
+                            }
                             ImageAction.Save -> model.saveToGallery(record)
                             ImageAction.Delete -> deleting = record
                         }
@@ -373,25 +375,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 turns = userAt.map { messages[it].content.trim().replace('\n', ' ') },
                 current = current,
                 onJump = { turn ->
-                    listScope.launch {
-                        val index = header + (messages.size - 1 - userAt[turn])
-                        // 倒排时 offset 从底边量起；把这一项的顶边挪到可视区顶边，让这一轮的玩家输入出现在顶上、回复在下面。
-                        // 中间的卡片框（WebView）进屏幕后才加载、高度会变，所以挪完隔一会儿再量，偏了就再校正。
-                        // 至少校正 1.2 秒、连续三次不动才停；玩家自己拖了就不再管。
-                        val started = System.currentTimeMillis()
-                        var steady = 0
-                        repeat(24) {
-                            if (list.isScrollInProgress) return@launch
-                            val info = list.layoutInfo
-                            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
-                            if (item == null) { list.scrollToItem(index); steady = 0 } else {
-                                val room = info.viewportEndOffset - info.afterContentPadding - (item.offset + item.size)
-                                if (abs(room) > 4) { steady = 0; list.scrollBy(-room.toFloat()) }
-                                else if (++steady >= 3 && System.currentTimeMillis() - started > 1200) return@launch
-                            }
-                            delay(150)
-                        }
-                    }
+                    listScope.launch { scrollToMessage(messages[userAt[turn]].id) }
                 },
                 modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 72.dp),
             )
@@ -461,43 +445,48 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             dismissButton = { TextButton(onClick = { prompting = null }) { Text("取消") } },
         )
     }
-    // 点开正文插图：全屏详情（版本切换 / 重新抽卡 / 删除 / 回到那一层）。
-    detailGroupId?.let { gid ->
-        val group = galleryAll.filter { it.groupId == gid }.sortedBy { it.version }
-        dev.gorp.app.ui.gallery.IllustrationDetail(
+    // 点开正文插图：共用全屏详情（版本切换 / 重新抽卡 / 删除二次确认 / 回到那一层）。
+    detailSlotId?.let { sid ->
+        val versions = galleryAll.filter { it.slotId == sid }.sortedBy { it.createdAt }
+        IllustrationDetail(
             chatId = chatId,
-            group = group,
+            versions = versions,
             fileFor = { (application as GoRPApp).illustrationFile(chatId, it.id) },
-            onSelect = { model.selectIllustration(it) },
-            onReroll = { model.reroll(it) },
-            onDelete = { model.deleteIllustration(it) },
-            onNavigate = { record -> dev.gorp.app.ui.gallery.GalleryNav.toRecord(chatId, record); model.closeDetail() },
+            onSelect = model::selectIllustration,
+            onReroll = model::reroll,
+            onDelete = model::deleteIllustration,
+            onDeleteSlot = model::deleteSlot,
+            onNavigate = { record ->
+                model.closeDetail()
+                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                id?.let { listScope.launch { scrollToMessage(it) } }
+            },
             onDismiss = model::closeDetail,
         )
     }
-    // 长按菜单「删除」的二次确认。
+    // 长按菜单「删除」的二次确认（标题按版本数写「删除这一版 / 删除这张插图」，确认按钮 error 色）。
     deleting?.let { record ->
+        val n = galleryAll.count { it.slotId == record.slotId }
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删除这张插图？") },
-            text = { Text("删除后不可恢复，且会从对话正文与导出中移除。") },
+            title = { Text(if (n > 1) "删除这一版？" else "删除这张插图？") },
+            text = { Text(if (n > 1) "该槽位共 $n 版。删除后不可恢复，且会自动切换到其它版本。" else "删除后不可恢复，且会从对话正文与导出中移除。") },
             confirmButton = { TextButton(onClick = { model.deleteIllustration(record); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
     }
-    // 本对话插图库：全版本网格，点图同样开详情，导航只在本对话内滚动。
+    // 本对话插图库：全版本网格，点图开共用详情，导航只在本对话内滚动。
     if (chatGallery) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { chatGallery = false; model.reload() },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            dev.gorp.app.ui.gallery.GalleryScreen(
-                onOpenChat = { },
-                onBack = { chatGallery = false; model.reload() },
-                fixedChatId = chatId,
-                model = galleryModel,
-            )
-        }
+        ChatGallerySheet(
+            chatId = chatId,
+            model = model,
+            onNavigateToFloor = { record ->
+                chatGallery = false
+                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                id?.let { listScope.launch { scrollToMessage(it) } }
+            },
+            onDismiss = { chatGallery = false; model.reload() },
+        )
     }
     tree?.let { nodes -> BranchTree(nodes, onOpen = { tree = null; onOpenChat(it) }) { tree = null } }
 
@@ -815,9 +804,9 @@ private fun MessageItem(
     }
 }
 
-enum class ImageAction { Reroll, Prompt, Save, Delete }
+enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete }
 
-/** 一张楼层插图：圆角、限高；点开看大图，长按重画、改提示词、存相册、删除。 */
+/** 一张楼层插图：圆角、限高；点开看大图，长按重新抽卡、改提示词、看详情/切版本、回到那一层、存相册、删除。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit, onAction: (ImageAction) -> Unit) {
@@ -832,7 +821,10 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
             modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).clip(Radius.lg).combinedClickable(onClick = onClick, onLongClick = { menu = true }),
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
-            listOf(ImageAction.Reroll to "重新抽卡", ImageAction.Prompt to "改提示词重画", ImageAction.Save to "存到相册", ImageAction.Delete to "删除").forEach { (action, label) ->
+            listOf(
+                ImageAction.Reroll to "重新抽卡", ImageAction.Prompt to "改提示词重画", ImageAction.Detail to "看详情/切版本",
+                ImageAction.Navigate to "回到那一层", ImageAction.Save to "存到相册", ImageAction.Delete to "删除",
+            ).forEach { (action, label) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { onAction(action); menu = false })
             }
         }

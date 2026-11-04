@@ -16,17 +16,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 全局图库：按对话分组的全部插图（含历史版本），以及详情弹层的选中组与增删选操作。 */
+/** 全局图库：按对话分组的全部插图（含历史版本），以及详情弹层的槽位与增删选操作。 */
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
     private val gorp = application as GoRPApp
 
-    /** 最近对话，用来给筛选下拉和格子角标取对话名。 */
+    /** 最近对话，用来给筛选下拉和格子角标取对话名（标题来自 ChatEntity.title）。 */
     private val recent = gorp.chats.observeRecent().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _all = MutableStateFlow<Map<String, List<Record>>>(emptyMap())
     val all: StateFlow<Map<String, List<Record>>> = _all.asStateFlow()
 
-    /** 当前打开的详情：chatId to groupId。 */
+    /** 当前打开的详情：chatId to slotId。 */
     private val _detail = MutableStateFlow<Pair<String, String>?>(null)
     val detail: StateFlow<Pair<String, String>?> = _detail.asStateFlow()
 
@@ -48,10 +48,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun file(chatId: String, id: String) = gorp.illustrationFile(chatId, id)
 
-    fun openDetail(chatId: String, record: Record) = viewModelScope.launch {
-        val gid = gorp.chats.ensureGroup(chatId, record.id) ?: return@launch
+    /** 记录来自 list()（旧独立图的 slotId 已兜底为自身 id），直接记下槽位 id，无需归组。 */
+    fun openDetail(chatId: String, record: Record) {
         refresh()
-        _detail.value = chatId to gid
+        _detail.value = chatId to record.slotId
     }
 
     fun closeDetail() {
@@ -67,6 +67,12 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun delete(chatId: String, id: String) = viewModelScope.launch {
         withContext(Dispatchers.IO) { gorp.chats.deleteIllustration(chatId, id) }
+        refresh()
+    }
+
+    fun deleteSlot(chatId: String, slotId: String) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { gorp.chats.deleteSlot(chatId, slotId) }
+        _detail.value = null
         refresh()
     }
 }
