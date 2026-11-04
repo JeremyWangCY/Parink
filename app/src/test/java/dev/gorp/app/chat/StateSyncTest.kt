@@ -87,6 +87,17 @@ class StateSyncTest {
         assertFalse(ChatEngine.skipOpeningSync(ChatEngine.IMPORTED_OPENING, "自定义", texts, true))
     }
 
+    @Test fun importedOpeningNeverFallsBackToFirstOpening() {
+        val texts = listOf("开场白一", "开场白二")
+        // 导入的首楼恰好是卡里第 2 个开场白：哨兵匹配不到任何 id，往下会 fallback 到
+        // card.openings.firstOrNull()（第 1 个开场白）把第 2 个覆盖掉 —— 必须无条件跳过。
+        assertTrue(ChatEngine.skipOpeningSync(ChatEngine.IMPORTED_OPENING, "开场白二", texts, false))
+        // 即使恰好等于第 1 个也应跳过：它是导入对话，不该由工作台改写。
+        assertTrue(ChatEngine.skipOpeningSync(ChatEngine.IMPORTED_OPENING, "开场白一", texts, false))
+        // 撤销改造按原文恢复的语义保持不变。
+        assertFalse(ChatEngine.skipOpeningSync(ChatEngine.IMPORTED_OPENING, "自定义", texts, true))
+    }
+
     // —— G27：删楼后评审孤儿记录按存活 id 清理 ——
 
     @Test fun reviewLogRetainDropsOrphanEntries() {

@@ -1202,11 +1202,13 @@ class ChatEngine(
         }
 
         /**
-         * 工作台同步开场白时哪些对话该跳过：导入对话带 [IMPORTED_OPENING] 哨兵，或 openingId
-         * 为空且首楼文本对不上卡里任何开场白时，都不能用第一个开场白覆盖导入/自定义的首楼。
+         * 工作台同步开场白时哪些对话该跳过：导入对话一律跳过（[IMPORTED_OPENING] 哨兵指向的自带首楼
+         * 可能恰好是卡里第 N 个开场白，往下 fallback 到 firstOrNull() 会被换成第 1 个，不能靠文本
+         * 是否命中来判断）；旧数据 openingId 为空时保守处理——首楼文本对不上卡里任何开场白才跳过。
          * [restoring] 是撤销改造按原文恢复，不受此限。
          */
         fun skipOpeningSync(openingId: String, firstContent: String, openingTexts: List<String>, restoring: Boolean): Boolean =
-            !restoring && (openingId == IMPORTED_OPENING || openingId.isEmpty()) && firstContent !in openingTexts
+            !restoring && (openingId == IMPORTED_OPENING ||
+                (openingId.isEmpty() && firstContent !in openingTexts))
     }
 }
