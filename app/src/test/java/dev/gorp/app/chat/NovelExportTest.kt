@@ -192,4 +192,29 @@ class NovelExportTest {
         assertEquals(2, Regex("<figure>").findAll(text).count())
         assertEquals(2, all.count { it.first.name.startsWith("OEBPS/images/") })
     }
+
+    /** 空用户名时玩家引语是「我：」，不能变成书名作者「GoRP：」；dc:creator 仍要落在 GoRP。 */
+    @Test fun playerLineUsesSpeakerNotAuthor() {
+        val all = entries(NovelExport.epub("雨夜", "", book(), 1_700_000_000_000L))
+        // book() 的第一楼是角色楼，序章里没有玩家引语，玩家楼从第 1 章起，故合并各章正文一起断言
+        val text = all.filter { it.first.name.startsWith("OEBPS/text/") }.joinToString("") { String(it.second, Charsets.UTF_8) }
+        assertTrue("玩家引语应自称「我」：$text", text.contains("我："))
+        assertFalse("玩家引语不该用作者名：$text", text.contains("GoRP："))
+        val opf = String(all.first { it.first.name == "OEBPS/content.opf" }.second, Charsets.UTF_8)
+        assertTrue(opf.contains("<dc:creator>GoRP</dc:creator>"))
+
+        // 用户名非空时引语跟着用户名走
+        val named = entries(NovelExport.epub("雨夜", "阿青", book(), 1_700_000_000_000L))
+            .filter { it.first.name.startsWith("OEBPS/text/") }
+            .joinToString("") { String(it.second, Charsets.UTF_8) }
+        assertTrue(named.contains("阿青："))
+    }
+
+    /** 临时用例：把真实 EPUB 落到磁盘，供外部工具做 zip/EPUB 规范校验（产物在 build/tmp，不进 git）。 */
+    @Test fun writesSampleForExternalCheck() {
+        val out = java.io.File("build/tmp/gorp-epub-sample.epub")
+        out.parentFile?.mkdirs()
+        out.writeBytes(epubBytes())
+        assertTrue(out.length() > 0)
+    }
 }

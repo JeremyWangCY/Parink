@@ -82,10 +82,12 @@ object NovelExport {
     /** EPUB 3（带 NCX 回退）：插图是 OEBPS/images 下的独立文件，不在正文里 base64。 */
     fun epub(title: String, userName: String, floors: List<Floor>, modified: Long = System.currentTimeMillis()): ByteArray {
         val book = chapters(floors)
+        // author 只给 dc:creator 用；玩家引语里的自称是 speaker，用户名为空时说「我」。
         val author = userName.ifBlank { "GoRP" }
+        val speaker = userName.ifBlank { "我" }
         val id = "urn:uuid:" + UUID.randomUUID()
         val images = mutableListOf<Img>()
-        val bodies = book.mapIndexed { index, chapter -> chapterXhtml(chapter, author, images) }
+        val bodies = book.mapIndexed { index, chapter -> chapterXhtml(chapter, speaker, images) }
         val stamp = Instant.ofEpochMilli(modified).truncatedTo(ChronoUnit.SECONDS).toString()
 
         val opf = buildString {
@@ -163,14 +165,14 @@ object NovelExport {
         return out.toByteArray()
     }
 
-    /** 一章的 xhtml：玩家引语在前，正文按段排，命中锚点的图紧跟该段。 */
-    private fun chapterXhtml(chapter: Chapter, author: String, images: MutableList<Img>): String = buildString {
+    /** 一章的 xhtml：玩家引语在前（自称是 speaker，不是书名作者），正文按段排，命中锚点的图紧跟该段。 */
+    private fun chapterXhtml(chapter: Chapter, speaker: String, images: MutableList<Img>): String = buildString {
         append(XHTML_HEAD)
         append("<head><title>").append(escape(chapter.title)).append("</title><link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/></head><body>")
         append("<h1>").append(escape(chapter.title)).append("</h1>\n")
         for (floor in chapter.floors) {
             if (floor.user) {
-                append("<p class=\"you\">").append(escape(author)).append("：").append(escape(floor.text.replace('\n', ' ').trim())).append("</p>\n")
+                append("<p class=\"you\">").append(escape(speaker)).append("：").append(escape(floor.text.replace('\n', ' ').trim())).append("</p>\n")
                 continue
             }
             val pending = floor.pictures.toMutableList()
