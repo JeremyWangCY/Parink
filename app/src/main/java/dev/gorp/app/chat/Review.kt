@@ -117,9 +117,17 @@ object Review {
             file(chatId).writeText(json.encodeToString(next))
         }
 
+        /** 删楼后按存活楼 id 清掉孤儿评审记录：回退/重写删掉的楼，评审对照不该再留着。 */
+        @Synchronized fun retain(chatId: String, alive: Set<Long>) {
+            val target = file(chatId)
+            if (!target.exists()) return
+            target.writeText(json.encodeToString(all(chatId).filterKeys { it in alive }))
+        }
+
         fun delete(chatId: String) { file(chatId).delete() }
 
         private companion object {
+            /** 与 MemoryStore.KEEP_TABLES 对齐，长对话保留同样量级的楼。 */
             const val KEEP = 200
         }
     }

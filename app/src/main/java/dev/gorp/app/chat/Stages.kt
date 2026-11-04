@@ -197,5 +197,5 @@ object Stages {
         return base.copy(messages = messages + PromptMessage("user", rules?.let { "$it\n\n$task" } ?: task))
     }
 
-    private const val MAX_SUMMARIES = 30
+    const val MAX_SUMMARIES = 30
 }

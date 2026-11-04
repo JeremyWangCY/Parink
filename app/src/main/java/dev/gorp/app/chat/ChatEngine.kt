@@ -138,7 +138,8 @@ class ChatEngine(
     fun sheets(cardId: String): List<Sheet> {
         val setup = setups.get(cardId)
         if (setup.sheets == "") return emptyList()
-        return profile(cardId)?.sheets ?: sheetStore.resolve(setup.sheets).orEmpty()
+        // 工作台交 0 张表也算没产出，不能被空列表吞掉默认模板（见 resolveSheets）。
+        return resolveSheets(profile(cardId)?.sheets, sheetStore.resolve(setup.sheets))
     }
 
     /** 合并了世界书的卡；工作台改造过时套上改过的正则和世界书。 */
@@ -258,10 +259,15 @@ class ChatEngine(
     suspend fun syncOpenings(cardId: String, restore: Map<String, String>? = null): Map<String, String> {
         val card = card(cardId)
         val macros = Macros(settings.userName.value, card.name)
+        // 卡里各开场白渲染后的文本，用来认首楼是不是其中之一。
+        val openingTexts = card.openings.map { Mvu.strip(macros.render(it.text).trim()) }
         val before = mutableMapOf<String, String>()
         for (chat in chats.forCard(cardId)) {
             if (jobs[chat.id]?.isActive == true) continue
             val first = messages.all(chat.id).firstOrNull()?.takeIf { it.seq == 0 && it.role == OPENING } ?: continue
+            // 导入对话带哨兵 openingId、首楼是自带的自定义开场白；首楼文本对不上卡里任何开场白时
+            // 跳过，绝不用第一个开场白把它覆盖掉（撤销改造按原文恢复，不受此限）。
+            if (skipOpeningSync(chat.openingId, first.content, openingTexts, restore != null)) continue
             val text = if (restore != null) restore[chat.id] ?: continue
             else (card.openings.firstOrNull { it.id == chat.openingId } ?: card.openings.firstOrNull() ?: continue).let { Mvu.strip(macros.render(it.text).trim()) }
             if (text == first.content) continue
@@ -291,7 +297,7 @@ class ChatEngine(
         val card = card(cardId)
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
-        chats.insert(ChatEntity(id, cardId, "导入 · ${card.name}", "", now, now))
+        chats.insert(ChatEntity(id, cardId, "导入 · ${card.name}", IMPORTED_OPENING, now, now))
         floors.forEachIndexed { index, floor ->
             val variables = floor.variables?.let { FloorVariables(message = it).encode() }
             val swipes = Swipes.encode(floor.swipes.map { (text, vars) -> Swipes.Version(text, vars?.let { FloorVariables(message = it).encode() }) })
@@ -341,7 +347,7 @@ class ChatEngine(
         val lastUser = all.indexOfLast { it.role == "user" }
         if (lastUser >= 0 && lastUser < all.lastIndex) {
             all[lastUser + 1].takeIf { it.role == "assistant" }?.let { keptSwipes[chatId] = Swipes.of(it) }
-            messages.truncate(chatId, all[lastUser + 1].seq)
+            truncateFrom(chatId, all[lastUser + 1].seq)
         }
     }
 
@@ -372,12 +378,24 @@ class ChatEngine(
         jobs[chatId]?.cancelAndJoin()
         val message = messages.get(messageId) ?: return null
         keptSwipes.remove(chatId)
-        val kept = messages.all(chatId).indexOfFirst { it.id == messageId }
-        if (kept >= 0) threadsFile(chatId)?.let { file -> withContext(Dispatchers.IO) { Threads.rewind(file, kept) } }
-        messages.truncate(chatId, message.seq)
+        truncateFrom(chatId, message.seq)
         chats.touch(chatId, System.currentTimeMillis())
         dismissError(chatId)
         return message.content.takeIf { message.role == "user" }
+    }
+
+    /**
+     * 删楼的统一入口（重写 / 回退共用）：按 [fromSeq] 截断楼层，再按存活楼回滚伏笔表、
+     * 清掉评审孤儿记录。两条路都走这里，免得各写一套、漏掉某一类状态。
+     */
+    private suspend fun truncateFrom(chatId: String, fromSeq: Int) {
+        messages.truncate(chatId, fromSeq)
+        val alive = messages.all(chatId)
+        withContext(Dispatchers.IO) {
+            // 伏笔按楼层序号记账：存活楼数就是该保留到的最大楼号。
+            threadsFile(chatId)?.let { Threads.rewind(it, alive.size) }
+            reviews?.retain(chatId, alive.map { it.id }.toSet())
+        }
     }
 
     suspend fun edit(messageId: Long, text: String) = messages.updateContent(messageId, text)
@@ -497,7 +515,7 @@ class ChatEngine(
                 val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
                 val start = windowStart(history, setup.window, remembered)
                 val turns = history.drop(start).map(::turn)
-                val older = remembered.summaries.filter { summary -> history.indexOfFirst { it.id == summary.to } < start }
+                val older = olderSummaries(history.map { it.id }, start, remembered.summaries)
                 val recall = Stages.memory(older, sheets(chat.cardId), remembered.latestTables, turns.takeLast(RECALL_TURNS).joinToString("\n") { it.text })
                 val threads = threadsFile(chatId)?.let { Threads(it, history.size + 1) }
                 val tools = if (setup.tools) storyTools(card, setup, history, base, remembered, sheets(chat.cardId), threads) else null
@@ -585,15 +603,15 @@ class ChatEngine(
         messages.updateSwipe(id, content, variables, Swipes.encode(versions), versions.lastIndex)
     }
 
-    /** 从哪一楼起发原文：最近 [window] 轮；更早的总结断档时往前补到总结覆盖之后。 */
-    private fun windowStart(history: List<MessageEntity>, window: Int, remembered: MemoryStore.Memory): Int {
-        val users = history.indices.filter { history[it].role == "user" }
-        val completed = users.size - 1
-        if (completed <= window) return 0
-        val start = users[completed - window]
-        val covered = remembered.summaries.maxOfOrNull { it.to }?.let { id -> history.indexOfFirst { it.id == id } } ?: -1
-        return if (covered >= start - 1) start else covered + 1
-    }
+    /** 从哪一楼起发原文：最近 [window] 轮；总结断档或纪要太多会被截断时往前补。 */
+    private fun windowStart(history: List<MessageEntity>, window: Int, remembered: MemoryStore.Memory): Int =
+        recallWindowStart(
+            history.indices.filter { history[it].role == "user" },
+            history.map { it.id },
+            window,
+            remembered.summaries,
+            Stages.MAX_SUMMARIES,
+        )
 
     /**
      * 正文评审：打分，就地改掉硬伤、语病和 AI 味（只输出改动），卡适配过就顺手统一标签。失败就用原文，不挡落楼。
@@ -1125,6 +1143,8 @@ class ChatEngine(
     companion object {
         /** 开场白楼层的 role：模型侧当 assistant，世界书不扫描。 */
         const val OPENING = "opening"
+        /** 导入对话的哨兵 openingId：首楼是 jsonl 自带的开场白，不对应卡里任何一条，工作台同步时跳过。 */
+        const val IMPORTED_OPENING = "__imported__"
         private const val TAG = "GoRP"
         private const val SETTLE_ATTEMPTS = 2
         /** 候选选项读最近几楼。 */
@@ -1151,5 +1171,42 @@ class ChatEngine(
             text = Mvu.forPrompt(message.content),
             opening = message.role == OPENING,
         )
+
+        // —— 状态同步的几条纯规则：抽出来方便单测，不依赖数据库和模型 ——
+
+        /** 选填表用的记录表：工作台产出的表优先，但 0 张表视为没产出，不能被空列表吞掉默认模板。 */
+        fun resolveSheets(profileSheets: List<Sheet>?, template: List<Sheet>?): List<Sheet> =
+            profileSheets?.takeIf { it.isNotEmpty() } ?: template.orEmpty()
+
+        /**
+         * 该注入哪些较早纪要：纪要起点在原文窗口之前就算。只看终点会把跨窗口的纪要
+         * （from < start <= to）整段丢掉，窗口里没发的前半段剧情就两头落空。
+         */
+        fun olderSummaries(historyIds: List<Long>, start: Int, summaries: List<MemoryStore.Summary>): List<MemoryStore.Summary> =
+            summaries.filter { historyIds.indexOf(it.from) < start }
+
+        /**
+         * 从哪一楼起发原文：最近 [window] 轮；纪要断档先补到覆盖之后。纪要超过 [maxSummaries]
+         * （Stages.memory 只注入最后这么多条）时，把起点前移到第 [maxSummaries]+1 条纪要的起点，
+         * 让窗口前的纪要恰好不超过 [maxSummaries] 条、注入不被截断，更早的楼层改由原文补发。
+         */
+        fun recallWindowStart(userIndices: List<Int>, historyIds: List<Long>, window: Int, summaries: List<MemoryStore.Summary>, maxSummaries: Int): Int {
+            val completed = userIndices.size - 1
+            if (completed <= window) return 0
+            val start = userIndices[completed - window]
+            val covered = summaries.maxOfOrNull { it.to }?.let { historyIds.indexOf(it) } ?: -1
+            val byCovered = if (covered >= start - 1) start else covered + 1
+            if (summaries.size <= maxSummaries) return byCovered
+            val boundary = historyIds.indexOf(summaries[maxSummaries].from).takeIf { it >= 0 } ?: return byCovered
+            return minOf(byCovered, boundary)
+        }
+
+        /**
+         * 工作台同步开场白时哪些对话该跳过：导入对话带 [IMPORTED_OPENING] 哨兵，或 openingId
+         * 为空且首楼文本对不上卡里任何开场白时，都不能用第一个开场白覆盖导入/自定义的首楼。
+         * [restoring] 是撤销改造按原文恢复，不受此限。
+         */
+        fun skipOpeningSync(openingId: String, firstContent: String, openingTexts: List<String>, restoring: Boolean): Boolean =
+            !restoring && (openingId == IMPORTED_OPENING || openingId.isEmpty()) && firstContent !in openingTexts
     }
 }

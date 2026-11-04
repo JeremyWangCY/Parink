@@ -73,23 +73,34 @@ class MemoryStoreTest {
         assertEquals(table("二"), memory.latestTables)
     }
 
-    @Test fun keptSnapshotLimitIsAKnownBoundary() {
+    @Test fun snapshotsSurviveRewindWithinKeepRange() {
         val store = store()
-        // 连续填 50 楼：putTables 只保留最近 KEEP_TABLES(40) 份快照，早期的 at=1..10 会被裁掉。
+        // 连续填 50 楼：KEEP_TABLES 提到 200 后，50 份快照全部保留。
         for (at in 1L..50L) {
             store.putTables("c", (1L..at).toSet(), MemoryStore.Tables(at, table("$at")))
         }
-        // 没超过上限时：仍留有完整的 40 份，latestTables 是最新楼。
         val recent = store.load("c", (11L..50L).toSet())
         assertEquals(40, recent.tables.size)
         assertEquals(table("50"), recent.latestTables)
-        // 回退到前 10 楼时，它们对应的快照早已被裁掉（文件里只剩 at=11..50），
-        // 且这些楼都不在 alive 里，于是 load 得到空表 —— 这是 KEEP_TABLES 的已知边界，
-        // 不是回退 bug：从空表重新记即可（见 MemoryStore.putTables 的注释）。
+        // 长线玩回退到前 10 楼：当时的快照还在，latestTables / tablesBefore 都回到第 10 楼，
+        // 不再像 KEEP_TABLES=40 时那样变成空表。
         val memory = store.load("c", (1L..10L).toSet())
-        assertTrue(memory.tables.isEmpty())
-        assertTrue(memory.latestTables.isEmpty())
-        assertTrue(memory.tablesBefore(11).isEmpty())
+        assertEquals(10, memory.tables.size)
+        assertEquals(table("10"), memory.latestTables)
+        assertEquals(table("10"), memory.tablesBefore(11))
+        // 50 楼内任意点回退都能取回对应快照。
+        assertEquals(table("25"), store.load("c", (1L..25L).toSet()).latestTables)
+    }
+
+    @Test fun keepTablesStillTrimsBeyondTheLimit() {
+        val store = store()
+        // 超过 KEEP_TABLES(200) 后仍按上限裁，避免文件无限增长。
+        for (at in 1L..205L) {
+            store.putTables("c", (1L..at).toSet(), MemoryStore.Tables(at, table("$at")))
+        }
+        // 最早的 5 份（at=1..5）已被裁掉，回退到那里才从空表重新记。
+        assertTrue(store.load("c", (1L..5L).toSet()).tables.isEmpty())
+        assertEquals(table("205"), store.load("c", (6L..205L).toSet()).latestTables)
     }
 
     // —— 重填计划（纯函数）：从哪个 base 起、写到哪一楼、中间楼拒绝 ——
