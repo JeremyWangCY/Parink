@@ -1,5 +1,10 @@
 package dev.gorp.app.ui.cards
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
+import dev.gorp.app.ui.theme.EaseOutStrong
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.gorp.app.ui.settings.onChip
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -147,7 +152,8 @@ import androidx.compose.material3.NavigationBarItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, model: CardLibraryViewModel = viewModel()) {
-    val cards by model.cards.collectAsStateWithLifecycle()
+    val loaded by model.cards.collectAsStateWithLifecycle()
+    val cards = loaded.orEmpty()
     val opened by model.opened.collectAsStateWithLifecycle()
     val chats by model.chats.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -227,9 +233,9 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (home) {
                 HOME_CHATS -> RecentList(recent, onOpenChat)
-                HOME_BENCH -> BenchList(cards, model) { bench = it }
+                HOME_BENCH -> if (loaded != null) BenchList(cards, model) { bench = it }
                 HOME_BOOKS -> BookList(cards, model, onImport = pickBooks)
-                else -> if (cards.isEmpty()) {
+                else -> if (loaded != null && cards.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = pick) { Text("导入角色卡") }
                     }
@@ -241,7 +247,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                             items(tags) { item -> FilterChip(selected = tag == item, onClick = { tag = if (tag == item) null else item }, label = { Text(item) }, shape = CircleShape, colors = onChip()) }
                         }
                     }
-                    LazyVerticalGrid(
+                    if (loaded == null) CardSkeleton() else LazyVerticalGrid(
                         columns = GridCells.Adaptive(150.dp),
                         state = grid,
                         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
@@ -471,6 +477,29 @@ private fun BookList(cards: List<CardEntity>, model: CardLibraryViewModel, onImp
             confirmButton = { TextButton(onClick = { model.deleteBook(name); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
+    }
+}
+
+/** 卡列表第一次查回来之前的占位：和卡片同尺寸的灰块。晚 300ms 才淡入，查得快就不闪。 */
+@Composable
+private fun CardSkeleton() {
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(300); alpha.animateTo(1f, tween(220, easing = EaseOutStrong)) }
+    val block = MaterialTheme.colorScheme.surfaceContainerHigh
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        userScrollEnabled = false,
+        modifier = Modifier.graphicsLayer { this.alpha = alpha.value }.clearAndSetSemantics { },
+    ) {
+        items(4) {
+            Column {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Radius.md).background(block))
+                Box(Modifier.padding(start = 2.dp, top = 12.dp, bottom = 4.dp).fillMaxWidth(0.6f).height(14.dp).clip(CircleShape).background(block))
+            }
+        }
     }
 }
 
