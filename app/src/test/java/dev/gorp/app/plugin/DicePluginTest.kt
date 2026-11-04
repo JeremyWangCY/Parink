@@ -127,7 +127,7 @@ class DicePluginTest {
         val store = PluginStore(dir, Builtins.ALL)
         val enabled = store.enabled().map { it.id }
         assertFalse("骰子默认关", "dice" in enabled)
-        assertTrue(enabled.containsAll(listOf("script", "options", "image")))
+        assertTrue(enabled.containsAll(listOf("script", "image")))
 
         store.setEnabled("dice", true)
         assertTrue(store.isEnabled("dice"))

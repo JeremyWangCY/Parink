@@ -53,8 +53,8 @@
 - 回修改成留最好的一版：每轮改完重新验收，未过项比之前少才采用；不变或变多就退回最好的那版并停止（`fixStopped`）。已保存的进度只要还有未过项，工作台按钮显示「回修」，手动点一次会重置止损再给 `FIX_ROUNDS` 轮。2026-11-02 艾拉卡实测 3 项未过 → 1 项未过。
 - 2026-11-03 统一输出标签（`chat/Tags.kt`）：content 正文 / think 思维链 / plan 剧情推进 / options 行动选项 / status 状态栏 / recap 小总结（不用 summary，和 `<details><summary>` 撞名）/ disclaimer 防截断，各带常见旧写法（game、choice、thinking、think_nya~、konatan_planning~、act_options…）。吐槽、弹幕、小剧场（tucao、danmu…）各家功能不同，不进表、不改名，照卡自己的正则走（用户拍板）。依据是 Reborn、Cosmo、Izumi 三份预设的标签统计（选项三份都用 `<options>`，正文 `<game>` / `<content>` 各有，思维链各家自起名）。变量协议和出图块保持原名。
   - 工作台：SYSTEM 和 JUDGE 末尾接 `Tags.guide()`；精读、分析、阶段要求、世界书、正则、改造的任务里都要求改成统一标签；卡原文和开场白改不了，所以正则要新旧都认。盘点多一条「要统一的旧标签」，验收多三项程序检查「阶段要求和世界书用统一标签」「正文要求写明 <content> 和 <options>」「正则认 <新>（原 <旧>）」——对每处改名逐条查：原卡里认 `<旧>样例</旧>` 的正则改完后必须也认 `<新>样例</新>`（`Tags.regexMisses`），整条删掉也算不过。正则阶段的任务里把这写成必做步骤：列出本卡改名，每条认旧标签的正则 edit 成新旧都认、不许 drop，改完用 test_regex 各试一次。契约固定带一条验收项 `Tags.ACCEPT`（模型漏写就由 `Workbench.contract` 补上），初始化完就能对着它验格式，改造的评审也按这张表查。
-  - 用户拍板（2026-11-03）：正文统一 `<content>`，选项统一 `<options>`（不并进正文）。解析函数 `Tags.content(reply)`、`Tags.options(reply)` 已备好，接进 `ChatEngine.afterReply` / `OptionsPlugin` 交给插件化会话（那块它在改）。
-  - 引擎：显示时卡正则之后跑 `Tags.display`（content/status 去标签留内容，think/plan/options/recap/disclaimer 隐藏（options 由插件化会话接成候选按钮：OptionsPlugin 先看 Tags.options，ImagePlugin 用 Tags.content），没收尾的块吃到结尾），发给模型的助手楼层跑 `Tags.prompt`（去掉 think/plan/options/disclaimer）；接在 `ChatViewModel` 显示管线、`PromptBuilder.history`、`Workbench.checks`、`render_opening/check_display`；流式中的正文（`ChatScreen` 生成行，`Mvu.strip` + `Tags.display`，只剩隐藏块时仍显示等待）也过这张表。后台阶段只读 `<content>`：`Stages.transcript` 的助手楼层、`updateSheets` 填表的正文、`settle` 变量结算的正文都包一层 `Tags.content`；写作阶段的历史（`ChatEngine.turn`/`PromptBuilder`）不动，保留格式让模型照着写。
+  - 用户拍板（2026-11-03）：正文统一 `<content>`，选项统一 `<options>`（不并进正文）。解析函数 `Tags.content(reply)`、`Tags.options(reply)` 已备好；选项后来改成由填表那一趟顺手产出，不再单独跑 agent（2026-11-05）。
+  - 引擎：显示时卡正则之后跑 `Tags.display`（content/status 去标签留内容，think/plan/options/recap/disclaimer 隐藏（options 由 `ChatEngine.options` 接成输入框上方的候选条，ImagePlugin 用 Tags.content），没收尾的块吃到结尾），发给模型的助手楼层跑 `Tags.prompt`（去掉 think/plan/options/disclaimer）；接在 `ChatViewModel` 显示管线、`PromptBuilder.history`、`Workbench.checks`、`render_opening/check_display`；流式中的正文（`ChatScreen` 生成行，`Mvu.strip` + `Tags.display`，只剩隐藏块时仍显示等待）也过这张表。后台阶段只读 `<content>`：`Stages.transcript` 的助手楼层、`updateSheets` 填表的正文、`settle` 变量结算的正文都包一层 `Tags.content`；写作阶段的历史（`ChatEngine.turn`/`PromptBuilder`）不动，保留格式让模型照着写。
   - 开场白（用户拍板，不做按钮）：初始化在回修之后、保存之前多一步「开场白」，改造在评审之后也顺带做。先 `Tags.rewrite` 把旧标签换成统一标签当底稿，还没有 `<content>` 块的再交给 agent 按正文要求整理（正文进 `<content>`、选项进 `<options>`，变量块/状态栏/非通用块原样）；agent 结果逐个用 `Tags.sameStory`（去标签去空白逐字比对）+ 无旧标签 + 有 `<content>` 验，不合格退回底稿。结果存 `Profile.openings`（开场白 id → 全文），`ChatEngine.card()` 开着改造结果时套用（`CharacterCard.withOpenings`），新对话首楼就是改写版；`ChatEngine.syncOpenings` 把这张卡已有对话的首楼同步成改写版（只换首楼内容，变量快照不动），旧首楼记进 `Profile.beforeFloors`（初始化）或 `Custom.beforeFloors`（改造），改造还记 `beforeOpenings`。撤销改造恢复开场白和首楼，重置用 `Workbench.originalFloors`（最早原文）恢复首楼。程序检查「改写后的开场白 没有旧标签 / 剧情没改」。关掉「用改造结果」时已同步的首楼不会自动换回（新写法正则照样能显示）。
   - 聊天预设：初始化和改造把这张卡选的聊天预设（`ChatEngine.preset`，启用的非 marker 条目 + 预设正则）拼进 `material`，精读、search_card、旧标签盘点和逐条正则检查都覆盖；盘点多一条「聊天预设「名」：启用条目 N 条、正则 M 条」或「没选聊天预设」；阶段要求任务写明要和预设对得上、预设的旧标签以统一标签为准。预设文件本身不改。工作台面板有「聊天预设」选择（写进卡设置的正文预设），没选时红字提示。
   - 用量：`start`/`customize` 的 `scope.launch` 挂 `Meter`，`step()` 按 Step 名切 stage，改造里分 CUSTOM / JUDGE（评审）/ OPENING。初始化的用量按步骤累加进 `Run.spent`（`save` 时把本次计量加到开跑前的底数上，中断续跑不重算），改造的存进 `Custom.spent`；面板每步那行和改造记录行后面显示「输入/输出 · 耗时」。结束时每个 stage 打一行 `Log.i("GoRP", "工作台 用量 step=… in=… out=… ms=…")`。
@@ -117,7 +117,7 @@
 ## 2026-11-02 第二批
 
 - 卡导出 `data/card/CardExport.kt`：JSON 是 V3；PNG 和酒馆一样同时写 chara（V2）和 ccv3 两个 tEXt 块。卡库长按菜单「导出 JSON / PNG」。
-- 多版本回复 `chat/Swipes.kt`：最后一楼左右切版本；切换前把当前 content / variables 写回列表，编辑过的正文和结算过的变量不丢。候选选项按卡设置的 options 阶段生成，存在 `MemoryStore.Options`，点了直接发送。
+- 多版本回复 `chat/Swipes.kt`：最后一楼左右切版本；切换前把当前 content / variables 写回列表，编辑过的正文和结算过的变量不丢。候选行动由填表那一趟顺手产出，存在 `MemoryStore.Options`，点了直接填进输入框。
 - 调试 agent `chat/Debugger.kt`：玩家说哪一楼哪里不对，agent 读楼层原文、显示结果、变量、上一次请求和正则，先判断是卡、App、模型服务还是用法的问题；卡的正则问题给出修改，确认后写进改造结果，原卡不动。只读，不重新生成。
 - 剧本模式 `data/story/StoryScripts.kt`：导入 TXT / Markdown / EPUB（按 spine 顺序，编码先试 UTF-8 再退 GB18030），按段落切块；卡设置「剧本」行选剧本和每轮推进字数，构思阶段拿到当前位置前后两步的原文。
 - 写作 Skills：设置「写作」页，名称 + 适用场景 + 写法，可以贴样文让模型提炼。卡设置里勾选；构思阶段只看名称和场景，正文阶段拿完整写法。
@@ -172,12 +172,12 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 
 - `plugin/Builtin.kt`：`BuiltinPlugin`（Kotlin，直接拿 App 服务）和外部 JS 插件共用 `PluginManifest`（`builtin = true`）、`PluginStore` 开关和 `PluginHost` 钩子。
 - 钩子：`prompt(turn)` → 构思指引和正文注记；`tools(turn)` → 构思和正文 agent 的工具；`afterReply(turn)` → 落楼后；`panel(action, values)` → 和外部插件同一套声明式面板。`Turn` 带 chatId、卡、卡设置、楼层、插件 ctx、轮初记忆、replyId、切阶段名。
-- 顺序：先内置（按 `Builtins.ALL`：剧本、候选选项、插图、骰子），后外部；工具重名前面的优先。落楼后只有一个入口 `PluginHost.afterReply`，在填表、变量结算、总结之后跑，拿到的楼层和变量是结算后的。
+- 顺序：先内置（按 `Builtins.ALL`：剧本、插图、骰子），后外部；工具重名前面的优先。落楼后只有一个入口 `PluginHost.afterReply`，和填表并行跑（变量结算已先做完，拿到的楼层和变量是结算后的）。
 - 开关两层：插件页总开关（内置默认开，关掉记 `disabled.json`；骰子是默认关的例外，见 `Builtins.DEFAULT_OFF`），每张卡的细项仍在卡设置里，两边都开才生效。内置插件不能删，外部插件不能用内置的 id。
-- 注册：清单是常量（`Builtins.ALL`，插件页一打开就有），实现由 `GoRPApp` 启动时 `PluginHost.bind`；候选选项要 ChatEngine，建好引擎后再 bind。
-- 已插件化：剧本（`ScriptPlugin`，注记 + 推进整段搬出 ChatEngine；进度面板 `scriptState/seekScript` 还在引擎里）、候选选项（`OptionsPlugin`：回复自带 `<options>` 块就直接记下、不调模型；否则卡开了自动选项才跑选项阶段，生成还是 `ChatEngine.suggest`，手动「要选项」也走它）。
+- 注册：清单是常量（`Builtins.ALL`，插件页一打开就有），实现由 `GoRPApp` 启动时 `PluginHost.bind`。
+- 已插件化：剧本（`ScriptPlugin`，注记 + 推进整段搬出 ChatEngine；进度面板 `scriptState/seekScript` 还在引擎里）。候选选项那个插件 2026-11-05 撤了：填表那一趟顺带写 `<options>`，见「一轮的五段」。
 - 插图（`plugin/ImagePlugin.kt`）：落楼后有出图块就照块画，否则跑插图 agent（卡设置的分镜模型，没选用正文模型）调 `draw_image`，按锚点插在段落后；图只存在 `Illustrations`，不进楼层原文、不发给文字模型；交给插图 agent 的正文先过 `Tags.content`。玩家手动「配图」「重画」经 `ChatEngine.illustrateFloor/redraw` 调同一个插件；这两条路本来绕过 `PluginHost` 总开关，现在也先查 `plugins.store.isEnabled("image")`，插件页关掉总开关时手动入口直接提示「先打开插件」，不再偷偷生图烧额度（G20）。
-- 范围：只有附加功能做成插件（剧本、候选选项、插图 / 生图、TTS）；构思、正文、联网搜索、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里（联网仍由 `storyTools` 按卡设置的 web 开关给工具）。
+- 范围：只有附加功能做成插件（剧本、插图 / 生图、TTS）；构思、正文、联网搜索、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里（联网仍由 `storyTools` 按卡设置的 web 开关给工具）。
 - 还没插件化：TTS（不接进聊天）。
 - 内置插件的细项在卡设置里；骰子是例外，它有自己的面板（`DicePlugin.panel`），见下一节。其余内置插件 `panel` 仍返回空。
 
@@ -203,7 +203,7 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 
 ### 怎么接
 
-- `Builtins.DICE` 进 `Builtins.ALL`，`GoRPApp` 启动时和剧本、候选选项、插图一起 `PluginHost.bind`；`dice` 是 App 级的 `DiceService`，面板、注记和卡片脚本共用同一份流水。
+- `Builtins.DICE` 进 `Builtins.ALL`，`GoRPApp` 启动时和剧本、插图一起 `PluginHost.bind`；`dice` 是 App 级的 `DiceService`，面板、注记和卡片脚本共用同一份流水。
   `DicePlugin` 另外收四个取数函数：`chats.sheetList(chatId)`（这局的表模板）、`chats.latestTables(chatId)`（最新 TableData）、`chats.options(chatId)`（正文自带的选项）、以及往输入框送字的回调（`PluginHost.notify` + `PluginEffect.Input`）。都没给时插件退化成纯 MVU / 纯掷骰，测试就是这么造的。
 - **默认关**：`Builtins.DEFAULT_OFF = setOf("dice")`，`PluginStore` 按它决定初始开关——其余内置插件是「没写进 `disabled.json` 就算开」，骰子反过来「写进 `enabled.json` 才算开」，两个文件不会同时记同一个 id。理由写在 `Builtins.DEFAULT_OFF` 的注释里：骰子对每张卡都可用，开着就多一个面板入口、掷过还会往提示词加注记，没用它的卡不该被塞进去。
 - `BuiltinPlugin.panel` 多了 `chatId` 和 `ctx` 两个参数（面板要按这一局取变量，原来的签名只有 action/values）。`PluginHost.panel` 把宿主手上已有的两样传下去；设置页里没有对话，传 null，面板自己说清楚。
@@ -241,12 +241,21 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - **不能被表绑死**：没导入记录表、或这局还没填过表时，面板照常打开，只是退回 MVU / 纯掷骰；表读取抛异常也只会降级，不挡面板。
 - **低数据提示**：表里没有数据时，面板在「检定」下明确提示「先跑一轮正文让 AI 填表，或用显式 targetValue」——记录表是正文每轮填出来的，空表不是 bug；急着检定可以在命令里直接写死目标值，不必等填表。不改掷骰引擎规则、不改默认关闭语义。
 
+### 一轮的五段（2026-11-05 定）
+
+构思 → 正文 → 审核（评审）→ 落楼 → 填表 ∥ 插件（插图）→ 总结
+
+- **审核必须在填表 / 插图之前**：它是唯一允许改正文的阶段。排在后面的话，表记的是改前的正文，插图锚点也会错位。
+- **填表顺手出候选行动**：`Stages.update` 的任务末尾要求把 3-6 条下一步行动写在 `<options>` 里；`fillTables` 解析后存 `MemoryStore.Options(replyId, …)`，解析 SQL 前先用 `Tags.withoutOptions` 把这块切掉，免得被当成语句。选项因此不再有独立 agent（原来的 `OptionsPlugin` / `Stages.options` / 卡设置「候选」行都已删除）。
+- **填表和插件并行**：两者都不改正文、读同一份楼层内容，只是提示词不同；插图那一步要等生图接口，串行就是白等。变量结算仍先做（插件拿到的 `ctx.variables` 是结算后的快照），总结跟在填表后面（它读 `latestTables`）。
+- **并行时的用量归属**：`Meter.stage` 是共享字段，两个分支同时跑会记串。`StageName` 挂在协程上下文上，`LlmClient` / `Agent` 发请求时读它，分支各记各的阶段名。
+
 ### 检定建议与行动选项
 
 - `检定建议表` 的每一行在面板上是一个按钮（按 `展示文本` 列的字），点了按 `骰子命令` 执行并进流水。语法：`检定 <角色> <属性> [难度=<难度>]`、`对抗 <角色A> <属性A> vs <角色B> <属性B>`、`无` / `必成` / `必败`（不掷骰）。难度 `困难` / `极难` 换成 `-20` / `-40` 的修正，认不出的按普通算。
 - 一行命令坏了不影响整张面板：那一行换成一行「这条命令用不了：…」，其余行照样是按钮。
 - 行动选项：选项表 + 交互列，面板上点一下走 `PluginEffect.Input`（和外部插件同一条效果流，`PluginHost.notify`）把文字送进输入框，没有新造输入通道。
-- **和 `OptionsPlugin` 不打架**：回复自带 `<options>` 时那就是正文的选项，表驱动的排在其后、同名的只留正文那条，界面上的 `Chips` 仍然只显示正文那一份（`ChatEngine.options` 没被改）。
+- **合并成一种显示**：`ChatEngine.options` 把三处合成一份候选条——填表顺手写的 `<options>`、正文自带的 `<options>`、表里的检定建议与交互列；去重后按这个顺序排，`Chips` 只显示这一份。
 
 ### 非目标（及原因）
 

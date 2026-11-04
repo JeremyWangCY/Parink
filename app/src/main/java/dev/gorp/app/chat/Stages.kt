@@ -20,11 +20,8 @@ object Stages {
 根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。
 人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。"""
 
-    private const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表。
+    private const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表，并顺手给玩家列出下一步可以做的事。
 只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。"""
-
-    private const val OPTIONS = """你是互动小说的玩家助手，只负责给玩家出主意，不写正文。
-候选行动要符合玩家角色此刻的处境和已知信息，不能凭空获得能力或情报。"""
 
     private const val SUMMARY = """你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。
 保留事件因果、人物关系和状态的变化、悬而未决的伏笔，以及关键对白的要义；不评价，不推测后续。"""
@@ -72,6 +69,13 @@ object Stages {
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
             append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
+            // 候选行动顺手在这一趟里出：填表本来就通读了新正文和这一局的状态，比另起一个 agent 更省，
+            // 而且是同一份上下文，不会和表里的内容打架。
+            append(
+                "\n\n最后再给玩家列 3-6 条下一步可以做的事，放在 <options></options> 里，一行一条：" +
+                    "用玩家角色的口吻写成一句可以直接发送的话或动作，不超过 30 字，彼此方向明显不同，" +
+                    "承接最新正文里正在发生的事，不替其他人物做决定。这部分不进 SQL，也不要写进表里。",
+            )
         },
         guidance?.let { "【本卡的填表要求】\n" + it.trim() },
     )
@@ -111,24 +115,6 @@ object Stages {
     fun summaryText(reply: String): String? =
         Regex("""<summary>([\s\S]*?)(?:</summary>|$)""").find(reply)?.groupValues?.get(1)?.trim()?.ifBlank { null }
             ?: reply.replace(Regex("""<tableEdit>[\s\S]*?</tableEdit>"""), "").trim().ifBlank { null }
-
-    /** 候选选项：替玩家想几条接下来可以做的事，点一下填进输入框。 */
-    fun options(base: Prompt?, context: String, userName: String, script: String? = null): Prompt = stage(
-        base, OPTIONS, context,
-        (script?.let { "【剧本接下来的原文】\n$it\n\n第一条候选按剧本接下来的情节走（换成玩家角色的行动），其余照常。\n\n" } ?: "") +
-            "【任务：给${userName.ifBlank { "玩家" }}列出下一步的候选行动】\n" +
-            "给出 4 条方向明显不同的行动，承接最新一段正文里正在发生的事：至少一条推进主线、一条和在场人物互动、一条出人意料。" +
-            "每条用玩家的口吻写成一句可以直接发送的话或动作，不超过 30 字，不替其他人物做决定。\n" +
-            "只输出 JSON 字符串数组，例如 [\"……\", \"……\"]。",
-    )
-
-    fun optionsList(reply: String): List<String> {
-        val body = Regex("""\[[\s\S]*]""").find(reply)?.value
-        val parsed = body?.let { runCatching { kotlinx.serialization.json.Json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonArray }.getOrNull() }
-        val items = parsed?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-            ?: reply.lines().map { it.trim().removePrefix("-").replace(Regex("""^\d+[.、)]\s*"""), "").trim() }
-        return items.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 120 }.distinct().take(6)
-    }
 
     /** 正文和构思看到的剧本片段。 */
     fun script(name: String, excerpt: String, percent: Int) = "【剧本：$name（进度 $percent%）】\n" +

@@ -27,8 +27,6 @@ class CardSetups(private val root: File) {
         val summary: Stage = Stage(),
         /** 正文评审：打分，并就地改掉硬伤、语病、AI 味，统一标签（只输出改动）。默认开：这是比照搬 ST 好的地方。 */
         val review: Stage = Stage(),
-        /** 每轮结束后给玩家几条候选行动；默认关，关着也能在楼层上手动要。 */
-        val options: Stage = Stage(enabled = false),
         /** 发几轮原文；更早的用总结和表格代替。每攒够这么多轮也总结一次。 */
         val window: Int = DEFAULT_WINDOW,
         /** 有工作台改造结果时是否使用。 */

@@ -2,7 +2,6 @@ package dev.gorp.app.plugin
 
 import dev.gorp.app.chat.Agent
 import dev.gorp.app.chat.Stages
-import dev.gorp.app.chat.Tags
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.db.MessageEntity
@@ -59,8 +58,6 @@ object Builtins {
         PluginManifest(id, name, "内置", description, permissions.toSet(), hooks, emptyList(), emptyList(), builtin = true)
 
     val SCRIPT = manifest("script", "剧本", "按进度把剧本片段交给构思和正文，每轮往后推一段", setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.STORAGE)
-    val OPTIONS = manifest("options", "候选选项", "每轮结束给玩家几条接下来可以做的事", setOf("reply"), Permission.CHAT, Permission.MODEL)
-
     val IMAGE = manifest("image", "插图", "落楼后用分镜模型挑瞬间配图，或照正文里的出图块画", setOf("reply"), Permission.CHAT, Permission.MODEL, Permission.NET)
 
     val DICE = manifest(
@@ -70,13 +67,13 @@ object Builtins {
     )
 
     /** 插件页上的顺序，也是钩子的执行顺序；外部插件排在这些后面。 */
-    val ALL = listOf(SCRIPT, OPTIONS, IMAGE, DICE)
+    val ALL = listOf(SCRIPT, IMAGE, DICE)
     val IDS = ALL.map { it.id }.toSet()
 
     /**
      * 默认关着的内置插件。
      *
-     * 其余内置插件（剧本、候选选项、插图）装好就是开的，因为它们是"卡开了细项才生效"，
+     * 其余内置插件（剧本、插图）装好就是开的，因为它们是"卡开了细项才生效"，
      * 总开关只是个急停。骰子不一样：它对每张卡都可用，开着就会在面板里多一个入口，
      * 玩家掷过骰子还会往下一轮提示词里加注记——没用骰子的卡不该被塞进去。
      * 所以骰子要玩家在插件页手动打开：开着的 id 记在 enabled.json（和外部插件同一个文件），
@@ -108,25 +105,3 @@ class ScriptPlugin(private val scripts: StoryScripts, private val memory: Memory
     }
 }
 
-/**
- * 候选选项：回复自带 <options> 块就直接记下（[keep]），不调模型；否则卡开了自动选项时让辅助模型给几条（[suggest]，生成还在 ChatEngine）。
- */
-class OptionsPlugin(
-    private val keep: suspend (BuiltinPlugin.Turn, List<String>) -> Unit,
-    private val suggest: suspend (BuiltinPlugin.Turn) -> Unit,
-    /** 插件页总开关（[PluginStore.isEnabled]），宿主注入；默认开着是给老调用和测试用的。 */
-    private val enabled: () -> Boolean = { true },
-) : BuiltinPlugin {
-    override val manifest = Builtins.OPTIONS
-
-    override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
-        // 两层开关在这一处一次判掉：插件页总开关没开、或卡设置没开自动选项，都不产出候选按钮。
-        // 原来「正文自带 <options> 就 keep」在卡开关判断之前直接返回，绕过了开关；现在自带选项和
-        // 模型生成两条路共用同一道门（PluginHost.builtins() 也按总开关过滤，这里再写一次是统一口径）。
-        if (!enabled() || !turn.setup.options.enabled) return
-        val own = turn.history.lastOrNull()?.takeIf { it.role != "user" }?.let { Tags.options(it.content) }.orEmpty()
-        if (own.isNotEmpty()) return keep(turn, own)
-        turn.phase("候选选项")
-        suggest(turn)
-    }
-}

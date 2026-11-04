@@ -12,6 +12,7 @@ import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableSql
 import dev.gorp.app.data.memory.TableRefill
 import dev.gorp.app.data.llm.Meter
+import dev.gorp.app.data.llm.StageName
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.Opening
@@ -43,7 +44,9 @@ import dev.gorp.app.template.GlobalVariables
 import dev.gorp.app.template.TemplateRenderer
 import dev.gorp.app.template.TemplateVariables
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -777,9 +780,13 @@ class ChatEngine(
     }
 
     /**
-     * 正文落楼之后：填表、结算 MVU 变量、攒够轮数时总结。每步做完就记下，重试时从没做完的那步接着来。
-     * [withPlugins] 为 false 时是「编辑重算状态」的精简版：只跑这三步，跳过插件（不重画插图、不重新建议选项），
+     * 正文落楼之后：填表、结算 MVU 变量、攒够轮数时总结、插件（插图等）。
+     * [withPlugins] 为 false 时是「编辑重算状态」的精简版：只跑前三步，跳过插件（不重画插图），
      * 也不重新生成正文；[tableBase] 非空时作为重填记录表的起点（编辑重算传纯函数算出的中性基线）。
+     *
+     * 变量结算先做：插件拿到的 ctx 是结算后的快照。之后填表和插件**并行**：
+     * 两边都不改正文，读的是同一份楼层内容，差别只在提示词，插图的图和填表的表也写在不同地方。
+     * 插图那一步要等生图接口返回，串着跑就是白等它。
      */
     private suspend fun afterReply(
         chatId: String,
@@ -797,21 +804,35 @@ class ChatEngine(
         if (index < 0) return
         val alive = history.map { it.id }.toSet()
         val regular = sheets.filterNot { it.periodic }
-        if (setup.update.enabled && regular.isNotEmpty() && withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tables.none { it.at == replyId }) {
-            phase(chatId, "填表")
-            fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase)
-        }
+        val fill = setup.update.enabled && regular.isNotEmpty() &&
+            withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tables.none { it.at == replyId }
         if (Mvu.enabled(card) && replyId !in settled) {
             phase(chatId, "变量结算")
             settle(chatId, cardId, card, replyId)
             settled += replyId
         }
-        if (setup.summary.enabled) summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary)
-        if (withPlugins) plugins?.let { host ->
-            // 重新读一次：变量结算改过这一楼，插件看到的是结算后的。
-            val latest = messages.all(chatId)
-            val at = latest.indexOfFirst { it.id == replyId }.takeIf { it >= 0 } ?: return
-            host.afterReply(BuiltinPlugin.Turn(chatId, cardId, card, setup, latest.subList(0, at + 1), pluginContext(chatId, card, latest), replyId = replyId, phase = { phase(chatId, it) }))
+        coroutineScope {
+            // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
+            val tables = async {
+                if (fill) withContext(StageName("填表")) {
+                    phase(chatId, "填表")
+                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase)
+                }
+                if (setup.summary.enabled) withContext(StageName("总结")) {
+                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary)
+                }
+            }
+            val others = async {
+                if (!withPlugins) return@async
+                val host = plugins ?: return@async
+                // 重新读一次：变量结算改过这一楼，插件看到的是结算后的。
+                val latest = messages.all(chatId)
+                val at = latest.indexOfFirst { it.id == replyId }
+                if (at < 0) return@async
+                host.afterReply(BuiltinPlugin.Turn(chatId, cardId, card, setup, latest.subList(0, at + 1), pluginContext(chatId, card, latest), replyId = replyId, phase = { phase(chatId, it) }))
+            }
+            tables.await()
+            others.await()
         }
     }
 
@@ -923,15 +944,22 @@ class ChatEngine(
         // 重填时显式传 plan.base；正常落楼则用 load 之后的 tablesBefore（两者都不含该楼旧数据）。
         var data = base ?: withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tablesBefore(replyId)
         var feedback: String? = null
+        var reply = ""
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = stagePrompt(card, setup.update, recent) { base -> Stages.update(base, context, sheets, data, story, guidance, feedback) }
-            val applied = TableSql.apply(sheets, data, Sheets.extract(ask(config, prompt)).orEmpty())
+            reply = ask(config, prompt)
+            // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
+            val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
             data = applied.data
             if (applied.failures.isEmpty()) break
             feedback = applied.failures.joinToString("\n")
             applied.failures.forEach { Log.w(TAG, "填表：$it") }
         }
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
+        // 候选行动和表出自同一次请求：填表本来就通读了正文，再单开一个 agent 只会把同一段文字再读一遍。
+        Tags.options(reply).takeIf { it.isNotEmpty() }?.let { items ->
+            withContext(Dispatchers.IO) { memory.putOptions(chatId, alive, MemoryStore.Options(replyId, items.take(OPTION_MAX))) }
+        }
     }
 
     /**
@@ -1013,39 +1041,6 @@ class ChatEngine(
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data)) }
     }
 
-    /** 候选行动：读最近几轮，给玩家 4 条接下来可以做的事。 */
-    private suspend fun suggest(chatId: String, card: CharacterCard, setup: CardSetups.Setup, history: List<MessageEntity>) {
-        val reply = history.lastOrNull()?.takeIf { it.role != "user" } ?: return
-        val turns = history.takeLast(OPTION_TURNS).map(::turn)
-        val ahead = setup.script?.let { name ->
-            val offset = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()).scriptOffset }
-            scriptStore.text(name)?.let { StoryScripts.excerpt(it, offset, setup.scriptStep / 2) }?.ifBlank { null }
-        }
-        val prompt = stagePrompt(card, setup.options, turns) { base -> Stages.options(base, context(card, emptyList(), turns), settings.userName.value, ahead) }
-        val items = Stages.optionsList(ask(model(setup, setup.options), prompt))
-        check(items.isNotEmpty()) { "模型没有给出选项" }
-        val alive = messages.ids(chatId).toSet()
-        withContext(Dispatchers.IO) { memory.putOptions(chatId, alive, MemoryStore.Options(reply.id, items)) }
-    }
-
-    /** 候选选项插件（[dev.gorp.app.plugin.OptionsPlugin]）落楼后调这个。 */
-    suspend fun suggest(turn: BuiltinPlugin.Turn) = suggest(turn.chatId, turn.card, turn.setup, turn.history)
-
-    /** 回复自带的 <options> 选项，记成这一楼的候选行动。 */
-    suspend fun keepOptions(turn: BuiltinPlugin.Turn, items: List<String>) {
-        val reply = turn.history.lastOrNull() ?: return
-        withContext(Dispatchers.IO) { memory.putOptions(turn.chatId, turn.alive, MemoryStore.Options(reply.id, items)) }
-    }
-
-    /** 手动要一次候选行动（没开自动时用）。 */
-    fun suggestOptions(chatId: String) = launchSide(chatId, "候选选项") {
-        val chat = chats.get(chatId) ?: return@launchSide
-        val card = card(chat.cardId)
-        val setup = setups.get(chat.cardId)
-        if (!model(setup, setup.options).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
-        suggest(chatId, card, setup, messages.all(chatId))
-    }
-
     /** 剧本进度面板：剧本名、全文和当前位置。 */
     data class ScriptState(val name: String, val text: String, val offset: Int, val step: Int)
 
@@ -1084,21 +1079,23 @@ class ChatEngine(
     }
 
     /**
-     * 当前可用的候选行动：只认最后一楼的。
+     * 当前可用的候选行动：只认最后一楼的，全部从已经写好的东西里取，不额外调模型。
      *
-     * 优先用选项阶段的产出（正文自带的 `<options>` 或选项 agent 生成的）；都没有时直接读这一楼的记录表——
-     * 检定建议表那五行、选项表和「交互」列本来就是候选行动，纯文字卡上每轮填表已经把它们写好了，
-     * 不必再为同一件事单独跑一次模型。
+     * 三处来源合并成一种显示：填表那一趟顺手写在 `<options>` 里的、正文自带的 `<options>`、
+     * 以及记录表里的检定建议表和「交互」列。去重后按这个顺序排。
      */
     suspend fun options(chatId: String): List<String> = withContext(Dispatchers.IO) {
         val all = messages.all(chatId)
         val last = all.lastOrNull() ?: return@withContext emptyList()
         val remembered = memory.load(chatId, all.map { it.id }.toSet())
-        remembered.options?.takeIf { it.at == last.id }?.items?.takeIf { it.isNotEmpty() } ?: run {
-            val cardId = chats.get(chatId)?.cardId ?: return@withContext emptyList()
+        // 填表那一趟顺手给的最准（它刚读完这一楼），正文自带的其次，记录表里的检定建议 / 交互列兜底。
+        val filled = remembered.options?.takeIf { it.at == last.id }?.items.orEmpty()
+        val own = if (last.role == "user") emptyList() else Tags.options(last.content)
+        val fromTables = chats.get(chatId)?.cardId?.let { cardId ->
             val sheets = sheets(cardId)
             if (sheets.isEmpty()) emptyList() else DiceTables.chips(sheets, remembered.latestTables)
-        }
+        }.orEmpty()
+        DiceTables.merge(filled + own, fromTables, OPTION_MAX)
     }
 
     /** 构思和正文 agent 的只读工具：全部楼层原文、上一楼结算后的变量、最新的记录表。 */
@@ -1334,8 +1331,8 @@ class ChatEngine(
         private const val TURN_CACHE = 4096
         /** 卡片页面带最近这么多楼的正文；再往前的只留角色，正文留空。 */
         private const val FRAME_TEXT_FLOORS = 300
-        /** 候选选项读最近几楼。 */
-        private const val OPTION_TURNS = 6
+        /** 填表顺手给的候选行动最多留几条。 */
+        private const val OPTION_MAX = 8
         /** 按行触发的表在最近几楼里找主键。 */
         private const val RECALL_TURNS = 4
         private const val PLUGIN_FLOORS = 10

@@ -98,10 +98,10 @@ class PluginTest {
         store.setEnabled("script", false)
         val reopened = PluginStore(temp.root, Builtins.ALL)
         assertFalse(reopened.isEnabled("script"))
-        assertTrue(reopened.isEnabled("options"))
+        assertTrue(reopened.isEnabled("image"))
         reopened.setEnabled("script", true)
         assertTrue(PluginStore(temp.root, Builtins.ALL).isEnabled("script"))
-        assertTrue(runCatching { store.uninstall("options") }.isFailure)
+        assertTrue(runCatching { store.uninstall("image") }.isFailure)
         assertTrue(runCatching { Plugins.parse(plugin("""{"id":"script","name":"x"}""")) }.isFailure)
         // 骰子（`dice`）现在是内置插件，外部插件不能占这个 id。
         assertTrue(runCatching { Plugins.parse(plugin("""{"id":"dice","name":"x"}""")) }.isFailure)
@@ -110,7 +110,7 @@ class PluginTest {
     /** 默认关的内置插件（骰子）和其余内置插件不是一回事：初始关着，打开后记在 enabled.json。 */
     @Test fun defaultOffBuiltinsAreOptIn() {
         val store = PluginStore(temp.root, Builtins.ALL)
-        assertEquals(listOf("script", "options", "image"), store.enabled().map { it.id })
+        assertEquals(listOf("script", "image"), store.enabled().map { it.id })
         assertFalse(store.isEnabled("dice"))
         assertTrue(store.all.value.any { it.manifest.id == "dice" })
         store.setEnabled("dice", true)
@@ -120,7 +120,7 @@ class PluginTest {
         store.setEnabled("dice", false)
         val back = PluginStore(temp.root, Builtins.ALL)
         assertFalse(back.isEnabled("dice"))
-        assertEquals(listOf("script", "options", "image"), back.enabled().map { it.id })
+        assertEquals(listOf("script", "image"), back.enabled().map { it.id })
     }
 
     /** 用 node 模拟宿主：跑运行时的让出—恢复，答 fetch 请求，看结果、效果和存储。 */

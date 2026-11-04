@@ -83,6 +83,14 @@ class TagsTest {
     }
 
     @Test
+    fun withoutOptionsCutsTheBlockBeforeParsingSql() {
+        val reply = "INSERT INTO a (x) VALUES (1);\n<options>\n问路\n坐下\n</options>"
+        assertEquals("INSERT INTO a (x) VALUES (1);", Tags.withoutOptions(reply).trim())
+        assertEquals(listOf("问路", "坐下"), Tags.options(reply))
+        assertEquals("没有选项的回复原样返回", "INSERT INTO a (x) VALUES (1);", Tags.withoutOptions("INSERT INTO a (x) VALUES (1);"))
+    }
+
+    @Test
     fun guideListsEveryTag() {
         val guide = Tags.guide()
         Tags.ALL.forEach { assertTrue(guide.contains("<${it.name}>…</${it.name}>")) }

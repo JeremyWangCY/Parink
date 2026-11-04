@@ -50,9 +50,8 @@ class Meter : AbstractCoroutineContextElement(Key) {
     /** 每记一笔就叫一次（不在锁里），界面用它实时刷新用量。 */
     @Volatile var onChange: (() -> Unit)? = null
 
-    private fun edit(change: (Stage) -> Stage) {
+    private fun edit(name: String = stage, change: (Stage) -> Stage) {
         synchronized(this) {
-            val name = stage
             stages[name] = change(stages[name] ?: Stage(name))
         }
         onChange?.invoke()
@@ -61,7 +60,8 @@ class Meter : AbstractCoroutineContextElement(Key) {
     /** 某阶段到目前为止的用量。 */
     @Synchronized fun of(name: String): Stage? = stages[name]
 
-    fun request(usage: Usage?, millis: Long, firstToken: Long?, model: String = "") = edit { current ->
+    /** [at] 是当前协程的阶段名（[StageName]），并行分支各记各的；没有就用共享的 [stage]。 */
+    fun request(usage: Usage?, millis: Long, firstToken: Long?, model: String = "", at: String? = null) = edit(at ?: stage) { current ->
         current.copy(
             requests = current.requests + 1,
             input = current.input + (usage?.input ?: 0),
@@ -73,12 +73,21 @@ class Meter : AbstractCoroutineContextElement(Key) {
         )
     }
 
-    fun tool() = edit { it.copy(tools = it.tools + 1) }
+    fun tool(at: String? = null) = edit(at ?: stage) { it.copy(tools = it.tools + 1) }
 
     @Synchronized fun round(): Round = System.currentTimeMillis().let { now -> Round(stages.values.toList(), now - started, now) }
 }
 
 data class Usage(val input: Int, val cached: Int, val output: Int)
+
+/**
+ * 并行分支自己的阶段名。填表和插图同时跑时，两个分支的用量不能都记到 [Meter.stage] 这个共享字段上，
+ * 否则用量面板会把填表的 token 算进插图、或者反过来。挂在协程上下文上，请求发出去时读一次。
+ */
+class StageName(val name: String) : AbstractCoroutineContextElement(StageName) {
+    companion object Key : CoroutineContext.Key<StageName>
+}
+
 
 /**
  * 从流式或整段的响应里读用量。OpenAI 兼容在最后一块（要 stream_options.include_usage）给 usage，

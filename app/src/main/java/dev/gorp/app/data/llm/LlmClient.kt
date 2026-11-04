@@ -101,6 +101,8 @@ class LlmClient(
 
     private fun streamOnce(config: ModelConfig, prompt: Prompt): Flow<String> = callbackFlow {
         val meter = coroutineContext[Meter]
+        // 并行分支（填表 / 插图）各带各的阶段名；没有就用共享的那个。
+        val at = coroutineContext[StageName]?.name
         val sent = System.currentTimeMillis()
         val call = http.newCall(LlmWire.request(config, prompt))
         call.enqueue(object : Callback {
@@ -131,7 +133,7 @@ class LlmClient(
                                 trySendBlocking(delta)
                             }
                         }
-                        meter?.request(usage.result(), System.currentTimeMillis() - sent, first, config.model)
+                        meter?.request(usage.result(), System.currentTimeMillis() - sent, first, config.model, at)
                         if (empty) throw LlmException("模型没有返回正文（${finish?.let { "结束原因：$it" } ?: "连接在结束前断开"}）", emptyFinish = finish)
                         close()
                     } catch (e: IOException) {
@@ -156,6 +158,7 @@ class LlmClient(
 
     private suspend fun completeOnce(config: ModelConfig, base: Prompt, turns: List<Turn>, tools: List<ToolSpec>, onText: ((String) -> Unit)?): ToolReply {
         val meter = kotlin.coroutines.coroutineContext[Meter]
+        val at = kotlin.coroutines.coroutineContext[StageName]?.name
         val sent = System.currentTimeMillis()
         return suspendCancellableCoroutine { cont ->
             val call = http.newCall(ToolWire.request(config, base, turns, tools, stream = onText != null))
@@ -173,7 +176,7 @@ class LlmClient(
                             if (onText == null) {
                                 val body = response.body?.string().orEmpty()
                                 usage.feed(body)
-                                meter?.request(usage.result(), System.currentTimeMillis() - sent, null, config.model)
+                                meter?.request(usage.result(), System.currentTimeMillis() - sent, null, config.model, at)
                                 return@runCatching ToolWire.reply(config.provider, body)
                             }
                             val stream = ToolStream(config.provider)
@@ -190,7 +193,7 @@ class LlmClient(
                                     onText(delta)
                                 }
                             }
-                            meter?.request(usage.result(), System.currentTimeMillis() - sent, first, config.model)
+                            meter?.request(usage.result(), System.currentTimeMillis() - sent, first, config.model, at)
                             stream.finish()
                         }
                         if (cont.isActive) result.fold(cont::resume, cont::resumeWithException)

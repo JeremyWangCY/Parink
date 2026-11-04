@@ -235,8 +235,9 @@ class WorkbenchTest {
         val inventory = Workbench.inventory(old)
         assertTrue(inventory.facts.any { it == "要统一的旧标签：<game>→<content>" })
         val run = Workbench.Run("m", guidance = Workbench.Guidance("a", "正文包在 <content> 里", "c", "d"))
-        assertFalse(Workbench.checks(old, inventory, run).first { it.item.startsWith("正文要求写明") }.pass)
-        assertTrue(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(write = "正文包在 <content> 里，选项包在 <options> 里"))).first { it.item.startsWith("正文要求写明") }.pass)
+        // 候选行动改由填表的表产出之后，正文要求只查 <content>，不再要求写 <options>。
+        assertFalse(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(write = "文风冷一点"))).first { it.item.startsWith("正文要求写明") }.pass)
+        assertTrue(Workbench.checks(old, inventory, run).first { it.item.startsWith("正文要求写明") }.pass)
         val before = Workbench.checks(old, inventory, run)
         // 没动的原条目不归工作台查（运行时认旧写法）；阶段要求里实打实用旧标签才不过。
         assertTrue(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)

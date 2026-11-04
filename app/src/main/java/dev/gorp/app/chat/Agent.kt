@@ -112,7 +112,8 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
 
     private suspend fun execute(tool: Tool?, call: ToolCall, onCall: (String) -> Unit): String {
         if (tool == null) return "错误：没有工具 ${call.name}"
-        kotlin.coroutines.coroutineContext[dev.gorp.app.data.llm.Meter]?.tool()
+        val context = kotlin.coroutines.coroutineContext
+        context[dev.gorp.app.data.llm.Meter]?.tool(context[dev.gorp.app.data.llm.StageName]?.name)
         onCall(runCatching { tool.describe(call.arguments) }.getOrDefault(call.name))
         return try {
             tool.run(call.arguments).take(RESULT_LIMIT)

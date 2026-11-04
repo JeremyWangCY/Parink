@@ -422,7 +422,6 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onRefillTables = { refilling = message.id },
                     onRefillPeriodic = { model.refillPeriodic() },
                     onSwipe = { step -> model.swipe(message, step) },
-                    onSuggest = model::suggestOptions,
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
                     onDebug = { debugging = message },
                     onReview = { reviewing = message },
@@ -547,7 +546,6 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     if (toolbox) Toolbox(
         onDismiss = { toolbox = false },
         tools = listOfNotNull(
-            Tool("候选行动", Icons.Outlined.TipsAndUpdates) { model.suggestOptions() },
             Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { atLatest && generation == null && messages.any { it.role != "user" } },
             Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
             Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
@@ -858,11 +856,11 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
         }
-        if (items.size > 4 && !all) Text(
-            "还有 ${items.size - 4} 条",
+        if (items.size > 4) Text(
+            if (all) "收起" else "还有 ${items.size - 4} 条",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.clip(CircleShape).clickable { all = true }.padding(8.dp, 4.dp),
+            modifier = Modifier.clip(CircleShape).clickable { all = !all }.padding(8.dp, 4.dp),
         )
     }
 }
@@ -927,7 +925,6 @@ private fun MessageItem(
     onRefillPeriodic: () -> Unit,
     /** 切上一版 / 下一版；最后一版再往右就重新生成。 */
     onSwipe: (Int) -> Unit,
-    onSuggest: () -> Unit,
     onIllustrate: (() -> Unit)?,
     onDebug: () -> Unit,
     /** 独立打开的评审对照。 */
@@ -1008,7 +1005,6 @@ private fun MessageItem(
                 if (!user) Action(Icons.Outlined.ContentCopy, "复制", copy)
                 Action(Icons.Outlined.Refresh, if (user) "重试" else "重新生成", onRegenerate)
                 if (!user) Action(Icons.Outlined.EditNote, "按要求重写", onRewrite)
-                if (!user) Action(Icons.Outlined.TipsAndUpdates, "给我几个选项", onSuggest)
                 if (!user) {
                     val count = Swipes.decode(message.swipes).size.coerceAtLeast(1)
                     val current = message.swipeId.coerceIn(0, count - 1)

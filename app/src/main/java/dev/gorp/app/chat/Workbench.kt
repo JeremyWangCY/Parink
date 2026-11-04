@@ -900,8 +900,8 @@ ${describe(inventory)}
         private fun guideTask(card: CharacterCard, analysis: String, preset: Preset?) = """根据结构分析，为「${card.name}」写四个阶段的本卡要求，每段 100-500 字，具体、可执行，不要空话：
 ${preset?.let { "- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条），要求要和它对得上：预设已有的文风、思维链、格式规范不重复；预设用的旧标签（<game>、<choice> 之类）在 write 里写明以统一标签为准；\n" }.orEmpty()}
 - plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；
-- write：写正文的要求（文风、视角、篇幅、必须保留的格式标记；格式标记一律写统一标签，必须写明正文包在 <content>…</content> 里、要出选项时包在 <options>…</options> 里（一行一条），卡原文用的是旧标签时写明以统一标签为准；变量和表格由后台处理，正文不要输出变量更新块）；
-- update：填表和变量结算时的注意点（本卡特有的状态如何记录、易错之处）；
+- write：写正文的要求（文风、视角、篇幅、必须保留的格式标记；格式标记一律写统一标签，必须写明正文包在 <content>…</content> 里，卡原文用的是旧标签时写明以统一标签为准；候选行动由记录表那一趟产出、显示成输入框上方的按钮，正文不要输出 <options> 选项块；变量和表格由后台处理，正文不要输出变量更新块）；
+- update：填表和变量结算时的注意点（本卡特有的状态如何记录、易错之处；候选行动也要在这一趟里按那张表的要求写好，它就显示成玩家能点的按钮）；
 - summary：纪要要保留的重点。
 只输出 JSON：{"plan":"…","write":"…","update":"…","summary":"…"}
 
@@ -921,6 +921,7 @@ $analysis"""
                 """
 edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，第一列必须是 row_id INTEGER PRIMARY KEY（单行表加 CHECK(row_id = 1)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
+另外必须有一张承载「玩家接下来能做什么」的表（表名含「检定建议」或「选项」）：行数固定（3-6 行），每行一条用玩家口吻写的、能直接执行的行动，每轮由填表整体重写；界面会把它直接显示成输入框上方的候选按钮，所以每行都要能独立成句。模板里有就 keep 并确认它能表达行动，没有就 new 一张。
 拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
 只输出 JSON 数组，每张表一项，why 一句话：
 [{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"new","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
@@ -1271,7 +1272,8 @@ $analysis
             val old = Tags.leftovers(texts.joinToString("\n"))
             add(Check("阶段要求和世界书用统一标签", old.isEmpty(), old.joinToString(" ").takeIf { old.isNotEmpty() }?.let { "还有旧标签：$it" }.orEmpty()))
             val write = guidance?.write.orEmpty()
-            add(Check("正文要求写明 <content> 和 <options>", "<content>" in write && "<options>" in write, listOf("<content>", "<options>").filter { it !in write }.joinToString(" ", "缺：").takeIf { "缺：" != it }.orEmpty()))
+            // 候选行动改由填表那一趟产出（见「一轮的五段」），正文不再要求输出 <options>，这里只查正文标签。
+            add(Check("正文要求写明 <content>", "<content>" in write, "<content>".takeIf { it !in write }?.let { "缺：$it" }.orEmpty()))
             // 每处改名逐条查：原卡认旧标签的正则改完后要新旧都认，也不能整条删掉没了下文。
             val original = CardRegex.scripts(card)
             Tags.renames(material(card, preset).joinToString("\n")).forEach { rename ->

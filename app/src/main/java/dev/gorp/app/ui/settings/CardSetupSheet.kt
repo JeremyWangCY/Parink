@@ -115,7 +115,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
-                val others = listOf(setup.plan, setup.review, setup.update, setup.summary, setup.options).filter { it.enabled && it.model != null }.mapNotNull { app.settings.resolve(it.model).label.takeIf { label -> label != writer.label } }.distinct()
+                val others = listOf(setup.plan, setup.review, setup.update, setup.summary).filter { it.enabled && it.model != null }.mapNotNull { app.settings.resolve(it.model).label.takeIf { label -> label != writer.label } }.distinct()
                 NavRow("模型", (listOf(writer.label) + others).joinToString(" · "), first = true) { staging = true }
                 StepperRow(
                     "原文", "${setup.window} 轮",
@@ -249,7 +249,6 @@ private fun StagesSheet(
             StageRow("构思", setup.plan, setup.plan.enabled, other) { save(setup.copy(plan = it)) }
             StageRow(if (mvu) "填表·变量" else "填表", setup.update, setup.update.enabled, other) { save(setup.copy(update = it)) }
             StageRow("总结", setup.summary, setup.summary.enabled, other) { save(setup.copy(summary = it)) }
-            StageRow("候选", setup.options, setup.options.enabled, other) { save(setup.copy(options = it)) }
         }
     }
 }

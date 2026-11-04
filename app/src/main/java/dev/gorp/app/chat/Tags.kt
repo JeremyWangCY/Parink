@@ -87,6 +87,9 @@ object Tags {
         .filter { it.isNotEmpty() && it.length <= 120 }
         .distinct().take(6).toList()
 
+    /** 去掉选项块：填表的回复里除了 SQL 还带候选行动，解析 SQL 前要先把它切掉，否则那几行会被当成语句。 */
+    fun withoutOptions(text: String): String = blocks.getValue("options").replace(text, "")
+
     /** 一处改名：旧标签 [old] 改成统一标签 [name]。 */
     data class Rename(val old: String, val name: String) {
         override fun toString() = "<$old>→<$name>"

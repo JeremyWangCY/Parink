@@ -410,7 +410,6 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         if (engine.swipe(chatId, message.id, step)) options = engine.options(chatId)
         else if (step > 0) engine.regenerate(chatId)
     }
-    fun suggestOptions() = engine.suggestOptions(chatId)
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
     fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
     /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
