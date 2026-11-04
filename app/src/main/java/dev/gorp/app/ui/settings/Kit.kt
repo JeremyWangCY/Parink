@@ -117,7 +117,7 @@ internal fun GroupRow(
 /** 圆形首字标：服务商、插件、Skill 的前导。 */
 @Composable
 internal fun Monogram(text: String, icon: ImageVector? = null) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(LocalTones.current.chipOn), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(36.dp).clip(CircleShape).background(LocalTones.current.tint), contentAlignment = Alignment.Center) {
         if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         else Text(text.take(1).uppercase(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     }
@@ -139,9 +139,9 @@ internal fun Tag(text: String, warn: Boolean = false) {
     Text(
         text,
         style = MaterialTheme.typography.labelSmall,
-        color = if (warn) scheme.error else scheme.primary,
+        color = if (warn) scheme.onErrorContainer else scheme.primary,
         maxLines = 1,
-        modifier = Modifier.clip(CircleShape).background(if (warn) scheme.errorContainer else LocalTones.current.chipOn).padding(horizontal = 7.dp, vertical = 1.dp),
+        modifier = Modifier.clip(CircleShape).background(if (warn) scheme.errorContainer else LocalTones.current.tint).padding(horizontal = 7.dp, vertical = 1.dp),
     )
 }
 
@@ -260,7 +260,7 @@ internal fun Faint(text: String, modifier: Modifier = Modifier) {
 /** 开着的胶囊：浅蓝底、蓝字，关着无底只描边。灰底分组里默认的选中色看不出来。 */
 @Composable
 fun onChip() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = LocalTones.current.chipOn,
+    selectedContainerColor = LocalTones.current.tint,
     selectedLabelColor = MaterialTheme.colorScheme.primary,
     selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
 )
@@ -268,7 +268,7 @@ fun onChip() = FilterChipDefaults.filterChipColors(
 /** 灰底分组里的次要按钮：浅蓝底、蓝字。 */
 @Composable
 fun onTonal() = ButtonDefaults.filledTonalButtonColors(
-    containerColor = LocalTones.current.chipOn,
+    containerColor = LocalTones.current.tint,
     contentColor = MaterialTheme.colorScheme.primary,
 )
 
@@ -331,7 +331,7 @@ internal fun StepperRow(title: String, value: String, canMinus: Boolean, canPlus
     GroupRow(
         title, first = first,
         trailing = {
-            Row(Modifier.clip(CircleShape).background(tones.pageBottom), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(CircleShape).background(tones.page), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Remove, contentDescription = "减少", modifier = Modifier.size(18.dp)) }
                 Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.widthIn(min = 52.dp), textAlign = TextAlign.Center)
                 IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Add, contentDescription = "增加", modifier = Modifier.size(18.dp)) }

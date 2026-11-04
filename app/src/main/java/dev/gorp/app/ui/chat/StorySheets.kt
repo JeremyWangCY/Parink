@@ -67,7 +67,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     var report by remember { mutableStateOf<Debugger.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var applied by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = { job?.cancel(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = { job?.cancel(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -95,7 +95,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                                 decisions.joinToString("\n") { item -> item.toString().take(200) },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tones.faint,
-                                modifier = Modifier.fillMaxWidth().clip(Radius.md).background(tones.bubble).padding(10.dp),
+                                modifier = Modifier.fillMaxWidth().clip(Radius.md).background(tones.tint).padding(10.dp),
                             )
                         }
                     }
@@ -135,7 +135,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
 @Composable
 private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onRewrite: (String) -> Unit) {
     val tones = LocalTones.current
-    val added = androidx.compose.ui.graphics.Color(0xFF22A06B)
+    val added = tones.good
     val removed = MaterialTheme.colorScheme.error
     val entry = reviewed.entry
     val hunks = remember(reviewed) { TextDiff.hunks(TextDiff.lines(entry.original, reviewed.current)) }
@@ -156,7 +156,7 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onR
     entry.issues.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = if (low) removed else tones.faint) }
     if (open) SelectionContainer {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(Radius.md).background(tones.bubble).verticalScroll(rememberScrollState()).padding(10.dp),
+            Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(Radius.md).background(tones.tint).verticalScroll(rememberScrollState()).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             hunks.forEach { line ->
@@ -188,7 +188,7 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
         reviewed = app.chats.reviewed(chatId, messageId)
         loaded = true
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -234,7 +234,7 @@ fun ScriptSheet(chatId: String, onDismiss: () -> Unit) {
     var loaded by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(chatId) { state = app.chats.scriptState(chatId); loaded = true }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.page) {
         val current = state
         if (current == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -258,7 +258,7 @@ fun ScriptSheet(chatId: String, onDismiss: () -> Unit) {
                 Column(
                     Modifier.fillMaxWidth()
                         .clickable { open = if (expanded) null else index }
-                        .background(if (index == here) tones.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                        .background(if (index == here) tones.tint else androidx.compose.ui.graphics.Color.Transparent)
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

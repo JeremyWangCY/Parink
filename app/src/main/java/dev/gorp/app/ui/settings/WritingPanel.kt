@@ -139,7 +139,7 @@ private fun SkillEditor(app: GoRPApp, saved: WritingSkills.Skill, onDismiss: () 
     var error by remember { mutableStateOf<String?>(null) }
     var showSample by remember { mutableStateOf(saved.name.isBlank()) }
     var deleting by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),

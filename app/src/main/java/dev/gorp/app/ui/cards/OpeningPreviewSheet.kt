@@ -72,7 +72,7 @@ fun OpeningPreviewSheet(
         // setLayout 实测无效（窗口 bounds 仍是 128..2400），已移除。
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Surface(color = tones.pageBottom, modifier = Modifier.fillMaxSize()) {
+        Surface(color = tones.page, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 // 顶部：关闭 X + 「开场白 N / 共 M」+ 卡名 + 用这张开局。
                 // 底部最后 128px 会被窗口裁掉，所以操作按钮全部落在顶部这一行。

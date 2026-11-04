@@ -137,14 +137,14 @@ fun PromptInspector(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.pageBottom,
+        containerColor = LocalTones.current.page,
     ) {
         Column(Modifier.fillMaxHeight(0.92f)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat("玩家", "${state.user.chars.grouped()} 字 · ${state.user.messages} 条")
                 Stat("回复", "${state.reply.chars.grouped()} 字 · ${state.reply.messages} 条")
             }
-            SecondaryTabRow(selectedTabIndex = tab, containerColor = LocalTones.current.pageBottom, modifier = Modifier.padding(top = 8.dp)) {
+            SecondaryTabRow(selectedTabIndex = tab, containerColor = LocalTones.current.page, modifier = Modifier.padding(top = 8.dp)) {
                 Tab(tab == 0, onClick = { tab = 0 }, text = { Text("提示词") })
                 Tab(tab == 1, onClick = { tab = 1 }, text = { Text("世界书") })
             }

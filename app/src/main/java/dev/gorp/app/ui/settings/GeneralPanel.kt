@@ -95,7 +95,7 @@ internal fun GeneralPanel(app: GoRPApp) {
                         .weight(1f)
                         .pressScale(press)
                         .clip(Radius.lg)
-                        .background(if (selected) tones.chipOn else tones.raised)
+                        .background(if (selected) tones.tint else tones.raised)
                         .border(1.5.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, Radius.lg)
                         .clickable(interactionSource = press, indication = LocalIndication.current) { app.appearance.setMode(item) }
                         .padding(vertical = 14.dp),

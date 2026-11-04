@@ -158,7 +158,7 @@ private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<St
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VendorSheet(kind: ModelKind, onDismiss: () -> Unit, onPick: (Vendor) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Group {
@@ -229,7 +229,7 @@ private fun ModelEditor(
             ?: Service(vendor = Vendor.all.first { next in it.kinds }.id)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModelKind.entries.forEach { option ->
@@ -445,7 +445,7 @@ private fun ModelPicker(options: List<String>, vendor: Vendor, kind: ModelKind, 
     var query by remember { mutableStateOf("") }
     val picked = remember { mutableStateListOf<String>() }
     val shown = options.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }.sortedBy { Service.guessKind(it, vendor) != kind }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchBox(query, { query = it }, "搜索 ${options.size} 个模型", Modifier.weight(1f))

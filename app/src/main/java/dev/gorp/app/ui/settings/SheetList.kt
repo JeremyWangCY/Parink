@@ -108,7 +108,7 @@ fun SheetList(store: SheetStore) {
 @Composable
 internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         LazyColumn(Modifier.fillMaxHeight(0.92f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(sheets, key = { it.name }) { sheet ->
                 Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,7 +123,7 @@ internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
                             Text(
                                 column.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.clip(CircleShape).background(tones.pageBottom).padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.clip(CircleShape).background(tones.page).padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                     }

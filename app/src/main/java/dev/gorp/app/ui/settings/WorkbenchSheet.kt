@@ -50,7 +50,6 @@ import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.BookEdits
 import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.data.card.CardProfiles
-import androidx.compose.ui.graphics.Color
 import dev.gorp.app.chat.Workbench
 import dev.gorp.app.chat.Workbench.Step
 import dev.gorp.app.ui.theme.LocalTones
@@ -95,7 +94,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     LaunchedEffect(status.running, status.error) { if (started && !status.running && status.error == null) { request = ""; started = false } }
     fun initialize(fresh: Boolean) { started = true; bench.start(cardId, model, fresh = fresh, online = online, request = request.takeIf { fresh || it.isNotBlank() }) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip())
@@ -274,7 +273,7 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
 @Composable
 private fun CustomDiff(custom: CardProfiles.Custom, afterBook: List<BookEdits.Edit>?, afterPlan: String, afterWrite: String, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    val added = Color(0xFF22A06B)
+    val added = tones.good
     val removed = MaterialTheme.colorScheme.error
     val parts = remember(custom, afterBook, afterPlan, afterWrite) {
         listOf(

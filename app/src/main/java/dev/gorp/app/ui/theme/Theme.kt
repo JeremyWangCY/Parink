@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -16,7 +17,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -25,102 +25,155 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * DeepSeek 式配色：浅色是纯白页面、#4D6BFE 亮蓝、浅蓝用户气泡、浅灰输入框；深色是炭灰页面配同一支蓝。
- * 强调色只给发送键、开关的开启态、链接、进度；其余全靠灰阶分层。手工指定每个槽位，不走 fromSeed。
+ * 全应用就用底下这几支颜色，界面代码里不再出现 `Color(0x…)`。
+ * 要画新的东西先在这里挑，挑不出来才加，并且优先给已有的那一支换个用法（底色 / 描边 / 半透明），
+ * 而不是再调一个新色号——颜色一多，深浅两套主题就要各自维护一遍，对比度也会失控。
+ *
+ * 分工：
+ * - 蓝：唯一的强调色。发送键、开关开态、链接、选中态文字、图表第一支。深浅两套各一支，
+ *   白底与浅蓝底上的对比度都过 AA（浅色 5.3:1 / 4.6:1，深色 6.4:1 / 5.3:1）。
+ * - 浅蓝：蓝的淡底。用户气泡、选中胶囊、引用块、缩略图占位都用它，不再另配「气泡色」。
+ * - 绿 / 琥珀 / 红：只表达对错与分类。绿=正文里加进来的行、通过的项；琥珀=图表第三支；
+ *   红=错误，连同它的淡底与深字一起，成套出现。
+ * - 灰三阶：页面 / 浮起面 / 发丝线。发丝线同时充当输入框描边，不再单设 outline。
+ * - 墨两阶：正文与次要文字。次要文字在页面、浮起面、浅蓝底三种底上都过 AA。
+ */
+private object Hue {
+    // 浅色
+    val Blue = Color(0xFF3D5AF1)
+    val BlueWash = Color(0xFFE8EFFF)
+    val Ink = Color(0xFF262626)
+    val Muted = Color(0xFF5F6168)
+    val Line = Color(0xFFDFE1E7)
+    val Raised = Color(0xFFF3F4F6)
+    val Good = Color(0xFF1D7A50)
+    val Warm = Color(0xFFC57F1E)
+    val Bad = Color(0xFFDC2626)
+    val BadWash = Color(0xFFFEE2E2)
+    val OnBadWash = Color(0xFF7F1D1D)
+
+    // 深色：同一批角色，各自换一支。
+    val PageDark = Color(0xFF292A2D)
+    val RaisedDark = Color(0xFF404045)
+    val LineDark = Color(0xFF45464C)
+    val InkDark = Color(0xFFE8E8EA)
+    val MutedDark = Color(0xFFACAFB8)
+    val BlueDark = Color(0xFF93A8FF)
+    val OnBlueDark = Color(0xFF1A2140)
+    val BlueWashDark = Color(0xFF2C3555)
+    val GoodDark = Color(0xFF4ECB8E)
+    val WarmDark = Color(0xFFE8B45C)
+    val BadDark = Color(0xFFF87171)
+    val BadWashDark = Color(0xFF4A2523)
+    val OnBadWashDark = Color(0xFFFDE2E2)
+}
+
+/**
+ * Material 槽位之外，界面真正会用到的那几个面与文字色。
+ * 只有七个槽，且每个槽都在多处复用；深浅两套都从这里取，组件不自己定颜色。
  */
 @Immutable
 data class Tones(
-    val pageTop: Color,
-    val pageBottom: Color,
-    /** 用户气泡。 */
-    val bubble: Color,
-    /** 浮起的面：输入框、卡片、设置分组。 */
+    /** 页面底、弹出层底。 */
+    val page: Color,
+    /** 浮起的面：卡片、输入框、抽屉、未选中的分段。 */
     val raised: Color,
-    /** 发丝线。 */
+    /** 发丝线：分隔线、卡片描边、输入框描边。 */
     val rule: Color,
+    /** 次要文字：时间戳、说明、占位。 */
     val faint: Color,
-    /** 抽屉、侧栏的底色，比页面略深。 */
-    val side: Color,
-    /** 开着的胶囊开关：浅蓝底、蓝字。 */
-    val chipOn: Color,
+    /** 蓝的淡底：用户气泡、选中胶囊、引用块。 */
+    val tint: Color,
+    /** 绿：加进来的行、通过的项。 */
+    val good: Color,
+    /** 琥珀：图表分类色。 */
+    val warm: Color,
 )
 
-private val LightTones = Tones(
-    pageTop = Color(0xFFFFFFFF),
-    pageBottom = Color(0xFFFFFFFF),
-    bubble = Color(0xFFEFF6FF),
-    raised = Color(0xFFF3F4F6),
-    rule = Color(0xFFE8E9EC),
-    // 次要文字要过 AA：原来的 #8B8E96 在灰卡片上只有 2.9:1，时间戳和小字几乎看不清。
-    faint = Color(0xFF6B6E75),
-    side = Color(0xFFF9FAFB),
-    chipOn = Color(0xFFDBEAFE),
+internal val LightTones = Tones(
+    page = Color(0xFFFFFFFF),
+    raised = Hue.Raised,
+    rule = Hue.Line,
+    // #6B6E75 与 #5F6168 原本是两支几乎一样的灰，合成一支：在三种底上都有 5.4:1 以上。
+    faint = Hue.Muted,
+    tint = Hue.BlueWash,
+    good = Hue.Good,
+    warm = Hue.Warm,
 )
 
-private val DarkTones = Tones(
-    pageTop = Color(0xFF292A2D),
-    pageBottom = Color(0xFF292A2D),
-    bubble = Color(0xFF414158),
-    raised = Color(0xFF404045),
-    rule = Color(0xFF3C3D42),
-    // 深色下 faint 常用在 raised 卡片上，原来的 #9C9DA3 只有 3.8:1，抬到 4.6:1。
-    faint = Color(0xFFACAFB8),
-    side = Color(0xFF212327),
-    chipOn = Color(0xFF2F3A63),
+internal val DarkTones = Tones(
+    page = Hue.PageDark,
+    raised = Hue.RaisedDark,
+    rule = Hue.LineDark,
+    faint = Hue.MutedDark,
+    tint = Hue.BlueWashDark,
+    good = Hue.GoodDark,
+    warm = Hue.WarmDark,
 )
 
-private val Light = lightColorScheme(
-    primary = Color(0xFF4D6BFE),
+// 只用这几支色铺满 Material 的槽位；其余槽位一律指向最近的那一支，不另调色。
+internal val LightScheme = lightColorScheme(
+    primary = Hue.Blue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF1E3A8A),
-    secondary = Color(0xFF52525B),
+    primaryContainer = Hue.BlueWash,
+    onPrimaryContainer = Hue.Blue,
+    secondary = Hue.Muted,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF3F4F6),
-    onSecondaryContainer = Color(0xFF262626),
+    secondaryContainer = Hue.Raised,
+    onSecondaryContainer = Hue.Ink,
+    tertiary = Hue.Good,
+    onTertiary = Color.White,
     background = Color.White,
-    onBackground = Color(0xFF262626),
+    onBackground = Hue.Ink,
     surface = Color.White,
-    onSurface = Color(0xFF262626),
-    surfaceVariant = Color(0xFFF3F4F6),
-    onSurfaceVariant = Color(0xFF5F6168),
+    onSurface = Hue.Ink,
+    surfaceVariant = Hue.Raised,
+    onSurfaceVariant = Hue.Muted,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF9FAFB),
-    surfaceContainer = Color(0xFFF5F6F8),
-    surfaceContainerHigh = Color(0xFFF3F4F6),
-    surfaceContainerHighest = Color(0xFFE9EAED),
-    outline = Color(0xFFB4B6BC),
-    outlineVariant = Color(0xFFE8E9EC),
-    error = Color(0xFFDC2626),
-    errorContainer = Color(0xFFFEE2E2),
-    onErrorContainer = Color(0xFF7F1D1D),
+    surfaceContainerLow = Hue.Raised,
+    surfaceContainer = Hue.Raised,
+    surfaceContainerHigh = Hue.Raised,
+    surfaceContainerHighest = Hue.Raised,
+    surfaceDim = Hue.Raised,
+    surfaceBright = Color.White,
+    outline = Hue.Line,
+    outlineVariant = Hue.Line,
+    error = Hue.Bad,
+    onError = Color.White,
+    errorContainer = Hue.BadWash,
+    onErrorContainer = Hue.OnBadWash,
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFF6D86FF),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF2F3A63),
-    onPrimaryContainer = Color(0xFFDBE3FF),
-    secondary = Color(0xFFB8BAC2),
-    onSecondary = Color(0xFF1E1F22),
-    secondaryContainer = Color(0xFF404045),
-    onSecondaryContainer = Color(0xFFE8E8EA),
-    background = Color(0xFF292A2D),
-    onBackground = Color(0xFFE8E8EA),
-    surface = Color(0xFF292A2D),
-    onSurface = Color(0xFFE8E8EA),
-    surfaceVariant = Color(0xFF404045),
-    onSurfaceVariant = Color(0xFFB8BAC2),
-    surfaceContainerLowest = Color(0xFF1E1F22),
-    surfaceContainerLow = Color(0xFF2E2F33),
-    surfaceContainer = Color(0xFF333438),
-    surfaceContainerHigh = Color(0xFF3A3B40),
-    surfaceContainerHighest = Color(0xFF45464C),
-    outline = Color(0xFF6E7077),
-    outlineVariant = Color(0xFF3C3D42),
-    error = Color(0xFFF87171),
-    errorContainer = Color(0xFF4A2523),
-    onErrorContainer = Color(0xFFFDE2E2),
+internal val DarkScheme = darkColorScheme(
+    primary = Hue.BlueDark,
+    onPrimary = Hue.OnBlueDark,
+    primaryContainer = Hue.BlueWashDark,
+    onPrimaryContainer = Hue.BlueDark,
+    secondary = Hue.MutedDark,
+    onSecondary = Hue.PageDark,
+    secondaryContainer = Hue.RaisedDark,
+    onSecondaryContainer = Hue.InkDark,
+    tertiary = Hue.GoodDark,
+    onTertiary = Hue.PageDark,
+    background = Hue.PageDark,
+    onBackground = Hue.InkDark,
+    surface = Hue.PageDark,
+    onSurface = Hue.InkDark,
+    surfaceVariant = Hue.RaisedDark,
+    onSurfaceVariant = Hue.MutedDark,
+    surfaceContainerLowest = Hue.PageDark,
+    surfaceContainerLow = Hue.RaisedDark,
+    surfaceContainer = Hue.RaisedDark,
+    surfaceContainerHigh = Hue.RaisedDark,
+    surfaceContainerHighest = Hue.RaisedDark,
+    surfaceDim = Hue.PageDark,
+    surfaceBright = Hue.RaisedDark,
+    outline = Hue.LineDark,
+    outlineVariant = Hue.LineDark,
+    error = Hue.BadDark,
+    onError = Hue.PageDark,
+    errorContainer = Hue.BadWashDark,
+    onErrorContainer = Hue.OnBadWashDark,
 )
 
 /** 圆角五档：xs 6 / sm 10 / md 14 / lg 20 / xl 28；胶囊用 CircleShape。 */
@@ -152,7 +205,18 @@ private val Type = Typography().run {
 val LocalTones = staticCompositionLocalOf { LightTones }
 
 /**
- * [dynamic] 时用壁纸取色（Android 12 起），页面和描边从取到的配色里推出来；否则用手调的雾蓝。
+ * 图表分类色：只有蓝 / 绿 / 琥珀 / 灰四支，第 5 类起回到第一支压一半透明度。
+ * 分类再多也还是这四支，不为了「区分度」去调新的色号。
+ */
+@Composable
+fun chartHues(): List<Color> {
+    val tones = LocalTones.current
+    val base = listOf(MaterialTheme.colorScheme.primary, tones.good, tones.warm, tones.faint)
+    return base + base.map { it.copy(alpha = 0.45f) }
+}
+
+/**
+ * [dynamic] 时用壁纸取色（Android 12 起），只替换面与强调色，语义色（绿 / 琥珀 / 红）保持固定；
  * [reading] 是正文字号 / 行距 / 字族，由外观设置提供，正文组件从 [LocalReading] 取。
  */
 @Composable
@@ -167,20 +231,20 @@ fun GoRPTheme(
     val scheme = when {
         wallpaper && dark -> dynamicDarkColorScheme(context)
         wallpaper -> dynamicLightColorScheme(context)
-        dark -> Dark
-        else -> Light
+        dark -> DarkScheme
+        else -> LightScheme
     }
-    val tones = when {
-        !wallpaper -> if (dark) DarkTones else LightTones
-        else -> Tones(
-            pageTop = scheme.surfaceContainerLow,
-            pageBottom = scheme.surface,
-            bubble = scheme.secondaryContainer,
-            raised = if (dark) scheme.surfaceContainer else scheme.surfaceContainerLowest,
+    val tones = if (!wallpaper) {
+        if (dark) DarkTones else LightTones
+    } else {
+        Tones(
+            page = scheme.surface,
+            raised = scheme.surfaceContainer,
             rule = scheme.outlineVariant,
             faint = scheme.onSurfaceVariant,
-            side = scheme.surfaceContainerLow,
-            chipOn = scheme.primaryContainer,
+            tint = scheme.primaryContainer,
+            good = if (dark) Hue.GoodDark else Hue.Good,
+            warm = if (dark) Hue.WarmDark else Hue.Warm,
         )
     }
     CompositionLocalProvider(LocalTones provides tones, LocalReading provides reading) {
@@ -190,14 +254,11 @@ fun GoRPTheme(
             shapes = Shapes(extraSmall = Radius.xs, small = Radius.sm, medium = Radius.md, large = Radius.lg, extraLarge = Radius.xl),
         ) {
             // 页面都是透明 Scaffold，不设的话文字默认是黑色，深色模式下看不见。
-            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
         }
     }
 }
 
-/** 页面底：纯色（壁纸取色时是极淡的竖向渐变）。 */
+/** 页面底：一支纯色。不做渐变——深浅两套本来就是同色渐变，壁纸取色时那点渐变也看不出来。 */
 @Composable
-fun Modifier.page(): Modifier {
-    val tones = LocalTones.current
-    return background(Brush.verticalGradient(listOf(tones.pageTop, tones.pageBottom)))
-}
+fun Modifier.page(): Modifier = background(LocalTones.current.page)

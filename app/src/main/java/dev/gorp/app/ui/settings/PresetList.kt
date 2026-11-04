@@ -138,7 +138,7 @@ private fun PresetSheet(preset: Preset, onDismiss: () -> Unit, onToggle: (String
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tones.pageBottom,
+        containerColor = tones.page,
     ) {
         Column(Modifier.fillMaxHeight(0.92f)) {
             Text(preset.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))

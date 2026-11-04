@@ -218,7 +218,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = LocalTones.current.side, tonalElevation = 0.dp) {
+            NavigationBar(containerColor = LocalTones.current.raised, tonalElevation = 0.dp) {
                 HOME.forEachIndexed { index, (label, icon) ->
                     NavigationBarItem(
                         selected = home == index,
@@ -270,7 +270,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
     opened?.let { (id, card) ->
         val entity = cards.firstOrNull { it.id == id } ?: return@let
-        ModalBottomSheet(onDismissRequest = model::close, containerColor = LocalTones.current.pageBottom, dragHandle = null) {
+        ModalBottomSheet(onDismissRequest = model::close, containerColor = LocalTones.current.page, dragHandle = null) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CardDetail(
                     entity, card, chats.size, model,
@@ -335,7 +335,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
         Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.PhotoLibrary, SETTINGS_GALLERY), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
         Triple("插件", Icons.Outlined.Extension, 5), Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
     )
-    ModalDrawerSheet(drawerContainerColor = tones.side, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {
+    ModalDrawerSheet(drawerContainerColor = tones.raised, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {
         Text("GoRP", style = MaterialTheme.typography.titleLarge.tight(), modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 12.dp))
         Column(Modifier.padding(horizontal = 12.dp)) {
             pages.forEach { (label, icon, tab) ->
@@ -457,7 +457,7 @@ private fun BookList(cards: List<CardEntity>, model: CardLibraryViewModel, onImp
         }
     }
     open?.let { name ->
-        ModalBottomSheet(onDismissRequest = { open = null }, containerColor = tones.pageBottom) {
+        ModalBottomSheet(onDismissRequest = { open = null }, containerColor = tones.page) {
             Text(name, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             LazyColumn(Modifier.heightIn(max = 480.dp), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 24.dp)) {
                 items(cards, key = { it.id }) { card ->
@@ -556,8 +556,9 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
             if (entity.hasCover) {
                 AsyncImage(model = model.coverFile(entity.id), contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
             } else {
-                Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(tones.chipOn, scheme.primary.copy(alpha = 0.55f)))), contentAlignment = Alignment.Center) {
-                    Text(entity.name.take(1), style = MaterialTheme.typography.displayMedium, color = Color.White.copy(alpha = 0.85f))
+                Box(Modifier.fillMaxSize().background(scheme.primary), contentAlignment = Alignment.Center) {
+                    // 图底用实心蓝、字用 onPrimary：深浅两套都能到 5:1 以上，比半透明渐变上压白字稳。
+                    Text(entity.name.take(1), style = MaterialTheme.typography.displayMedium, color = scheme.onPrimary.copy(alpha = 0.9f))
                 }
             }
             Box(
@@ -611,7 +612,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
                             .width(cardWidth)
                             .heightIn(min = 200.dp)
                             .clip(Radius.lg)
-                            .background(if (selected) tones.chipOn else tones.raised)
+                            .background(if (selected) tones.tint else tones.raised)
                             .border(1.5.dp, if (selected) scheme.primary else Color.Transparent, Radius.lg)
                             .clickable(interactionSource = press, indication = LocalIndication.current) {
                                 picked = index      // 保留单选
@@ -793,7 +794,7 @@ private fun ChatList(
                                 "${chat.floors}",
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 color = scheme.primary,
-                                modifier = Modifier.padding(top = 4.dp).clip(CircleShape).background(tones.chipOn).padding(horizontal = 7.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(top = 4.dp).clip(CircleShape).background(tones.tint).padding(horizontal = 7.dp, vertical = 1.dp),
                             )
                         }
                     }

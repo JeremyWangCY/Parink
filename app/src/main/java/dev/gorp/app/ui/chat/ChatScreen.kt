@@ -255,7 +255,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     debugging?.let { DebugSheet(chatId, it.id) { debugging = null } }
     reviewing?.let { ReviewSheet(chatId, it.id) { reviewing = null } }
     peeking?.let { section ->
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { peeking = null }, containerColor = LocalTones.current.pageBottom) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { peeking = null }, containerColor = LocalTones.current.page) {
             StatePanel(chatId, Modifier.fillMaxWidth().heightIn(min = 160.dp), summaries = section == "摘要", state = section != "摘要")
         }
     }
@@ -954,7 +954,7 @@ private fun MessageItem(
             val press = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
             if (user) {
                 Surface(
-                    color = LocalTones.current.bubble,
+                    color = LocalTones.current.tint,
                     shape = Radius.lg,
                     modifier = Modifier.padding(start = 40.dp).widthIn(max = 360.dp).clip(Radius.lg).then(press),
                 ) {

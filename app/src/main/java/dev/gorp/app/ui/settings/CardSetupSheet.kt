@@ -111,7 +111,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val modelChoices = models.map { it.id to it.label }
     val presetChoices = presetNames.map { it to it }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
@@ -205,7 +205,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 @Composable
 private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     val rows = remember { saved.entries.map { it.key to it.value }.toMutableStateList() }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -242,7 +242,7 @@ private fun StagesSheet(
     onDismiss: () -> Unit,
     save: (CardSetups.Setup) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             StageRow("正文", setup.write, null, write) { save(setup.copy(write = it)) }
             StageRow("评审", setup.review, setup.review.enabled, other) { save(setup.copy(review = it)) }
@@ -279,7 +279,7 @@ internal fun <T> Pick(selected: T, options: List<Pair<T, String>>, modifier: Mod
     val tones = LocalTones.current
     Box(modifier) {
         Row(
-            Modifier.fillMaxWidth().clip(Radius.sm).background(tones.pageBottom).border(1.dp, tones.rule, Radius.sm).clickable(enabled) { open = true }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().clip(Radius.sm).background(tones.page).border(1.dp, tones.rule, Radius.sm).clickable(enabled) { open = true }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

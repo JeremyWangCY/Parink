@@ -23,11 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.data.llm.Meter
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.chartHues
 import java.util.Locale
 
 /** 最新一楼下面的一行：请求次数、输入（命中多少）、输出、总耗时。点开看各阶段。 */
@@ -58,18 +58,10 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
 @Composable
 internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    val palette = listOf(
-        MaterialTheme.colorScheme.primary,
-        Color(0xFF22A06B),
-        Color(0xFFE8A33D),
-        Color(0xFFD9534F),
-        Color(0xFF8E6CEF),
-        Color(0xFF3AA6B9),
-        tones.faint,
-    )
+    val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
     val total = round.stages.sumOf { weight(it).toDouble() }.toFloat().coerceAtLeast(1f)
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.pageBottom) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.page) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Figure(round.requests.toString(), "请求", Modifier.weight(1f))
