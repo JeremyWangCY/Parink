@@ -47,16 +47,34 @@ class GoRPApp : Application() {
     val scripts by lazy { dev.gorp.app.data.story.StoryScripts(File(filesDir, "scripts")) }
     val skills by lazy { dev.gorp.app.data.story.WritingSkills(File(filesDir, "skills")) }
     private val illustrations by lazy { Illustrations(File(filesDir, "illustrations")) }
-    val plugins by lazy {
-        dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings).also {
-            it.bind(dev.gorp.app.plugin.ScriptPlugin(scripts, memory))
-        }
+
+    /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */
+    val dice by lazy { dev.gorp.app.chat.DiceService() }
+
+    val plugins: dev.gorp.app.plugin.PluginHost by lazy {
+        val host = dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings)
+        // 骰子的属性从这一局的记录表读（和正文填表同一份），读不到才退回 MVU 变量；
+        // 表驱动的行动选项走宿主已有的 Input 效果，和外部插件同一个通道。
+        host.bind(
+            dev.gorp.app.plugin.ScriptPlugin(scripts, memory),
+            dev.gorp.app.plugin.DicePlugin(
+                dice,
+                sheets = { chatId -> chats.sheetList(chatId) },
+                tables = { chatId -> chats.latestTables(chatId) },
+                bodyOptions = { chatId -> chats.options(chatId) },
+                input = { chatId, text -> host.notify(chatId, "骰子", dev.gorp.app.plugin.PluginEffect.Input(text)) },
+            ),
+        )
+        host
     }
     private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
-    val frameCalls by lazy { FrameCalls(chats, books, settings, client, templates, globals) }
+    // 卡片脚本的 AcuDice.* 要看骰子插件开没开：关掉之后脚本也掷不出骰子（不是只藏面板）。
+    val frameCalls by lazy {
+        FrameCalls(chats, books, settings, client, templates, globals, dice, { plugins.store.isEnabled(dev.gorp.app.plugin.Builtins.DICE.id) })
+    }
 
     override fun onCreate() {
         super.onCreate()

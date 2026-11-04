@@ -24,8 +24,37 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /**
+ * 卡片脚本 `AcuDice.*` 的闸门：骰子插件关着时明确回 `{"error": ...}`，页面（`assets/frame/acu-dice.js`）把它包成
+ * rejected Promise——关掉之后不能真掷出骰子，也不会抛未捕获异常；开着才落到 [DiceCalls]。
+ *
+ * 单独一个类是为了能在 JVM 单测里直接测这条路由：[FrameCalls] 要 [ChatEngine]，单测里造不出来。
+ */
+class DiceBridge(private val dice: DiceService, private val enabled: () -> Boolean = { true }) {
+    /** 方法名是不是骰子的（前缀大小写不敏感，和旧口径一致）。 */
+    fun handles(method: String): Boolean = method.startsWith(PREFIX, ignoreCase = true)
+
+    /**
+     * 处理一次卡片脚本的骰子调用。[world] 只在开着时读（关着时不碰记录表、不掷骰、不写流水）。
+     * 关着时返回 `{"error":"骰子插件未启用…"}`，这是页面唯一会当成"宿主拒绝"的对象。
+     */
+    suspend fun call(chatId: String, method: String, args: JsonObject, world: suspend () -> DiceTables.World): JsonElement {
+        if (!enabled()) return buildJsonObject { put("error", DISABLED) }
+        return DiceCalls(dice).call(chatId, DiceCalls.methodOf(method), args, world())
+    }
+
+    companion object {
+        const val PREFIX = "AcuDice."
+
+        /** 插件关着时页面收到的错误原文。 */
+        const val DISABLED = "骰子插件未启用，请先在设置 → 插件里打开"
+    }
+}
+
+/**
  * 卡片页面向宿主发起的异步调用（TavernHelper 的 generate / generateRaw、变量和世界书读写），对照 JS-Slash-Runner。
  * 生成只返回文本，不落楼层；世界书写入立即生效，下一轮提示词就用新的条目。
+ * `AcuDice` 前缀的是骰子家的接口（`assets/frame/acu-dice.js` 转发过来）：参数和结果都在这里换成宿主的样子，
+ * 掷骰规则全在 [Dice]，页面里不掷骰；插件关着时由 [DiceBridge] 拒绝，见 [diceEnabled]。
  */
 class FrameCalls(
     private val engine: ChatEngine,
@@ -34,9 +63,19 @@ class FrameCalls(
     private val client: LlmClient,
     private val templates: TemplateRenderer,
     private val globals: GlobalVariables,
+    private val dice: DiceService = DiceService(),
+    /** 骰子插件开没开（[dev.gorp.app.plugin.PluginStore.isEnabled]）；默认开着是给老调用和测试用的。 */
+    private val diceEnabled: () -> Boolean = { true },
 ) {
+    /** 卡片脚本的骰子入口：关着时只回一行错误，不读表、不掷骰。 */
+    private val diceBridge = DiceBridge(dice, diceEnabled)
+
     suspend fun call(chatId: String, method: String, args: JsonObject): JsonElement {
         val chat = engine.chat(chatId) ?: error("对话不存在")
+        // 卡片里的 `AcuDice.xxx()`（由 assets/frame/acu-dice.js 转发过来）在宿主算，规则都在 [Dice] 里。
+        if (diceBridge.handles(method)) {
+            return diceBridge.call(chatId, method, args) { diceWorld(chatId, chat.cardId) }
+        }
         val cardId = chat.cardId
         return when (method) {
             "generate" -> JsonPrimitive(generate(chatId, cardId, args["config"] as? JsonObject ?: JsonObject(emptyMap()), raw = false))
@@ -80,6 +119,23 @@ class FrameCalls(
             else -> error("不支持的接口：$method")
         }
     }
+
+    /**
+     * 卡片脚本看到的一局：这局最新的记录表（和正文填表同一份）+ 这一楼的 MVU 变量。
+     * 骰子的属性、检定建议和行动选项都从这份里读，脚本层不另找数据源。
+     */
+    private suspend fun diceWorld(chatId: String, cardId: String): DiceTables.World {
+        val stat = runCatching { stat(chatId) }.getOrNull()
+        return runCatching {
+            withContext(Dispatchers.IO) { DiceTables.world(engine.sheets(cardId), engine.latestTables(chatId), stat) }
+        }.getOrElse { DiceTables.world(emptyList(), emptyMap(), stat) }
+    }
+
+    /** 这一楼的 MVU 变量（stat_data）；没有变量时是 null，查属性会明确失败。 */
+    private suspend fun stat(chatId: String): JsonObject? = runCatching {
+        val history = engine.history(chatId)
+        FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
+    }.getOrNull()
 
     private suspend fun entries(cardId: String, name: String) = engine.bookEntries(cardId, engine.rawCard(cardId), name)
 

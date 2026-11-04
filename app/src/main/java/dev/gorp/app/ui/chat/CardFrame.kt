@@ -165,7 +165,8 @@ internal object FrameScripts {
     /** 酒馆助手脚本层（assets/frame/scripts.js）。 */
     fun layer(context: Context): String = layer ?: context.assets.open("frame/scripts.js").bufferedReader().use { it.readText() }.also { layer = it }
 
-    fun load(context: Context): List<String> = scripts ?: listOf("template/lodash.min.js", "frame/jquery.min.js", "frame/helper.js")
+    /** 卡片页面的运行时：lodash、jQuery、宿主桥，最后是骰子对卡片脚本的 `AcuDice`（只转发，规则在宿主）。 */
+    fun load(context: Context): List<String> = scripts ?: listOf("template/lodash.min.js", "frame/jquery.min.js", "frame/helper.js", "frame/acu-dice.js")
         .map { path -> context.assets.open(path).bufferedReader().use { it.readText() } }
         .also { scripts = it }
 }

@@ -58,6 +58,14 @@ class PluginHost(
     private val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 32)
     val effects: SharedFlow<Notice> = notices
 
+    /**
+     * 内置插件往对话界面发一条效果（填输入框、弹提示）。
+     * 和外部插件的 effects 走同一条流，界面那边只有一份处理。
+     */
+    fun notify(chatId: String?, plugin: String, effect: PluginEffect) {
+        notices.tryEmit(Notice(chatId, plugin, effect))
+    }
+
     /** 交给插件的上下文：[full] 多了最近几楼和变量，只给有 chat 权限的插件。 */
     class Ctx(val base: JsonObject, val full: JsonObject) {
         fun of(manifest: PluginManifest) = if (manifest.allows(Permission.CHAT)) full else base
@@ -136,7 +144,7 @@ class PluginHost(
 
     /** 插件面板：[action] 为 null 是打开时的首屏，否则是点了哪个按钮，[values] 是面板上各输入的值。 */
     suspend fun panel(chatId: String?, manifest: PluginManifest, ctx: Ctx?, action: String?, values: Map<String, JsonElement>): List<PanelNode> {
-        if (manifest.builtin) return bound[manifest.id]?.panel(action, values).orEmpty()
+        if (manifest.builtin) return bound[manifest.id]?.panel(action, values, chatId, ctx).orEmpty()
         if (!manifest.allows(Permission.UI)) throw PluginException("这个插件没有界面")
         val payload = buildJsonObject {
             ctx?.of(manifest)?.forEach { (key, value) -> put(key, value) }
