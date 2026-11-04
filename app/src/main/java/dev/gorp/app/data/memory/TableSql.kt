@@ -33,6 +33,23 @@ object TableSql {
         return Applied(tables, failures, changed)
     }
 
+    /**
+     * 只按约束校验一遍现有表格，不改动内容。手改单元格存表前过一遍：
+     * NOT NULL 为空、UNIQUE 重复、row_id 越界或行数超限都会被拦下。返回逐表原因，空列表表示合法。
+     */
+    fun validate(sheets: List<Sheet>, data: TableData): List<String> {
+        val failures = mutableListOf<String>()
+        for (sheet in sheets) {
+            val schema = sheet.schema
+            try {
+                check(schema, data[schema.table].orEmpty())
+            } catch (e: IllegalArgumentException) {
+                failures += "${schema.label}：${e.message}"
+            }
+        }
+        return failures
+    }
+
     /** 按分号切语句，引号里的分号不算。 */
     fun split(sql: String): List<String> {
         val out = mutableListOf<String>()

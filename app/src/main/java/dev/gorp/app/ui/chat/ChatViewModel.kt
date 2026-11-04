@@ -234,6 +234,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun stop() = engine.stop(chatId)
     fun retry() = engine.retry(chatId)
     fun regenerate(feedback: String? = null) = engine.regenerate(chatId, feedback)
+    /** AI 重填某一楼的记录表；guidance 是「上次哪里填错了」。 */
+    fun refillTables(replyId: Long, guidance: String? = null) = viewModelScope.launch { engine.refillTables(chatId, replyId, guidance) }
+    /** 只重算纪要类周期表，不重复加摘要文字。 */
+    fun refillPeriodic() = viewModelScope.launch { engine.refillPeriodic(chatId) }
     fun swipe(message: MessageEntity, step: Int) = viewModelScope.launch {
         if (!engine.swipe(chatId, message.id, step) && step > 0) engine.regenerate(chatId)
     }
