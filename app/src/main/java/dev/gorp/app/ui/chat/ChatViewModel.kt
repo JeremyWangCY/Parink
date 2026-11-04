@@ -246,12 +246,16 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             ) { size, running -> size to running }
                 .collectLatest { (_, running) -> if (!running) reload() }
         }
-        // 候选行动：楼层变了或一轮结束时重读；生成中、或者从图库跳到了旧楼层时不显示。
+        // 候选行动：楼层变了、一轮结束、或记录表被重填/手改时重读；生成中、或者从图库跳到了旧楼层时不显示。
+        // 表也要跟着版本走：候选行动可能直接来自记录表（检定建议表那五行），表变了它就是旧的了。
         viewModelScope.launch {
-            combine(messages, generation.map { it?.running == true }.distinctUntilChanged(), atLatest) { list, running, latest ->
-                list.lastOrNull()?.id to (running || !latest)
-            }
-                .distinctUntilChanged().collectLatest { (lastId, busy) ->
+            combine(
+                messages,
+                generation.map { it?.running == true }.distinctUntilChanged(),
+                atLatest,
+                engine.tableRevision,
+            ) { list, running, latest, tables -> Triple(list.lastOrNull()?.id, running || !latest, tables) }
+                .distinctUntilChanged().collectLatest { (lastId, busy, _) ->
                     optionsAt = lastId
                     options = if (busy || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
                 }

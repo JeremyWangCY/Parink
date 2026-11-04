@@ -77,4 +77,30 @@ class DiceOptionsTest {
         val data: TableData = mapOf("npc" to listOf(row("row_id" to "1", "name" to "艾拉", "talk" to "问路|送礼")))
         assertEquals(listOf("问路", "送礼"), DiceTables.options(listOf(extra), data))
     }
+
+    /** 检定建议表：两列，展示文本给候选条用，骰子命令不该被当成候选行动。 */
+    private val check = Sheet(
+        "检定建议表",
+        "CREATE TABLE checks ( -- 检定建议表\n  row_id INTEGER -- 行号,\n  text TEXT -- 展示文本,\n  cmd TEXT -- 骰子命令\n);",
+    )
+
+    @Test fun chipsPutTheCheckTableFirstThenTheInteractionColumns() {
+        val data: TableData = mapOf(
+            "checks" to listOf(row("row_id" to "1", "text" to "问清登记流程", "cmd" to "检定 主角 智力")),
+            "place" to listOf(row("row_id" to "1", "name" to "会客室", "act" to "坐下,查看")),
+        )
+        val chips = DiceTables.chips(listOf(check, place), data)
+        assertEquals(listOf("问清登记流程", "坐下", "查看"), chips)
+        assertTrue("骰子命令不能当候选行动露出来", chips.none { it.contains("检定") })
+    }
+
+    @Test fun chipsStayEmptyWhenTheTablesAreEmpty() {
+        assertTrue(DiceTables.chips(listOf(check, place), emptyMap()).isEmpty())
+        assertTrue(DiceTables.chips(emptyList(), emptyMap()).isEmpty())
+    }
+
+    @Test fun chipsNeverExceedTheLimit() {
+        val rows = (1..20).map { row("row_id" to "$it", "text" to "第 $it 条", "cmd" to "必成") }
+        assertEquals(3, DiceTables.chips(listOf(check), mapOf("checks" to rows), limit = 3).size)
+    }
 }

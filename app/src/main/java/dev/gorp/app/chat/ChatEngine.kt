@@ -1083,11 +1083,22 @@ class ChatEngine(
         memory.load(chatId, messages.ids(chatId).toSet()).latestTables
     }
 
-    /** 当前可用的候选行动：只认最后一楼的。 */
+    /**
+     * 当前可用的候选行动：只认最后一楼的。
+     *
+     * 优先用选项阶段的产出（正文自带的 `<options>` 或选项 agent 生成的）；都没有时直接读这一楼的记录表——
+     * 检定建议表那五行、选项表和「交互」列本来就是候选行动，纯文字卡上每轮填表已经把它们写好了，
+     * 不必再为同一件事单独跑一次模型。
+     */
     suspend fun options(chatId: String): List<String> = withContext(Dispatchers.IO) {
         val all = messages.all(chatId)
         val last = all.lastOrNull() ?: return@withContext emptyList()
-        memory.load(chatId, all.map { it.id }.toSet()).options?.takeIf { it.at == last.id }?.items.orEmpty()
+        val remembered = memory.load(chatId, all.map { it.id }.toSet())
+        remembered.options?.takeIf { it.at == last.id }?.items?.takeIf { it.isNotEmpty() } ?: run {
+            val cardId = chats.get(chatId)?.cardId ?: return@withContext emptyList()
+            val sheets = sheets(cardId)
+            if (sheets.isEmpty()) emptyList() else DiceTables.chips(sheets, remembered.latestTables)
+        }
     }
 
     /** 构思和正文 agent 的只读工具：全部楼层原文、上一楼结算后的变量、最新的记录表。 */

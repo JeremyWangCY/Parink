@@ -299,4 +299,12 @@ object DiceTables {
         }
         return out.toList()
     }
+
+    /**
+     * 楼层下方候选条用的行动：不调模型，直接读这一楼表里已经写好的那几行。
+     * 检定建议表的展示文本在前（每轮由填表写出，本来就是「下一步能做什么」），选项表和交互列在后
+     * （多半是「交谈 / 观察 / 离开」这类短词）。纯文字卡上因此不用再为候选行动单独跑一个 agent。
+     */
+    fun chips(sheets: List<Sheet>, data: TableData, limit: Int = 10): List<String> =
+        merge(emptyList(), suggestions(sheets, data).mapNotNull { it.display.trim().ifBlank { null } } + options(sheets, data), limit)
 }
