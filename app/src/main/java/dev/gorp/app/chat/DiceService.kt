@@ -84,7 +84,8 @@ class DiceService(private val log: DiceLog = DiceLog(), private val random: () -
     /**
      * 按属性书跑一条检定建议表里的命令（检定 / 对抗 / 无 / 必成 / 必败）。
      * 解析失败、查不到属性都抛 [DiceException]，消息直接给玩家看。
-     * 无 / 必成 / 必败 不掷骰：返回 null 和一句结论，不写进流水（它们不是掷骰结果）。
+     * 无 / 必成 / 必败 不掷骰，但也要写进流水（[DiceLog.Fixed]）：验收 B 要求结果进流水，
+     * prompt 注记和面板「最近结果」才看得到；它们不是掷骰结果，不带检定 / 对抗对象。
      */
     fun command(chatId: String, book: DiceBook, raw: String): CommandResult {
         val parsed = DiceCommands.parse(raw)
@@ -118,14 +119,8 @@ class DiceService(private val log: DiceLog = DiceLog(), private val random: () -
                 )
                 CommandResult(contest.message, null, contest)
             }
-            is DiceCommand.Fixed -> CommandResult(
-                when (parsed.outcome) {
-                    DiceCommand.SUCCESS -> "「" + parsed.text + "」：必定成功，不用掷骰。"
-                    DiceCommand.FAILURE -> "「" + parsed.text + "」：必定失败，不用掷骰。"
-                    else -> "「" + parsed.text + "」：这一条不掷骰。"
-                },
-                null, null,
-            )
+            // 不掷骰，但也要写进流水（验收 B）；文案只在 DiceLog.Fixed.line 一处，别重复。
+            is DiceCommand.Fixed -> CommandResult(log.record(chatId, parsed.text, parsed.outcome).line, null, null)
         }
     }
 
@@ -159,11 +154,6 @@ class DiceService(private val log: DiceLog = DiceLog(), private val random: () -
 
     /** 清空这一局的记录。 */
     fun clear(chatId: String) = log.clear(chatId)
-
-    companion object {
-        /** 只有 MVU 变量时属性名查不到的说法（脚本层和旧调用共用）。 */
-        fun missing(name: String?, attribute: String) = "变量里没有「" + (name ?: DiceStats.GROUP) + "」的「" + attribute + "」"
-    }
 }
 
 /** JSON 里取整数：数字、数字字符串、[值, "说明"] 都认。 */

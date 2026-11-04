@@ -79,6 +79,20 @@ class DiceCallsTest {
         assertEquals(JsonNull, calls().call("c1", "getAttributeValue", args("""{"name":"路人","attribute":"敏捷"}"""), stat))
     }
 
+    /** 多角色同属性 + 不给角色名：查不到按上游口径返回 null，check 仍当用法错误抛。 */
+    @Test fun ambiguousAttributeWithoutANameReturnsNullButCheckStillErrors() {
+        val calls = calls()
+        // 「敏捷」在艾拉(65)和警卫(45)上都有；不给名字时 DiceStats 抛 DiceException（要求指定角色）。
+        assertEquals(JsonNull, calls.call("c1", "getAttributeValue", args("""{"attribute":"敏捷"}"""), stat))
+        assertEquals(JsonNull, calls.call("c1", "getAttributeValue", args("""{"name":"","attribute":"敏捷"}"""), stat))
+        // 给了名字照常能查到，行为不变。
+        assertEquals(65, calls.call("c1", "getAttributeValue", args("""{"name":"艾拉","attribute":"敏捷"}"""), stat).jsonPrimitive.content.toInt())
+        // check 仍然把"多个角色、没指定"当用法错误抛出去，不静默挑第一个。
+        val error = runCatching { calls.call("c1", "check", args("""{"attribute":"敏捷"}"""), stat) }.exceptionOrNull()
+        assertTrue(error is DiceException)
+        assertTrue(error!!.message!!.contains("敏捷"))
+    }
+
     @Test fun listsCharactersAndTheirAttributes() {
         val list = calls().call("c1", "listCharacters", JsonObject(emptyMap()), stat).jsonArray
         assertEquals(2, list.size)

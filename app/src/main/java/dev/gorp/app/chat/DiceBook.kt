@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonObject
  * 1. 这一局最新的记录表（[DiceTables.book]，主角表在前、NPC 表在后）；
  * 2. 记录表没有再用这一楼的 MVU 变量（[DiceStats.Book]）。
  *
- * 两边都没有就明确失败（[DiceService.missing]），并把"找的是哪些表名、哪些列名"说清楚，
+ * 两边都没有就明确失败（[missing]），并把"找的是哪些表名、哪些列名"说清楚，
  * 不猜、不给默认值、不拿别人的数据顶上。没导入记录表也不会报错——这本属性书退化成只有 MVU 的那一层。
  */
 class DiceBook private constructor(

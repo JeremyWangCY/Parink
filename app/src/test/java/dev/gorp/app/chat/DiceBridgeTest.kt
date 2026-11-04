@@ -165,6 +165,79 @@ class DiceBridgeTest {
         assertTrue("开着时不该有 error", rolled["error"] == null)
     }
 
+    /**
+     * 宿主把失败当成 {error} 对象回过来（插件没开时就是这种），页面必须先 reject，
+     * 而且在 emit 之前就拦下——事件数必须是 0，不能把错误对象当结果广播给订阅者。
+     */
+    @Test fun hostErrorRejectsThePromiseAndEmitsNoEvents() {
+        assumeTrue(runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false))
+        val errorHarness = """
+            const vm = require('vm'), fs = require('fs')
+            const sandbox = {
+              console, JSON, Promise, Object, Array, String, Number, Boolean, Error, Math, Date, RegExp, Map, Set, Symbol,
+              setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+              addEventListener: () => {}, removeEventListener: () => {},
+              document: { addEventListener: () => {}, body: null, documentElement: null, createElement: () => ({ style: {}, append: () => {} }) },
+              navigator: {},
+            }
+            sandbox.window = sandbox
+            const context = vm.createContext(sandbox)
+            // 模拟插件没开：info 照常回，其余一律 success=true 但值是个 {error} 对象。
+            context.GoRPHost = {
+              postMessage: (text) => {
+                const message = JSON.parse(text)
+                if (message.type !== 'call') return
+                if (message.method === 'AcuDice.info') context.__gorpReply(message.id, true, { version: '1.3.0' })
+                else context.__gorpReply(message.id, true, { error: '骰子插件未启用，请先在设置 → 插件里打开' })
+              },
+            }
+            const frame = process.argv[2]
+            vm.runInContext(fs.readFileSync(frame + '/helper.js', 'utf8'), context)
+            vm.runInContext(fs.readFileSync(frame + '/acu-dice.js', 'utf8'), context)
+            ;(async () => {
+              const api = context.AcuDice
+              const out = {}
+              let rollEvents = 0, checkEvents = 0
+              api.on('roll', () => { rollEvents++ })
+              api.on('check', () => { checkEvents++ })
+
+              let rollRejected = false, rollMessage = null
+              try { await api.roll('2d6+3') } catch (e) { rollRejected = true; rollMessage = e && e.message }
+              out.rollRejected = rollRejected
+              out.rollMessage = rollMessage
+              out.rollEvents = rollEvents
+
+              let checkRejected = false, checkMessage = null
+              try { await api.check({ attribute: '侦查' }) } catch (e) { checkRejected = true; checkMessage = e && e.message }
+              out.checkRejected = checkRejected
+              out.checkMessage = checkMessage
+              out.checkEvents = checkEvents
+
+              // 查询类接口走同一条 call()，也不能把 {error} 当正常值返回。
+              let attrRejected = false
+              try { await api.getAttributeValue('艾拉', '敏捷') } catch (e) { attrRejected = true }
+              out.attrRejected = attrRejected
+              console.log(JSON.stringify(out))
+            })().catch(error => { console.log(JSON.stringify({ error: String((error && error.stack) || error) })) })
+        """
+        val file = temp.newFile("error.js").apply { writeText(errorHarness) }
+        val process = ProcessBuilder("node", file.absolutePath, frameDir().absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, process.waitFor())
+        val json = Json.parseToJsonElement(output.trim().lines().last()).jsonObject
+        assertEquals(null, json["error"]?.toString())
+
+        assertEquals("宿主回 {error} 时 roll 必须 reject", true, json["rollRejected"]!!.toString().toBoolean())
+        assertTrue(json["rollMessage"]!!.toString().contains("骰子插件未启用"))
+        assertEquals("宿主报错时不发 roll 事件", 0, json["rollEvents"]!!.toString().toInt())
+
+        assertEquals("宿主回 {error} 时 check 必须 reject", true, json["checkRejected"]!!.toString().toBoolean())
+        assertTrue(json["checkMessage"]!!.toString().contains("骰子插件未启用"))
+        assertEquals("宿主报错时不发 check 事件", 0, json["checkEvents"]!!.toString().toInt())
+
+        assertEquals("查询类接口也走同一条 guard", true, json["attrRejected"]!!.toString().toBoolean())
+    }
+
     /** 两个文件都要能过 node 的语法检查：拼错了页面就整页白屏。 */
     @Test fun scriptsParse() {
         assumeTrue(runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false))

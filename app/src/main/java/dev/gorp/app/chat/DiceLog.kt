@@ -29,6 +29,23 @@ class DiceLog(private val limit: Int = LIMIT) {
         override val line get() = contest.message
     }
 
+    /** 无 / 必成 / 必败：不掷骰，但也要进流水，prompt 注记和面板「最近结果」才看得到（验收 B）。 */
+    data class Fixed(
+        override val id: Long,
+        override val chatId: String,
+        override val at: Long,
+        /** 命令原文（如「必成」），给面板和注记展示。 */
+        val text: String,
+        /** success / failure / none。 */
+        val outcome: String,
+    ) : Entry {
+        override val line get() = "「$text」：" + when (outcome) {
+            DiceCommand.SUCCESS -> "必定成功，不用掷骰。"
+            DiceCommand.FAILURE -> "必定失败，不用掷骰。"
+            else -> "这一条不掷骰。"
+        }
+    }
+
     private val entries = ArrayDeque<Entry>()
     private val noted = HashSet<Long>()
     private var next = 1L
@@ -44,6 +61,11 @@ class DiceLog(private val limit: Int = LIMIT) {
     @Synchronized
     fun record(chatId: String, contest: Dice.Contest, now: Long = System.currentTimeMillis()): Contested =
         add(Contested(next++, chatId, now, contest)) as Contested
+
+    /** 无 / 必成 / 必败这类不掷骰的结果也记一条，验收 B 要求结果进流水。 */
+    @Synchronized
+    fun record(chatId: String, text: String, outcome: String, now: Long = System.currentTimeMillis()): Fixed =
+        add(Fixed(next++, chatId, now, text, outcome)) as Fixed
 
     /** 最近的若干条，新的在前。[type] 为 check / contest / roll 时只取这一类。 */
     @Synchronized
@@ -106,6 +128,7 @@ class DiceLog(private val limit: Int = LIMIT) {
         is Checked -> "check"
         is Contested -> "contest"
         is Rolled -> "roll"
+        is Fixed -> "fixed"
     }
 
     companion object {

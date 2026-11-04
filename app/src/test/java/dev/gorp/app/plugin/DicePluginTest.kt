@@ -302,7 +302,12 @@ class DicePluginTest {
         val plugin = withTables(dice)
         val nodes = plugin.panel("suggestion:2", emptyMap(), "c1", turn().ctx)
         assertTrue(nodes.texts().any { it.contains("必定成功") })
-        assertTrue(dice.history("c1").isEmpty())
+        // 不掷骰，但结果要进流水（验收 B）：恰好一条 Fixed，没有检定 / 对抗结果。
+        val history = dice.history("c1")
+        assertEquals(1, history.size)
+        assertTrue(history.single() is DiceLog.Fixed)
+        assertNull(dice.latestCheck("c1"))
+        assertNull(dice.latestContest("c1"))
     }
 
     @Test fun aBadAdviceRowShowsAnErrorButKeepsThePanelAlive() = runBlocking {
@@ -377,6 +382,37 @@ class DicePluginTest {
         val nodes = plugin.panel(null, emptyMap(), "c1", turn().ctx)
         assertTrue("面板照样画出来", nodes.texts().any { it.contains("掷骰") })
         assertTrue("掷骰照样能用", nodes.buttons().contains("roll"))
+    }
+
+    // ---- 面板平局规则（tieRule 下拉 → 引擎的三种映射） ----
+
+    /** 两个角色对同一属性同值、又是同一个种子，两边掷出同样点数 → 真平局，平局规则才生效。 */
+    private fun tieTurn(): BuiltinPlugin.Turn {
+        val tieStat = Json.parseToJsonElement("""{"角色":{"甲":{"力量":50},"乙":{"力量":50}}}""").jsonObject
+        return BuiltinPlugin.Turn(
+            "c1", "card1", card, CardSetups.Setup(), emptyList(),
+            PluginHost.Ctx(JsonObject(emptyMap()), JsonObject(mapOf("variables" to tieStat))),
+        )
+    }
+
+    @Test fun tieRuleTieMakesTheContestADraw() = runBlocking {
+        val dice = service()
+        val plugin = DicePlugin(dice)
+        plugin.panel("contest", values("tieRule" to "平局", "attribute" to "力量"), "c1", tieTurn().ctx)
+        val contest = dice.latestContest("c1")!!
+        assertEquals("tie", contest.winnerSide)
+        assertEquals("tie", contest.tieRule)
+        assertNull(contest.winner)
+    }
+
+    @Test fun tieRuleInitiatorLoseGoesToTheRightSide() = runBlocking {
+        val dice = service()
+        val plugin = DicePlugin(dice)
+        plugin.panel("contest", values("tieRule" to "发起方负", "attribute" to "力量"), "c1", tieTurn().ctx)
+        val contest = dice.latestContest("c1")!!
+        // winnerSide 在平局时是 left / right / tie，规则名记在 tieRule 字段上（引擎口径，不改）。
+        assertEquals("initiator_lose", contest.tieRule)
+        assertEquals("right", contest.winnerSide)
     }
 
     // ---- 面板对抗里没第二个角色 ----

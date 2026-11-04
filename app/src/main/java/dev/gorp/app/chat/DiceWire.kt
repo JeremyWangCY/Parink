@@ -67,6 +67,13 @@ object DiceWire {
         }
         is DiceLog.Checked -> JsonObject(check(entry.check, entry.at) + mapOf("historyType" to JsonPrimitive("check"), "summary" to JsonPrimitive(entry.line)))
         is DiceLog.Contested -> JsonObject(contest(entry.contest, entry.at) + mapOf("historyType" to JsonPrimitive("contest"), "summary" to JsonPrimitive(entry.line)))
+        is DiceLog.Fixed -> buildJsonObject {
+            put("historyType", "fixed")
+            put("timestamp", entry.at)
+            put("summary", entry.line)
+            put("text", entry.text)
+            put("outcome", entry.outcome)
+        }
     }
 
     fun entries(list: List<DiceLog.Entry>): JsonArray = JsonArray(list.map(::entry))

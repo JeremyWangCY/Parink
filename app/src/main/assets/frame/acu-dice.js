@@ -13,10 +13,15 @@
   if (window.AcuDice && window.AcuDice.__gorp) return
 
   // helper.js 的通道；没有时给一个永远 reject 的替身，卡片脚本不会因为拿不到对象而崩。
+  // 宿主把"插件没开"这类失败当成一个正常的 {error} 对象回过来（ok=true）时，在这里先拦下：
+  // 页面拿到的是 rejected Promise，下面的 emit 也不会执行——不假装掷过、不把错误广播给订阅者。
   function call(method, args) {
     var channel = window.__gorpCall
     if (typeof channel !== 'function') return Promise.reject(new Error('宿主不可用'))
-    return channel(method, args || {})
+    return channel(method, args || {}).then(function (result) {
+      if (result && result.error) throw new Error(result.error)
+      return result
+    })
   }
 
   // ---- 事件 ----

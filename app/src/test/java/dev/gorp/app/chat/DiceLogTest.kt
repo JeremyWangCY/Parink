@@ -115,5 +115,6 @@ class DiceLogTest {
         is DiceLog.Rolled -> "roll"
         is DiceLog.Checked -> "check"
         is DiceLog.Contested -> "contest"
+        is DiceLog.Fixed -> "fixed"
     }
 }

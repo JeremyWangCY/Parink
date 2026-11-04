@@ -171,7 +171,16 @@ class DiceCommandsTest {
         assertTrue(dice.command("c1", book, "必成").text.contains("必定成功"))
         assertTrue(dice.command("c1", book, "必败").text.contains("必定失败"))
         assertTrue(dice.command("c1", book, "无").text.contains("不掷骰"))
-        assertTrue("不掷骰就不该有流水", dice.history("c1").isEmpty())
+        // 不掷骰，但每条都写进流水：验收 B 要求结果进流水，prompt 注记和面板「最近结果」才看得到。
+        val history = dice.history("c1")
+        assertEquals(3, history.size)
+        assertTrue(history.all { it is DiceLog.Fixed })
+        assertEquals(
+            listOf(DiceCommand.SUCCESS, DiceCommand.FAILURE, DiceCommand.NONE),
+            history.reversed().map { (it as DiceLog.Fixed).outcome },
+        )
+        assertTrue(history.all { it.line.contains("不掷骰") || it.line.contains("不用掷骰") })
+        assertEquals(0, history.count { it is DiceLog.Rolled || it is DiceLog.Checked || it is DiceLog.Contested })
     }
 
     @Test fun anUnparsableCommandFailsWithoutTouchingTheLog() {

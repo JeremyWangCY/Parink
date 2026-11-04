@@ -44,7 +44,12 @@ class DiceCalls(private val dice: DiceService) {
             "getAttributeValue" -> {
                 val name = args.text("name")
                 val attribute = args.text("attribute").orEmpty()
-                dice.value(book, name, attribute)?.let(::JsonPrimitive) ?: JsonNull
+                // 上游 API 口径：查不到返回 null。多角色同属性又不给角色名时，DiceStats 会抛
+                // DiceException 要求指定角色，这在脚本层同样算"查不到"，收敛成 JsonNull；其它异常照常抛。
+                // check 仍走原来的抛错路径（缺目标值是用法错误，该报）。
+                val found = runCatching { dice.value(book, name, attribute) }
+                    .getOrElse { if (it is DiceException) null else throw it }
+                found?.let(::JsonPrimitive) ?: JsonNull
             }
             // 记录表里给的检定建议和行动选项：卡的脚本也能读，不用照抄面板。
             "getCheckSuggestions" -> JsonArray(
