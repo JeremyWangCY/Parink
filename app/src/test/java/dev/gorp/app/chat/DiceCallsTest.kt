@@ -123,6 +123,72 @@ class DiceCallsTest {
         assertEquals(JsonNull, calls.call("c1", "getLatestCheck", JsonObject(emptyMap()), stat))
     }
 
+    // ---- 记录表给的东西（A / B / C 三条在脚本层的出口） ----
+
+    private fun sheet(table: String, label: String, vararg columns: Pair<String, String>) = dev.gorp.app.data.memory.Sheet(
+        label,
+        "CREATE TABLE " + table + " ( -- " + label + "\n" +
+            (listOf("row_id" to "行号") + columns.toList()).joinToString(",\n") { (name, comment) -> "  " + name + " TEXT -- " + comment } +
+            "\n);",
+    )
+
+    private fun row(vararg pairs: Pair<String, String>) = mapOf(*pairs)
+
+    private val hero = sheet("pc", "主角信息", "name" to "姓名", "base" to "基础属性")
+    private val adv = sheet("adv", "检定建议表", "text" to "展示文本", "cmd" to "骰子命令")
+    private val choice = sheet("choice", "选项表", "a" to "甲", "b" to "乙")
+    private val tableData = mapOf(
+        "pc" to listOf(row("row_id" to "1", "name" to "艾拉", "base" to "力量:55; 侦查:80")),
+        "adv" to listOf(row("row_id" to "1", "text" to "查探酒窖", "cmd" to "检定 艾拉 侦查")),
+        "choice" to listOf(row("row_id" to "1", "a" to "推门进去", "b" to "转身离开")),
+    )
+
+    @Test fun theScriptLayerSeesTheRecordTableFirst() {
+        val calls = calls()
+        val world = DiceTables.world(listOf(hero), tableData, stat)
+        // MVU 里「艾拉.侦查」是 70，记录表里是 80：记录表优先。
+        val checked = calls.call("c1", "check", args("""{"attribute":"侦查","name":"艾拉"}"""), world).jsonObject
+        assertEquals(80, checked.int("target"))
+        assertEquals(80, calls.call("c1", "getAttributeValue", args("""{"name":"艾拉","attribute":"侦查"}"""), world).jsonPrimitive.content.toInt())
+        assertEquals(55, calls.call("c1", "getAttributeValue", args("""{"name":"艾拉","attribute":"力量"}"""), world).jsonPrimitive.content.toInt())
+        // 记录表没有的才用 MVU。
+        assertEquals(65, calls.call("c1", "getAttributeValue", args("""{"name":"艾拉","attribute":"敏捷"}"""), world).jsonPrimitive.content.toInt())
+    }
+
+    @Test fun theScriptLayerCanReadSuggestionsAndOptions() {
+        val calls = calls()
+        val world = DiceTables.world(listOf(hero, adv, choice), tableData, stat)
+        val suggestions = calls.call("c1", "getCheckSuggestions", JsonObject(emptyMap()), world).jsonArray
+        assertEquals(1, suggestions.size)
+        assertEquals("查探酒窖", suggestions.single().jsonObject.str("text"))
+        assertEquals("检定 艾拉 侦查", suggestions.single().jsonObject.str("command"))
+
+        val options = calls.call("c1", "getSheetOptions", JsonObject(emptyMap()), world).jsonArray
+        assertEquals(listOf("推门进去", "转身离开"), options.map { it.jsonPrimitive.content })
+
+        val info = calls.call("c1", "info", JsonObject(emptyMap()), world).jsonObject
+        assertEquals(1, info.int("suggestions"))
+        assertEquals("选项表两个格子就是两条", 2, info.int("options"))
+    }
+
+    @Test fun theScriptLayerCanRunACommand() {
+        val calls = calls()
+        val world = DiceTables.world(listOf(hero, adv), tableData, stat)
+        val text = calls.call("c1", "runCommand", args("""{"command":"检定 艾拉 侦查"}"""), world).jsonPrimitive.content
+        assertTrue(text, text.contains("侦查"))
+        assertEquals(80, calls.call("c1", "getLatestCheck", JsonObject(emptyMap()), world).jsonObject.int("target"))
+    }
+
+    @Test fun withoutTablesTheScriptLayerStillWorks() {
+        val calls = calls()
+        // 没有记录表的旧口径：只有 MVU。
+        val empty = DiceTables.world(emptyList(), emptyMap(), null)
+        assertEquals("[]", calls.call("c1", "getCheckSuggestions", JsonObject(emptyMap()), empty).toString())
+        assertEquals("[]", calls.call("c1", "getSheetOptions", JsonObject(emptyMap()), empty).toString())
+        val explicit = calls.call("c1", "check", args("""{"attribute":"侦查","targetValue":50}"""), empty).jsonObject
+        assertEquals(50, explicit.int("target"))
+    }
+
     @Test fun unknownMethodsFail() {
         assertTrue(runCatching { calls().call("c1", "summon", JsonObject(emptyMap()), stat) }.isFailure)
     }

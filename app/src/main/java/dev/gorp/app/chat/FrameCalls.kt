@@ -41,7 +41,9 @@ class FrameCalls(
     suspend fun call(chatId: String, method: String, args: JsonObject): JsonElement {
         val chat = engine.chat(chatId) ?: error("对话不存在")
         // 卡片里的 `AcuDice.xxx()`（由 assets/frame/acu-dice.js 转发过来）在宿主算，规则都在 [Dice] 里。
-        if (method.startsWith(ACUDICE, ignoreCase = true)) return DiceCalls(dice).call(chatId, DiceCalls.methodOf(method), args, stat(chatId))
+        if (method.startsWith(ACUDICE, ignoreCase = true)) {
+            return DiceCalls(dice).call(chatId, DiceCalls.methodOf(method), args, diceWorld(chatId, chat.cardId))
+        }
         val cardId = chat.cardId
         return when (method) {
             "generate" -> JsonPrimitive(generate(chatId, cardId, args["config"] as? JsonObject ?: JsonObject(emptyMap()), raw = false))
@@ -84,6 +86,17 @@ class FrameCalls(
             }
             else -> error("不支持的接口：$method")
         }
+    }
+
+    /**
+     * 卡片脚本看到的一局：这局最新的记录表（和正文填表同一份）+ 这一楼的 MVU 变量。
+     * 骰子的属性、检定建议和行动选项都从这份里读，脚本层不另找数据源。
+     */
+    private suspend fun diceWorld(chatId: String, cardId: String): DiceTables.World {
+        val stat = runCatching { stat(chatId) }.getOrNull()
+        return runCatching {
+            withContext(Dispatchers.IO) { DiceTables.world(engine.sheets(cardId), engine.latestTables(chatId), stat) }
+        }.getOrElse { DiceTables.world(emptyList(), emptyMap(), stat) }
     }
 
     /** 这一楼的 MVU 变量（stat_data）；没有变量时是 null，查属性会明确失败。 */

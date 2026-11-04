@@ -7,6 +7,7 @@ import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.memory.MemoryStore
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.SheetStore
+import dev.gorp.app.data.memory.TableData
 import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableSql
 import dev.gorp.app.data.llm.Meter
@@ -821,6 +822,17 @@ class ChatEngine(
         val config = settings.config
         check(config.ready) { "先在设置里填好模型和 API Key" }
         return agent.run(config, Stages.distill(sample.take(DISTILL_LIMIT), request), emptyList(), maxCalls = 0) { Stages.distilled(it) }
+    }
+
+    /** 这一局的对话用哪张卡的表（骰子面板按 chatId 取表用）；对话不在了就是空。 */
+    suspend fun sheetList(chatId: String): List<Sheet> = withContext(Dispatchers.IO) {
+        val chat = chats.get(chatId) ?: return@withContext emptyList()
+        sheets(chat.cardId)
+    }
+
+    /** 这一局最新的填表结果（骰子的属性从这里读，和正文、工具看到的是同一份）。 */
+    suspend fun latestTables(chatId: String): TableData = withContext(Dispatchers.IO) {
+        memory.load(chatId, messages.all(chatId).map { it.id }.toSet()).latestTables
     }
 
     /** 当前可用的候选行动：只认最后一楼的。 */

@@ -65,8 +65,8 @@ object Builtins {
 
     val DICE = manifest(
         "dice", "骰子",
-        "掷骰与检定（COC / DND / 对抗），属性读当前楼的 MVU 变量；掷过之后会在下一轮正文前加一条注记",
-        setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.UI,
+        "掷骰与检定（COC / DND / 对抗）。属性和「接下来能做什么」来自这一局的记录表（主角表 / 重要角色表的属性列、检定建议表、选项表和交互列），记录表读不到时退回当前楼的 MVU 变量；掷过之后会在下一轮正文前加一条注记",
+        setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.UI, Permission.SEND,
     )
 
     /** 插件页上的顺序，也是钩子的执行顺序；外部插件排在这些后面。 */

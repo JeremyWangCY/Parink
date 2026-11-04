@@ -51,10 +51,21 @@ class GoRPApp : Application() {
     /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */
     val dice by lazy { dev.gorp.app.chat.DiceService() }
 
-    val plugins by lazy {
-        dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings).also {
-            it.bind(dev.gorp.app.plugin.ScriptPlugin(scripts, memory), dev.gorp.app.plugin.DicePlugin(dice))
-        }
+    val plugins: dev.gorp.app.plugin.PluginHost by lazy {
+        val host = dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings)
+        // 骰子的属性从这一局的记录表读（和正文填表同一份），读不到才退回 MVU 变量；
+        // 表驱动的行动选项走宿主已有的 Input 效果，和外部插件同一个通道。
+        host.bind(
+            dev.gorp.app.plugin.ScriptPlugin(scripts, memory),
+            dev.gorp.app.plugin.DicePlugin(
+                dice,
+                sheets = { chatId -> chats.sheetList(chatId) },
+                tables = { chatId -> chats.latestTables(chatId) },
+                bodyOptions = { chatId -> chats.options(chatId) },
+                input = { chatId, text -> host.notify(chatId, "骰子", dev.gorp.app.plugin.PluginEffect.Input(text)) },
+            ),
+        )
+        host
     }
     private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }

@@ -58,6 +58,14 @@ class PluginHost(
     private val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 32)
     val effects: SharedFlow<Notice> = notices
 
+    /**
+     * 内置插件往对话界面发一条效果（填输入框、弹提示）。
+     * 和外部插件的 effects 走同一条流，界面那边只有一份处理。
+     */
+    fun notify(chatId: String?, plugin: String, effect: PluginEffect) {
+        notices.tryEmit(Notice(chatId, plugin, effect))
+    }
+
     /** 交给插件的上下文：[full] 多了最近几楼和变量，只给有 chat 权限的插件。 */
     class Ctx(val base: JsonObject, val full: JsonObject) {
         fun of(manifest: PluginManifest) = if (manifest.allows(Permission.CHAT)) full else base

@@ -50,6 +50,9 @@ class DiceBridgeTest {
             else if (message.method === 'AcuDice.roll') value = { total: 999, formula: message.args.formula, breakdown: '宿主', rawDice: [], keptDice: [], tags: [] }
             else if (message.method === 'AcuDice.check') value = { success: true, roll: 12, total: 12, target: message.args.targetValue || 0, margin: 1, criticalSuccess: false, criticalFailure: false, message: '成功', outcomeText: '成功', outcomeId: 'regular', diceType: '1d100', rule: 'coc', attribute: message.args.attribute || '', attrName: '侦查', timestamp: 1 }
             else if (message.method === 'AcuDice.getAttributeValue') value = 65
+            else if (message.method === 'AcuDice.getCheckSuggestions') value = [{ text: '查探酒窖', command: '检定 艾拉 侦查' }]
+            else if (message.method === 'AcuDice.getSheetOptions') value = ['交谈', '观察']
+            else if (message.method === 'AcuDice.runCommand') value = '检定：侦查 1d100=37 ≤ 70，成功'
             context.__gorpReply(message.id, true, value)
           },
         }
@@ -80,6 +83,14 @@ class DiceBridgeTest {
           out.checkEvents = events
 
           out.attr = await api.getAttributeValue('艾拉', '敏捷')
+
+          // 记录表给的东西：页面只转发，列表和命令原文都原样交回宿主。
+          out.suggestions = await api.getCheckSuggestions()
+          out.suggestionsMethod = calls.filter(c => c.method === 'AcuDice.getCheckSuggestions').length
+          out.sheetOptions = await api.getSheetOptions()
+          out.command = await api.runCommand('检定 艾拉 侦查')
+          out.commandArgs = calls.find(c => c.method === 'AcuDice.runCommand').args
+
           // 非目标：gacha / profiles / presets 都在，调用得到"未支持"，不抛。
           out.gacha = await api.gacha.tenDraw()
           out.gachaTwice = (await api.gacha.singleDraw()).supported
@@ -111,6 +122,13 @@ class DiceBridgeTest {
 
         assertEquals("只发给订阅者，取消之后不再发", 1, json["checkEvents"]!!.toString().split(",").size)
         assertEquals(65, json["attr"]!!.toString().toInt())
+
+        // 记录表接口：列表原样交回，命令原文原样交给宿主。
+        assertEquals(1, json["suggestionsMethod"]!!.toString().toInt())
+        assertTrue(json["suggestions"]!!.toString(), json["suggestions"]!!.toString().contains("查探酒窖"))
+        assertTrue(json["sheetOptions"]!!.toString(), json["sheetOptions"]!!.toString().contains("交谈"))
+        assertTrue(json["command"]!!.toString(), json["command"]!!.toString().contains("成功"))
+        assertTrue(json["commandArgs"]!!.toString(), json["commandArgs"]!!.toString().contains("检定 艾拉 侦查"))
 
         val gacha = json["gacha"]!!.jsonObject
         assertEquals(false, gacha["supported"]!!.toString().toBoolean())

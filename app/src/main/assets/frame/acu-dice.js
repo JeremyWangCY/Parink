@@ -118,6 +118,13 @@
     getCharacterAttributes: function (name) { return call('AcuDice.getCharacterAttributes', { name: name }) },
     getAttributeValue: function (name, attribute) { return call('AcuDice.getAttributeValue', { name: name, attribute: attribute }) },
 
+    // 记录表里给的东西：检定建议（展示文本 + 骰子命令）、行动选项（选项表 + 交互列）。
+    // 值的来源是这一局最新的填表结果，和正文、面板看到的是同一份；没导入表就是空数组，不报错。
+    getCheckSuggestions: function () { return call('AcuDice.getCheckSuggestions') },
+    getSheetOptions: function () { return call('AcuDice.getSheetOptions') },
+    /** 按检定建议表里的命令原文执行一条（检定 / 对抗 / 无 / 必成 / 必败）。 */
+    runCommand: function (command) { return call('AcuDice.runCommand', { command: String(command == null ? '' : command) }) },
+
     on: on,
     off: off,
     onReady: onReady,

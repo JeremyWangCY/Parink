@@ -143,16 +143,21 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - 检定 `Dice.check`：COC（1d100 ≤ 目标；大成功 1-5、极难 ≤ 目标/5、困难 ≤ 目标/2、成功 ≤ 目标、大失败 96-100）和 DND（1d20 ≥ DC，天然 20 / 天然 1）。
   `successCriteria`（lte/gte）、`modifier`、`rule`（coc/dnd）都能指定；不给时按 1d20 或 gte 推 DND，其余按 COC。修正加在掷骰结果上，不加在目标上。
 - 对抗 `Dice.contest`：左右各算一次检定，先比成功失败、再比成功等级（大成功 > 极难 > 困难 > 成功 > 失败 > 大失败）、最后比余量；完全打平时按 `initiator_win` / `initiator_lose` / `tie`。
-- `chat/DiceStats.kt`、`chat/DiceService.kt`、`chat/DiceLog.kt`、`chat/DiceWire.kt`、`chat/DiceCalls.kt`：分别是属性表、参数入口、每局的流水、给卡片脚本的 JSON 形状、`AcuDice.*` 的方法分发。
-- `plugin/DicePlugin.kt`：内置插件 `dice`，声明式面板（掷骰输入框、按属性检定 / 对抗、最近结果）、正文前注记、落楼后标记这批结果已用过。
+- `chat/DiceStats.kt`、`chat/DiceService.kt`、`chat/DiceLog.kt`、`chat/DiceWire.kt`、`chat/DiceCalls.kt`：分别是 MVU 变量那一层的属性表、参数入口、每局的流水、给卡片脚本的 JSON 形状、`AcuDice.*` 的方法分发。
+- `chat/DiceTables.kt`：**记录表 → 属性 / 检定建议 / 行动选项**。读的是 GoRP 自己的 `Sheet` + `TableData`，不另存一份表。
+- `chat/DiceBook.kt`：把记录表和 MVU 合成一本属性书，查值先记录表后 MVU；查不到时说清楚在找哪些表名、哪些列名。
+- `chat/DiceCommands.kt`：检定建议表 `骰子命令` 列的解析与执行（检定 / 对抗 / 无·必成·必败）。
+- `plugin/DicePlugin.kt`：内置插件 `dice`，声明式面板（掷骰输入框、按属性检定 / 对抗、检定建议按钮、表驱动的行动选项、最近结果）、正文前注记、落楼后标记这批结果已用过。
 
 ### 怎么接
 
-- `Builtins.DICE` 进 `Builtins.ALL`，`GoRPApp` 启动时和剧本、候选选项、插图一起 `PluginHost.bind`（`DicePlugin(dice)`）；`dice` 是 App 级的 `DiceService`，面板、注记和卡片脚本共用同一份流水。
+- `Builtins.DICE` 进 `Builtins.ALL`，`GoRPApp` 启动时和剧本、候选选项、插图一起 `PluginHost.bind`；`dice` 是 App 级的 `DiceService`，面板、注记和卡片脚本共用同一份流水。
+  `DicePlugin` 另外收四个取数函数：`chats.sheetList(chatId)`（这局的表模板）、`chats.latestTables(chatId)`（最新 TableData）、`chats.options(chatId)`（正文自带的选项）、以及往输入框送字的回调（`PluginHost.notify` + `PluginEffect.Input`）。都没给时插件退化成纯 MVU / 纯掷骰，测试就是这么造的。
 - **默认关**：`Builtins.DEFAULT_OFF = setOf("dice")`，`PluginStore` 按它决定初始开关——其余内置插件是「没写进 `disabled.json` 就算开」，骰子反过来「写进 `enabled.json` 才算开」，两个文件不会同时记同一个 id。理由写在 `Builtins.DEFAULT_OFF` 的注释里：骰子对每张卡都可用，开着就多一个面板入口、掷过还会往提示词加注记，没用它的卡不该被塞进去。
 - `BuiltinPlugin.panel` 多了 `chatId` 和 `ctx` 两个参数（面板要按这一局取变量，原来的签名只有 action/values）。`PluginHost.panel` 把宿主手上已有的两样传下去；设置页里没有对话，传 null，面板自己说清楚。
 - 提示词：`prompt(turn)` 读这一局「还没进过提示词」的结果，没有就返回 null。落楼后 `afterReply(turn)` 调 `consume`，所以重试不会重复注入，下一轮也不再啰嗦。一次最多列 6 条，多的只说「另有 N 条」。
-- 脚本层：`assets/frame/acu-dice.js` 定义 `window.AcuDice`（version / roll / check / checkByCharacter / contest / getLatestCheck / getLatestContest / getHistory / listCharacters / getCharacterAttributes / getAttributeValue / on / off / onReady）。
+- 脚本层：`assets/frame/acu-dice.js` 定义 `window.AcuDice`（version / roll / check / checkByCharacter / contest / getLatestCheck / getLatestContest / getHistory / listCharacters / getCharacterAttributes / getAttributeValue / getCheckSuggestions / getSheetOptions / runCommand / on / off / onReady）。
+  后三个是记录表那一侧的出口：建议列表（展示文本 + 命令原文）、表驱动的行动选项、按命令原文执行一条。属性同样走记录表优先的那本属性书。
   它只做参数整理和转发，走 `helper.js` 已有的 `call()` 通道（为此把 `call` 暴露成 `window.__gorpCall`），宿主那边由 `FrameCalls` → `DiceCalls` 落到同一套 `Dice` 上——**JS 里没有一行掷骰逻辑**。
   `CardFrame.FrameScripts.load` 把它排在 helper.js 之后加载。
 - `AcuDice.gacha` / `AcuDice.profiles` 以及 `listPresets` / `getPresetSummary` / `getActivePresetId` 都在：调用得到 `{ supported: false, reason: "GoRP 未支持：…" }` 或空列表，不抛未捕获异常，卡的脚本照常跑下去。
@@ -161,16 +166,40 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 
 ### 属性从哪来
 
-当前楼的 **MVU 变量**（`stat_data`，`Mvu.STAT`）。取法：`ChatEngine.pluginContext` 给面板的 `ctx.full.variables`，`FrameCalls` 给脚本层的同一份 `stat_data`。
+**记录表优先，MVU 变量补充**（2026-11-04 第二轮：用户要的是「骰子系统跟记录表息息相关」）。
 
-- 有 `角色` 组时按角色分表（`角色.艾拉.敏捷`），没有就整个 `stat_data` 当一个人的属性。
-- MVU 的 `[值, "说明"]` 取 值；数字字符串转数字；文字、布尔、对象不算属性（不会拿描述文字去检定）。
-- 查值顺序：`角色.属性` 全名 → 同名属性 → 以 `.属性` 结尾的项；「$」开头的元数据键（$meta 之类）一律跳过。
-- **查不到就明确失败**：面板上写「变量里没有「艾拉」的「闪避」」，脚本层抛 `DiceException`（页面那边是 rejected Promise），`getAttributeValue` 按文档口径返回 null。不猜、不给默认值、不拿别人的数据顶上。
+记录表指这一局最新的填表结果 `MemoryStore.Memory.latestTables` `TableData`，就是正文每轮填、工具 `read_table` 读的同一份，**没有另存一份表**。
+读法在 `chat/DiceTables.kt`，识别规则照上游「表格模板兼容说明」，**表名和列名都按关键词包含判断**：
+
+| 读什么 | 认什么 |
+|---|---|
+| 主角表 | 表名含 `主角` / `玩家` / `角色信息` / `user` / `<user>` |
+| NPC 表 | 表名含 `重要角色表` / `重要人物表` / `NPC` / `人物` / `角色` / `伙伴` / `队友` |
+| 名称列 | 列名含 `姓名` / `名称`（或列名叫 `name`） |
+| 属性列 | 列名含 `属性`——`基础属性`、`特有属性`、`特别属性` 都认 |
+| 检定建议表 | 表名含 `检定建议`，列 `展示文本` + `骰子命令`（找不到用第 2、3 列） |
+| 选项表 | 表名含 `选项`，除 `row_id` 外每个非空单元格都是一条 |
+| 交互列 | 任意表里列名含 `交互`，`交谈,观察,离开` 拆成三条 |
+
+- 表名两个都试：`Sheet.name`（导入名）和 `Sheet.schema.label`（DDL 里 `CREATE TABLE x ( -- 中文名` 的注释）。
+- 属性单元格 `力量:55; 敏捷:40; 侦查:70`：中英文冒号、中英文分号 / 逗号 / 顿号 / 换行都分隔；值不是整数的条目、没冒号的条目整条跳过，不因为一格写坏就整块失败。
+- 同一个角色：**主角表压过 NPC 表**；一张表里 `基础属性` 压过 `特有属性` / `特别属性`（同名以先写的为准）。
+- 记录表没有再退回 MVU 变量（`chat/DiceStats.kt`，原来的那一层全留着）：有 `角色` 组时按角色分表，没有就整个 `stat_data` 当一个人的属性；`[值, "说明"]` 取 值；「$」开头的元数据键跳过。
+- **查不到就明确失败**，并且说清楚在找什么：「记录表里没有「艾拉」的「游泳」。找的是：表名含 主角/玩家/… 或 重要角色表/NPC/… 的表，名称列含 姓名/名称，还要有一列列名含「属性」；这局导入的表：…；记录表里的角色：…」。脚本层抛 `DiceException`，`getAttributeValue` 按文档口径返回 null。不猜、不给默认值。
+- **不能被表绑死**：没导入记录表、或这局还没填过表时，面板照常打开，只是退回 MVU / 纯掷骰；表读取抛异常也只会降级，不挡面板。
+
+### 检定建议与行动选项
+
+- `检定建议表` 的每一行在面板上是一个按钮（按 `展示文本` 列的字），点了按 `骰子命令` 执行并进流水。语法：`检定 <角色> <属性> [难度=<难度>]`、`对抗 <角色A> <属性A> vs <角色B> <属性B>`、`无` / `必成` / `必败`（不掷骰）。难度 `困难` / `极难` 换成 `-20` / `-40` 的修正，认不出的按普通算。
+- 一行命令坏了不影响整张面板：那一行换成一行「这条命令用不了：…」，其余行照样是按钮。
+- 行动选项：选项表 + 交互列，面板上点一下走 `PluginEffect.Input`（和外部插件同一条效果流，`PluginHost.notify`）把文字送进输入框，没有新造输入通道。
+- **和 `OptionsPlugin` 不打架**：回复自带 `<options>` 时那就是正文的选项，表驱动的排在其后、同名的只留正文那条，界面上的 `Chips` 仍然只显示正文那一份（`ChatEngine.options` 没被改）。
 
 ### 非目标（及原因）
 
-- **数据库本体（AutoCardUpdaterAPI）的记录表 / `sheet_*`**：那是另一个插件加外部数据库的东西；GoRP 里对应的是自己的记录表（`data/memory/Sheets`）和 MVU 变量，硬搬过来会有两套数据源打架。
+- **数据库本体（AutoCardUpdaterAPI）本身 / `sheet_*` 的导入导出**：那是另一个插件的功能（建表、编辑、备份、模板校验）。GoRP 有自己的记录表（`data/memory/Sheets` + `TableSql` + `MemoryStore`），骰子读的就是这一套，没有第二份。
+- **仪表盘 / 关系图 / 地图模块 / 物品栏 / 装备展示 / 头像管理**：上游这些是 2MB 前端里的浮层 UI，GoRP 用原生 Compose 面板，没有对应物。骰子只取其中和掷骰有关的两样：属性、行动建议。
+- **模板检验预设**：靠自定义预设配置表名映射、按 error/warning/info 分层检查缺表缺列，是给模板作者的工具栏。GoRP 这边表是用户自己导入的，骰子读不到时直接在面板上说清在找什么，不额外做一套检查器。
 - **抽卡 / 骰子商店 / 卡池 / 碎片**：依赖商店 UI、物品目录、库存表和一套持久化，属于另一个功能而不是「掷骰」，验收也把它划在非目标里。`AcuDice.gacha` 因此只留一个明确返回「未支持」的桩。
 - **配置方案 profiles / 备份**：上游是给整套骰子前端（主题、立绘、面板布局）用的配置包，GoRP 这边没有那套前端可配，搬过来只是空壳。`AcuDice.profiles` 同样只留桩。
 - **教程引导、主题 / 立绘 / 表情、2MB 的前端界面**：那是 SillyTavern 里的浮层界面，GoRP 用原生 Compose 面板（`PanelNode`），复刻它既没意义也踩许可证红线。
