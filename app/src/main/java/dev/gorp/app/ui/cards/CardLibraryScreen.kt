@@ -5,6 +5,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import dev.gorp.app.ui.theme.pressScale
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import dev.gorp.app.ui.theme.EaseInOutStrong
 import dev.gorp.app.ui.theme.tabular
@@ -514,6 +515,8 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     var expanded by remember { mutableStateOf(false) }
     val openings = card?.openings.orEmpty()
     var picked by remember(entity.id) { mutableIntStateOf(0) }
+    // -1 表示没打开预览；点小卡片时设为对应下标。
+    var previewing by remember(entity.id) { mutableIntStateOf(-1) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri -> uri?.let(model::writeCardExport) }
     val tones = LocalTones.current
     val scheme = MaterialTheme.colorScheme
@@ -563,26 +566,44 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
         }
 
         if (openings.size > 1) {
+            // 卡片宽度按屏宽自适应，留一点下一张的边提示可横滑；高度给足，长开场白不再被压扁。
+            val cardWidth = (LocalConfiguration.current.screenWidthDp.dp - 72.dp).coerceAtMost(320.dp)
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(openings.size) { index ->
                     val selected = picked == index
                     val press = remember { MutableInteractionSource() }
+                    // 预览文本只做轻量字符串处理并按正文缓存；重渲染（显示正则 / 拆段 / HTML）只在大预览打开时做一次。
+                    val preview = remember(openings[index].text) { OpeningPreview.build(openings[index].text) }
                     Column(
                         Modifier
                             .pressScale(press)
-                            .width(220.dp)
-                            .height(112.dp)
+                            .width(cardWidth)
+                            .heightIn(min = 200.dp)
                             .clip(Radius.lg)
                             .background(if (selected) tones.chipOn else tones.raised)
                             .border(1.5.dp, if (selected) scheme.primary else Color.Transparent, Radius.lg)
-                            .clickable(interactionSource = press, indication = LocalIndication.current) { picked = index }
+                            .clickable(interactionSource = press, indication = LocalIndication.current) {
+                                picked = index      // 保留单选
+                                previewing = index  // 点一下看全文
+                            }
                             .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.primary else tones.faint, modifier = Modifier.weight(1f))
-                            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                            Text("点开看全文", style = MaterialTheme.typography.labelSmall, color = tones.faint)
+                            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.padding(start = 6.dp).size(16.dp))
                         }
-                        Text(preview(openings[index].text), style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            preview.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 7,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // 长开场白明确标出这是摘要，别让人以为已经看完了全文。
+                        preview.badge?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                        }
                     }
                 }
             }
@@ -636,6 +657,21 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
             }
         }
     }
+    // 点小卡片打开的全屏预览：显示全文，不触发任何开局副作用；「用这张开局」才复用既有 onNew。
+    if (previewing in openings.indices && card != null) {
+        OpeningPreviewSheet(
+            cardName = entity.name,
+            openings = openings,
+            index = previewing,
+            card = card,
+            onStart = { opening ->
+                picked = previewing
+                previewing = -1
+                onNew(opening)
+            },
+            onDismiss = { previewing = -1 },
+        )
+    }
     if (configuring && card != null) CardSetupSheet(entity.id, Mvu.enabled(card), onDismiss = { configuring = false })
     if (confirming) {
         AlertDialog(
@@ -648,9 +684,9 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     }
 }
 
-/** 开场白预览：去掉标签和多余空白，只留正文。 */
+/** 对话列表的单行预览：去标签走统一的 [OpeningPreview.plain]；整段只有前端标签时退回显示标签名。 */
 private fun preview(text: String): String =
-    Mvu.strip(text).replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty {
+    OpeningPreview.plain(text).ifEmpty {
         // 只有一个触发标签（前端界面）时，显示标签名。
         Regex("</?([\\w-]+)").find(text)?.let { "<${it.groupValues[1]}>" } ?: "…"
     }
