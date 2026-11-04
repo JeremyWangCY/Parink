@@ -25,7 +25,9 @@ object WorldBook {
         val constant = usable.filter { it.constant || "@@activate" in decorators(it) }
         val selected = mutableListOf<WorldEntry>()
         val overflow = mutableListOf<WorldEntry>()
-        var budget = book.tokenBudget - constant.filter { it.ext("ignore_budget")?.booleanOrNull != true }.sumOf { estimateTokens(it.content) }
+        // tokenBudget 为 0 是不限。
+        var budget = if (book.tokenBudget <= 0) Int.MAX_VALUE
+        else book.tokenBudget - constant.filter { it.ext("ignore_budget")?.booleanOrNull != true }.sumOf { estimateTokens(it.content) }
         val candidates = usable.filterNot { it in constant || "@@dont_activate" in decorators(it) }.toMutableList()
         var recursion = emptyList<String>()
         while (true) {

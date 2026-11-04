@@ -79,14 +79,18 @@ data class CharacterBook(
     val name: String,
     val entries: List<WorldEntry>,
     val scanDepth: Int = 2,
-    val tokenBudget: Int = 8192,
+    /**
+     * 触发条目的 token 预算，0 不限。卡没写 token_budget 时不限：SillyTavern 的预算是全局设置（默认上下文的 25%、不封顶）；
+     * 原来按 8192 给，常驻条目一多就把所有关键词条目挤出去、永远触发不了；上下文超了由聊天记录的裁剪兜底。
+     */
+    val tokenBudget: Int = 0,
     val recursive: Boolean = false,
 ) {
     companion object {
         fun from(book: JsonObject) = CharacterBook(
             name = book.str("name"),
             scanDepth = book.int("scan_depth")?.coerceIn(0, 1000) ?: 2,
-            tokenBudget = book.int("token_budget")?.takeIf { it > 0 } ?: 8192,
+            tokenBudget = book.int("token_budget")?.takeIf { it > 0 } ?: 0,
             recursive = book.bool("recursive_scanning") ?: false,
             entries = (book["entries"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(WorldEntry::from) },
         )
