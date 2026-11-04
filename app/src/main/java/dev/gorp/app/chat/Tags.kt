@@ -6,7 +6,8 @@ package dev.gorp.app.chat
  * 引擎按这一套处理（旧写法 [Tag.aliases] 也认，聊天预设不改，靠这里兜底）：显示时卡正则没处理掉的，按 [Tag.shown] 拆掉标签或整块隐藏；
  * 发给模型时按 [Tag.sent] 保留或整块去掉；后台阶段按 [content] 取正文。
  * 变量协议（<UpdateVariable>、<initvar>、<StatusPlaceHolderImpl/>）和出图块（<imgthink>、image###）沿用原名，不在这里。
- * 吐槽、弹幕、小剧场这类非通用块（<tucao>、<danmu>…）各家功能不同，也不统一：保持原名，显示和发送照卡自己的正则走。
+ * 吐槽、弹幕、小剧场这类非通用块（<tucao>、<danmu>…）各家功能不同，也不统一：名字保持原样，成不显示全看卡自己的正则；
+ * 卡没渲染掉的残余，显示和回传时整块去掉（见 [META_NAME]），免得把作者写给自己的话念给玩家。
  */
 object Tags {
     enum class Shown { UNWRAP, HIDE }
@@ -48,11 +49,38 @@ object Tags {
     private val aliasPatterns = ALL.flatMap { tag -> tag.aliases.map { alias -> Triple(alias, tag.name, Regex("</?${Regex.escape(alias)}(?=[\\s>/])", RegexOption.IGNORE_CASE)) } }
     private val BLANKS = Regex("(?:[ \\t]*\\r?\\n){3,}")
 
+    /**
+     * 兜底：统一标签表管不到的元信息块。预设和卡常自带一套（<tucao> 吐槽、<erii_memo> 备忘、<!-- Technical Footer --> 页脚…），
+     * 名字各家不同，列不完，就按名字认：思考、备忘、吐槽、弹幕、小剧场这一类，卡正则没渲染掉的，显示和回传都整块去掉，
+     * 免得把作者的心里话念给玩家、下一轮还照着再写一遍。名字不像元信息的（<Time>、<Kotone> 这种卡的标签）原样留着，交给卡正则。
+     */
+    private val META_NAME = Regex(
+        "think|thought|plan|planning|cot|reason|analysis|draft|seed|memo|note|aside|footer|tucao|danmu|chorus|" +
+            "构思|草稿|备忘|笔记|吐槽|弹幕|小剧场|旁白",
+        RegexOption.IGNORE_CASE,
+    )
+    private val UNKNOWN_BLOCK = Regex("<([A-Za-z][\\w~.\\-]*)(?:\\s[^<>]*)?>[\\s\\S]*?</\\1\\s*>", RegexOption.IGNORE_CASE)
+    private val COMMENT = Regex("<!--[\\s\\S]*?(?:-->|$)")
+
     /** 显示：在卡正则之后跑，卡正则已经渲染掉的就不在了，剩下的按表拆包或隐藏。 */
-    fun display(text: String): String = transform(text) { tag -> if (tag.shown == Shown.HIDE) blocks.getValue(tag.name) to "" else bares.getValue(tag.name) to "" }
+    fun display(text: String): String {
+        val out = fallback(transform(text) { tag -> if (tag.shown == Shown.HIDE) blocks.getValue(tag.name) to "" else bares.getValue(tag.name) to "" })
+        return if (out == text) text else out.replace(BLANKS, "\n\n").trim()
+    }
 
     /** 发给模型的历史楼层（助手的）：去掉不回传的块，其余原样留着，模型下一轮照着自己的格式写。 */
-    fun prompt(text: String): String = transform(text) { tag -> if (!tag.sent) blocks.getValue(tag.name) to "" else null }
+    fun prompt(text: String): String {
+        val out = fallback(transform(text) { tag -> if (!tag.sent) blocks.getValue(tag.name) to "" else null })
+        return if (out == text) text else out.replace(BLANKS, "\n\n").trim()
+    }
+
+    /** 统一标签表之外的兜底：HTML 注释整段去掉；元信息块整块去掉；别的标签不碰。 */
+    private fun fallback(text: String): String {
+        if (!text.contains('<')) return text
+        val uncommented = COMMENT.replace(text, "")
+        if (!uncommented.contains('<')) return uncommented
+        return UNKNOWN_BLOCK.replace(uncommented) { match -> if (META_NAME.containsMatchIn(match.groupValues[1])) "" else match.value }
+    }
 
     private fun transform(text: String, rule: (Tag) -> Pair<Regex, String>?): String {
         if (!text.contains('<')) return text

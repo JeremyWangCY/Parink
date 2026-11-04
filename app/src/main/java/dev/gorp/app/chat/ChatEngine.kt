@@ -171,6 +171,9 @@ class ChatEngine(
     /** 辅助阶段的模型，没单独选时和正文同一个。 */
     private fun model(setup: CardSetups.Setup, stage: CardSetups.Stage) = settings.resolve(stage.model ?: setup.write.model)
 
+    /** 这个阶段开了哪几条写作 Skill；名字对不上的（Skill 被删了）直接跳过。 */
+    private fun stageSkills(stage: CardSetups.Stage): List<WritingSkills.Skill> = stage.skills.mapNotNull(skillStore::get)
+
     /** 用得上的工作台改造结果。 */
     fun profile(cardId: String): CardProfiles.Profile? = setups.get(cardId).takeIf { it.profile }?.let { profiles.get(cardId) }
 
@@ -640,7 +643,7 @@ class ChatEngine(
                     tools.overflow = activation.overflow.map { it.raw }.toSet()
                 }
                 val rewrite = feedback?.let { "【重写要求】玩家对上一版回复不满意，这一版要做到：$it" }
-                val skills = setup.skills.mapNotNull(skillStore::get)
+                val skills = stageSkills(setup.write)
                 val pluginTurn = plugins?.let { BuiltinPlugin.Turn(chatId, chat.cardId, card, setup, history, pluginContext(chatId, card, history), memory = remembered) }
                 val pluginNotes = if (plugins != null && pluginTurn != null) plugins.promptNotes(pluginTurn) {
                     state.update { it + (chatId to Generation(phase = "插件")) }
@@ -741,7 +744,7 @@ class ChatEngine(
         stage(chatId, "评审")
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }
-            val task = Review.task(context(card, emptyList(), turns), previous, plan, rules, tagged)
+            val task = Review.task(context(card, emptyList(), turns), previous, plan, rules, tagged, stageSkills(setup.review))
             val verdict = agent.run(config, Review.SYSTEM, task, emptyList(), maxCalls = 0) { Review.parse(it) }
             val (fixed, applied) = Review.apply(tagged, verdict.fixes)
             Review.Outcome(fixed, text, verdict, applied)
@@ -765,7 +768,9 @@ class ChatEngine(
             tools?.inPrompt = entries.map { it.raw }.toSet()
             tools?.overflow = activation.overflow.map { it.raw }.toSet()
             val prompt = withContext(Dispatchers.Default) {
-                stagePrompt(card, setup.plan, turns) { base -> Stages.plan(base, context(card, entries, turns), recall, turns.last().text, guidance, tools != null, tools?.catalog()) }
+                stagePrompt(card, setup.plan, turns) { base ->
+                    Stages.plan(base, context(card, entries, turns), recall, turns.last().text, guidance, tools != null, tools?.catalog(), stageSkills(setup.plan))
+                }
             }
             if (tools == null) return Stages.planText(ask(config, prompt))
             agent.run(config, prompt, tools.all + extra, onCall = { label -> state.update { it + (chatId to Generation(phase = "构思 · $label")) } }, maxCalls = PLAN_CALLS) {
@@ -946,7 +951,9 @@ class ChatEngine(
         var feedback: String? = null
         var reply = ""
         for (attempt in 1..SETTLE_ATTEMPTS) {
-            val prompt = stagePrompt(card, setup.update, recent) { base -> Stages.update(base, context, sheets, data, story, guidance, feedback) }
+            val prompt = stagePrompt(card, setup.update, recent) { base ->
+                Stages.update(base, context, sheets, data, story, guidance, feedback, stageSkills(setup.update))
+            }
             reply = ask(config, prompt)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
@@ -956,10 +963,6 @@ class ChatEngine(
             applied.failures.forEach { Log.w(TAG, "填表：$it") }
         }
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
-        // 候选行动和表出自同一次请求：填表本来就通读了正文，再单开一个 agent 只会把同一段文字再读一遍。
-        Tags.options(reply).takeIf { it.isNotEmpty() }?.let { items ->
-            withContext(Dispatchers.IO) { memory.putOptions(chatId, alive, MemoryStore.Options(replyId, items.take(OPTION_MAX))) }
-        }
     }
 
     /**
@@ -995,6 +998,7 @@ class ChatEngine(
                     base, context(card, emptyList(), emptyList()),
                     remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
                     Stages.transcript(turns, card.name, settings.userName.value), periodic, data, profile(chat.cardId)?.summary,
+                    stageSkills(setup.summary),
                 )
             }
             val reply = ask(model(setup, setup.summary), prompt)
@@ -1024,7 +1028,7 @@ class ChatEngine(
         val turns = span.map(::turn)
         val data = remembered.latestTables
         val prompt = stagePrompt(card, setup.summary, turns) { base ->
-            Stages.summary(base, context(card, emptyList(), emptyList()), remembered.summaries.lastOrNull()?.text, Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guidance)
+            Stages.summary(base, context(card, emptyList(), emptyList()), remembered.summaries.lastOrNull()?.text, Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guidance, stageSkills(setup.summary))
         }
         val reply = ask(model(setup, setup.summary), prompt)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
@@ -1084,18 +1088,22 @@ class ChatEngine(
      * 三处来源合并成一种显示：填表那一趟顺手写在 `<options>` 里的、正文自带的 `<options>`、
      * 以及记录表里的检定建议表和「交互」列。去重后按这个顺序排。
      */
+    /**
+     * 当前可用的候选行动：只认最后一楼的。
+     *
+     * 来源是这一楼填表写进记录表的那几行（检定建议表的展示文本、选项表与「交互」列）——表的规则本来就是
+     * 照着「下一步能做什么」写的，同一件事不必再跑一次模型。正文自带 `<options>` 的旧卡，那几条排在最前。
+     * 只读尾巴和楼号：几千楼时不必把整表正文读进来。
+     */
     suspend fun options(chatId: String): List<String> = withContext(Dispatchers.IO) {
-        val all = messages.all(chatId)
-        val last = all.lastOrNull() ?: return@withContext emptyList()
-        val remembered = memory.load(chatId, all.map { it.id }.toSet())
-        // 填表那一趟顺手给的最准（它刚读完这一楼），正文自带的其次，记录表里的检定建议 / 交互列兜底。
-        val filled = remembered.options?.takeIf { it.at == last.id }?.items.orEmpty()
+        val last = messages.tail(chatId, 1).lastOrNull() ?: return@withContext emptyList()
+        val remembered = memory.load(chatId, messages.ids(chatId).toSet())
         val own = if (last.role == "user") emptyList() else Tags.options(last.content)
         val fromTables = chats.get(chatId)?.cardId?.let { cardId ->
             val sheets = sheets(cardId)
             if (sheets.isEmpty()) emptyList() else DiceTables.chips(sheets, remembered.latestTables)
         }.orEmpty()
-        DiceTables.merge(filled + own, fromTables, OPTION_MAX)
+        DiceTables.merge(own, fromTables, OPTION_MAX)
     }
 
     /** 构思和正文 agent 的只读工具：全部楼层原文、上一楼结算后的变量、最新的记录表。 */

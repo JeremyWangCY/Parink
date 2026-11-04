@@ -128,6 +128,7 @@ import dev.gorp.app.chat.CardFrames
 import dev.gorp.app.chat.CardRegex
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.chat.Mvu
+import dev.gorp.app.chat.Tags
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.ui.settings.CardSetupSheet
@@ -401,7 +402,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 val newer = reversed.getOrNull(index - 1)
                 val gap = if (newer == null) 0.dp else if (newer.role == "user") 28.dp else 14.dp
                 // 正则还没跑到的楼层用原文兜底；Mvu.strip 是整段正则，按楼缓存，别每次重组都重跑一遍。
-                val plain = remember(message.id, message.content) { listOf(CardRegex.Segment.Text(Mvu.strip(message.content))) }
+                val plain = remember(message.id, message.content) { listOf(CardRegex.Segment.Text(Tags.display(Mvu.strip(message.content)))) }
                 MessageItem(
                     message,
                     shown = model.shown[message.id] ?: plain,
@@ -528,13 +529,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 // 楼层短则整段显示，长则限高滚动；选中一段就能复制，不用整楼搬走。
                 SelectionContainer {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                        RichText(Mvu.strip(message.content))
+                        RichText(Tags.display(Mvu.strip(message.content)))
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(Mvu.strip(message.content)))
+                    clipboard.setText(AnnotatedString(Tags.display(Mvu.strip(message.content))))
                     android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
                     selecting = null
                 }) { Text("复制全部") }
@@ -943,7 +944,8 @@ private fun MessageItem(
     val user = message.role == "user"
     val context = LocalContext.current
     val copy = {
-        clipboard.setText(AnnotatedString(Mvu.strip(message.content)))
+        // 复制的就是看到的正文：隐藏块（构思、吐槽、备忘）不带出去。
+        clipboard.setText(AnnotatedString(Tags.display(Mvu.strip(message.content))))
         android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
     }
     Column(modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {

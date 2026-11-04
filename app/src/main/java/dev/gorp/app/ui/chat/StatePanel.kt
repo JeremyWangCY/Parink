@@ -168,7 +168,14 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
     }
     if (groups.isEmpty()) {
         // 单独打开某一块（对话页 ⋮ 里）时给个空状态，侧栏里就整块不显示。
-        if (!summaries || !state) Text("还没有", style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))
+        if (!summaries || !state) {
+            val what = when {
+                summaries && !state -> "这一局还没有纪要。攒够几轮会写一条，点开就能改。"
+                state && !summaries -> "这一局还没有变量和记录表。落楼后填表写进去的内容会显示在这里。"
+                else -> "这里还没有内容。"
+            }
+            Text(what, style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))
+        }
         return
     }
     SelectionContainer(if (summaries && state) modifier.page().statusBarsPadding() else modifier) {

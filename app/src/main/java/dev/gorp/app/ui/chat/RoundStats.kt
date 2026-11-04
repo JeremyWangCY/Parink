@@ -18,6 +18,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -61,7 +62,11 @@ internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
     val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
     val total = round.stages.sumOf { weight(it).toDouble() }.toFloat().coerceAtLeast(1f)
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.page) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tones.page,
+    ) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Figure(round.requests.toString(), "请求", Modifier.weight(1f))

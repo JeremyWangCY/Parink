@@ -14,9 +14,15 @@ class CardSetups(private val root: File) {
     /**
      * 一个阶段的设置。[model] 为 null 用默认模型。
      * [preset] 在正文阶段：null 跟随默认预设、空串不用预设；其他阶段：null 或空串都是内置提示词。
+     * [skills] 这个阶段用哪几条写作 Skill（[dev.gorp.app.data.story.WritingSkills] 的名字）；空表就是不用。
      */
     @Serializable
-    data class Stage(val model: String? = null, val preset: String? = null, val enabled: Boolean = true)
+    data class Stage(
+        val model: String? = null,
+        val preset: String? = null,
+        val enabled: Boolean = true,
+        val skills: List<String> = emptyList(),
+    )
 
     @Serializable
     data class Setup(
@@ -55,7 +61,7 @@ class CardSetups(private val root: File) {
         val script: String? = null,
         /** 剧本每轮推进多少字。 */
         val scriptStep: Int = dev.gorp.app.data.story.StoryScripts.DEFAULT_STEP,
-        /** 给这张卡用的写作 Skill 名字。 */
+        /** 老字段：早期只有正文用 Skill，读进来时并进 [write]。新写的设置只用各阶段自己的 [Stage.skills]。 */
         val skills: List<String> = emptyList(),
     )
 
@@ -67,7 +73,10 @@ class CardSetups(private val root: File) {
 
     @Synchronized
     fun get(cardId: String): Setup = cache.getOrPut(cardId) {
-        file(cardId).takeIf { it.exists() }?.let { runCatching { json.decodeFromString<Setup>(it.readText()) }.getOrNull() } ?: Setup()
+        file(cardId).takeIf { it.exists() }?.let { runCatching { json.decodeFromString<Setup>(it.readText()) }.getOrNull() }?.let { setup ->
+            // 早期版本只有一张卡级的 Skill 名单，就是正文那条；读进来时并进 write，之后分开存。
+            if (setup.write.skills.isEmpty() && setup.skills.isNotEmpty()) setup.copy(write = setup.write.copy(skills = setup.skills)) else setup
+        } ?: Setup()
     }
 
     @Synchronized

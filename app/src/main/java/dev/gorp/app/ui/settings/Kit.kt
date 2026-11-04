@@ -159,14 +159,14 @@ internal fun AddRow(label: String, icon: ImageVector = Icons.Filled.Add, enabled
 
 /** 面板底部：左边删除，右边取消和保存两颗胶囊。 */
 @Composable
-internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean = true, onDelete: (() -> Unit)? = null) {
+internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean = true, saveLabel: String = "保存", onDelete: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onDelete != null) {
             IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
         }
         Spacer(Modifier.weight(1f))
         OutlinedButton(onClick = onDismiss, shape = CircleShape) { Text("取消") }
-        Button(onClick = onSave, enabled = saveEnabled, shape = CircleShape) { Text("保存") }
+        Button(onClick = onSave, enabled = saveEnabled, shape = CircleShape) { Text(saveLabel) }
     }
 }
 

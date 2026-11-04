@@ -46,6 +46,83 @@ class WorkbenchTest {
     }
 
     @Test
+    fun optionsAndSummaryTablesAreNeverDropped() {
+        val template = base + listOf(
+            Sheet("检定建议表", "CREATE TABLE check_suggestions (\n  row_id INTEGER PRIMARY KEY CHECK(row_id BETWEEN 1 AND 5), -- 行号\n  display_text TEXT NOT NULL -- 展示文本\n);"),
+            Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true),
+            Sheet("任务表", "CREATE TABLE quests (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  quest_name TEXT NOT NULL UNIQUE -- 任务名称\n);"),
+        )
+        // 候选行动和纪要每轮都要用：规划里不许 drop，别的表照旧可以去掉。
+        assertThrows(IllegalArgumentException::class.java) {
+            Workbench.sheetPlan(Workbench.parseJson("""[{"name":"检定建议表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Workbench.sheetPlan(Workbench.parseJson("""[{"name":"纪要表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
+        }
+        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
+        assertEquals(listOf("任务表", "人物"), plan.map { it.name })
+        assertTrue(Workbench.mustKeep(template[1]))
+        assertTrue(Workbench.mustKeep(template[2]))
+        assertFalse(Workbench.mustKeep(template[3]))
+    }
+
+    @Test
+    fun templateTablesAreNotThrownAwayInBulk() {
+        val template = listOf("人物", "任务", "地点", "状态").map { Sheet(it, "CREATE TABLE t_$it (\n  row_id INTEGER PRIMARY KEY -- 行号\n);") }
+        // 去掉三张（过半）当成重画一套，交回去让它重新想。
+        assertThrows(IllegalArgumentException::class.java) {
+            Workbench.sheetPlan(
+                Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"drop"},{"name":"状态","action":"keep"}]"""),
+                template,
+            )
+        }
+        // 少数让位给变量系统是正常的，照旧放行。
+        val plan = Workbench.sheetPlan(
+            Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"keep"},{"name":"状态","action":"keep"}]"""),
+            template,
+        )
+        assertEquals(4, plan.size)
+    }
+
+    @Test
+    fun sheetTaskKeepsTheChosenTemplate() {
+        val task = Workbench.sheetsTask(base)
+        // 模板是玩家自己调的：默认 keep，删改要有理由（变量或别的表已经覆盖）。
+        assertTrue(task.contains("默认 keep"))
+        assertTrue(task.contains("MVU"))
+        assertTrue(task.contains("不要顺手改列名"))
+        // 没有模板时才新造。
+        assertTrue(Workbench.sheetsTask(emptyList()).contains("没有模板"))
+    }
+
+    @Test
+    fun analysisKnowsTheTablesTheUserAlreadyHas() {        val template = listOf(Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true))
+        val withTemplate = Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记"), template)
+        // 分析就把模板表摆出来：后面建表那一步才不会照着分析另起一套，把玩家的表删掉。
+        assertTrue(withTemplate.contains("纪要表"))
+        assertTrue(withTemplate.contains("概览"))
+        assertTrue(withTemplate.contains("不要建议把它们删掉"))
+        assertFalse(Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记")).contains("用户已有的记录表模板"))
+    }
+
+    @Test
+    fun guideSendsTheFillerToTheOptionsTable() {
+        val sheets = listOf(
+            Sheet("检定建议表", "CREATE TABLE check_suggestions (\n  row_id INTEGER PRIMARY KEY CHECK(row_id BETWEEN 1 AND 5), -- 行号\n  display_text TEXT NOT NULL -- 展示文本\n  dice_command TEXT NOT NULL -- 骰子命令\n);"),
+        )
+        val task = Workbench.guideTask(card, null, sheets)
+        // 候选行动不再另开一路：填写要求直接指着表里的那一列说，初始化不必新造一张表。
+        assertTrue("检定建议表" in task)
+        assertTrue("展示文本" in task)
+        assertTrue("按钮" in task)
+        assertTrue("正文不要再输出选项块" in task)
+        // 没有记录表的纯文字卡：候选行动只能写在正文里，界面认 <options> 块。
+        val bare = Workbench.guideTask(card, null, emptyList())
+        assertTrue("没有记录表时正文要写 <options>", bare.contains("<options>"))
+        assertFalse("没有表就别提记录表里的列", bare.contains("检定建议"))
+    }
+
+    @Test
     fun regexDecisionsApplyToOriginal() {
         val original = Json.parseToJsonElement(
             """[{"scriptName":"隐藏变量","findRegex":"/<UpdateVariable>[\\s\\S]*?<\/UpdateVariable>/g","replaceString":"","placement":[2]},

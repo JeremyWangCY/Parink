@@ -182,6 +182,7 @@ internal fun Field(
     type: KeyboardType = KeyboardType.Text,
     modifier: Modifier = Modifier.fillMaxWidth(),
     placeholder: String? = null,
+    enabled: Boolean = true,
 ) {
     FilledField(
         value = value,
@@ -191,5 +192,6 @@ internal fun Field(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = type),
         modifier = modifier,
+        enabled = enabled,
     )
 }

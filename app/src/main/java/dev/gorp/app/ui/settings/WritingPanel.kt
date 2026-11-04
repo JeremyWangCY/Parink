@@ -54,7 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 写作素材：写作 Skill 和剧本两组。卡设置里勾选给哪张卡用。 */
+/** 写作素材：写作 Skill 和剧本两组。Skill 在卡设置的各个阶段里单独勾选，一条可以只给正文、不给构思。 */
 @Composable
 fun WritingPanel(app: GoRPApp) {
     val context = LocalContext.current
@@ -89,6 +89,7 @@ fun WritingPanel(app: GoRPApp) {
                         skill.name,
                         first = index == 0,
                         subtitle = skill.description,
+                        badge = if (skill.builtin) ({ Tag("内置") }) else null,
                         leading = { Monogram("", Icons.Outlined.EditNote) },
                         onClick = { editing = skill },
                     )
@@ -117,87 +118,11 @@ fun WritingPanel(app: GoRPApp) {
         SkillEditor(
             app, skill,
             onDismiss = { editing = null },
-            onSave = { app.skills.save(it, skill.name.ifBlank { null }); editing = null },
-            onDelete = if (skill.name.isNotBlank()) ({ app.skills.delete(skill.name); editing = null }) else null,
+            onSave = { app.skills.save(it, skill.name.takeIf { name -> name.isNotBlank() && name != it.name }); editing = null },
+            onDelete = if (skill.name.isNotBlank() && !skill.builtin) ({ app.skills.delete(skill.name); editing = null }) else null,
         )
     }
     deleting?.let { name ->
         Confirm("删除剧本「$name」？绑定它的卡会变回自由游玩。", onConfirm = { app.scripts.delete(name) }, onDismiss = { deleting = null })
     }
-}
-
-/** 写作 Skill：手写，或贴一段样文让模型提炼文风后再改。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SkillEditor(app: GoRPApp, saved: WritingSkills.Skill, onDismiss: () -> Unit, onSave: (WritingSkills.Skill) -> Unit, onDelete: (() -> Unit)?) {
-    val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(saved.name) }
-    var description by remember { mutableStateOf(saved.description) }
-    var body by remember { mutableStateOf(saved.body) }
-    var sample by remember { mutableStateOf("") }
-    var distilling by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var showSample by remember { mutableStateOf(saved.name.isBlank()) }
-    var deleting by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
-        Column(
-            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            FilterChip(
-                showSample,
-                onClick = { showSample = !showSample },
-                label = { Text("样文提炼") },
-                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-                shape = CircleShape,
-                colors = onChip(),
-            )
-            AnimatedVisibility(showSample, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledField(
-                        sample, { sample = it },
-                        label = { Text("样文") },
-                        placeholder = { Text("贴一段想学的文字，提炼成写作方法") },
-                        minLines = 3, maxLines = 8, enabled = !distilling,
-                        textStyle = MaterialTheme.typography.bodySmall,
-                    )
-                    if (distilling) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    FilledTonalButton(
-                        onClick = {
-                            distilling = true; error = null
-                            scope.launch {
-                                try {
-                                    val skill = app.chats.distillSkill(sample, null)
-                                    if (name.isBlank()) name = skill.name
-                                    description = skill.description
-                                    body = skill.body
-                                    showSample = false
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    error = e.message ?: e.javaClass.simpleName
-                                } finally {
-                                    distilling = false
-                                }
-                            }
-                        },
-                        enabled = sample.isNotBlank() && !distilling,
-                        shape = CircleShape,
-                        colors = onTonal(),
-                    ) { Text("提炼文风") }
-                }
-            }
-            Field("名称", name, { name = it })
-            FilledField(description, { description = it }, label = { Text("适用场景") }, minLines = 1, maxLines = 3)
-            FilledField(body, { body = it }, label = { Text("写法") }, minLines = 6, maxLines = 16, textStyle = MaterialTheme.typography.bodySmall)
-            SheetActions(
-                onDismiss = onDismiss,
-                saveEnabled = name.isNotBlank() && body.isNotBlank(),
-                onDelete = onDelete?.let { { deleting = true } },
-                onSave = { onSave(WritingSkills.Skill(name.trim(), description.trim(), body.trim())) },
-            )
-        }
-    }
-    if (deleting && onDelete != null) Confirm("删除写作 Skill「${saved.name}」？", onConfirm = onDelete, onDismiss = { deleting = false })
 }

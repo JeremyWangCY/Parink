@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,12 +48,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.imePadding
@@ -72,6 +77,7 @@ import androidx.compose.runtime.toMutableStateList
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StoryScripts
+import dev.gorp.app.data.story.WritingSkills
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.Worldbooks
 import dev.gorp.app.ui.theme.LocalTones
@@ -111,7 +117,11 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val modelChoices = models.map { it.id to it.label }
     val presetChoices = presetNames.map { it to it }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LocalTones.current.page,
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
@@ -148,15 +158,6 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     canMinus = setup.scriptStep > StoryScripts.STEPS.first, canPlus = setup.scriptStep < StoryScripts.STEPS.last,
                     onMinus = { save(setup.copy(scriptStep = setup.scriptStep - 500)) }, onPlus = { save(setup.copy(scriptStep = setup.scriptStep + 500)) },
                 )
-                if (skillList.isNotEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(LocalTones.current.rule))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        skillList.forEach { skill ->
-                            val on = skill.name in setup.skills
-                            FilterChip(on, onClick = { save(setup.copy(skills = if (on) setup.skills - skill.name else setup.skills + skill.name)) }, label = { Text(skill.name) }, shape = CircleShape, colors = onChip())
-                        }
-                    }
-                }
             }
 
             Group {
@@ -191,7 +192,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     }
     if (bench) WorkbenchSheet(cardId) { bench = false }
     if (staging) StagesSheet(
-        setup, mvu,
+        setup, mvu, skillList, app,
         (listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + modelChoices) to
             (listOf<Pair<String?, String>>(null to "默认（${defaultPreset?.name ?: "不用预设"}）", "" to "不用预设") + presetChoices),
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
@@ -205,7 +206,11 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 @Composable
 private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     val rows = remember { saved.entries.map { it.key to it.value }.toMutableStateList() }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LocalTones.current.page,
+    ) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -231,43 +236,137 @@ private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, o
 }
 
 
-/** 卡的模型页：每个阶段一组，名称行带开关，下面模型和预设各一行。 */
+/**
+ * 卡的模型页：每个阶段一组，名称行带开关，下面模型、预设、写作 Skill 各一行。
+ * Skill 按阶段勾：同一个「收尾留钩」可以给正文，也可以不给构思；内置的只能开关，不能改。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StagesSheet(
     setup: CardSetups.Setup,
     mvu: Boolean,
+    skills: List<WritingSkills.Skill>,
+    app: GoRPApp,
     write: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     other: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     onDismiss: () -> Unit,
     save: (CardSetups.Setup) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LocalTones.current.page,
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            StageRow("正文", setup.write, null, write) { save(setup.copy(write = it)) }
-            StageRow("评审", setup.review, setup.review.enabled, other) { save(setup.copy(review = it)) }
-            StageRow("构思", setup.plan, setup.plan.enabled, other) { save(setup.copy(plan = it)) }
-            StageRow(if (mvu) "填表·变量" else "填表", setup.update, setup.update.enabled, other) { save(setup.copy(update = it)) }
-            StageRow("总结", setup.summary, setup.summary.enabled, other) { save(setup.copy(summary = it)) }
+            StageRow("正文", setup.write, null, write, skills, app) { save(setup.copy(write = it)) }
+            StageRow("评审", setup.review, setup.review.enabled, other, skills, app) { save(setup.copy(review = it)) }
+            StageRow("构思", setup.plan, setup.plan.enabled, other, skills, app) { save(setup.copy(plan = it)) }
+            StageRow(if (mvu) "填表·变量" else "填表", setup.update, setup.update.enabled, other, skills, app) { save(setup.copy(update = it)) }
+            StageRow("总结", setup.summary, setup.summary.enabled, other, skills, app) { save(setup.copy(summary = it)) }
         }
     }
 }
 
-/** 一个阶段一组：首行是名称（[enabled] 不为空时带开关），下面模型、预设各一行。 */
+/** 一个阶段一组：首行是名称（[enabled] 不为空时带开关），下面模型、预设、Skill 各一行。 */
 @Composable
 private fun StageRow(
     label: String,
     stage: CardSetups.Stage,
     enabled: Boolean?,
     choices: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
+    skills: List<WritingSkills.Skill>,
+    app: GoRPApp,
     onChange: (CardSetups.Stage) -> Unit,
 ) {
+    var picking by remember { mutableStateOf(false) }
     Group {
         if (enabled != null) SwitchRow(label, enabled, first = true) { onChange(stage.copy(enabled = it)) }
         else GroupRow(label, first = true)
         val active = enabled != false
         ValueRow("模型", stage.model, choices.first, enabled = active) { onChange(stage.copy(model = it)) }
         ValueRow("预设", stage.preset, choices.second, enabled = active) { onChange(stage.copy(preset = it)) }
+        val names = skills.filter { it.name in stage.skills }.map { it.name }
+        NavRow(
+            "写作 Skill",
+            when {
+                names.isEmpty() -> "不用"
+                names.size <= 2 -> names.joinToString(" · ")
+                else -> "${names.size} 条"
+            },
+        ) { picking = true }
+    }
+    if (picking) StageSkillsSheet(label, stage.skills, skills, app, onChange = { onChange(stage.copy(skills = it)) }) { picking = false }
+}
+
+/**
+ * 一个阶段用哪几条写作 Skill：一行一条，右边开关。点一行改内容。
+ * 内置的带「内置」标记，改了等于另存一份，原来那条还在。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StageSkillsSheet(
+    label: String,
+    chosen: List<String>,
+    skills: List<WritingSkills.Skill>,
+    app: GoRPApp,
+    onChange: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var editing by remember { mutableStateOf<WritingSkills.Skill?>(null) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LocalTones.current.page,
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(
+                "「$label」这一步用哪几条写作方法。勾上的会写进这一阶段的提示词。",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalTones.current.faint,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Group {
+                skills.forEachIndexed { index, skill ->
+                    GroupRow(
+                        skill.name,
+                        first = index == 0,
+                        subtitle = skill.description,
+                        badge = if (skill.builtin) ({ Tag("内置") }) else null,
+                        leading = { Monogram("", Icons.Outlined.EditNote) },
+                        onClick = { editing = skill },
+                        trailing = {
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                Switch(
+                                    skill.name in chosen,
+                                    { on ->
+                                        onChange(if (on) chosen + skill.name else chosen - skill.name)
+                                    },
+                                    modifier = Modifier.padding(end = 10.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+                AddRow("新建写作 Skill", first = skills.isEmpty()) { editing = WritingSkills.Skill("") }
+            }
+        }
+    }
+    editing?.let { skill ->
+        SkillEditor(
+            app, skill,
+            onDismiss = { editing = null },
+            onSave = { next ->
+                app.skills.save(next, skill.name.takeIf { it.isNotBlank() && it != next.name })
+                // 刚建好就用上：这一步本来就要用它，才点进来建。
+                if (next.name !in chosen) onChange(chosen + next.name)
+                editing = null
+            },
+            onDelete = if (skill.name.isNotBlank() && !skill.builtin) ({
+                app.skills.delete(skill.name)
+                onChange(chosen - skill.name)
+                editing = null
+            }) else null,
+        )
     }
 }
 

@@ -3,6 +3,7 @@ package dev.gorp.app.chat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +27,36 @@ class TagsTest {
     }
 
     @Test
+    fun displayHidesPresetLeftovers() {
+        // 预设自带的元信息块（构思、备忘、吐槽、注释里的弹幕页脚）卡没给正则渲染时，别把作者心里话念给玩家。
+        val leftover = """<konatan_planning~>
+构思内容
+</konatan_planning~>
+
+“我看过你跳舞。”
+
+<erii_memo>
+- 章节：第一幕
+</erii_memo>
+
+<details><summary>平行事件详情</summary>美铃趴着。</details>
+
+<!-- Technical Footer Start
+<danmu>【悲报】</danmu>
+Technical Footer End -->
+
+<tucao>
+下次注意别让好感跳太快。
+</tucao>"""
+        assertEquals("“我看过你跳舞。”\n\n<details><summary>平行事件详情</summary>美铃趴着。</details>", Tags.display(leftover))
+        // 卡的标签（<Time>、<Kotone>）不认识也留着，交给卡正则。
+        assertEquals("<Time>14:08</Time>", Tags.display("<Time>14:08</Time>"))
+        // 回传时同样去掉：不带这些块，模型下一轮就不容易照着再写一遍。
+        assertTrue("tucao" !in Tags.prompt(leftover))
+        assertFalse("构思内容" in Tags.prompt(leftover))
+    }
+
+    @Test
     fun parsesContentAndOptions() {
         assertEquals("雨停了。", Tags.content(reply))
         assertEquals("雨停了。", Tags.content("<think>想</think>\n雨停了。\n<options>\n出门\n</options>"))
@@ -39,9 +70,9 @@ class TagsTest {
         val text = "正文写在<game>里，选项放 <choice>…</choice>，思考用 <think_nya~>。<details><summary>摘要</summary></details><gamer>"
         assertEquals(listOf("<game>→<content>", "<think_nya~>→<think>", "<choice>→<options>"), Tags.aliases(text))
         assertTrue(Tags.aliases("<content>好</content><options>").isEmpty())
-        // 吐槽、弹幕这类非通用块不统一。
+        // 吐槽、弹幕这类非通用块不改名（各家功能不同，名字留给卡自己的正则），但卡没渲染掉的残余不能当正文念出来。
         assertTrue(Tags.aliases("<tucao>哈</tucao><danmu>弹</danmu>").isEmpty())
-        assertEquals("<tucao>哈</tucao>", Tags.display("<tucao>哈</tucao>"))
+        assertEquals("", Tags.display("<tucao>哈</tucao>"))
     }
 
     @Test

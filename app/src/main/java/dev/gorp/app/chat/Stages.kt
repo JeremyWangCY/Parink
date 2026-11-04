@@ -20,7 +20,7 @@ object Stages {
 根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。
 人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。"""
 
-    private const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表，并顺手给玩家列出下一步可以做的事。
+    private const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表。
 只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。"""
 
     private const val SUMMARY = """你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。
@@ -37,13 +37,17 @@ object Stages {
         (if (turn.role == "user") "【${userName.ifBlank { "玩家" }}】" else "【${charName}】") + "\n" + if (turn.role == "user") turn.text.trim() else Tags.content(turn.text)
     }
 
-    fun plan(base: Prompt?, context: String, memory: String?, input: String, guidance: String?, tools: Boolean = false, catalog: String? = null): Prompt = stage(
+    fun plan(
+        base: Prompt?, context: String, memory: String?, input: String, guidance: String?, tools: Boolean = false,
+        catalog: String? = null, skills: List<WritingSkills.Skill> = emptyList(),
+    ): Prompt = stage(
         base, PLAN, context,
         buildString {
             memory?.let { append(it).append("\n\n") }
             append("【任务：构思下一段正文】\n玩家本轮输入：\n").append(input.trim())
             if (tools) append("\n\n上面没有的资料（世界书条目全文、变量、记录表、更早的剧情原文）可以调工具查，够用了就停。")
             catalog?.let { append("\n\n").append(it) }
+            skills(skills, tools)?.let { append("\n\n").append(it) }
             append(
                 """
 
@@ -61,7 +65,10 @@ object Stages {
         guidance?.let { "【本卡的构思要求】\n" + it.trim() },
     )
 
-    fun update(base: Prompt?, context: String, sheets: List<Sheet>, data: TableData, story: String, guidance: String?, feedback: String?): Prompt = stage(
+    fun update(
+        base: Prompt?, context: String, sheets: List<Sheet>, data: TableData, story: String, guidance: String?, feedback: String?,
+        skills: List<WritingSkills.Skill> = emptyList(),
+    ): Prompt = stage(
         base, UPDATE, context,
         buildString {
             append("【任务：根据新正文更新记录表】\n\n【表格规则】\n").append(Sheets.rules(sheets))
@@ -69,13 +76,7 @@ object Stages {
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
             append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
-            // 候选行动顺手在这一趟里出：填表本来就通读了新正文和这一局的状态，比另起一个 agent 更省，
-            // 而且是同一份上下文，不会和表里的内容打架。
-            append(
-                "\n\n最后再给玩家列 3-6 条下一步可以做的事，放在 <options></options> 里，一行一条：" +
-                    "用玩家角色的口吻写成一句可以直接发送的话或动作，不超过 30 字，彼此方向明显不同，" +
-                    "承接最新正文里正在发生的事，不替其他人物做决定。这部分不进 SQL，也不要写进表里。",
-            )
+            skills(skills, tools = false)?.let { append("\n\n").append(it) }
         },
         guidance?.let { "【本卡的填表要求】\n" + it.trim() },
     )
@@ -88,6 +89,7 @@ object Stages {
         sheets: List<Sheet>,
         data: TableData,
         guidance: String?,
+        skills: List<WritingSkills.Skill> = emptyList(),
     ): Prompt = stage(
         base, SUMMARY, context,
         buildString {
@@ -99,6 +101,7 @@ object Stages {
                 append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets))
                 append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             }
+            skills(skills, tools = false)?.let { append("\n\n").append(it) }
         },
         guidance?.let { "【本卡的总结要求】\n" + it.trim() },
     )
