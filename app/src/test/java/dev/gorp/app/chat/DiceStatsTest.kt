@@ -45,6 +45,21 @@ class DiceStatsTest {
         assertNull("空属性名", book.value("艾拉", " "))
     }
 
+    /** 不给角色名、而两个角色都有这个属性时，不能按顺序挑一个顶上，要抛错让调用方指定角色。 */
+    @Test fun ambiguousAttributeWithoutCharacterIsAnError() {
+        val book = DiceStats.book(grouped)
+        // 艾拉 和 警卫 都有「敏捷」。
+        val error = runCatching { book.value(DiceStats.GROUP, "敏捷") }.exceptionOrNull()
+        assertNotNull("两个角色都有敏捷，应该报错", error)
+        assertTrue(error is DiceException)
+        assertTrue("要提示指定角色：${error?.message}", error?.message.orEmpty().contains("指定角色"))
+        // 只有一个角色有的属性仍然可以直接取。
+        assertEquals(40, book.value(DiceStats.GROUP, "技能.闪避"))
+        // 给了角色名就正常。
+        assertEquals(65, book.value("艾拉", "敏捷"))
+        assertEquals(45, book.value("警卫", "敏捷"))
+    }
+
     @Test fun plainVariablesWithoutRolesWork() {
         val flat = stat("""{"体力":12,"理智":60,"名字":"测试"}""")
         val book = DiceStats.book(flat)

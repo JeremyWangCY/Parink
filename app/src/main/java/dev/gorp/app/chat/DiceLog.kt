@@ -76,9 +76,10 @@ class DiceLog(private val limit: Int = LIMIT) {
             noted.clear()
             return
         }
+        // 只清这一局已注入的标记：别的对话里还没进提示词的结果不能被顺手标成"已注入"。
+        val gone = entries.filter { it.chatId == chatId }.map { it.id }.toSet()
         entries.removeAll { it.chatId == chatId }
-        noted.clear()
-        noted += entries.map { it.id }
+        noted.removeAll(gone)
     }
 
     /**

@@ -348,7 +348,8 @@ object Dice {
                 }
             }
             val token = src.substring(start, at)
-            val count = countText?.toIntOrNull() ?: 1
+            // 省掉个数的 d6 是 1 个；写了数字却装不进 Int（比如 3000000000d6）是"太大了"，不能当成 1 个骰子静默降级。
+            val count = countText?.let { it.toIntOrNull() ?: throw DiceException("骰子个数太大") } ?: 1
             if (count < 1) throw DiceException("骰子个数至少 1 个")
             if (count > MAX_DICE) throw DiceException("一次最多掷 $MAX_DICE 个骰子")
             if (face != FUDGE && (face < 1 || face > MAX_SIDES)) throw DiceException("骰子面数要在 1 到 $MAX_SIDES 之间")

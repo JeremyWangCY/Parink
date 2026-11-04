@@ -1,6 +1,7 @@
 package dev.gorp.app.chat
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -120,7 +121,9 @@ class DiceBridgeTest {
         assertEquals("AcuDice.roll", json["rollMethod"]!!.toString().trim('"'))
         assertTrue(json["rollArgs"]!!.toString().contains("2d6+3"))
 
-        assertEquals("只发给订阅者，取消之后不再发", 1, json["checkEvents"]!!.toString().split(",").size)
+        // 订阅后收到一次、取消后不再收：直接数 JSON 数组里的元素，不能用 split(',')（空数组也会数出 1）。
+        val events = json["checkEvents"] as JsonArray
+        assertEquals("只发给订阅者，取消之后不再发", 1, events.size)
         assertEquals(65, json["attr"]!!.toString().toInt())
 
         // 记录表接口：列表原样交回，命令原文原样交给宿主。
@@ -139,6 +142,27 @@ class DiceBridgeTest {
         assertEquals("[]", json["presets"]!!.toString())
         assertEquals("null", json["presetSummary"]!!.toString())
         assertEquals("null", json["activePreset"]!!.toString())
+    }
+
+    /**
+     * 骰子插件关着时，卡片脚本的 AcuDice.* 要收到一句明确的错误，而不是照常掷骰；
+     * 开着时同一套参数照常落到 DiceCalls。
+     */
+    @Test fun disabledPluginIsRefusedWithAnError() = kotlinx.coroutines.runBlocking {
+        val dice = DiceService(DiceLog(), { kotlin.random.Random(4) })
+        val world = DiceTables.world(emptyList(), emptyMap(), null)
+        val method = "AcuDice.roll"
+        val args = Json.parseToJsonElement("""{"formula":"2d6"}""").jsonObject
+
+        val off = DiceBridge(dice) { false }
+        assertTrue("关着时也要认出是骰子的方法", off.handles(method))
+        val refused = off.call("c1", method, args) { world }.jsonObject
+        assertEquals(DiceBridge.DISABLED, refused["error"]?.toString()?.trim('"')?.replace("\\", ""))
+
+        val on = DiceBridge(dice) { true }
+        val rolled = on.call("c1", method, args) { world }.jsonObject
+        assertEquals("2d6", rolled["formula"]?.toString()?.trim('"'))
+        assertTrue("开着时不该有 error", rolled["error"] == null)
     }
 
     /** 两个文件都要能过 node 的语法检查：拼错了页面就整页白屏。 */

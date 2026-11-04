@@ -51,6 +51,22 @@ class DiceLogTest {
         assertNotNull("后来的掷骰不会盖掉最近一次检定", dice.latestCheck("c"))
     }
 
+    /** 在 A 局点「清空记录」不能把 B 局里还没进提示词的结果顺手标成已注入。 */
+    @Test fun clearingOneChatKeepsOtherChatsPending() {
+        val log = DiceLog()
+        val dice = DiceService(log, { Random(1) })
+        dice.roll("a", "1d6")
+        dice.roll("b", "1d8")
+        assertEquals(1, dice.pending("a").size)
+        assertEquals(1, dice.pending("b").size)
+        log.clear("a")
+        assertEquals(0, log.recent("a").size)
+        assertEquals("B 局没被清", 1, log.recent("b").size)
+        assertEquals("B 局的结果还没进过提示词", 1, dice.pending("b").size)
+        dice.consume("b")
+        assertEquals(0, dice.pending("b").size)
+    }
+
     @Test fun pendingBecomesConsumedOnlyAfterReply() {
         val dice = service()
         dice.roll("c", "1d6")

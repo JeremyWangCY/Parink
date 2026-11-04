@@ -3,6 +3,7 @@ package dev.gorp.app.plugin
 import dev.gorp.app.chat.CheckSuggestion
 import dev.gorp.app.chat.Dice
 import dev.gorp.app.chat.DiceBook
+import dev.gorp.app.chat.DiceCommand
 import dev.gorp.app.chat.DiceCommands
 import dev.gorp.app.chat.DiceException
 import dev.gorp.app.chat.DiceService
@@ -80,6 +81,8 @@ class DicePlugin(
         val attribute = requested?.takeIf { it in attributes } ?: attributes.keys.firstOrNull().orEmpty()
         val target = requested?.takeIf { it !in attributes } ?: attribute
         character = name.ifBlank { null }
+        // 对抗检定的平局规则：面板上可以选，认不出的值退回默认的「发起方胜」。
+        val tieText = values.text("tieRule")?.takeIf { it in TIE_RULES } ?: TIE_RULES.first()
 
         val suggestions = runCatching { DiceTables.suggestions(sheetList, data) }.getOrDefault(emptyList())
         val body = runCatching { bodyOptions(chatId) }.getOrDefault(emptyList())
@@ -92,7 +95,7 @@ class DicePlugin(
             when {
                 action == "roll" -> roll(chatId, formula)
                 action == "check" -> check(chatId, book, name, target)
-                action == "contest" -> contest(chatId, book, name, target)
+                action == "contest" -> contest(chatId, book, name, target, tieText)
                 action == "clear" -> { dice.clear(chatId); "记录已清空。" }
                 action != null && action.startsWith(SUGGESTION) -> suggestion(chatId, book, suggestions, action.removePrefix(SUGGESTION).toIntOrNull())
                 action != null && (action.startsWith(OPTION) || action.startsWith(BODY)) -> {
@@ -129,6 +132,8 @@ class DicePlugin(
                 nodes += PanelNode.Select("attribute", "属性", attributes.keys.toList(), attribute)
                 nodes += PanelNode.Text("目标值：" + (attributes[attribute] ?: "—") + "（来自" + book.source(name, attribute) + "）", "caption")
                 nodes += PanelNode.Row(listOf(PanelNode.Button("check", "检定 1d100"), PanelNode.Button("contest", "对抗")))
+                // 验收要求三条平局规则都能用：引擎和脚本桥有，面板也得能选（默认发起方胜）。
+                nodes += PanelNode.Select("tieRule", "平局规则", TIE_RULES, tieText)
             }
         }
 
@@ -181,8 +186,8 @@ class DicePlugin(
         return result.message + "\n" + detail(result) + "\n目标值来自" + book.source(name, attribute)
     }
 
-    /** 对抗：同属性对上属性书里的另一个角色，平局按发起方胜（面板里没地方选规则，这是最常见的默认）。 */
-    private fun contest(chatId: String, book: DiceBook, name: String, attribute: String): String {
+    /** 对抗：同属性对上属性书里的另一个角色，平局按面板选的 [tieText]（默认发起方胜）。 */
+    private fun contest(chatId: String, book: DiceBook, name: String, attribute: String, tieText: String): String {
         if (attribute.isBlank()) throw DiceException(book.missing(name, attribute))
         book.value(name, attribute) ?: throw DiceException(book.missing(name, attribute))
         val opponent = book.roster().firstOrNull { it != name && book.value(it, attribute) != null }
@@ -195,7 +200,7 @@ class DicePlugin(
             buildJsonObject {
                 put("left", buildJsonObject { put("name", name); put("attribute", attribute) })
                 put("right", buildJsonObject { put("name", opponent); put("attribute", attribute) })
-                put("rule", "initiator_win")
+                put("rule", tieRuleOf(tieText))
             },
         )
         return result.message
@@ -210,9 +215,19 @@ class DicePlugin(
 
     /** 检定建议的一行按钮 + 命令原文；命令看不懂时换成一行错误，不挡其他行。 */
     private fun suggestionNode(index: Int, item: CheckSuggestion): PanelNode {
-        val error = runCatching { DiceCommands.parse(item.command) }.exceptionOrNull()
+        val parsed = runCatching { DiceCommands.parse(item.command) }
+        val error = parsed.exceptionOrNull()
         return if (error == null) {
-            PanelNode.Column(listOf(PanelNode.Button(SUGGESTION + index, item.label), PanelNode.Text(item.caption, "caption")))
+            val children = mutableListOf<PanelNode>(
+                PanelNode.Button(SUGGESTION + index, item.label),
+                PanelNode.Text(item.caption, "caption"),
+            )
+            // 难度词认不出时按 +0 算——这一点要让玩家看见，不然"困难"写错字会被当成普通。
+            val difficulty = (parsed.getOrNull() as? DiceCommand.Check)?.difficulty
+            if (difficulty != null && !DiceCommands.knows(difficulty)) {
+                children += PanelNode.Text("难度「" + difficulty + "」看不懂，按普通（+0）算。", "caption")
+            }
+            PanelNode.Column(children)
         } else {
             PanelNode.Column(
                 listOf(
@@ -226,6 +241,13 @@ class DicePlugin(
     /** 面板交回来的值：输入框是字符串，认不出的当没填。 */
     private fun Map<String, JsonElement>.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+    /** 面板上的三种平局规则 → 引擎认的 initiator_win / initiator_lose / tie。 */
+    private fun tieRuleOf(label: String): String = when (label.trim()) {
+        "发起方负" -> "initiator_lose"
+        "平局" -> "tie"
+        else -> "initiator_win"
+    }
+
     private fun detail(check: Dice.Check): String = buildString {
         append("掷出 ").append(check.die).append("，目标 ").append(check.target).append("，余量 ").append(check.margin)
         if (check.criticalSuccess) append("（大成功）")
@@ -236,6 +258,9 @@ class DicePlugin(
         const val MAX_NOTES = 6
         const val PANEL_HISTORY = 8
         const val DEFAULT_FORMULA = "1d100"
+
+        /** 面板上对抗检定的平局规则，顺序就是下拉里的顺序；第一条是默认。 */
+        val TIE_RULES = listOf("发起方胜", "发起方负", "平局")
 
         /** 检定建议按钮 id 的前缀，后面跟表里的行号。 */
         const val SUGGESTION = "suggestion:"

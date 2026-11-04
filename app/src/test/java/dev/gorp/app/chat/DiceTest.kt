@@ -137,6 +137,18 @@ class DiceTest {
         assertTrue(runCatching { Dice.roll("1d6".repeat(60), Random(1)) }.isFailure)
     }
 
+    /** 骰子个数装不进 Int（3000000000d6）不能静默降级成 1 个骰子，要像 201d6 一样报"太多"。 */
+    @Test fun overflowingDiceCountIsRefusedNotSilentlyDowngraded() {
+        listOf("3000000000d6", "2000000001d6", "99999999999d6").forEach { formula ->
+            val error = runCatching { Dice.roll(formula, Random(1)) }.exceptionOrNull()
+            assertNotNull("「$formula」应该报错", error)
+            assertTrue("「$formula」要报人话：${error?.message}", error is DiceException)
+            val text = error?.message.orEmpty()
+            assertTrue("「$formula」不能退回 1 个骰子：$text", text.contains("太多") || text.contains("个数") || text.contains("个骰子"))
+            assertFalse("「$formula」不该掷出结果", error == null)
+        }
+    }
+
     // ---- 种子确定性 ----
 
     @Test fun sameSeedSameResult() {

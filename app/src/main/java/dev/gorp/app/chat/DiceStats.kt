@@ -66,15 +66,30 @@ object DiceStats {
 
         private fun group(): JsonObject? = stats[GROUP] as? JsonObject
 
-        /** 查一个属性的值：先按 `角色.属性` 全名找，再按属性名找同名项，最后找以 `.属性` 结尾的项。 */
+        /**
+         * 查一个属性的值：先按 `角色.属性` 全名找，再按属性名找同名项，最后找以 `.属性` 结尾的项。
+         *
+         * 不给角色名（空 或 [GROUP]）时，这张表是**所有**角色的合集：有多个角色带同一个属性就抛 [DiceException]
+         * 让调用方指定角色名，不按顺序挑第一个顶上。只有一个候选时才允许自动取。
+         * 给了角色名但查不到仍然返回 null（由上层给明确报错）。
+         */
         fun value(name: String, attribute: String): Int? {
             val attr = attribute.trim().removePrefix("${GROUP}.").trim()
             if (attr.isEmpty()) return null
             val clean = name.trim()
             val table = attributes(clean)
-            if (clean.isNotEmpty() && clean != GROUP) table["$clean.$attr"]?.let { return it }
+            if (clean.isNotEmpty() && clean != GROUP) {
+                table["$clean.$attr"]?.let { return it }
+                table[attr]?.let { return it }
+                return table.entries.firstOrNull { it.key.endsWith(".$attr") }?.value
+            }
             table[attr]?.let { return it }
-            return table.entries.firstOrNull { it.key.endsWith(".$attr") }?.value
+            val candidates = table.entries.filter { it.key.endsWith(".$attr") }
+            if (candidates.size > 1) {
+                val who = candidates.joinToString("、") { it.key.removeSuffix(".$attr") }
+                throw DiceException("「$attr」在多个角色上都有（$who），请指定角色名")
+            }
+            return candidates.firstOrNull()?.value
         }
 
         /** 面板上的角色名：先列能查到属性的，没有就退回 [characters] 的原始列表。 */
