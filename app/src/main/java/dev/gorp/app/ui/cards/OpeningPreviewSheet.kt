@@ -14,11 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +44,10 @@ import dev.gorp.app.ui.theme.tight
  *
  * 预览零副作用：不持有 model、不创建对话、不结算变量、不调模型、不跑 ScriptLayer / ScriptOverlay；
  * [CardFrame] 的页面动作一律丢弃（onAction 空实现、data 传空对象）。「用这张开局」只是把用户意图回调出去。
+ *
+ * 版式只有「顶部一行 + 正文」：真机实测 Dialog 窗口到 y=2400 就结束，但 Compose 按整屏高布局，
+ * 底部最后 128px 永远落在窗口外被裁，底部按钮只露出 30px。所以关闭 X 和「用这张开局」都放顶部，
+ * 正文 `weight(1f)` 铺满剩下的高度，底部靠 navigationBarsPadding 让开手势条。
  */
 @Composable
 fun OpeningPreviewSheet(
@@ -67,29 +69,19 @@ fun OpeningPreviewSheet(
     Dialog(
         onDismissRequest = onDismiss,
         // decorFitsSystemWindows=false：窗口自己铺满整屏，再由下面的 Row 用 insets padding 让开系统栏。
+        // setLayout 实测无效（窗口 bounds 仍是 128..2400），已移除。
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val dialogView = androidx.compose.ui.platform.LocalView.current
-        androidx.compose.runtime.LaunchedEffect(dialogView) {
-            // Dialog 的 Window 默认避开状态栏（实测从 y=128 起），这里强制铺满整屏，
-            // 再由内容自己的 statusBarsPadding / navigationBarsPadding 让开系统栏。
-            // 背景用透明：Surface 自带主题色，写死黑会在打开瞬间闪黑。
-            (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.apply {
-                setLayout(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            }
-        }
         Surface(color = tones.pageBottom, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                // 顶部：「开场白 N / 共 M」+ 卡名。窗口不再避让状态栏，这里自己让开。
+                // 顶部：关闭 X + 「开场白 N / 共 M」+ 卡名 + 用这张开局。
+                // 底部最后 128px 会被窗口裁掉，所以操作按钮全部落在顶部这一行。
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
+                    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                         Text(
                             "开场白 ${index + 1} / 共 ${openings.size}",
                             style = MaterialTheme.typography.labelMedium,
@@ -102,13 +94,14 @@ fun OpeningPreviewSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
+                    Button(onClick = { onStart(opening) }, shape = CircleShape) { Text("用这张开局") }
                 }
-                HorizontalDivider(color = tones.rule)
-                // 正文：可滚动，按楼层段渲染。
+                // 正文：可滚动，按楼层段渲染。navigationBarsPadding 放在滚动外层，让视口本身让开手势条，
+                // 正文最后一行不会被压住（也保证滚动到底时不留白）。
                 Column(
                     Modifier
                         .weight(1f)
+                        .navigationBarsPadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -123,15 +116,6 @@ fun OpeningPreviewSheet(
                             is CardRegex.Segment.Image -> Unit // 预览不插图
                         }
                     }
-                }
-                HorizontalDivider(color = tones.rule)
-                // 底部：关闭 / 用这张开局。全屏 Dialog 不送 inset，这里自己让开系统手势条。
-                Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(onClick = onDismiss, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("关闭") }
-                    Button(onClick = { onStart(opening) }, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("用这张开局") }
                 }
             }
         }
