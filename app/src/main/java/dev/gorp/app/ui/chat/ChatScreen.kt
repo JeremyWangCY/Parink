@@ -140,6 +140,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var rewinding by remember { mutableStateOf<MessageEntity?>(null) }
     var configuring by remember { mutableStateOf(false) }
     var rewriting by remember { mutableStateOf(false) }
+    /** 正在重填记录表的楼 id；非 null 时弹出「哪里填错了」输入框。 */
+    var refilling by remember { mutableStateOf<Long?>(null) }
     var viewing by remember { mutableStateOf<Pair<java.io.File, Record>?>(null) }
     var prompting by remember { mutableStateOf<Record?>(null) }
     var debugging by remember { mutableStateOf<MessageEntity?>(null) }
@@ -299,6 +301,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     canRegenerate = message == replayable,
                     onRegenerate = if (message.role == "user") model::retry else { { model.regenerate() } },
                     onRewrite = { rewriting = true },
+                    onRefillTables = { refilling = message.id },
+                    onRefillPeriodic = { model.refillPeriodic() },
                     onSwipe = { step -> model.swipe(message, step) },
                     onSuggest = model::suggestOptions,
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
@@ -402,6 +406,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             text = { OutlinedTextField(text, { text = it }, placeholder = { Text("重写要求") }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) },
             confirmButton = { TextButton(onClick = { model.regenerate(text); rewriting = false }) { Text("重写") } },
             dismissButton = { TextButton(onClick = { rewriting = false }) { Text("取消") } },
+        )
+    }
+    refilling?.let { replyId ->
+        var text by remember(replyId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { refilling = null },
+            title = { Text("重填这一楼的记录表") },
+            text = { OutlinedTextField(text, { text = it }, placeholder = { Text("上次哪里填错了？（可留空）") }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) },
+            confirmButton = { TextButton(onClick = { model.refillTables(replyId, text.trim().ifBlank { null }); refilling = null }) { Text("重填") } },
+            dismissButton = { TextButton(onClick = { refilling = null }) { Text("取消") } },
         )
     }
     prompting?.let { record ->
@@ -647,6 +661,9 @@ private fun MessageItem(
     canRegenerate: Boolean,
     onRegenerate: () -> Unit,
     onRewrite: () -> Unit,
+    /** AI 重填这一楼的记录表 / 重算纪要类周期表。 */
+    onRefillTables: () -> Unit,
+    onRefillPeriodic: () -> Unit,
     /** 切上一版 / 下一版；最后一版再往右就重新生成。 */
     onSwipe: (Int) -> Unit,
     onSuggest: () -> Unit,
@@ -697,6 +714,10 @@ private fun MessageItem(
                 DropdownMenuItem(text = { Text("复制") }, onClick = { copy(); menu = false })
                 DropdownMenuItem(text = { Text("编辑") }, onClick = { onEdit(); menu = false })
                 if (canRegenerate && !user) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
+                if (!user) {
+                    DropdownMenuItem(text = { Text("重填本楼记录表") }, onClick = { onRefillTables(); menu = false })
+                    DropdownMenuItem(text = { Text("重写纪要表") }, onClick = { onRefillPeriodic(); menu = false })
+                }
                 onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
                 DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
                 DropdownMenuItem(text = { Text("从这里分支") }, onClick = { onFork(); menu = false })

@@ -102,3 +102,29 @@ class MemoryStore(private val root: File) {
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/**
+ * 重填某一楼记录表的计划，抽成不依赖数据库和模型的纯函数，方便单测。
+ * [Plan.base] 是重填起点（[Plan.at] 楼之前最近一次填表结果，绝不含该楼自己的旧数据），
+ * [Plan.at] 是写到哪一楼，[Plan.allowed] 表示能不能重填（只有最后一楼可以）。
+ */
+object TableRefill {
+    data class Plan(val base: TableData, val at: Long, val allowed: Boolean, val reason: String?)
+
+    /**
+     * [alive] 是当前存活楼层 id（按先后顺序），[remembered] 是按 [alive] 过滤后的记忆。
+     * 重填中间楼会让后面每一楼的表都对不上，所以明确拒绝，提示玩家先回退。
+     */
+    fun plan(alive: List<Long>, replyId: Long, remembered: MemoryStore.Memory): Plan {
+        val index = alive.indexOf(replyId)
+        val allowed = index >= 0 && index == alive.lastIndex
+        val reason = when {
+            index < 0 -> "这一楼已不存在，无法重填。"
+            !allowed -> "只能重填最后一楼的记录表；这一楼后面还有 ${alive.lastIndex - index} 楼，请先「从这里删除」回退到这一楼再重填。"
+            else -> null
+        }
+        // base 取该楼之前最近一次填表结果：该楼自己的旧快照（at == replyId）天然被排除，
+        // 所以重填绝不会拿上一轮填错的数据当起点累加。
+        return Plan(base = remembered.tablesBefore(replyId), at = replyId, allowed = allowed, reason = reason)
+    }
+}

@@ -9,6 +9,8 @@ import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.SheetStore
 import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableSql
+import dev.gorp.app.data.memory.TableData
+import dev.gorp.app.data.memory.TableRefill
 import dev.gorp.app.data.llm.Meter
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.card.CharacterCard
@@ -103,6 +105,10 @@ class ChatEngine(
     private val rounds = MutableStateFlow<Map<String, Meter.Round>>(emptyMap())
     /** 每个对话最近一轮的计量（只在内存里，重开 App 就没了）。 */
     val lastRounds: StateFlow<Map<String, Meter.Round>> = rounds
+    /** 记录表被重填 / 手改后自增：状态面板据此重新读表（手改不改消息，靠它刷新）。 */
+    private val tableEdits = MutableStateFlow(0L)
+    val tableRevision: StateFlow<Long> = tableEdits
+    private fun bumpTables() { tableEdits.update { it + 1 } }
     private val raws = mutableMapOf<String, CharacterCard>()
     /** 已经结算过 MVU 变量的回复，重试后续步骤时不再结算一次。 */
     private val settled = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
@@ -701,6 +707,52 @@ class ChatEngine(
         meters[chatId]?.stage = label
     }
 
+    /**
+     * AI 重填某一楼的记录表：以该楼之前最近一次填表结果（tablesBefore）为起点重跑填表并覆盖该楼，
+     * 绝不拿上一轮填错的数据当起点累加。只允许重填最后一楼，中间楼明确拒绝并提示先回退。
+     * [guidance] 是「上次哪里填错了」，复用 [Stages.update] 的 guidance 参数；挂 [Meter] 计用量、切 [phase]。
+     */
+    suspend fun refillTables(chatId: String, replyId: Long, guidance: String? = null) {
+        if (jobs[chatId]?.isActive == true) return
+        launchTableTask(chatId, "重填表") {
+            val chat = chats.get(chatId) ?: return@launchTableTask
+            val card = card(chat.cardId)
+            val setup = setups.get(chat.cardId)
+            val history = messages.all(chatId)
+            val index = history.indexOfFirst { it.id == replyId }
+            val alive = history.map { it.id }
+            val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive.toSet()) }
+            val plan = TableRefill.plan(alive, replyId, remembered)
+            if (!plan.allowed) throw IllegalStateException(plan.reason ?: "这一楼不能重填")
+            val regular = sheets(chat.cardId).filterNot { it.periodic }
+            if (regular.isEmpty()) throw IllegalStateException("这张卡没有可重填的记录表")
+            if (!model(setup, setup.update).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
+            phase(chatId, "重填表")
+            fillTables(chatId, card, setup, regular, history, index, alive.toSet(), guidance, base = plan.base)
+            bumpTables()
+        }.join()
+    }
+
+    /**
+     * 手改某一楼的记录表：先过一遍 [TableSql.validate] 的约束校验，合法就存成该楼的
+     * `Tables(at = replyId)`。手改不改消息，存完自增 [tableRevision] 让状态面板重新读表；
+     * 正在生成时不动，免得冲掉流式状态。
+     */
+    fun editTables(chatId: String, replyId: Long, data: TableData) {
+        if (jobs[chatId]?.isActive == true) return
+        scope.launch {
+            val cardId = chats.get(chatId)?.cardId ?: return@launch
+            val failures = TableSql.validate(sheets(cardId), data)
+            if (failures.isNotEmpty()) {
+                state.update { it + (chatId to Generation(error = "手改没保存：${failures.joinToString("；")}", side = true)) }
+                return@launch
+            }
+            val alive = messages.all(chatId).map { it.id }.toSet()
+            withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
+            bumpTables()
+        }
+    }
+
     private suspend fun fillTables(
         chatId: String,
         card: CharacterCard,
@@ -710,13 +762,15 @@ class ChatEngine(
         index: Int,
         alive: Set<Long>,
         guidance: String?,
+        base: TableData? = null,
     ) {
         val replyId = history[index].id
         val config = model(setup, setup.update)
         val story = Tags.content(Mvu.forPrompt(history[index].content))
         val recent = history.take(index + 1).takeLast(STAGE_TURNS).map(::turn)
         val context = context(card, emptyList(), recent.dropLast(1))
-        var data = withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tablesBefore(replyId)
+        // 重填时显式传 plan.base；正常落楼则用 load 之后的 tablesBefore（两者都不含该楼旧数据）。
+        var data = base ?: withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tablesBefore(replyId)
         var feedback: String? = null
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = stagePrompt(card, setup.update, recent) { base -> Stages.update(base, context, sheets, data, story, guidance, feedback) }
@@ -727,6 +781,47 @@ class ChatEngine(
             applied.failures.forEach { Log.w(TAG, "填表：$it") }
         }
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
+    }
+
+    /**
+     * 重算纪要类周期表（填得不准时让 AI 重新看一遍）：重新跑一次最后一次总结的「表写入」部分，
+     * 只重写记录表，不重复加摘要文字。结果写到最后一楼成为 latestTables，
+     * 避免覆盖中间楼导致后面每一楼的表都对不上。挂 [Meter] 计用量、切 [phase]。
+     */
+    fun refillPeriodic(chatId: String) {
+        launchTableTask(chatId, "重算纪要表") {
+            val chat = chats.get(chatId) ?: return@launchTableTask
+            val card = card(chat.cardId)
+            val setup = setups.get(chat.cardId)
+            val history = messages.all(chatId)
+            val alive = history.map { it.id }
+            val target = alive.lastOrNull() ?: return@launchTableTask
+            val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive.toSet()) }
+            val periodic = sheets(chat.cardId).filter { it.periodic }
+            if (periodic.isEmpty()) throw IllegalStateException("这张卡没有纪要类周期表")
+            val last = remembered.summaries.lastOrNull() ?: throw IllegalStateException("还没有纪要，先让对话攒够几轮生成一次总结")
+            val from = history.indexOfFirst { it.id == last.from }.takeIf { it >= 0 }
+                ?: throw IllegalStateException("纪要对应的楼层已被删除，无法重算")
+            val to = history.indexOfFirst { it.id == last.to }.takeIf { it >= 0 }
+                ?: throw IllegalStateException("纪要对应的楼层已被删除，无法重算")
+            if (!model(setup, setup.summary).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
+            phase(chatId, "重算纪要表")
+            val span = history.subList(from, to + 1)
+            val turns = span.map(::turn)
+            // 和 summarize 相同的提示词，但只取 <tableEdit> 的 SQL：摘要文字已经存在，不重复写。
+            // 以当前最新表为起点，重算后的周期表覆盖旧值，其它表（后续楼填的）原样保留。
+            val data = remembered.latestTables
+            val prompt = stagePrompt(card, setup.summary, turns) { base ->
+                Stages.summary(
+                    base, context(card, emptyList(), emptyList()),
+                    remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
+                    Stages.transcript(turns, card.name, settings.userName.value), periodic, data, profile(chat.cardId)?.summary,
+                )
+            }
+            val reply = ask(model(setup, setup.summary), prompt)
+            writePeriodic(chatId, alive.toSet(), target, periodic, data, reply)
+            bumpTables()
+        }
     }
 
     /** 从上次总结之后攒够 [CardSetups.Setup.window] 轮就总结一次；纪要类的表跟着一起写。 */
@@ -754,14 +849,17 @@ class ChatEngine(
         }
         val reply = ask(model(setup, setup.summary), prompt)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
-        withContext(Dispatchers.IO) {
-            memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text))
-            if (periodic.isNotEmpty()) Sheets.extract(reply)?.let { sql ->
-                val applied = TableSql.apply(periodic, data, sql)
-                applied.failures.forEach { Log.w(TAG, "纪要表：$it") }
-                memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data))
-            }
-        }
+        withContext(Dispatchers.IO) { memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text)) }
+        writePeriodic(chatId, alive, replyId, periodic, data, reply)
+    }
+
+    /** 把回复里的 <tableEdit> SQL 只应用到周期表并存成 [replyId] 楼的快照；不写摘要文字。 */
+    private suspend fun writePeriodic(chatId: String, alive: Set<Long>, replyId: Long, periodic: List<Sheet>, data: TableData, reply: String) {
+        if (periodic.isEmpty()) return
+        val sql = Sheets.extract(reply) ?: return
+        val applied = TableSql.apply(periodic, data, sql)
+        applied.failures.forEach { Log.w(TAG, "纪要表：$it") }
+        withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data)) }
     }
 
     /** 候选行动：读最近几轮，给玩家 4 条接下来可以做的事。 */
@@ -959,6 +1057,31 @@ class ChatEngine(
                 state.update { it + (chatId to Generation(error = "${label}失败：${e.message ?: e.javaClass.simpleName}", side = true)) }
             }
         }
+    }
+
+    /**
+     * 重填 / 重算记录表这类后台任务：挂 [Meter] 计用量、切 [phase]、占用对话任务槽，
+     * 出错（含中间楼被明确拒绝）显示在对话底部。返回 Job，需要等待的入口可以 join。
+     */
+    private fun launchTableTask(chatId: String, label: String, block: suspend () -> Unit): Job {
+        jobs[chatId]?.takeIf { it.isActive }?.let { return it }
+        val meter = Meter().also { meters[chatId] = it }
+        state.update { it + (chatId to Generation(settlement = true, phase = label)) }
+        val job = scope.launch(meter) {
+            try {
+                block()
+                state.update { it - chatId }
+            } catch (e: CancellationException) {
+                state.update { it - chatId }
+            } catch (e: Exception) {
+                state.update { it + (chatId to Generation(error = e.message ?: "${label}失败：${e.javaClass.simpleName}", side = true)) }
+            } finally {
+                if (meters[chatId] === meter) meters.remove(chatId)
+                meter.round().takeIf { it.requests > 0 }?.let { round -> rounds.update { it + (chatId to round) } }
+            }
+        }
+        jobs[chatId] = job
+        return job
     }
 
     /** 最近两次结算之间的变量变化，交给下一轮前台。 */
