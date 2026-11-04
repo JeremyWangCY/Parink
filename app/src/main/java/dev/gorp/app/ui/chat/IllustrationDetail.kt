@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -45,8 +44,9 @@ import java.io.File
 
 /**
  * 共用插图详情弹层：单对话图库（[ChatGallerySheet]）与全局图库（[dev.gorp.app.ui.gallery.GalleryScreen]）都用这一个。
- * 版式是上下结构：图片铺满做背景，顶部浮「关闭 + 提示词 + 版本标记」，底部操作栏由 Column 末尾自然占位、
- * 中间用 weight(1f) 的空白吸收剩余高度，所以操作栏始终落在窗口内、不会被底部裁掉。
+ * 版式是上中下三段：顶部「关闭 + 提示词 + 版本标记」，中间图片 `weight(1f)` 吸收**剩余**高度，
+ * 底部操作栏按内在高度测量、永远完整落在窗口内（不再用 Spacer 去抢 weight，那样底部栏会被压扁）。
+ * 底部栏内最多四行：版本行 / 用这张行 / 操作行 / 槽位行。
  *
  * 「预览」和「当前生效版本」是两件事：[initialId] 指定打开时定位到被点的那张（[dev.gorp.app.data.image.initialPreviewId] 兜底到选中 / 第一张），
  * 左右箭头只切预览、**不改**槽位的 selected；要真正换版本必须点「用这张（设为当前版本）」[onSelect]。
@@ -79,19 +79,13 @@ fun IllustrationDetail(
     var confirmDelete by remember(current.id) { mutableStateOf(false) }
     var confirmSlot by remember(current.id) { mutableStateOf(false) }
     val context = LocalContext.current
+    // 底部栏按钮统一内边距：横向 8dp、纵向 12dp，配合 M3 自带的 48dp 最小交互尺寸，不额外撑高行。
+    val actionsPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 12.dp)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            coil.compose.AsyncImage(
-                model = coil.request.ImageRequest.Builder(context).data(fileFor(current))
-                    .memoryCacheKey("${chatId}:${current.id}:${current.createdAt}")
-                    .diskCacheKey("${chatId}:${current.id}:${current.createdAt}").build(),
-                contentDescription = current.prompt,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().clickable(onClick = onDismiss),
-            )
+        Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                // 顶部：关闭 + 提示词 + 版本 / 状态标记
+                // 1. 顶部：关闭 + 提示词 + 版本 / 状态标记
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
                     Column(Modifier.weight(1f)) {
@@ -101,12 +95,21 @@ fun IllustrationDetail(
                         }
                     }
                 }
-                // 空白吸收剩余高度，底部栏自然落在窗口内，不会被裁。
-                Spacer(Modifier.weight(1f))
-                // 底部操作栏
+                // 2. 图片：吸收剩余高度（关键：weight 给图片，底部栏才拿得到内在高度）。点图关闭。
+                Box(Modifier.fillMaxWidth().weight(1f).clickable(onClick = onDismiss)) {
+                    coil.compose.AsyncImage(
+                        model = coil.request.ImageRequest.Builder(context).data(fileFor(current))
+                            .memoryCacheKey("${chatId}:${current.id}:${current.createdAt}")
+                            .diskCacheKey("${chatId}:${current.id}:${current.createdAt}").build(),
+                        contentDescription = current.prompt,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                // 3. 底部栏：内在高度 + navigationBarsPadding，永远完整。
                 Surface(color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        // 上一张 / 位置 / 下一张：只切预览，不改当前生效版本。
+                    Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        // 第 1 行：上一张 / 第 k 张，共 n 张 / 下一张。只切预览，不改当前生效版本。
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
                             IconButton(onClick = { if (index > 0) previewId = versions[index - 1].id }, enabled = index > 0) {
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一张", tint = Color.White)
@@ -116,49 +119,41 @@ fun IllustrationDetail(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一张", tint = Color.White)
                             }
                         }
-                        // 单独一行，避免和下面三个按钮挤在同一行被裁。
-                        TextButton(
-                            onClick = { onReroll(current) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                            modifier = Modifier.align(Alignment.CenterHorizontally),
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
-                            Text("用相同提示词重画", color = Color.White)
+                        // 第 2 行：用这张（独立一行，避免和操作行挤等宽格子）；已选中则显示状态文字。
+                        if (isSelected) {
+                            Text(
+                                "当前版本",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        } else {
+                            TextButton(
+                                onClick = { onSelect(current) },
+                                contentPadding = actionsPadding,
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            ) { Text("用这张（设为当前版本）", color = Color.White) }
                         }
-                        // 回到那一层 / 用这张（或状态文字）/ 删除：三个等宽，放不下就在格子内换行，不会被裁。
+                        // 第 3 行：三个等宽短文案按钮，重画 / 回到这一层 / 删除。
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { onNavigate(current) },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
-                                modifier = Modifier.weight(1f),
-                            ) { Text("回到那一层", color = Color.White) }
-                            if (isSelected) {
-                                Text(
-                                    "当前版本",
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            } else {
-                                TextButton(
-                                    onClick = { onSelect(current) },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("用这张（设为当前版本）", color = Color.White) }
+                            TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                                Text("重画", color = Color.White)
                             }
-                            TextButton(
-                                onClick = { confirmDelete = true },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
+                            TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                                Text("回到这一层", color = Color.White)
+                            }
+                            TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                                 Text("删除", color = MaterialTheme.colorScheme.error)
                             }
                         }
+                        // 第 4 行：仅多版本时出现，删整槽。
                         if (n > 1) {
                             TextButton(
                                 onClick = { confirmSlot = true },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                contentPadding = actionsPadding,
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             ) {
                                 Text("删除整个槽位（共 $n 版）", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
