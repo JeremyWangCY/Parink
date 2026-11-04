@@ -33,7 +33,7 @@ class GoRPApp : Application() {
     val profiles by lazy { CardProfiles(File(filesDir, "profiles")) }
     val sheets by lazy { SheetStore(this) }
     val memory by lazy { MemoryStore(File(filesDir, "memory")) }
-    val branches by lazy { dev.gorp.app.chat.Branches(File(filesDir, "branches.json"), database.chats(), database.messages()) }
+    val branches by lazy { dev.gorp.app.chat.Branches(File(filesDir, "branches.json"), database.chats(), database.messages(), filesDir) }
     val appearance by lazy { dev.gorp.app.ui.theme.Appearance(this) }
 
     /** 生成任务的作用域：主线程调度，活得和进程一样长。 */
@@ -68,7 +68,7 @@ class GoRPApp : Application() {
         host
     }
     private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
-    val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }
+    val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches, filesDir).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
     // 卡片脚本的 AcuDice.* 要看骰子插件开没开：关掉之后脚本也掷不出骰子（不是只藏面板）。
