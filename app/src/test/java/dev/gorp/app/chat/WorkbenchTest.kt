@@ -127,6 +127,57 @@ class WorkbenchTest {
         assertEquals(null, coverage(Workbench.Run("m", book = edits)))
     }
 
+    private val ddl = "CREATE TABLE state (\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号\n  hp INTEGER NOT NULL -- 体力\n);"
+
+    @Test
+    fun sheetsDesignedInOneReply() {
+        val reply = """[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力","sheet":{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}}]"""
+        val (plan, sheets) = Workbench.design(Workbench.parseJson(reply), base)
+        assertEquals(listOf("keep", "new"), plan.map { it.action })
+        assertEquals(listOf("人物", "状态"), sheets.map { it.name })
+        // 建表语句不合法、漏了 sheet：错误一起交回去改。
+        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"CREATE TABLE people (\n  name TEXT -- 姓名\n);"}},{"name":"状态","action":"new"}]"""
+        val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), base) }
+        assertTrue("row_id" in error.message!! && "要带 sheet" in error.message!!)
+    }
+
+    @Test
+    fun failedStepsBecomeChecksUntilFixed() {
+        val run = Workbench.Run("m", errors = mapOf(Workbench.Step.SHEETS.name to "建表语句：缺 row_id 列"))
+        val failed = Workbench.checks(library, Workbench.inventory(library), run).first { it.item == "记录表产出可用" }
+        assertFalse(failed.pass)
+        assertTrue("row_id" in failed.note)
+        val patch = Workbench.parseJson("""{"sheets":[{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}]}""")
+        val fixed = Workbench.fix(patch, run, library.book!!.entries, null)!!.first
+        assertTrue(fixed.errors.isEmpty())
+        assertTrue(Workbench.checks(library, Workbench.inventory(library), fixed).none { it.item == "记录表产出可用" })
+    }
+
+    @Test
+    fun unifiedTagCheckOnlyLooksAtOwnOutput() {
+        val old = CharacterCard.from(
+            Json.parseToJsonElement(
+                """{"spec":"chara_card_v2","data":{"name":"旧卡","first_mes":"开场",
+                "character_book":{"entries":[{"comment":"格式","constant":true,"content":"正文写在 <game> 里"},{"comment":"选项","constant":true,"content":"选项写在 <choice> 里"}]}}}""",
+            ).jsonObject,
+        )
+        fun unified(run: Workbench.Run) = Workbench.checks(old, Workbench.inventory(old), run).first { it.item == "阶段要求和世界书用统一标签" }
+        val guidance = Workbench.Guidance("构思", "正文包在 <content> 里，选项包在 <options> 里；卡原文的 <game> 以统一标签为准", "填表", "总结")
+        // 没动的原条目不查（运行时认旧写法），说明性的提及不算。
+        assertTrue(unified(Workbench.Run("m", guidance = guidance)).pass)
+        // 工作台改写过的条目还留着旧标签就不过。
+        val edit = BookEdits.Edit("edit", 1, "选项", "选项写在 <choice> 里".hashCode(), fields = JsonObject(mapOf("content" to JsonPrimitive("每轮给三个选项，写在 <choice> 里"))))
+        val failed = unified(Workbench.Run("m", guidance = guidance, book = listOf(edit)))
+        assertFalse(failed.pass)
+        assertTrue("<choice>" in failed.note && "<game>" !in failed.note)
+    }
+
+    @Test
+    fun everyAgentStepHasBudget() {
+        val agentSteps = listOf(Workbench.Step.ANALYZE, Workbench.Step.CONTRACT, Workbench.Step.GUIDE, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY, Workbench.Step.FIX)
+        assertTrue(agentSteps.all { (Workbench.STEP_BUDGET[it] ?: 0) > 0 })
+    }
+
     private val card = CharacterCard.from(
         Json.parseToJsonElement(
             """{"spec":"chara_card_v2","data":{"name":"艾拉","first_mes":"夜深了。<initvar>{\"体力\":1}</initvar>\n<status/>",
@@ -178,7 +229,9 @@ class WorkbenchTest {
         assertFalse(Workbench.checks(old, inventory, run).first { it.item.startsWith("正文要求写明") }.pass)
         assertTrue(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(write = "正文包在 <content> 里，选项包在 <options> 里"))).first { it.item.startsWith("正文要求写明") }.pass)
         val before = Workbench.checks(old, inventory, run)
-        assertFalse(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        // 没动的原条目不归工作台查（运行时认旧写法）；阶段要求里实打实用旧标签才不过。
+        assertTrue(before.first { it.item == "阶段要求和世界书用统一标签" }.pass)
+        assertFalse(Workbench.checks(old, inventory, run.copy(guidance = run.guidance!!.copy(plan = "每轮先在 <game> 里写场景"))).first { it.item == "阶段要求和世界书用统一标签" }.pass)
         assertFalse(before.first { it.item == "正则认 <content>（原 <game>）" }.pass)
         // 改名时把正则整条删掉也不行：旧楼层没人显示了。
         val dropped = Workbench.checks(old, inventory, run.copy(regex = JsonArray(emptyList())))

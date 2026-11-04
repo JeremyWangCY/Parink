@@ -63,6 +63,26 @@ class TagsTest {
     }
 
     @Test
+    fun runtimeAcceptsOldSpellings() {
+        // 聊天预设不改：预设叫模型写旧标签时，显示、回传、取正文照统一标签处理。
+        val old = "<thinking>想</thinking>\n<game>\n雨停了。\n</game>\n<choice>\n出门\n留下\n</choice>"
+        assertEquals("雨停了。", Tags.display(old))
+        assertEquals("<game>\n雨停了。\n</game>", Tags.prompt(old))
+        assertEquals("雨停了。", Tags.content(old))
+        assertEquals(listOf("出门", "留下"), Tags.options(old))
+        assertEquals("<think_nya~x", Tags.display("<think_nya~x"))
+        assertEquals("", Tags.display("<think_nya~>还在想"))
+        assertEquals("<gamer>x</gamer>", Tags.display("<gamer>x</gamer>"))
+    }
+
+    @Test
+    fun leftoversSkipExplanations() {
+        val text = "正文包在 <content> 里，卡原文的 <game> 以统一标签为准。\n把旧标签 <choice> 改写为 <options>。\n状态写在 <statusbar> 里。"
+        assertEquals(listOf("<statusbar>→<status>"), Tags.leftovers(text))
+        assertEquals(listOf("<game>→<content>"), Tags.leftovers("每轮输出 <game>…</game>"))
+    }
+
+    @Test
     fun guideListsEveryTag() {
         val guide = Tags.guide()
         Tags.ALL.forEach { assertTrue(guide.contains("<${it.name}>…</${it.name}>")) }

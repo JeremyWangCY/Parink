@@ -152,8 +152,10 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
                         }
                     }
                     Text(step.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                    val note = status.action.takeIf { current && status.running }
-                        ?: run?.let { listOfNotNull(detail(it, step), it.spent[step.name]?.brief()).joinToString(" · ").ifEmpty { null } }
+                    // 跑着的那一步：正在做的事 + 实时用量（每次请求、工具调用后刷新）；跑完的：结果 + 用量。
+                    val spent = run?.spent?.get(step.name)?.brief()
+                    val note = if (current && status.running) listOfNotNull(spent, status.action).joinToString(" · ").ifEmpty { null }
+                    else run?.let { listOfNotNull(detail(it, step), spent).joinToString(" · ").ifEmpty { null } }
                     note?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).widthIn(max = 220.dp)) }
                 }
             }
@@ -230,13 +232,17 @@ private fun done(run: Workbench.Run, step: Step) = when (step) {
 
 private fun detail(run: Workbench.Run, step: Step): String? = when (step) {
     Step.INVENTORY -> run.inventory?.type
-    Step.READ -> if (run.total > 0) "${run.notes.size}/${run.total}" else null
+    Step.READ -> when (run.readMode) {
+        Workbench.READ_WHOLE -> "全文"
+        Workbench.READ_INDEX -> "目录 · 读 ${run.readEntries.size} 条"
+        else -> if (run.total > 0) "${run.notes.size}/${run.total}" else null
+    }
     Step.CONTRACT -> run.contract?.let { "${it.accept.size} 项验收" }
     Step.VERIFY -> run.review?.count { !it.pass }?.let { if (it == 0) "全部通过" else "$it 项未过" }
-    Step.SHEETS -> run.sheets?.let { "${it.size} 张" } ?: "不填表".takeIf { run.sheetsDone }
+    Step.SHEETS -> "没成，沿用模板".takeIf { Step.SHEETS.name in run.errors } ?: run.sheets?.let { "${it.size} 张" } ?: "不填表".takeIf { run.sheetsDone }
         ?: run.sheetPlan?.count { it.action == "edit" || it.action == "new" }?.let { "${run.sheetDraft.size}/$it" }
-    Step.BOOK -> run.book?.ifEmpty { null }?.let { "改 ${it.size} 处" } ?: "不改".takeIf { run.bookDone }
-    Step.REGEX -> run.regex?.let { "${it.size} 条" } ?: "沿用".takeIf { run.regexDone }
+    Step.BOOK -> "没成，不改".takeIf { Step.BOOK.name in run.errors } ?: run.book?.ifEmpty { null }?.let { "改 ${it.size} 处" } ?: "不改".takeIf { run.bookDone }
+    Step.REGEX -> "没成，沿用".takeIf { Step.REGEX.name in run.errors } ?: run.regex?.let { "${it.size} 条" } ?: "沿用".takeIf { run.regexDone }
     Step.FIX -> if (run.fixes.isEmpty()) "不用".takeIf { done(run, step) } else "${run.fixes.size} 轮 · 剩 ${run.review?.count { !it.pass }} 项"
     Step.OPENING -> run.openings?.let { "改 ${it.size} 个" } ?: "不用改".takeIf { run.openingsDone }
     Step.SAVE -> run.model.takeIf { run.saved }
