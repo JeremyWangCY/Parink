@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -44,9 +45,13 @@ import java.io.File
 
 /**
  * 共用插图详情弹层：单对话图库（[ChatGallerySheet]）与全局图库（[dev.gorp.app.ui.gallery.GalleryScreen]）都用这一个。
- * 保留全屏大图，加「上一张 / 第 k 张共 n 张 / 下一张」切换（[versions] 按 createdAt 排）、
- * 「用相同提示词重画」、删除（**必须二次确认**，标题按版本数写「删除这一版 / 删除整个槽位共 N 版」，确认按钮用 error 色）、
- * 「回到那一层」、关闭；显示 prompt 与历史版本标记。删除当前版由 [onDelete]、删整槽由 [onDeleteSlot]。
+ * 版式是上下结构：图片铺满做背景，顶部浮「关闭 + 提示词 + 版本标记」，底部操作栏由 Column 末尾自然占位、
+ * 中间用 weight(1f) 的空白吸收剩余高度，所以操作栏始终落在窗口内、不会被底部裁掉。
+ *
+ * 「预览」和「当前生效版本」是两件事：[initialId] 指定打开时定位到被点的那张（[dev.gorp.app.data.image.initialPreviewId] 兜底到选中 / 第一张），
+ * 左右箭头只切预览、**不改**槽位的 selected；要真正换版本必须点「用这张（设为当前版本）」[onSelect]。
+ * 重抽用 [onReroll]，删除该版用 [onDelete]、删整槽用 [onDeleteSlot]（都作用在正在预览的那张，二次确认），
+ * 「回到那一层」[onNavigate]，关闭 [onDismiss]。
  */
 @Composable
 fun IllustrationDetail(
@@ -59,12 +64,18 @@ fun IllustrationDetail(
     onDeleteSlot: (Record) -> Unit,
     onNavigate: (Record) -> Unit,
     onDismiss: () -> Unit,
+    initialId: String? = null,
 ) {
     // 整槽被删空后自动关闭。
     LaunchedEffect(versions.isEmpty()) { if (versions.isEmpty()) onDismiss() }
-    val current = versions.firstOrNull { it.selected } ?: versions.firstOrNull() ?: return
+    // 正在预览哪一张：局部状态，只有点「用这张」才轮到 onSelect 改磁盘上的 selected。
+    var previewId by remember(versions.map { it.id }) {
+        mutableStateOf(dev.gorp.app.data.image.initialPreviewId(versions, initialId))
+    }
+    val current = versions.firstOrNull { it.id == previewId } ?: versions.firstOrNull() ?: return
     val index = versions.indexOf(current)
     val n = versions.size
+    val isSelected = current.selected
     var confirmDelete by remember(current.id) { mutableStateOf(false) }
     var confirmSlot by remember(current.id) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -79,40 +90,79 @@ fun IllustrationDetail(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().clickable(onClick = onDismiss),
             )
-            // 顶部：关闭 + 提示词 + 历史版本标记
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text(current.prompt, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    if (n > 1) Text("历史版本 · 共 $n 张", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            // 底部操作栏
-            Surface(color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-                        IconButton(onClick = { if (index > 0) onSelect(versions[index - 1]) }, enabled = index > 0) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一张", tint = Color.White)
-                        }
-                        Text("第 ${index + 1} 张，共 $n 张", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        IconButton(onClick = { if (index < n - 1) onSelect(versions[index + 1]) }, enabled = index < n - 1) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一张", tint = Color.White)
+            Column(Modifier.fillMaxSize()) {
+                // 顶部：关闭 + 提示词 + 版本 / 状态标记
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
+                    Column(Modifier.weight(1f)) {
+                        Text(current.prompt, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        dev.gorp.app.data.image.versionBadge(n, isSelected)?.let {
+                            Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton(onClick = { onReroll(current) }) {
+                }
+                // 空白吸收剩余高度，底部栏自然落在窗口内，不会被裁。
+                Spacer(Modifier.weight(1f))
+                // 底部操作栏
+                Surface(color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        // 上一张 / 位置 / 下一张：只切预览，不改当前生效版本。
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                            IconButton(onClick = { if (index > 0) previewId = versions[index - 1].id }, enabled = index > 0) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一张", tint = Color.White)
+                            }
+                            Text("第 ${index + 1} 张，共 $n 张", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                            IconButton(onClick = { if (index < n - 1) previewId = versions[index + 1].id }, enabled = index < n - 1) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一张", tint = Color.White)
+                            }
+                        }
+                        // 单独一行，避免和下面三个按钮挤在同一行被裁。
+                        TextButton(
+                            onClick = { onReroll(current) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        ) {
                             Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
                             Text("用相同提示词重画", color = Color.White)
                         }
-                        TextButton(onClick = { onNavigate(current) }) { Text("回到那一层", color = Color.White) }
-                        TextButton(onClick = { confirmDelete = true }) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Text("删除", color = MaterialTheme.colorScheme.error)
+                        // 回到那一层 / 用这张（或状态文字）/ 删除：三个等宽，放不下就在格子内换行，不会被裁。
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { onNavigate(current) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("回到那一层", color = Color.White) }
+                            if (isSelected) {
+                                Text(
+                                    "当前版本",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = { onSelect(current) },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("用这张（设为当前版本）", color = Color.White) }
+                            }
+                            TextButton(
+                                onClick = { confirmDelete = true },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 14.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                Text("删除", color = MaterialTheme.colorScheme.error)
+                            }
                         }
-                    }
-                    if (n > 1) {
-                        TextButton(onClick = { confirmSlot = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            Text("删除整个槽位（共 $n 版）", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        if (n > 1) {
+                            TextButton(
+                                onClick = { confirmSlot = true },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            ) {
+                                Text("删除整个槽位（共 $n 版）", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }

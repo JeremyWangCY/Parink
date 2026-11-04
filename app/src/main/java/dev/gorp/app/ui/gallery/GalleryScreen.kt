@@ -39,6 +39,7 @@ fun GalleryScreen(
 ) {
     val all by model.all.collectAsStateWithLifecycle()
     val detail by model.detail.collectAsStateWithLifecycle()
+    val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
 
@@ -92,6 +93,7 @@ fun GalleryScreen(
                 onOpenChat(chatId, r.messageId)
             },
             onDismiss = model::closeDetail,
+            initialId = detailRecordId,
         )
     }
 }

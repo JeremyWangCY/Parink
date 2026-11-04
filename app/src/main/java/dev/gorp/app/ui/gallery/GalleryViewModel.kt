@@ -30,6 +30,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _detail = MutableStateFlow<Pair<String, String>?>(null)
     val detail: StateFlow<Pair<String, String>?> = _detail.asStateFlow()
 
+    /** 打开详情时被点的那张图 id（[detail] 只记槽位），弹层据此定位到历史版本；null 时回退到选中版本。 */
+    private val _detailRecordId = MutableStateFlow<String?>(null)
+    val detailRecordId: StateFlow<String?> = _detailRecordId.asStateFlow()
+
     fun refresh() = viewModelScope.launch {
         _all.value = withContext(Dispatchers.IO) { gorp.chats.allGallery() }
     }
@@ -48,14 +52,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun file(chatId: String, id: String) = gorp.illustrationFile(chatId, id)
 
-    /** 记录来自 list()（旧独立图的 slotId 已兜底为自身 id），直接记下槽位 id，无需归组。 */
+    /** 记录来自 list()（旧独立图的 slotId 已兜底为自身 id），记下槽位 id 和被点的那张图 id。 */
     fun openDetail(chatId: String, record: Record) {
         refresh()
         _detail.value = chatId to record.slotId
+        _detailRecordId.value = record.id
     }
 
     fun closeDetail() {
         _detail.value = null
+        _detailRecordId.value = null
     }
 
     fun reroll(chatId: String, record: Record) = gorp.chats.reroll(chatId, record)
@@ -73,6 +79,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun deleteSlot(chatId: String, slotId: String) = viewModelScope.launch {
         withContext(Dispatchers.IO) { gorp.chats.deleteSlot(chatId, slotId) }
         _detail.value = null
+        _detailRecordId.value = null
         refresh()
     }
 }

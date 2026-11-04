@@ -196,3 +196,16 @@ class Illustrations(private val root: File) {
 /** 全局图库筛选：索引里一条记录都没有的对话不算一个筛选条目（空对话目录常留空 index.json）。 */
 internal fun nonEmptyGallery(map: Map<String, List<Record>>): Map<String, List<Record>> =
     map.filterValues { it.isNotEmpty() }
+
+/**
+ * 详情弹层打开时定位到哪一张：优先被点的那张（[initialId] 且必须还在 [versions] 里），
+ * 其次当前选中版本，最后第一张。纯函数，不碰磁盘，便于 JVM 单测。
+ */
+internal fun initialPreviewId(versions: List<Record>, initialId: String?): String? =
+    initialId?.takeIf { id -> versions.any { it.id == id } }
+        ?: versions.firstOrNull { it.selected }?.id
+        ?: versions.firstOrNull()?.id
+
+/** 顶部版本标记：「当前版本」/「历史版本」+ 共几张；只有一版时不显示（返回 null）。 */
+internal fun versionBadge(n: Int, selected: Boolean): String? =
+    if (n <= 1) null else (if (selected) "当前版本" else "历史版本") + " · 共 $n 张"

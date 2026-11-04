@@ -36,6 +36,7 @@ fun ChatGallerySheet(
     val app = LocalContext.current.applicationContext as GoRPApp
     val records by model.gallery.collectAsStateWithLifecycle()
     val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
+    val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     val items = records.sortedByDescending { it.createdAt }.map { chatId to it }
 
     ModalBottomSheet(onDismissRequest = { model.closeDetail(); onDismiss() }) {
@@ -67,6 +68,7 @@ fun ChatGallerySheet(
             onDeleteSlot = model::deleteSlot,
             onNavigate = { r -> model.closeDetail(); onNavigateToFloor(r) },
             onDismiss = model::closeDetail,
+            initialId = detailRecordId,
         )
     }
 }

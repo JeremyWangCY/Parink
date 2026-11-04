@@ -56,6 +56,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     val gallery = MutableStateFlow<List<dev.gorp.app.data.image.Record>>(emptyList())
     /** 打开的详情弹层对应的槽位 id；null 为关闭。 */
     val detailSlotId = MutableStateFlow<String?>(null)
+    /** 打开详情时被点的那张图 id，弹层据此定位到历史版本；null 时回退到选中版本。 */
+    val detailRecordId = MutableStateFlow<String?>(null)
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
@@ -277,12 +279,16 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         engine.selectIllustration(chatId, record.id)
         reload()
     }
-    /** 打开详情：记录来自 list()（旧独立图的 slotId 已兜底为自身 id），直接记下槽位 id。 */
+    /** 打开详情：记录来自 list()（旧独立图的 slotId 已兜底为自身 id），记下槽位 id 和被点的那张图 id。 */
     fun openDetail(record: dev.gorp.app.data.image.Record) {
         reload()
         detailSlotId.value = record.slotId
+        detailRecordId.value = record.id
     }
-    fun closeDetail() { detailSlotId.value = null }
+    fun closeDetail() {
+        detailSlotId.value = null
+        detailRecordId.value = null
+    }
 
     fun deleteIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.deleteIllustration(chatId, record.id)
@@ -293,6 +299,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun deleteSlot(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.deleteSlot(chatId, record.slotId)
         detailSlotId.value = null
+        detailRecordId.value = null
         reload()
     }
 

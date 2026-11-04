@@ -155,6 +155,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     val round by model.round.collectAsStateWithLifecycle()
     val galleryAll by model.gallery.collectAsStateWithLifecycle()
     val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
+    val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     var stats by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var toolbox by remember { mutableStateOf(false) }
@@ -509,6 +510,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 id?.let { listScope.launch { scrollToMessage(it) } }
             },
             onDismiss = model::closeDetail,
+            initialId = detailRecordId,
         )
     }
     // 长按菜单「删除」的二次确认（标题按版本数写「删除这一版 / 删除这张插图」，确认按钮 error 色）。
