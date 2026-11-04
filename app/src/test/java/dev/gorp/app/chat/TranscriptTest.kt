@@ -3,6 +3,7 @@ package dev.gorp.app.chat
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -39,5 +40,21 @@ class TranscriptTest {
         val again = Transcript.parse(Transcript.export("u", "c", parsed, 0)).last()
         assertEquals(parsed.last().swipes, again.swipes)
         assertEquals("B", again.text)
+    }
+
+    /** 回归保护：jsonl（ST 兼容）产物是纯文本，绝不含图片 / base64 / 插图字段。 */
+    @Test fun exportHasNoImageOrBase64Data() {
+        val text = Transcript.export(
+            "u", "c",
+            listOf(Transcript.Floor("user", "推开门"), Transcript.Floor("assistant", "屋里很暗。")),
+            1_700_000_000_000,
+        )
+        assertFalse(text.contains("base64", ignoreCase = true))
+        assertFalse(text.contains("data:image", ignoreCase = true))
+        assertFalse(text.contains("<figure"))
+        assertFalse(text.contains("<img"))
+        assertFalse(text.contains("data:"))
+        assertFalse(text.contains("slotId"))
+        assertFalse(text.contains("picture", ignoreCase = true))
     }
 }

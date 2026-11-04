@@ -428,7 +428,7 @@ class ChatEngine(
 
     /**
      * 删楼的统一入口（重写 / 回退共用）：按 [fromSeq] 截断楼层，再按存活楼回滚伏笔表、
-     * 清掉评审孤儿记录。两条路都走这里，免得各写一套、漏掉某一类状态。
+     * 清掉评审孤儿记录和删掉楼层的插图。两条路都走这里，免得各写一套、漏掉某一类状态。
      */
     private suspend fun truncateFrom(chatId: String, fromSeq: Int) {
         messages.truncate(chatId, fromSeq)
@@ -438,6 +438,8 @@ class ChatEngine(
             threadsFile(chatId)?.let { Threads.rewind(it, alive.size) }
             reviews?.retain(chatId, alive.map { it.id }.toSet())
         }
+        // 删掉的楼带着插图一起清，图库不留没主的图和 PNG。
+        pruneIllustrations(chatId)
     }
 
     suspend fun edit(messageId: Long, text: String) = messages.updateContent(messageId, text)
@@ -1140,8 +1142,18 @@ class ChatEngine(
     /** 已经解析好的脚本（没有就返回空，由调用方先 [scriptLayer] 预热）。 */
     fun cachedScripts(cardId: String): List<ScriptLayer.Script> = scriptCache[cardId].orEmpty()
 
-    /** 某一楼配好的插图。 */
-    fun illustrations(chatId: String): List<Record> = illustrator.list(chatId)
+    /** 当前生效的插图（只认 selected）：正文渲染、小说导出按它，历史版本不进正文。 */
+    fun illustrations(chatId: String): List<Record> = illustrator.selected(chatId)
+
+    /** 一个对话的全部插图（含历史版本），供单对话图库用。 */
+    fun gallery(chatId: String): List<Record> = illustrator.list(chatId)
+
+    /** 全局图库：按对话分组的全部插图（含历史版本）。 */
+    fun allGallery(): Map<String, List<Record>> = illustrator.allChatIds().associateWith { illustrator.list(it) }
+
+    /** 按楼的消息 id 归档的选中插图（旧数据 floor 回退）：正文渲染 / 小说导出共用，且不依赖 Android，便于 JVM 单测。 */
+    fun selectedByMessage(chatId: String, messageIds: List<Long>): Map<Long, List<Record>> =
+        dev.gorp.app.data.image.associateSelectedByMessage(illustrator.list(chatId), messageIds)
 
     /**
      * 手动「配图 / 重画」也要过插件页总开关：这两条路直接调 [ImagePlugin]，本来绕过了
@@ -1166,7 +1178,7 @@ class ChatEngine(
         }
     }
 
-    /** 重画一张插图：[prompt] 为 null 时沿用原提示词。新图替换旧图，位置不变。 */
+    /** 改提示词重画：走 putVersion 新增版本，不覆盖原图，位置不变。插件关着时直接不画。 */
     fun redraw(chatId: String, record: Record, prompt: String?) {
         if (imageBlocked(chatId)) return
         launchSide(chatId, "重画") {
@@ -1175,7 +1187,26 @@ class ChatEngine(
         }
     }
 
+    /** 重新抽卡：沿用原提示词只换 seed，新增一个版本，不覆盖原图。 */
+    fun reroll(chatId: String, record: Record) = launchSide(chatId, "重新抽卡") {
+        val chat = chats.get(chatId) ?: return@launchSide
+        pictures.reroll(chatId, setups.get(chat.cardId), record)
+    }
+
+    /** 把组内某一条设为生效版本（切换前一张 / 下一张）。 */
+    suspend fun selectIllustration(chatId: String, id: String) = withContext(Dispatchers.IO) { illustrator.select(chatId, id) }
+
+    /** 删一个版本；删掉生效版本时数据层会自动选中相邻版本。 */
     suspend fun deleteIllustration(chatId: String, id: String) = withContext(Dispatchers.IO) { illustrator.delete(chatId, id) }
+
+    /** 删整个槽位的全部版本（详情弹层「删除整个槽位共 N 版」）。 */
+    suspend fun deleteSlot(chatId: String, slotId: String) = withContext(Dispatchers.IO) { illustrator.deleteSlot(chatId, slotId) }
+
+    /** regenerate / rewind 的 truncate 之后清理失效楼层的插图（含该楼所有版本的 PNG）。旧数据 messageId 为 null 保守保留。 */
+    private suspend fun pruneIllustrations(chatId: String) = withContext(Dispatchers.IO) {
+        val live = messages.all(chatId).map { it.id }.toSet()
+        illustrator.prune(chatId, live)
+    }
 
     /** 生成之外的单件事（配图、重画）：占用对话的任务槽，能停止；出错显示在底部，重试只是关掉。 */
     private fun launchSide(chatId: String, label: String, block: suspend () -> Unit) {

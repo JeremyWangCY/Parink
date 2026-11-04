@@ -90,10 +90,11 @@ import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.page
 
-/** 设置的八个分页，顺序就是下标，抽屉里直接跳分页也用这个下标。 */
+/** 设置的九个分页，顺序就是下标，抽屉里直接跳分页也用这个下标；第 9 项（下标 8）是图库。 */
 private val PAGES = listOf(
     "模型" to Icons.Outlined.SmartToy, "预设" to Icons.Outlined.Description, "表格" to Icons.Outlined.TableChart,
     "插图" to Icons.Outlined.Image, "写作" to Icons.Outlined.EditNote, "插件" to Icons.Outlined.Extension, "用户" to Icons.Outlined.Person, "通用" to Icons.Outlined.Settings,
+    "图库" to Icons.Outlined.Image,
 )
 
 /**
@@ -102,7 +103,7 @@ private val PAGES = listOf(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, initial: Int = -1) {
+fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, Long?) -> Unit = { _, _ -> }) {
     val app = LocalContext.current.applicationContext as GoRPApp
     var tab by rememberSaveable { mutableIntStateOf(initial) }
     val fromRoot = initial < 0
@@ -139,6 +140,7 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1) {
                 4 -> WritingPanel(app)
                 5 -> PluginPanel(app)
                 6 -> UserPanel(app)
+                8 -> dev.gorp.app.ui.gallery.GalleryScreen(onOpenChat = onOpenChat)
                 else -> GeneralPanel(app)
             }
         }
@@ -157,7 +159,7 @@ private fun SettingsRoot(app: GoRPApp, onOpen: (Int) -> Unit) {
         2 to (sheets ?: "不填"),
     )
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        listOf(0..4, 5..7).forEach { range ->
+        listOf(0..4, 5..8).forEach { range ->
             item {
                 Group {
                     range.forEach { index ->

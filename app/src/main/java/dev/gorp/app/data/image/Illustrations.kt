@@ -8,7 +8,10 @@ import java.util.UUID
 
 /**
  * 插图库：每张图一个文件（files/illustrations/<对话 id>/<图 id>.png），旁边记一张索引 [Record]。
- * 楼层和图的对应关系不存数据库，记在图名的 floor 字段里；删对话时整目录删掉（[ChatEngine.deleteChat] 调 [delete]）。
+ * 同一插图槽位可以有多个版本（重新抽卡 / 改提示词重画）：它们共享一个 [Record.slotId]，
+ * 版本顺序直接复用 [Record.createdAt]（本来就是列表排序键 / 每日额度依据 / Coil 缓存键），不另设序号。
+ * 同一槽位恰好一条 [Record.selected] 为 true；正文渲染、小说导出、按楼查询只认它，[list] 返回全部版本给图库看。
+ * 旧数据（没有 slotId）读出来兜底成「slotId = 自己的 id」的独立槽位，天然兼容、幂等。
  */
 @Serializable
 data class Record(
@@ -17,10 +20,11 @@ data class Record(
     val negative: String = "",
     /** 生成时的配置名，方便回看是谁画的。 */
     val model: String = "",
-    /** 关联的楼层序号；null 表示只存了一张图、没挂在正文上。 */
+    /** 关联的楼层序号；旧数据回退锚点，新数据同时写 [messageId]，不做迁移。 */
     val floor: Int? = null,
     /** 这一楼里的第几张。 */
     val slot: Int = 0,
+    /** 生成时间：既是列表排序键、每日额度依据、Coil 缓存键，也是同一 [slotId] 内的版本顺序。 */
     val createdAt: Long = 0,
     val seed: Long? = null,
     /** 分角色提示词（NAI V4 以上的 char_captions）；空表示只有一句 [prompt]。 */
@@ -29,11 +33,37 @@ data class Record(
     val block: Int? = null,
     /** 插图 agent 选的位置：正文里这段话所在那一段后面；null 挂在楼尾。 */
     val anchor: String? = null,
+    /** 楼的消息 id，图库「回到那一层」的导航锚点；旧数据为 null，靠 [floor] 回退。 */
+    val messageId: Long? = null,
+    /** 同一插图槽位的版本组 id；空串表示旧数据，[Illustrations.list] 读出来兜底为 [id]。 */
+    val slotId: String = "",
+    /** 该槽位当前生效的版本；正文渲染 / 导出只认它。 */
+    val selected: Boolean = true,
 )
 
 /** 一个角色的提示词、负面词和画面中心（0–1，没写就让 NovelAI 自己排位置）。 */
 @Serializable
 data class Caption(val prompt: String, val uc: String = "", val x: Double? = null, val y: Double? = null)
+
+/**
+ * 纯函数：把插图按「楼的消息 id」归档，只保留 [Record.selected] 的版本。
+ * 新数据按 [Record.messageId] 关联（且必须仍活在 [messageIds] 里，regenerate/rewind 后失效的丢弃）；
+ * 旧数据 messageId 为 null 时按 [Record.floor] 序号回退到 [messageIds] 对应那一条。
+ * 供正文渲染、小说导出共用，也便于 JVM 单测（不依赖 Android / 磁盘）。
+ */
+fun associateSelectedByMessage(records: List<Record>, messageIds: List<Long>): Map<Long, List<Record>> {
+    val live = java.util.HashSet(messageIds)
+    val out = LinkedHashMap<Long, MutableList<Record>>()
+    for (r in records) {
+        if (!r.selected) continue
+        val key = when {
+            r.messageId != null -> r.messageId.takeIf { it in live }
+            else -> r.floor?.let { messageIds.getOrNull(it) }
+        } ?: continue
+        out.getOrPut(key) { mutableListOf() }.add(r)
+    }
+    return out.mapValues { (_, v) -> v.sortedBy { it.slot } }
+}
 
 class Illustrations(private val root: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
@@ -43,17 +73,39 @@ class Illustrations(private val root: File) {
 
     fun image(chatId: String, id: String) = File(dir(chatId), "$id.png")
 
-    /** 某个对话的全部插图，按生成时间排。 */
+    /**
+     * 某个对话的全部插图（含所有历史版本），按生成时间排。图库读它。
+     * 顺带做幂等的内存旧数据迁移：缺 slotId 的记录兜底成「slotId = 自己的 id」的独立槽位；
+     * 只读不改磁盘，写回发生在下一次 put / putVersion / select / delete / prune，天然幂等。
+     */
     fun list(chatId: String): List<Record> {
         val file = index(chatId)
         if (!file.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<Record>>(file.readText()) }.getOrDefault(emptyList()).sortedBy { it.createdAt }
+        val raw = runCatching { json.decodeFromString<List<Record>>(file.readText()) }.getOrDefault(emptyList())
+        return raw.map { if (it.slotId.isEmpty()) it.copy(slotId = it.id) else it }.sortedBy { it.createdAt }
     }
 
-    /** 某一楼的插图。 */
-    fun floor(chatId: String, floor: Int): List<Record> = list(chatId).filter { it.floor == floor }.sortedBy { it.slot }
+    /** 只认选中版本：正文渲染、小说导出、按楼 / 按楼层查询统一走它。 */
+    fun selected(chatId: String): List<Record> = list(chatId).filter { it.selected }
 
-    /** 存一张新图：写文件、更新索引。 */
+    /** 按楼的消息 id 归档的选中版本（旧数据 floor 回退），供导出 / 渲染 / JVM 单测。 */
+    fun selectedByMessage(chatId: String, messageIds: List<Long>): Map<Long, List<Record>> =
+        associateSelectedByMessage(list(chatId), messageIds)
+
+    /** 某一楼当前生效的插图（只认 selected），按 slot 排。生成时查「这一楼已画几张」用。 */
+    fun floor(chatId: String, floor: Int): List<Record> = list(chatId).filter { it.selected && it.floor == floor }.sortedBy { it.slot }
+
+    /** 某条消息当前生效的插图（只认 selected），按 slot 排。 */
+    fun byMessage(chatId: String, messageId: Long): List<Record> = list(chatId).filter { it.selected && it.messageId == messageId }.sortedBy { it.slot }
+
+    /** 一个槽位的全部版本（含历史），按 createdAt 排（版本顺序）；空 slotId 不算有效槽位。 */
+    fun slot(chatId: String, slotId: String): List<Record> =
+        if (slotId.isEmpty()) emptyList() else list(chatId).filter { it.slotId == slotId }.sortedBy { it.createdAt }
+
+    /** 有索引的所有对话 id，供全局图库枚举。 */
+    fun allChatIds(): List<String> = root.listFiles()?.filter { it.isDirectory && File(it, "index.json").exists() }?.map { it.name }?.sorted() ?: emptyList()
+
+    /** 存一张新图：写文件、更新索引。同 id 会覆盖索引项并覆盖 PNG。 */
     fun put(chatId: String, bytes: ByteArray, record: Record): Record {
         val id = record.id.ifBlank { UUID.randomUUID().toString() }
         val saved = record.copy(id = id)
@@ -63,9 +115,71 @@ class Illustrations(private val root: File) {
         return saved
     }
 
+    /**
+     * 在 [base] 的槽位里新增一个版本（重新抽卡 / 改提示词重画），不覆盖原图。
+     * 同槽位原有版本全部置 selected=false，新版本用新 id / 新 PNG / 新 createdAt，selected=true。
+     * [base.slotId] 来自 [list]（旧数据已兜底为自身 id），无需预先归组。
+     */
+    fun putVersion(chatId: String, bytes: ByteArray, base: Record): Record {
+        val all = list(chatId)
+        val sid = base.slotId.ifEmpty { UUID.randomUUID().toString() }
+        val prepared = all.map { r -> if (r.slotId == sid) r.copy(selected = false) else r }
+        val id = UUID.randomUUID().toString()
+        val saved = base.copy(id = id, slotId = sid, selected = true, createdAt = System.currentTimeMillis())
+        dir(chatId).mkdirs()
+        image(chatId, id).writeBytes(bytes)
+        write(chatId, prepared + saved)
+        return saved
+    }
+
+    /** 把某条设为所在槽位的生效版本，同槽位其它置未选中。 */
+    fun select(chatId: String, id: String) {
+        val all = list(chatId)
+        val target = all.firstOrNull { it.id == id } ?: return
+        val sid = target.slotId
+        write(chatId, all.map { r -> if (r.slotId == sid) r.copy(selected = r.id == id) else r })
+    }
+
+    /**
+     * 删一个版本：删 PNG 并从索引移除；删掉的正好是生效版本时，自动选中同槽位 createdAt 最大的另一版。
+     * 删到槽位只剩这一版时，整个槽位自然消失。
+     */
     fun delete(chatId: String, id: String) {
+        val all = list(chatId)
+        val target = all.firstOrNull { it.id == id } ?: return
         image(chatId, id).delete()
-        write(chatId, list(chatId).filterNot { it.id == id })
+        val remaining = all.filterNot { it.id == id }
+        val sid = target.slotId
+        val siblings = remaining.filter { it.slotId == sid }
+        val next = if (target.selected && siblings.isNotEmpty() && siblings.none { it.selected }) {
+            val keeper = siblings.maxByOrNull { it.createdAt }
+            remaining.map { r -> if (r.id == keeper?.id) r.copy(selected = true) else r }
+        } else remaining
+        write(chatId, next)
+    }
+
+    /** 删整个槽位的所有版本（含 PNG）。 */
+    fun deleteSlot(chatId: String, slotId: String) {
+        if (slotId.isEmpty()) return
+        val all = list(chatId)
+        val doomed = all.filter { it.slotId == slotId }
+        if (doomed.isEmpty()) return
+        doomed.forEach { image(chatId, it.id).delete() }
+        val ids = java.util.HashSet(doomed.map { it.id })
+        write(chatId, all.filterNot { it.id in ids })
+    }
+
+    /**
+     * regenerate / rewind 之后清理失效楼层的插图：删掉 messageId 非空且已不在 [liveMessageIds] 的所有版本 PNG + 索引项。
+     * messageId 为 null 的旧数据无法判定归属，保守保留。
+     */
+    fun prune(chatId: String, liveMessageIds: Set<Long>) {
+        val all = list(chatId)
+        val doomed = all.filter { it.messageId != null && it.messageId !in liveMessageIds }
+        if (doomed.isEmpty()) return
+        doomed.forEach { image(chatId, it.id).delete() }
+        val ids = java.util.HashSet(doomed.map { it.id })
+        write(chatId, all.filterNot { it.id in ids })
     }
 
     /** 对话整个删掉。 */

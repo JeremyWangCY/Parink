@@ -141,7 +141,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Style
@@ -323,6 +322,8 @@ private val HOME = listOf(
 
 /** 设置页的分页下标，和 SettingsScreen 的顺序一致。 */
 private const val SETTINGS_GENERAL = 7
+/** 图库是设置页第 9 个分页（方案 A：复用 onPick→onSettings→SettingsScreen 链，MainActivity 抽屉链不动）。 */
+private const val SETTINGS_GALLERY = 8
 
 /** 左侧抽屉：一次设好就少动的东西，点了直接进设置的对应分页。 */
 @Composable
@@ -330,7 +331,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
     val tones = LocalTones.current
     val pages = listOf(
         Triple("模型", Icons.Outlined.SmartToy, 0), Triple("预设", Icons.Outlined.Description, 1), Triple("用户", Icons.Outlined.Person, 6),
-        Triple("插图", Icons.Outlined.Image, 3), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
+        Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.Image, SETTINGS_GALLERY), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
         Triple("插件", Icons.Outlined.Extension, 5), Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
     )
     ModalDrawerSheet(drawerContainerColor = tones.side, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {

@@ -52,6 +52,8 @@ class ImagePlugin(
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val paragraphs = Illustrator.paragraphs(story)
         if (paragraphs.isEmpty()) return
+        // 这一楼的消息 id，图库「回到那一层」按它导航；旧对话没有时用楼层序号回退。
+        val messageId = turn.replyId ?: turn.history.getOrNull(floor)?.id
         // 每日预算：今天已经画够就不再自动画（手动重画不受限）。
         val limit = minOf(Illustrator.MAX_PER_FLOOR, budget(turn.chatId, setup))
         if (limit <= 0) return
@@ -89,6 +91,7 @@ class ImagePlugin(
                 Record(
                     id = "", prompt = composed.positive, negative = composed.negative, model = config.label, floor = floor, slot = first + drawn,
                     createdAt = System.currentTimeMillis(), characters = composed.captions, anchor = Illustrator.anchor(paragraphs[shot.after - 1]), seed = seed,
+                    messageId = messageId, slotId = java.util.UUID.randomUUID().toString(), selected = true,
                 ),
             )
             drawn++
@@ -114,19 +117,34 @@ class ImagePlugin(
             val bytes = imageClient.generate(config, payload.scene, negative, payload.characters)
             illustrations.put(
                 turn.chatId, bytes,
-                Record(id = "", prompt = payload.scene, negative = negative, model = config.label, floor = floor, slot = block, createdAt = System.currentTimeMillis(), characters = payload.characters, block = block),
+                Record(
+                    id = "", prompt = payload.scene, negative = negative, model = config.label, floor = floor, slot = block,
+                    createdAt = System.currentTimeMillis(), characters = payload.characters, block = block,
+                    messageId = turn.replyId ?: turn.history.getOrNull(floor)?.id,
+                    slotId = java.util.UUID.randomUUID().toString(), selected = true,
+                ),
             )
         }
     }
 
-    /** 重画一张插图：[prompt] 为 null 时沿用原提示词。新图替换旧图，位置不变。 */
+    /** 改提示词重画：走 [Illustrations.putVersion] 新增一个版本，不覆盖原图，位置不变。 */
     suspend fun redraw(chatId: String, setup: CardSetups.Setup, record: Record, prompt: String?) {
         val config = images.resolve(setup.imageProfile)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val positive = prompt?.trim()?.ifBlank { null } ?: record.prompt
         // 开了固定种子就沿用原图的种子，只换提示词时脸和构图更接近。
         val bytes = imageClient.generate(config, positive, record.negative, record.characters, record.seed.takeIf { setup.imageSeed })
-        withContext(Dispatchers.IO) { illustrations.put(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis())) }
+        withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis())) }
+    }
+
+    /** 重新抽卡：沿用原图的提示词 / 负面词 / 角色 / 模型 / 画风，只换 seed 生成一张新版本，不覆盖原图。 */
+    suspend fun reroll(chatId: String, setup: CardSetups.Setup, record: Record) {
+        val config = images.resolve(setup.imageProfile)
+        check(config.ready) { "先在设置的「插图」页配好插图服务" }
+        // 固定种子模式给一个全新的随机种子；非固定模式传 null，由生图服务自己随机。
+        val newSeed = if (setup.imageSeed) java.util.UUID.randomUUID().mostSignificantBits else null
+        val bytes = imageClient.generate(config, record.prompt, record.negative, record.characters, newSeed)
+        withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(seed = newSeed, model = config.label, createdAt = System.currentTimeMillis())) }
     }
 
     /** 今天还能自动画几张；不限时是 [Illustrator.MAX_PER_FLOOR]。 */

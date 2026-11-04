@@ -50,8 +50,12 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 每楼的显示：模板渲染、显示侧正则之后拆成正文和 HTML。不在这里的楼层显示原文。 */
     val shown = mutableStateMapOf<Long, List<CardRegex.Segment>>()
 
-    /** 每楼的插图，按楼层序号。生成完一轮会变，界面订阅它。 */
-    val illustrations = MutableStateFlow<Map<Int, List<dev.gorp.app.data.image.Record>>>(emptyMap())
+    /** 每楼当前生效的插图，按楼的消息 id 归档（旧数据 floor 回退）。生成完一轮会变，界面订阅它。 */
+    val illustrations = MutableStateFlow<Map<Long, List<dev.gorp.app.data.image.Record>>>(emptyMap())
+    /** 本对话全部插图（含历史版本），供单对话图库 / 详情弹层用。 */
+    val gallery = MutableStateFlow<List<dev.gorp.app.data.image.Record>>(emptyList())
+    /** 打开的详情弹层对应的槽位 id；null 为关闭。 */
+    val detailSlotId = MutableStateFlow<String?>(null)
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
@@ -126,10 +130,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         viewModelScope.launch {
             combine(messages, app.presets.active, app.presets.revision, app.setups.revision, app.profiles.revision) { list, _, _, _, _ -> list }.collectLatest(::renderDisplay)
         }
-        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引。
+        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引，正文只认 selected，图库拿全版本。
         viewModelScope.launch {
             generation.map { it?.running == true }.distinctUntilChanged().collectLatest { running ->
-                if (!running) illustrations.value = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
+                if (!running) reload()
             }
         }
         // 候选行动：楼层变了或一轮结束时重读；生成中不显示；这一楼被玩家关掉过就不再显示。
@@ -263,10 +267,37 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun suggestOptions() = engine.suggestOptions(chatId)
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
     fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
+    /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
+    fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
+    /** 切换生效版本（上一张 / 下一张）。 */
+    fun selectIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        engine.selectIllustration(chatId, record.id)
+        reload()
+    }
+    /** 打开详情：记录来自 list()（旧独立图的 slotId 已兜底为自身 id），直接记下槽位 id。 */
+    fun openDetail(record: dev.gorp.app.data.image.Record) {
+        reload()
+        detailSlotId.value = record.slotId
+    }
+    fun closeDetail() { detailSlotId.value = null }
 
     fun deleteIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.deleteIllustration(chatId, record.id)
-        illustrations.value = engine.illustrations(chatId).groupBy { it.floor ?: -1 }
+        reload()
+    }
+
+    /** 删整个槽位（详情弹层「删除整个槽位共 N 版」）。 */
+    fun deleteSlot(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        engine.deleteSlot(chatId, record.slotId)
+        detailSlotId.value = null
+        reload()
+    }
+
+    /** 从磁盘重读：正文只认选中版本并按 message.id 归档（旧数据 floor 回退），图库保留全部版本。 */
+    fun reload() {
+        val ids = messages.value.map { it.id }
+        illustrations.value = engine.selectedByMessage(chatId, ids)
+        gallery.value = engine.gallery(chatId)
     }
 
     /** 插图存进系统相册（Pictures/GoRP）。 */
@@ -277,45 +308,53 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     }
     fun dismissError() = engine.dismissError(chatId)
 
-    private var pendingExport: String? = null
+    private var pendingExport: ByteArray? = null
+
+    /** 导出的是不是小说 EPUB（决定写完后的提示文案）。 */
+    private var pendingNovel = false
 
     /** 先备好 jsonl 和文件名，名字交给系统的「另存为」。 */
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
         val (name, text) = engine.exportChat(chatId) {
             android.widget.Toast.makeText(app, "状态段写入失败，本次 jsonl 不含记录表/纪要等状态；插图一律不进 jsonl，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         }
-        pendingExport = text
+        pendingExport = text.toByteArray()
+        pendingNovel = false
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
-    /** 导出成 HTML 小说：去掉变量块，插图按锚点插回原处。 */
+    /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         // 纯文本叙事格式不承载状态、也不带插图文件，导出前明确告知：插图请用整库 zip 备份。
         android.widget.Toast.makeText(app, "本格式（HTML 小说）不含记录表/纪要/插图；插图请用设置里的「备份全部数据」整库 zip 备份（含全部抽卡版本），记录表等状态请用 jsonl 导出。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
-        val html = withContext(Dispatchers.IO) {
-            val records = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
-            val floors = list.mapIndexed { index, message ->
-                val pictures = records[index].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
+        val bytes = withContext(Dispatchers.IO) {
+            val records = engine.selectedByMessage(chatId, list.map { it.id })
+            val floors = list.map { message ->
+                val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
                     app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, it.readBytes()) }
                 }
                 dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
             }
-            dev.gorp.app.chat.NovelExport.html(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
+            dev.gorp.app.chat.NovelExport.epub(chat.title.ifBlank { card.name }, app.settings.userName.value, floors)
         }
-        pendingExport = html
-        onName((chat.title.ifBlank { card.name } + ".html").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
+        pendingExport = bytes
+        pendingNovel = true
+        onName((chat.title.ifBlank { card.name } + ".epub").replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
 
     fun writeExport(uri: android.net.Uri) = viewModelScope.launch {
-        val text = pendingExport ?: return@launch
+        val bytes = pendingExport ?: return@launch
+        val novel = pendingNovel
         pendingExport = null
+        pendingNovel = false
         val ok = withContext(Dispatchers.IO) {
-            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } ?: error("写不进去") }.isSuccess
+            runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("写不进去") }.isSuccess
         }
-        android.widget.Toast.makeText(app, if (ok) "已导出" else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
+        val done = if (novel) "已导出 EPUB（含选中版本插图）" else "已导出"
+        android.widget.Toast.makeText(app, if (ok) done else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** 从这一楼分出一局新对话，打开它。 */
