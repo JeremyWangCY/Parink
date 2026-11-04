@@ -28,8 +28,12 @@ interface BuiltinPlugin {
     /** 正文落楼之后。出错只记日志，不挡后面的插件。 */
     suspend fun afterReply(turn: Turn) {}
 
-    /** 设置面板，和外部插件同一套声明式节点；没有就是空。 */
-    suspend fun panel(action: String?, values: Map<String, JsonElement>): List<PanelNode> = emptyList()
+    /**
+     * 设置面板，和外部插件同一套声明式节点；没有就是空。
+     * [chatId] 是打开面板的那一局，[ctx] 是这一局的插件上下文（和外部插件 panel 事件拿到的同一份）；
+     * 设置页里试跑时两者都是 null，要按对话取数据的面板（比如骰子读变量）得自己处理。
+     */
+    suspend fun panel(action: String?, values: Map<String, JsonElement>, chatId: String? = null, ctx: PluginHost.Ctx? = null): List<PanelNode> = emptyList()
 
     /**
      * 一轮的上下文。[memory] 是轮次开始时读好的记忆（落楼后的钩子里是 null，要用自己读），
@@ -59,9 +63,26 @@ object Builtins {
 
     val IMAGE = manifest("image", "插图", "落楼后用分镜模型挑瞬间配图，或照正文里的出图块画", setOf("reply"), Permission.CHAT, Permission.MODEL, Permission.NET)
 
+    val DICE = manifest(
+        "dice", "骰子",
+        "掷骰与检定（COC / DND / 对抗），属性读当前楼的 MVU 变量；掷过之后会在下一轮正文前加一条注记",
+        setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.UI,
+    )
+
     /** 插件页上的顺序，也是钩子的执行顺序；外部插件排在这些后面。 */
-    val ALL = listOf(SCRIPT, OPTIONS, IMAGE)
+    val ALL = listOf(SCRIPT, OPTIONS, IMAGE, DICE)
     val IDS = ALL.map { it.id }.toSet()
+
+    /**
+     * 默认关着的内置插件。
+     *
+     * 其余内置插件（剧本、候选选项、插图）装好就是开的，因为它们是"卡开了细项才生效"，
+     * 总开关只是个急停。骰子不一样：它对每张卡都可用，开着就会在面板里多一个入口，
+     * 玩家掷过骰子还会往下一轮提示词里加注记——没用骰子的卡不该被塞进去。
+     * 所以骰子要玩家在插件页手动打开：开着的 id 记在 enabled.json（和外部插件同一个文件），
+     * 不写进 disabled.json。见 [PluginStore]。
+     */
+    val DEFAULT_OFF = setOf(DICE.id)
 }
 
 /** 剧本：正文前给当前进度的片段，落楼后推进一段；重试结算时同一楼不重复推。 */

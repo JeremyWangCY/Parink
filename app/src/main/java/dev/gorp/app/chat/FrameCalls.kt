@@ -26,6 +26,8 @@ import kotlinx.serialization.json.put
 /**
  * 卡片页面向宿主发起的异步调用（TavernHelper 的 generate / generateRaw、变量和世界书读写），对照 JS-Slash-Runner。
  * 生成只返回文本，不落楼层；世界书写入立即生效，下一轮提示词就用新的条目。
+ * `AcuDice` 前缀的是骰子家的接口（`assets/frame/acu-dice.js` 转发过来）：参数和结果都在这里换成宿主的样子，
+ * 掷骰规则全在 [Dice]，页面里不掷骰。
  */
 class FrameCalls(
     private val engine: ChatEngine,
@@ -34,9 +36,12 @@ class FrameCalls(
     private val client: LlmClient,
     private val templates: TemplateRenderer,
     private val globals: GlobalVariables,
+    private val dice: DiceService = DiceService(),
 ) {
     suspend fun call(chatId: String, method: String, args: JsonObject): JsonElement {
         val chat = engine.chat(chatId) ?: error("对话不存在")
+        // 卡片里的 `AcuDice.xxx()`（由 assets/frame/acu-dice.js 转发过来）在宿主算，规则都在 [Dice] 里。
+        if (method.startsWith(ACUDICE, ignoreCase = true)) return DiceCalls(dice).call(chatId, DiceCalls.methodOf(method), args, stat(chatId))
         val cardId = chat.cardId
         return when (method) {
             "generate" -> JsonPrimitive(generate(chatId, cardId, args["config"] as? JsonObject ?: JsonObject(emptyMap()), raw = false))
@@ -80,6 +85,12 @@ class FrameCalls(
             else -> error("不支持的接口：$method")
         }
     }
+
+    /** 这一楼的 MVU 变量（stat_data）；没有变量时是 null，查属性会明确失败。 */
+    private suspend fun stat(chatId: String): JsonObject? = runCatching {
+        val history = engine.history(chatId)
+        FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
+    }.getOrNull()
 
     private suspend fun entries(cardId: String, name: String) = engine.bookEntries(cardId, engine.rawCard(cardId), name)
 
@@ -198,6 +209,9 @@ class FrameCalls(
     private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
     private companion object {
+        /** 卡片页面里骰子接口的方法名前缀。 */
+        const val ACUDICE = "AcuDice."
+
         val DEFAULT_ORDER = listOf(
             "world_info_before", "persona_description", "char_description", "char_personality", "scenario",
             "world_info_after", "dialogue_examples", "chat_history", "user_input",

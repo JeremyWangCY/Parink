@@ -19,14 +19,15 @@ class PluginTest {
 
     private fun plugin(manifest: String, body: String = "") = "/*@gorp $manifest */\n$body"
 
-    private val dice = plugin(
-        """{"id":"dice","name":"骰子","version":"1.0","permissions":["prompt","tools","ui","storage","send"],"hooks":["prompt"],
+    /** 装一个外部插件用的合成插件；id 不能和任何内置插件重名（骰子是内置的 `dice`）。 */
+    private val sample = plugin(
+        """{"id":"sample","name":"样例","version":"1.0","permissions":["prompt","tools","ui","storage","send"],"hooks":["prompt"],
            "tools":[{"name":"roll","description":"掷骰子","parameters":{"type":"object","properties":{"sides":{"type":"integer"}}}}]}""",
     )
 
     @Test fun parsesManifest() {
-        val manifest = Plugins.parse(dice)
-        assertEquals("dice", manifest.id)
+        val manifest = Plugins.parse(sample)
+        assertEquals("sample", manifest.id)
         assertEquals(setOf("prompt"), manifest.hooks)
         assertEquals("roll", manifest.tools.single().name)
         assertTrue(manifest.allows(Permission.SEND))
@@ -53,7 +54,7 @@ class PluginTest {
         assertTrue(Plugins.hostAllowed(manifest, "https://zh.wiki.org/a"))
         assertFalse(Plugins.hostAllowed(manifest, "https://wiki.org.evil.com/a"))
         assertTrue(Plugins.hostAllowed(manifest, "http://localhost:8000/a"))
-        assertFalse(Plugins.hostAllowed(Plugins.parse(dice), "https://api.example.com/x"))
+        assertFalse(Plugins.hostAllowed(Plugins.parse(sample), "https://api.example.com/x"))
     }
 
     @Test fun readsPanelAndEffects() {
@@ -74,35 +75,52 @@ class PluginTest {
 
     @Test fun storeInstallsTogglesAndUninstalls() {
         val store = PluginStore(temp.root)
-        store.install(dice)
+        store.install(sample)
         assertFalse(store.all.value.single().enabled)
-        store.setEnabled("dice", true)
-        assertEquals(listOf("dice"), store.enabled().map { it.id })
-        store.saveStorage("dice", """{"n":1}""")
-        assertEquals("""{"n":1}""", PluginStore(temp.root).storage("dice"))
+        store.setEnabled("sample", true)
+        assertEquals(listOf("sample"), store.enabled().map { it.id })
+        store.saveStorage("sample", """{"n":1}""")
+        assertEquals("""{"n":1}""", PluginStore(temp.root).storage("sample"))
         assertTrue(PluginStore(temp.root).all.value.single().enabled)
-        store.install(dice.replace("\"1.0\"", "\"1.1\""))
+        store.install(sample.replace("\"1.0\"", "\"1.1\""))
         assertEquals("1.1", store.all.value.single().manifest.version)
         assertTrue(store.all.value.single().enabled)
-        store.uninstall("dice")
+        store.uninstall("sample")
         assertTrue(store.all.value.isEmpty())
-        assertEquals("{}", store.storage("dice"))
+        assertEquals("{}", store.storage("sample"))
     }
 
-    @Test fun builtinsDefaultOnAndCannotBeTakenOrDeleted() {
+    @Test fun builtinsCannotBeTakenOrDeleted() {
         val store = PluginStore(temp.root, Builtins.ALL)
-        store.install(dice)
-        assertEquals(Builtins.ALL.map { it.id } + "dice", store.all.value.map { it.manifest.id })
-        assertEquals(Builtins.ALL.map { it.id }, store.enabled().map { it.id })
+        store.install(sample)
+        assertEquals(Builtins.ALL.map { it.id } + "sample", store.all.value.map { it.manifest.id })
+        assertTrue(store.enabled().any { it.id == "script" })
         store.setEnabled("script", false)
-        store.setEnabled("dice", true)
         val reopened = PluginStore(temp.root, Builtins.ALL)
         assertFalse(reopened.isEnabled("script"))
-        assertTrue(reopened.isEnabled("options") && reopened.isEnabled("dice"))
+        assertTrue(reopened.isEnabled("options"))
         reopened.setEnabled("script", true)
         assertTrue(PluginStore(temp.root, Builtins.ALL).isEnabled("script"))
         assertTrue(runCatching { store.uninstall("options") }.isFailure)
         assertTrue(runCatching { Plugins.parse(plugin("""{"id":"script","name":"x"}""")) }.isFailure)
+        // 骰子（`dice`）现在是内置插件，外部插件不能占这个 id。
+        assertTrue(runCatching { Plugins.parse(plugin("""{"id":"dice","name":"x"}""")) }.isFailure)
+    }
+
+    /** 默认关的内置插件（骰子）和其余内置插件不是一回事：初始关着，打开后记在 enabled.json。 */
+    @Test fun defaultOffBuiltinsAreOptIn() {
+        val store = PluginStore(temp.root, Builtins.ALL)
+        assertEquals(listOf("script", "options", "image"), store.enabled().map { it.id })
+        assertFalse(store.isEnabled("dice"))
+        assertTrue(store.all.value.any { it.manifest.id == "dice" })
+        store.setEnabled("dice", true)
+        assertTrue(PluginStore(temp.root, Builtins.ALL).isEnabled("dice"))
+        assertFalse("骰子不写进 disabled.json", Builtins.DEFAULT_OFF.any { java.io.File(temp.root, "disabled.json").takeIf { file -> file.exists() }?.readText()?.contains(it) == true })
+        // 关回去之后，其余内置插件照样开着。
+        store.setEnabled("dice", false)
+        val back = PluginStore(temp.root, Builtins.ALL)
+        assertFalse(back.isEnabled("dice"))
+        assertEquals(listOf("script", "options", "image"), back.enabled().map { it.id })
     }
 
     /** 用 node 模拟宿主：跑运行时的让出—恢复，答 fetch 请求，看结果、效果和存储。 */

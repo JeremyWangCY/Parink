@@ -261,6 +261,8 @@
       post('call', { id: id, method: method, args: args || {} })
     })
   }
+  // 别的运行时脚本（frame/acu-dice.js）也走这条路，规则由宿主算，页面里只转发。
+  window.__gorpCall = call
   window.__gorpReply = function (id, ok, value) {
     var entry = pending[id]
     if (!entry) return

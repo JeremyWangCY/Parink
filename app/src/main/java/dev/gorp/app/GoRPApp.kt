@@ -47,16 +47,20 @@ class GoRPApp : Application() {
     val scripts by lazy { dev.gorp.app.data.story.StoryScripts(File(filesDir, "scripts")) }
     val skills by lazy { dev.gorp.app.data.story.WritingSkills(File(filesDir, "skills")) }
     private val illustrations by lazy { Illustrations(File(filesDir, "illustrations")) }
+
+    /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */
+    val dice by lazy { dev.gorp.app.chat.DiceService() }
+
     val plugins by lazy {
         dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings).also {
-            it.bind(dev.gorp.app.plugin.ScriptPlugin(scripts, memory))
+            it.bind(dev.gorp.app.plugin.ScriptPlugin(scripts, memory), dev.gorp.app.plugin.DicePlugin(dice))
         }
     }
     private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches).also { engine -> plugins.bind(dev.gorp.app.plugin.OptionsPlugin(engine::keepOptions, engine::suggest), pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
-    val frameCalls by lazy { FrameCalls(chats, books, settings, client, templates, globals) }
+    val frameCalls by lazy { FrameCalls(chats, books, settings, client, templates, globals, dice) }
 
     override fun onCreate() {
         super.onCreate()

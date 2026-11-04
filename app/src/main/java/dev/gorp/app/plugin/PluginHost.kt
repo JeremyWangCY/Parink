@@ -136,7 +136,7 @@ class PluginHost(
 
     /** 插件面板：[action] 为 null 是打开时的首屏，否则是点了哪个按钮，[values] 是面板上各输入的值。 */
     suspend fun panel(chatId: String?, manifest: PluginManifest, ctx: Ctx?, action: String?, values: Map<String, JsonElement>): List<PanelNode> {
-        if (manifest.builtin) return bound[manifest.id]?.panel(action, values).orEmpty()
+        if (manifest.builtin) return bound[manifest.id]?.panel(action, values, chatId, ctx).orEmpty()
         if (!manifest.allows(Permission.UI)) throw PluginException("这个插件没有界面")
         val payload = buildJsonObject {
             ctx?.of(manifest)?.forEach { (key, value) -> put(key, value) }

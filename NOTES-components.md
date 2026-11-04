@@ -120,14 +120,61 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 
 - `plugin/Builtin.kt`：`BuiltinPlugin`（Kotlin，直接拿 App 服务）和外部 JS 插件共用 `PluginManifest`（`builtin = true`）、`PluginStore` 开关和 `PluginHost` 钩子。
 - 钩子：`prompt(turn)` → 构思指引和正文注记；`tools(turn)` → 构思和正文 agent 的工具；`afterReply(turn)` → 落楼后；`panel(action, values)` → 和外部插件同一套声明式面板。`Turn` 带 chatId、卡、卡设置、楼层、插件 ctx、轮初记忆、replyId、切阶段名。
-- 顺序：先内置（按 `Builtins.ALL`：剧本、候选选项、插图），后外部；工具重名前面的优先。落楼后只有一个入口 `PluginHost.afterReply`，在填表、变量结算、总结之后跑，拿到的楼层和变量是结算后的。
-- 开关两层：插件页总开关（内置默认开，关掉记 `disabled.json`），每张卡的细项仍在卡设置里，两边都开才生效。内置插件不能删，外部插件不能用内置的 id。
+- 顺序：先内置（按 `Builtins.ALL`：剧本、候选选项、插图、骰子），后外部；工具重名前面的优先。落楼后只有一个入口 `PluginHost.afterReply`，在填表、变量结算、总结之后跑，拿到的楼层和变量是结算后的。
+- 开关两层：插件页总开关（内置默认开，关掉记 `disabled.json`；骰子是默认关的例外，见 `Builtins.DEFAULT_OFF`），每张卡的细项仍在卡设置里，两边都开才生效。内置插件不能删，外部插件不能用内置的 id。
 - 注册：清单是常量（`Builtins.ALL`，插件页一打开就有），实现由 `GoRPApp` 启动时 `PluginHost.bind`；候选选项要 ChatEngine，建好引擎后再 bind。
 - 已插件化：剧本（`ScriptPlugin`，注记 + 推进整段搬出 ChatEngine；进度面板 `scriptState/seekScript` 还在引擎里）、候选选项（`OptionsPlugin`：回复自带 `<options>` 块就直接记下、不调模型；否则卡开了自动选项才跑选项阶段，生成还是 `ChatEngine.suggest`，手动「要选项」也走它）。
 - 插图（`plugin/ImagePlugin.kt`）：落楼后有出图块就照块画，否则跑插图 agent（卡设置的分镜模型，没选用正文模型）调 `draw_image`，按锚点插在段落后；图只存在 `Illustrations`，不进楼层原文、不发给文字模型；交给插图 agent 的正文先过 `Tags.content`。玩家手动「配图」「重画」经 `ChatEngine.illustrateFloor/redraw` 调同一个插件，插件页关掉总开关只停自动配图。
 - 范围：只有附加功能做成插件（剧本、候选选项、插图 / 生图、TTS）；构思、正文、联网搜索、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里（联网仍由 `storyTools` 按卡设置的 web 开关给工具）。
 - 还没插件化：TTS（不接进聊天）。
-- 内置插件暂时都没有设置面板（`panel` 返回空），细项在卡设置里。
+- 内置插件的细项在卡设置里；骰子是例外，它有自己的面板（`DicePlugin.panel`），见下一节。其余内置插件 `panel` 仍返回空。
+
+## 骰子（2026-11-04）
+
+把 jerryzmtz/my-tavern-scripts 的「骰子系统（AcuDice）」搬进 GoRP。上游是 **Aladdin Free Public License（AFPL）**，
+它的 JS 和 2.2MB 的 `stable.js` 产物一行都没进来；仓库里没有 stable.js，也没有它的片段。
+只照它的 API 文档和 `types.ts` 对齐**行为、方法名和返回字段**，Kotlin 全部重写；运行时也不从远程加载任何可执行 JS。
+
+### 做了什么
+
+- `chat/Dice.kt`：纯 Kotlin 掷骰引擎。`NdM` / `dM` / `d%` / `dF`（命运骰 -1/0/+1）、修正 `+N`/`-N`、乘加组合（`2d6+1d4+3`、`3d6*5`、`(1d4+2)*3`）、保留丢弃 `kh/kl/dh/dl`（`4d6kh3`、`2d20kh` 默认 1 个）。
+  递归下降解析，非法表达式一律 `DiceException` 加中文说明（不抛未捕获异常、不给负数或 NaN）；上限 200 个骰、1000 面、表达式 120 字、结果 ±10 亿，挡住 `999999d1000` 这种把内存吃光的输入。
+  **随机源可注入**（`Random` 参数），同一个种子结果完全一样。
+- 检定 `Dice.check`：COC（1d100 ≤ 目标；大成功 1-5、极难 ≤ 目标/5、困难 ≤ 目标/2、成功 ≤ 目标、大失败 96-100）和 DND（1d20 ≥ DC，天然 20 / 天然 1）。
+  `successCriteria`（lte/gte）、`modifier`、`rule`（coc/dnd）都能指定；不给时按 1d20 或 gte 推 DND，其余按 COC。修正加在掷骰结果上，不加在目标上。
+- 对抗 `Dice.contest`：左右各算一次检定，先比成功失败、再比成功等级（大成功 > 极难 > 困难 > 成功 > 失败 > 大失败）、最后比余量；完全打平时按 `initiator_win` / `initiator_lose` / `tie`。
+- `chat/DiceStats.kt`、`chat/DiceService.kt`、`chat/DiceLog.kt`、`chat/DiceWire.kt`、`chat/DiceCalls.kt`：分别是属性表、参数入口、每局的流水、给卡片脚本的 JSON 形状、`AcuDice.*` 的方法分发。
+- `plugin/DicePlugin.kt`：内置插件 `dice`，声明式面板（掷骰输入框、按属性检定 / 对抗、最近结果）、正文前注记、落楼后标记这批结果已用过。
+
+### 怎么接
+
+- `Builtins.DICE` 进 `Builtins.ALL`，`GoRPApp` 启动时和剧本、候选选项、插图一起 `PluginHost.bind`（`DicePlugin(dice)`）；`dice` 是 App 级的 `DiceService`，面板、注记和卡片脚本共用同一份流水。
+- **默认关**：`Builtins.DEFAULT_OFF = setOf("dice")`，`PluginStore` 按它决定初始开关——其余内置插件是「没写进 `disabled.json` 就算开」，骰子反过来「写进 `enabled.json` 才算开」，两个文件不会同时记同一个 id。理由写在 `Builtins.DEFAULT_OFF` 的注释里：骰子对每张卡都可用，开着就多一个面板入口、掷过还会往提示词加注记，没用它的卡不该被塞进去。
+- `BuiltinPlugin.panel` 多了 `chatId` 和 `ctx` 两个参数（面板要按这一局取变量，原来的签名只有 action/values）。`PluginHost.panel` 把宿主手上已有的两样传下去；设置页里没有对话，传 null，面板自己说清楚。
+- 提示词：`prompt(turn)` 读这一局「还没进过提示词」的结果，没有就返回 null。落楼后 `afterReply(turn)` 调 `consume`，所以重试不会重复注入，下一轮也不再啰嗦。一次最多列 6 条，多的只说「另有 N 条」。
+- 脚本层：`assets/frame/acu-dice.js` 定义 `window.AcuDice`（version / roll / check / checkByCharacter / contest / getLatestCheck / getLatestContest / getHistory / listCharacters / getCharacterAttributes / getAttributeValue / on / off / onReady）。
+  它只做参数整理和转发，走 `helper.js` 已有的 `call()` 通道（为此把 `call` 暴露成 `window.__gorpCall`），宿主那边由 `FrameCalls` → `DiceCalls` 落到同一套 `Dice` 上——**JS 里没有一行掷骰逻辑**。
+  `CardFrame.FrameScripts.load` 把它排在 helper.js 之后加载。
+- `AcuDice.gacha` / `AcuDice.profiles` 以及 `listPresets` / `getPresetSummary` / `getActivePresetId` 都在：调用得到 `{ supported: false, reason: "GoRP 未支持：…" }` 或空列表，不抛未捕获异常，卡的脚本照常跑下去。
+- `check` / `contest` 只在成功之后发事件（`on('check')`、`on('contest')`）；参数错误走 rejected Promise，不假装掷过。
+- **和上游的已知差异**：上游的 `roll` 是同步的，这里的掷骰在宿主算，所以 `AcuDice.roll()` / `check()` 等一律返回 Promise。照文档写 `AcuDice.roll('2d6')` 没问题，但 `AcuDice.roll('2d6').total` 会拿到 undefined，要 `await`。桥的文件头里写了这一条。
+
+### 属性从哪来
+
+当前楼的 **MVU 变量**（`stat_data`，`Mvu.STAT`）。取法：`ChatEngine.pluginContext` 给面板的 `ctx.full.variables`，`FrameCalls` 给脚本层的同一份 `stat_data`。
+
+- 有 `角色` 组时按角色分表（`角色.艾拉.敏捷`），没有就整个 `stat_data` 当一个人的属性。
+- MVU 的 `[值, "说明"]` 取 值；数字字符串转数字；文字、布尔、对象不算属性（不会拿描述文字去检定）。
+- 查值顺序：`角色.属性` 全名 → 同名属性 → 以 `.属性` 结尾的项；「$」开头的元数据键（$meta 之类）一律跳过。
+- **查不到就明确失败**：面板上写「变量里没有「艾拉」的「闪避」」，脚本层抛 `DiceException`（页面那边是 rejected Promise），`getAttributeValue` 按文档口径返回 null。不猜、不给默认值、不拿别人的数据顶上。
+
+### 非目标（及原因）
+
+- **数据库本体（AutoCardUpdaterAPI）的记录表 / `sheet_*`**：那是另一个插件加外部数据库的东西；GoRP 里对应的是自己的记录表（`data/memory/Sheets`）和 MVU 变量，硬搬过来会有两套数据源打架。
+- **抽卡 / 骰子商店 / 卡池 / 碎片**：依赖商店 UI、物品目录、库存表和一套持久化，属于另一个功能而不是「掷骰」，验收也把它划在非目标里。`AcuDice.gacha` 因此只留一个明确返回「未支持」的桩。
+- **配置方案 profiles / 备份**：上游是给整套骰子前端（主题、立绘、面板布局）用的配置包，GoRP 这边没有那套前端可配，搬过来只是空壳。`AcuDice.profiles` 同样只留桩。
+- **教程引导、主题 / 立绘 / 表情、2MB 的前端界面**：那是 SillyTavern 里的浮层界面，GoRP 用原生 Compose 面板（`PanelNode`），复刻它既没意义也踩许可证红线。
+- 骰子记录只放内存（`DiceLog`），不写楼层变量、不改卡，进程重启就没了；要跨会话留档是另一个功能（得落库、得能删），没做。
 
 ## ElecKoi 借鉴（2026-11-03）
 
