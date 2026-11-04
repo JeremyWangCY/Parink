@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
             val appearance = (application as GoRPApp).appearance
             val mode by appearance.mode.collectAsState()
             val dynamic by appearance.dynamic.collectAsState()
+            val reading by appearance.reading.collectAsState()
             val dark = when (mode) {
                 Appearance.Mode.SYSTEM -> isSystemInDarkTheme()
                 Appearance.Mode.LIGHT -> false
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides configuration) {
-            GoRPTheme(dark = dark, dynamic = dynamic) {
+            GoRPTheme(dark = dark, dynamic = dynamic, reading = reading) {
                 // 路由栈：library / settings[分页下标] / chat:<id>[#<messageId>]
                 val stack = rememberSaveable(saver = listSaver({ it.toList() }, { mutableStateListOf(*it.toTypedArray()) })) {
                     mutableStateListOf(LIBRARY)

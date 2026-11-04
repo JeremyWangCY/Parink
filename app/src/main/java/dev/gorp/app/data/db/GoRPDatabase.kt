@@ -69,6 +69,9 @@ interface ChatDao {
  */
 data class UserFloor(val id: Long, val seq: Int, val preview: String)
 
+/** 正文搜索的轻量命中：楼号、谁说的、命中位置前后一小段。正文不整段读进来。 */
+data class FloorHit(val id: Long, val seq: Int, val role: String, val preview: String)
+
 @Dao
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq")
@@ -96,6 +99,17 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq")
     suspend fun all(chatId: String): List<MessageEntity>
+
+    /**
+     * 按正文检索。几千楼 / 几十万字时这是全表扫描，所以只回前 [limit] 条、每条只带 160 字的预览；
+     * 关键词里的 % 和 _ 由调用方转义（[dev.gorp.app.chat.FloorSearch.escape]）。
+     */
+    @Query(
+        """SELECT id, seq, role, substr(content, max(1, instr(content, :q) - 24), 160) AS preview FROM messages
+        WHERE chatId = :chatId AND content LIKE '%' || :pattern || '%' ESCAPE '\'
+        ORDER BY seq DESC LIMIT :limit""",
+    )
+    suspend fun search(chatId: String, q: String, pattern: String, limit: Int): List<FloorHit>
 
     /** 只要楼号，不要正文：几千楼时省掉整表正文的读取和字符串分配。 */
     @Query("SELECT id FROM messages WHERE chatId = :chatId ORDER BY seq")

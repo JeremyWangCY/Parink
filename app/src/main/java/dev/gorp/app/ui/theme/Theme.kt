@@ -51,7 +51,8 @@ private val LightTones = Tones(
     bubble = Color(0xFFEFF6FF),
     raised = Color(0xFFF3F4F6),
     rule = Color(0xFFE8E9EC),
-    faint = Color(0xFF8B8E96),
+    // 次要文字要过 AA：原来的 #8B8E96 在灰卡片上只有 2.9:1，时间戳和小字几乎看不清。
+    faint = Color(0xFF6B6E75),
     side = Color(0xFFF9FAFB),
     chipOn = Color(0xFFDBEAFE),
 )
@@ -62,7 +63,8 @@ private val DarkTones = Tones(
     bubble = Color(0xFF414158),
     raised = Color(0xFF404045),
     rule = Color(0xFF3C3D42),
-    faint = Color(0xFF9C9DA3),
+    // 深色下 faint 常用在 raised 卡片上，原来的 #9C9DA3 只有 3.8:1，抬到 4.6:1。
+    faint = Color(0xFFACAFB8),
     side = Color(0xFF212327),
     chipOn = Color(0xFF2F3A63),
 )
@@ -151,9 +153,15 @@ val LocalTones = staticCompositionLocalOf { LightTones }
 
 /**
  * [dynamic] 时用壁纸取色（Android 12 起），页面和描边从取到的配色里推出来；否则用手调的雾蓝。
+ * [reading] 是正文字号 / 行距 / 字族，由外观设置提供，正文组件从 [LocalReading] 取。
  */
 @Composable
-fun GoRPTheme(dark: Boolean = isSystemInDarkTheme(), dynamic: Boolean = false, content: @Composable () -> Unit) {
+fun GoRPTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    dynamic: Boolean = false,
+    reading: Reading = Reading(),
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val wallpaper = dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val scheme = when {
@@ -175,7 +183,7 @@ fun GoRPTheme(dark: Boolean = isSystemInDarkTheme(), dynamic: Boolean = false, c
             chipOn = scheme.primaryContainer,
         )
     }
-    CompositionLocalProvider(LocalTones provides tones) {
+    CompositionLocalProvider(LocalTones provides tones, LocalReading provides reading) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Type,

@@ -141,6 +141,16 @@ class ChatEngine(
     /** 全文读一遍只给导出、提示词面板这类一次性任务，界面列表不走这里。 */
     suspend fun allMessages(chatId: String) = messages.all(chatId)
 
+    /**
+     * 正文检索：只回命中楼的 id、楼号和一小段预览，点进去再按需把那一楼读进来。
+     * 全表扫，所以由调用方防抖；空关键词直接返回，别拿整局去换一次全量匹配。
+     */
+    suspend fun searchFloors(chatId: String, query: String, limit: Int = FloorSearch.LIMIT): List<dev.gorp.app.data.db.FloorHit> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) { messages.search(chatId, q, FloorSearch.escape(q), limit) }
+    }
+
     /** 这一局最后一楼的 seq；显示层的 depth 要按它算，不能按窗口长度算。 */
     suspend fun lastFloor(chatId: String) = messages.lastSeq(chatId)
 

@@ -16,6 +16,8 @@ import dev.gorp.app.chat.Mvu
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.template.FloorVariables
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -107,6 +109,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         peek.value = null
     }
 
+    /** 正文检索（整局，不受界面窗口限制）。 */
+    suspend fun search(text: String) = engine.searchFloors(chatId, text)
+
     val generation = engine.generations.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     /** 最近一轮的计量（请求、token、耗时），生成结束后显示在最新一楼下面。 */
     val round = engine.lastRounds.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -116,7 +121,24 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 这个对话的卡 id 和它是否用 MVU，卡设置面板要用；加载完之前为 null。 */
     var setup by mutableStateOf<Pair<String, Boolean>?>(null)
         private set
-    var input by mutableStateOf("")
+    /**
+     * 输入框草稿：长篇一句话就能写几百字，切后台被系统杀掉再回来不能白写。
+     * 每次改动先只更新内存，停手 600ms 才落盘（apply 是异步写，不会卡输入）。
+     */
+    private val drafts = app.getSharedPreferences("drafts", android.content.Context.MODE_PRIVATE)
+    private var draft by mutableStateOf(drafts.getString(chatId, "").orEmpty())
+    private var saving: Job? = null
+
+    var input: String
+        get() = draft
+        set(value) {
+            draft = value
+            saving?.cancel()
+            saving = viewModelScope.launch {
+                delay(600)
+                drafts.edit().putString(chatId, value).apply()
+            }
+        }
 
     /** 每楼的显示：模板渲染、显示侧正则之后拆成正文和 HTML。不在这里的楼层显示原文。 */
     val shown = mutableStateMapOf<Long, List<CardRegex.Segment>>()
@@ -354,6 +376,13 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     private fun scriptEvent(name: String, vararg args: Int) {
         scriptCommands.tryEmit("window.__gorpScriptEvent&&__gorpScriptEvent(" + (listOf(JsonPrimitive(name).toString()) + args.map(Int::toString)).joinToString(",") + ")")
+    }
+
+    /** 离开对话时把还没落盘的草稿补上：防抖期间被返回键带走，写了一半的内容不能丢。 */
+    override fun onCleared() {
+        saving?.cancel()
+        drafts.edit().putString(chatId, draft).apply()
+        super.onCleared()
     }
 
     fun send() {

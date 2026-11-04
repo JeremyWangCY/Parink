@@ -10,10 +10,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -56,6 +58,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +74,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import dev.gorp.app.chat.Swipes
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
@@ -86,6 +91,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,6 +131,7 @@ import dev.gorp.app.chat.Mvu
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.ui.settings.CardSetupSheet
+import dev.gorp.app.ui.settings.ReadingSheet
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.page
@@ -155,6 +162,14 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     /** 独立打开的评审对照（不再藏在「日志」里）。 */
     var reviewing by remember { mutableStateOf<MessageEntity?>(null) }
     var reading by remember { mutableStateOf(false) }
+    /** 阅读模式：收起顶栏和输入区，只留正文。 */
+    var immersed by remember { mutableStateOf(false) }
+    /** 阅读排版面板（字号 / 行距 / 字体）。 */
+    var readingLayout by remember { mutableStateOf(false) }
+    /** 整局正文检索面板。 */
+    var finding by remember { mutableStateOf(false) }
+    /** 长按菜单里的「选择文字」：整楼放进可选中容器，能挑一句复制。 */
+    var selecting by remember { mutableStateOf<MessageEntity?>(null) }
     var plugging by remember { mutableStateOf(false) }
     val round by model.round.collectAsStateWithLifecycle()
     val galleryAll by model.gallery.collectAsStateWithLifecycle()
@@ -266,7 +281,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         containerColor = Color.Transparent,
         modifier = Modifier.page(),
         topBar = {
-            CenterAlignedTopAppBar(
+            // 阅读模式：顶栏、候选行动、输入区全部收起，屏幕上只剩正文。
+            if (!immersed) CenterAlignedTopAppBar(
                 title = { Text(model.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
                 actions = {
@@ -274,9 +290,16 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     Box {
                         IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
                         DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = Radius.md) {
+                            DropdownMenuItem(text = { Text("搜索正文") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { more = false; finding = true })
                             DropdownMenuItem(text = { Text("摘要") }, leadingIcon = { Icon(Icons.Outlined.Summarize, null) }, onClick = { more = false; peeking = "摘要" })
                             DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
                             DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
+                            DropdownMenuItem(text = { Text("阅读排版") }, leadingIcon = { Icon(Icons.Outlined.FormatSize, null) }, onClick = { more = false; readingLayout = true })
+                            DropdownMenuItem(
+                                text = { Text(if (immersed) "退出阅读模式" else "阅读模式") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) },
+                                onClick = { more = false; immersed = !immersed },
+                            )
                             (if (atLatest) messages.lastOrNull { it.role != "user" } else null)?.let { last ->
                                 DropdownMenuItem(text = { Text("评审对照") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { more = false; reviewing = last })
                                 DropdownMenuItem(text = { Text("日志") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
@@ -295,7 +318,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         },
         bottomBar = {
             // 候选行动、脚本按钮、快捷条都是按条件出现的，高度会变；不铺底色的话正文会从缝里透出来。
-            Column(
+            if (!immersed) Column(
                 Modifier
                     .background(MaterialTheme.colorScheme.background)
                     .navigationBarsPadding()
@@ -323,7 +346,19 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         val illustrations by model.illustrations.collectAsStateWithLifecycle()
         // 楼层号查一次表就够：原来每渲染一楼都要 messages.indexOf(message)，几千楼时是平方级扫描。
         val indexById = remember(messages) { messages.withIndex().associate { it.value.id to it.index } }
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            Modifier.fillMaxSize().padding(padding)
+                // 没有顶栏时正文要自己让开状态栏，不然第一行会压在时间和图标下面。
+                .then(if (immersed) Modifier.statusBarsPadding() else Modifier),
+        ) {
+        if (messages.isEmpty() && generation == null) {
+            Text(
+                "这一局还没有楼。说点什么开始，或者回角色卡换一张开场白。",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalTones.current.faint,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 40.dp),
+            )
+        }
         LazyColumn(
             state = list,
             reverseLayout = true,
@@ -336,8 +371,18 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                         when {
                             current.error != null -> ErrorRow(current.error, onRetry = model::retry, onDismiss = model::dismissError)
                             else -> {
+                                // 流式正文按 ~14fps 取样再渲染：每个 token 都整段重跑 Markdown 解析和排版，
+                                // 几千字的长楼层会一路抖；取样只影响显示，落库的仍是完整正文。
+                                val latest = androidx.compose.runtime.rememberUpdatedState(current)
+                                val streamed by androidx.compose.runtime.produceState(current.text) {
+                                    while (true) {
+                                        delay(70)
+                                        val next = latest.value.text
+                                        if (next != value) value = next
+                                    }
+                                }
                                 // 流式中的正文也过统一标签表；只剩思维链、选项这类隐藏块时仍显示等待。
-                                val shown = remember(current.text) { dev.gorp.app.chat.Tags.display(Mvu.strip(current.text)) }
+                                val shown = remember(streamed) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed)) }
                                 if (shown.isEmpty()) Breathing(current.phase) else RichText(shown)
                             }
                         }
@@ -398,6 +443,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                         }
                     },
                     onEdit = { editing = message },
+                    onSelectText = { selecting = message },
                     onRewind = { rewinding = message },
                     onFork = { model.fork(message, onOpenChat) },
                     modifier = Modifier.padding(bottom = gap),
@@ -444,6 +490,18 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 Text("回到最新", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
             }
         }
+        // 阅读模式里唯一的入口：一颗「退出阅读」，始终在右上角。
+        androidx.compose.animation.AnimatedVisibility(immersed, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), enter = fadeIn(), exit = fadeOut()) {
+            ExtendedFloatingActionButton(
+                onClick = { immersed = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("退出阅读", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
         androidx.compose.animation.AnimatedVisibility(away && atLatest, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
             SmallFloatingActionButton(
                 onClick = { listScope.launch { list.animateScrollToItem(0) } },
@@ -456,6 +514,35 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         }
     }
 
+    if (readingLayout) ReadingSheet(gorp.appearance) { readingLayout = false }
+    if (finding) ChatSearchSheet(
+        model,
+        onJump = { id -> finding = false; listScope.launch { scrollToMessage(id) } },
+        onDismiss = { finding = false },
+    )
+    selecting?.let { message ->
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { selecting = null },
+            title = { Text("选择文字") },
+            text = {
+                // 楼层短则整段显示，长则限高滚动；选中一段就能复制，不用整楼搬走。
+                SelectionContainer {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        RichText(Mvu.strip(message.content))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(Mvu.strip(message.content)))
+                    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                    selecting = null
+                }) { Text("复制全部") }
+            },
+            dismissButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
+        )
+    }
     if (stats) round?.let { RoundSheet(it, onDismiss = { stats = false }) } ?: run { stats = false }
     if (toolbox) Toolbox(
         onDismiss = { toolbox = false },
@@ -464,7 +551,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { atLatest && generation == null && messages.any { it.role != "user" } },
             Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
             Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
+            Tool("搜索正文", Icons.Outlined.Search) { finding = true },
             Tool("提示词", Icons.Outlined.Insights) { model.openInspector() },
+            Tool("阅读模式", Icons.AutoMirrored.Outlined.MenuBook) { immersed = true },
+            Tool("阅读排版", Icons.Outlined.FormatSize) { readingLayout = true },
             Tool("卡设置", Icons.Outlined.Tune) { configuring = true },
             Tool("导出", Icons.Outlined.FileDownload) { model.prepareExport(exporter::launch) },
         ),
@@ -726,12 +816,17 @@ private fun QuickBar(onContinue: () -> Unit, onRegenerate: () -> Unit, onIllustr
     val tones = LocalTones.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("继续" to onContinue, "重写" to onRegenerate, "配图" to onIllustrate).forEach { (label, action) ->
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = tones.faint,
-                modifier = Modifier.clip(CircleShape).border(1.dp, tones.rule, CircleShape).clickable(onClick = action).padding(horizontal = 12.dp, vertical = 5.dp),
-            )
+            Box(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, tones.rule, CircleShape)
+                    .clickable(onClick = action)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = tones.faint)
+            }
         }
     }
 }
@@ -744,12 +839,10 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -
         // 右上角「×」：只对这一楼关掉候选选项，下一轮新楼自然重新出现。
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("候选行动", style = MaterialTheme.typography.labelMedium, color = tones.faint, modifier = Modifier.weight(1f))
-            Text(
-                "×",
-                style = MaterialTheme.typography.titleMedium,
-                color = tones.faint,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onDismiss).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+            // 「×」撑到 36dp 的触控区，别让它在边角上只有几个像素。
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Text("×", style = MaterialTheme.typography.titleMedium, color = tones.faint)
+            }
         }
         (if (all) items else items.take(4)).forEach { item ->
             Row(
@@ -757,7 +850,8 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -
                     .clip(Radius.md)
                     .border(1.dp, tones.rule, Radius.md)
                     .clickable { onPick(item) }
-                    .padding(12.dp, 8.dp),
+                    // 竖向内边距给到 11，整行约 42dp，拇指才点得准。
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(item, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -841,6 +935,8 @@ private fun MessageItem(
     onImage: (Pair<java.io.File, Record>) -> Unit,
     onImageAction: (Record, ImageAction) -> Unit,
     onEdit: () -> Unit,
+    /** 打开可选中容器，只挑一句复制。 */
+    onSelectText: () -> Unit,
     onRewind: () -> Unit,
     onFork: () -> Unit,
     modifier: Modifier = Modifier,
@@ -887,17 +983,22 @@ private fun MessageItem(
                     (images.filter { (it.second.block == null && it.second.anchor == null) || (it.second.block != null && shown.none { segment -> segment is CardRegex.Segment.Image && segment.index == it.second.block }) } + loose).forEach { show(it) }
                 }
             }
+            // 菜单十几项，按「文字 / 重写 / 状态表 / 分支」分组，中间加发丝线；不然一屏扫不下来。
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
                 DropdownMenuItem(text = { Text("复制") }, onClick = { copy(); menu = false })
+                DropdownMenuItem(text = { Text("选择文字") }, onClick = { onSelectText(); menu = false })
                 DropdownMenuItem(text = { Text("编辑") }, onClick = { onEdit(); menu = false })
+                MenuRule()
                 if (canRegenerate && !user) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
-                if (!user) {
-                    DropdownMenuItem(text = { Text("重填本楼记录表") }, onClick = { onRefillTables(); menu = false })
-                    DropdownMenuItem(text = { Text("重写纪要表") }, onClick = { onRefillPeriodic(); menu = false })
-                }
                 onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
                 DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
                 DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
+                if (!user) {
+                    MenuRule()
+                    DropdownMenuItem(text = { Text("重填本楼记录表") }, onClick = { onRefillTables(); menu = false })
+                    DropdownMenuItem(text = { Text("重写纪要表") }, onClick = { onRefillPeriodic(); menu = false })
+                }
+                MenuRule()
                 DropdownMenuItem(text = { Text("从这里分支") }, onClick = { onFork(); menu = false })
                 DropdownMenuItem(text = { Text("从这里删除") }, onClick = { onRewind(); menu = false })
             }
@@ -930,6 +1031,15 @@ private fun MessageItem(
             }
         }
     }
+}
+
+/** 菜单里的分组线，比整块留白省高度。 */
+@Composable
+private fun MenuRule() {
+    HorizontalDivider(
+        color = LocalTones.current.rule,
+        modifier = Modifier.padding(vertical = 4.dp, horizontal = 8.dp),
+    )
 }
 
 enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete }
@@ -966,7 +1076,8 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
 
 @Composable
 private fun Action(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
+    // 44dp 是拇指能稳稳点到的下限；原来是 36，一行挤五颗时很容易点错。
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(44.dp)) {
         Icon(icon, contentDescription = label, tint = LocalTones.current.faint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(18.dp))
     }
 }

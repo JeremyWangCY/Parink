@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
@@ -80,6 +81,8 @@ internal fun GeneralPanel(app: GoRPApp) {
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoring = uri }
 
     val tones = LocalTones.current
+    var reading by remember { mutableStateOf(false) }
+    val readingStyle by app.appearance.reading.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp)) {
         DefaultModels(app)
         // 外观：三块可选卡片，选中的蓝框浅蓝底。
@@ -125,6 +128,16 @@ internal fun GeneralPanel(app: GoRPApp) {
         }
         Group {
             GroupRow(
+                "阅读排版",
+                first = true,
+                subtitle = "正文字号、行距、字体",
+                leading = { Monogram("", Icons.Outlined.FormatSize) },
+                trailing = { Text(readingSummary(readingStyle), style = MaterialTheme.typography.bodyMedium, color = tones.faint) },
+                onClick = { reading = true },
+            )
+        }
+        Group {
+            GroupRow(
                 "备份全部数据",
                 first = true,
                 leading = { Monogram("", Icons.Outlined.Backup) },
@@ -138,6 +151,8 @@ internal fun GeneralPanel(app: GoRPApp) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
+
+    if (reading) ReadingSheet(app.appearance) { reading = false }
 
     restoring?.let { uri ->
         AlertDialog(
