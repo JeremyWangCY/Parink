@@ -8,6 +8,7 @@ import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.card.CardFormatException
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.Opening
+import dev.gorp.app.data.db.CardEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -26,7 +27,8 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
     private val library = (application as GoRPApp).cards
     private val engine = (application as GoRPApp).chats
 
-    val cards = library.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** 卡列表；第一次查回来之前是 null，好和「真的没有卡」分开。 */
+    val cards = library.observe().stateIn<List<CardEntity>?>(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 打开的卡：id 与解析结果；解析失败时 card 为 null。 */
     val opened = MutableStateFlow<Pair<String, CharacterCard?>?>(null)
@@ -81,7 +83,7 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
 
     fun loadBookCards(name: String) = viewModelScope.launch {
         val store = (getApplication<Application>() as GoRPApp).books
-        bookCards.value = withContext(Dispatchers.IO) { cards.value.filter { name in store.binding(it.id).additional }.map { it.id }.toSet() }
+        bookCards.value = withContext(Dispatchers.IO) { cards.value.orEmpty().filter { name in store.binding(it.id).additional }.map { it.id }.toSet() }
     }
 
     /** 把世界书作为附加世界书挂到卡上或取下。 */

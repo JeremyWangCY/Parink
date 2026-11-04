@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -40,7 +41,8 @@ class KeepAlive : Service() {
 
         /** 盯住生成和工作台：有活就挂前台服务、更新通知文字，没活就停。 */
         fun watch(app: GoRPApp, scope: CoroutineScope) {
-            scope.launch {
+            // 在后台线程盯：第一次取 chats / workbench 会把整套引擎建出来，放主线程会拖慢冷启动。
+            scope.launch(Dispatchers.Default) {
                 combine(app.chats.generations, app.workbench.status) { chats, bench ->
                     val chat = chats.values.firstOrNull { it.running }
                     val card = bench.values.firstOrNull { it.running }
