@@ -50,8 +50,12 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 每楼的显示：模板渲染、显示侧正则之后拆成正文和 HTML。不在这里的楼层显示原文。 */
     val shown = mutableStateMapOf<Long, List<CardRegex.Segment>>()
 
-    /** 每楼的插图，按楼层序号。生成完一轮会变，界面订阅它。 */
+    /** 每楼当前生效的插图，按楼层序号。生成完一轮会变，界面订阅它。 */
     val illustrations = MutableStateFlow<Map<Int, List<dev.gorp.app.data.image.Record>>>(emptyMap())
+    /** 本对话全部插图（含历史版本），供单对话图库 / 详情弹层用。 */
+    val gallery = MutableStateFlow<List<dev.gorp.app.data.image.Record>>(emptyList())
+    /** 打开的详情弹层对应的版本组 id；null 为关闭。 */
+    val detailGroupId = MutableStateFlow<String?>(null)
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
@@ -112,10 +116,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         viewModelScope.launch {
             combine(messages, app.presets.active, app.presets.revision, app.setups.revision, app.profiles.revision) { list, _, _, _, _ -> list }.collectLatest(::renderDisplay)
         }
-        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引。
+        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引，正文只认 selected，图库拿全版本。
         viewModelScope.launch {
             generation.map { it?.running == true }.distinctUntilChanged().collectLatest { running ->
-                if (!running) illustrations.value = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
+                if (!running) reload()
             }
         }
         // 候选行动：楼层变了或一轮结束时重读；生成中不显示。
@@ -244,10 +248,31 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun suggestOptions() = engine.suggestOptions(chatId)
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
     fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
+    /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
+    fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
+    /** 切换生效版本（上一张 / 下一张）。 */
+    fun selectIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        engine.selectIllustration(chatId, record.id)
+        reload()
+    }
+    /** 打开详情：先把旧独立图归组，拿到稳定组 id，再刷新两份状态。 */
+    fun openDetail(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        val gid = engine.ensureGroup(chatId, record.id) ?: return@launch
+        reload()
+        detailGroupId.value = gid
+    }
+    fun closeDetail() { detailGroupId.value = null }
 
     fun deleteIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.deleteIllustration(chatId, record.id)
-        illustrations.value = engine.illustrations(chatId).groupBy { it.floor ?: -1 }
+        reload()
+    }
+
+    /** 从磁盘重读：正文只认 selected 的版本，图库保留全部版本。 */
+    fun reload() {
+        val all = engine.gallery(chatId)
+        illustrations.value = dev.gorp.app.data.image.exportable(all).groupBy { it.floor ?: -1 }
+        gallery.value = all
     }
 
     /** 插图存进系统相册（Pictures/GoRP）。 */
@@ -273,7 +298,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         val card = engine.card(chat.cardId)
         val list = messages.value
         val html = withContext(Dispatchers.IO) {
-            val records = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
+            val records = dev.gorp.app.data.image.exportable(app.chats.gallery(chatId)).groupBy { it.floor ?: -1 }
             val floors = list.mapIndexed { index, message ->
                 val pictures = records[index].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
                     app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, it.readBytes()) }

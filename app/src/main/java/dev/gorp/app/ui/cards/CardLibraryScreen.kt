@@ -324,13 +324,16 @@ private val HOME = listOf(
 /** 设置页的分页下标，和 SettingsScreen 的顺序一致。 */
 private const val SETTINGS_GENERAL = 7
 
+/** 左侧抽屉「图库」的哨兵 tab：MainActivity 据此开全局图库页，而不是进设置分页。 */
+const val GALLERY_TAB = 99
+
 /** 左侧抽屉：一次设好就少动的东西，点了直接进设置的对应分页。 */
 @Composable
 private fun SettingsDrawer(onPick: (Int) -> Unit) {
     val tones = LocalTones.current
     val pages = listOf(
         Triple("模型", Icons.Outlined.SmartToy, 0), Triple("预设", Icons.Outlined.Description, 1), Triple("用户", Icons.Outlined.Person, 6),
-        Triple("插图", Icons.Outlined.Image, 3), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
+        Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.Palette, GALLERY_TAB), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
         Triple("插件", Icons.Outlined.Extension, 5), Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
     )
     ModalDrawerSheet(drawerContainerColor = tones.side, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {

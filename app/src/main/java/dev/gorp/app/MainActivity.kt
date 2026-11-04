@@ -62,6 +62,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val go = { route: String -> stack.add(route); Unit }
                 val back = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+                // 抽屉「图库」是独立页面，用哨兵 tab 走 GALLERY；其余照旧进设置分页。
+                val openSettings: (Int) -> Unit = { tab ->
+                    if (tab == dev.gorp.app.ui.cards.GALLERY_TAB) go(GALLERY) else go(SETTINGS + tab)
+                }
                 BackHandler(stack.size > 1) { back() }
                 val route = stack.last()
                 // 从对话进设置时对话留在底下（同一个调用点），卡片页面（WebView）不被销毁，回来不用重新加载。
@@ -79,7 +83,7 @@ class MainActivity : ComponentActivity() {
                     val select = { id: String -> stack.removeAll { it.startsWith(CHAT) || it.startsWith(SETTINGS) }; stack.add(CHAT + id); Unit }
                     Box(Modifier.fillMaxSize()) {
                         androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().page().then(if (route.startsWith(SETTINGS)) Modifier.clearAndSetSemantics { } else Modifier)) {
-                            Box(Modifier.width(SIDEBAR)) { CardLibraryScreen(onOpenChat = select, onSettings = { go(SETTINGS + it) }) }
+                            Box(Modifier.width(SIDEBAR)) { CardLibraryScreen(onOpenChat = select, onSettings = openSettings) }
                             androidx.compose.material3.VerticalDivider(color = dev.gorp.app.ui.theme.LocalTones.current.rule)
                             Box(Modifier.weight(1f)) {
                                 if (open != null) key(open) { ChatScreen(open, onBack = { stack.removeAll { it.startsWith(CHAT) } }, onSettings = { go(SETTINGS) }, covered = route.startsWith(SETTINGS), onOpenChat = select) }
@@ -92,6 +96,12 @@ class MainActivity : ComponentActivity() {
                         if (route.startsWith(SETTINGS)) Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                             SettingsScreen(onBack = { back() }, initial = route.removePrefix(SETTINGS).toIntOrNull() ?: -1)
                         }
+                        if (route.startsWith(GALLERY)) Box(Modifier.fillMaxSize()) {
+                            dev.gorp.app.ui.gallery.GalleryScreen(
+                                onOpenChat = { id -> back(); select(id) },
+                                onBack = { back() },
+                            )
+                        }
                     }
                 } else
                 Box(Modifier.fillMaxSize()) {
@@ -102,7 +112,11 @@ class MainActivity : ComponentActivity() {
                         route.startsWith(SETTINGS) -> Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                             SettingsScreen(onBack = { back() }, initial = route.removePrefix(SETTINGS).toIntOrNull() ?: -1)
                         }
-                        chatId == null -> CardLibraryScreen(onOpenChat = { go(CHAT + it) }, onSettings = { go(SETTINGS + it) })
+                        route.startsWith(GALLERY) -> dev.gorp.app.ui.gallery.GalleryScreen(
+                            onOpenChat = { id -> back(); go(CHAT + id) },
+                            onBack = { back() },
+                        )
+                        chatId == null -> CardLibraryScreen(onOpenChat = { go(CHAT + it) }, onSettings = openSettings)
                     }
                 }
                 }
@@ -115,6 +129,7 @@ class MainActivity : ComponentActivity() {
         const val LIBRARY = "library"
         const val SETTINGS = "settings"
         const val CHAT = "chat:"
+        const val GALLERY = "gallery"
         val WIDE = 840.dp
         val WIDER = 1200.dp
         val SIDEBAR = 320.dp
