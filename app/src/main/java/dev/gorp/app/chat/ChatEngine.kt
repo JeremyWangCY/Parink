@@ -358,6 +358,17 @@ class ChatEngine(
         Reviewed(entry, message.content, all.last().id == messageId)
     }
 
+    /**
+     * 评审改坏了正文：用 [Review.Log.Entry.original] 把这一楼退回改前原文，并清掉这一楼的评审记录。
+     * 返回是否真的恢复过（没有记录时 false）。只看文字，不重算变量/表格/纪要——见 G03 缺口。
+     */
+    suspend fun restoreReview(chatId: String, messageId: Long): Boolean {
+        val entry = withContext(Dispatchers.IO) { reviews?.get(chatId, messageId) } ?: return false
+        edit(messageId, entry.original)
+        withContext(Dispatchers.IO) { reviews?.remove(chatId, messageId) }
+        return true
+    }
+
     /** 删掉最后一轮的回复，用同一条玩家输入重新生成；[feedback] 是玩家对这次重写的要求。 */
     fun regenerate(chatId: String, feedback: String? = null) = launchTurn(chatId, feedback?.trim()?.ifBlank { null }) {
         val all = messages.all(chatId)
@@ -1132,19 +1143,36 @@ class ChatEngine(
     /** 某一楼配好的插图。 */
     fun illustrations(chatId: String): List<Record> = illustrator.list(chatId)
 
+    /**
+     * 手动「配图 / 重画」也要过插件页总开关：这两条路直接调 [ImagePlugin]，本来绕过了
+     * `PluginHost.builtins()` 的总开关。关掉时直接提示，别让关了总开关的玩家还被烧一次生图额度。
+     * `plugins` 为 null（单测造引擎）时按开着处理。
+     */
+    private fun imageBlocked(chatId: String): Boolean {
+        if (plugins?.store?.isEnabled("image") != false) return false
+        plugins?.notify(chatId, "image", dev.gorp.app.plugin.PluginEffect.Toast("插图插件已关闭，先到设置 → 插件里打开"))
+        return true
+    }
+
     /** 玩家点某一楼「配图」：不在生成时才画，失败显示在对话底部。 */
-    fun illustrateFloor(chatId: String, messageId: Long) = launchSide(chatId, "插图") {
-        val chat = chats.get(chatId) ?: return@launchSide
-        val history = messages.all(chatId)
-        val index = history.indexOfFirst { it.id == messageId }.takeIf { it >= 0 } ?: return@launchSide
-        val card = card(chat.cardId)
-        pictures.draw(BuiltinPlugin.Turn(chatId, chat.cardId, card, setups.get(chat.cardId), history, pluginContext(chatId, card, history), replyId = messageId, phase = { phase(chatId, it) }), index)
+    fun illustrateFloor(chatId: String, messageId: Long) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, "插图") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            val history = messages.all(chatId)
+            val index = history.indexOfFirst { it.id == messageId }.takeIf { it >= 0 } ?: return@launchSide
+            val card = card(chat.cardId)
+            pictures.draw(BuiltinPlugin.Turn(chatId, chat.cardId, card, setups.get(chat.cardId), history, pluginContext(chatId, card, history), replyId = messageId, phase = { phase(chatId, it) }), index)
+        }
     }
 
     /** 重画一张插图：[prompt] 为 null 时沿用原提示词。新图替换旧图，位置不变。 */
-    fun redraw(chatId: String, record: Record, prompt: String?) = launchSide(chatId, "重画") {
-        val chat = chats.get(chatId) ?: return@launchSide
-        pictures.redraw(chatId, setups.get(chat.cardId), record, prompt)
+    fun redraw(chatId: String, record: Record, prompt: String?) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, "重画") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            pictures.redraw(chatId, setups.get(chat.cardId), record, prompt)
+        }
     }
 
     suspend fun deleteIllustration(chatId: String, id: String) = withContext(Dispatchers.IO) { illustrator.delete(chatId, id) }

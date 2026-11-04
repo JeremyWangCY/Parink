@@ -28,7 +28,7 @@
   - 每轮记一条 `Fix(before, after, changes, kept)`。
   - `BookEdits.merge` 里的序号按改后的书算，原书条数之后依次是新增的条目。对同一条目，edit 和 edit 合并字段；drop 一个新增条目就是去掉它。合并完再用 `parse` 整体校验。
   - 已保存但还能回修的进度（`Run.fixable`），工作台按钮显示「回修」，否则显示「重新改造」。
-- 缺口：不能改开场白（需要时写进阶段要求）。
+- 开场白已可改，也可全屏预览：工作台有 `Step.OPENING` / `Workbench.rewriteOpenings`，结果存 `Profile.openings`，运行时 `ChatEngine.card()` 用 `withOpenings` 套上、`syncOpenings` 同步已有对话首楼；卡库开场白已合入全屏预览（`ui/cards/OpeningPreview.kt` / `OpeningPreviewSheet.kt`），不再是「不能改开场白」。真实缺口改记这三条：① `syncOpenings` 只换首楼正文、不动后续楼的变量快照/记录表/纪要（G09）；② 卡设置关掉「用改造结果」时，已同步的首楼不会自动换回（G14）；③ 导入对话 `openingId` 为空，之后跑工作台会被换成卡的第一个开场白（G26）。
 - 崩溃教训（2026-11-02）：`{{…}}` 这类花括号正则在 Android 的 ICU 上不能直接写，未转义的 `{` `}` 会让 `Workbench` 的静态初始化抛 PatternSyntaxException，整个 App 起不来。JVM 上能过、真机上崩。`RegexCompileTest` 按 ICU 规矩检查项目里手写的正则（花括号必须转义、字符类里不能直接写 `[` 和 `&`），回归测试拦这一类问题。
 - 2026-11-03 工作台合成一页（`WorkbenchSheet`）：没初始化时显示「初始化 / 继续」和步骤；初始化过后主按钮变「改造」，步骤收进可展开的「初始化 · 模型」那一行，重新初始化和清除都要先确认。要求框两种状态都能写：初始化时作为 `Run.request` 每步都带上，改造时就是改造要求。
 - 工作台预设是自己的纯文本（`files/workbench/presets/<名>.md`），可以新建、编辑、删除，内容接在 SYSTEM 后面（【工作台预设】），用来告诉 AI 改完要符合的格式。不再借用聊天预设。
@@ -135,7 +135,7 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - 开关两层：插件页总开关（内置默认开，关掉记 `disabled.json`；骰子是默认关的例外，见 `Builtins.DEFAULT_OFF`），每张卡的细项仍在卡设置里，两边都开才生效。内置插件不能删，外部插件不能用内置的 id。
 - 注册：清单是常量（`Builtins.ALL`，插件页一打开就有），实现由 `GoRPApp` 启动时 `PluginHost.bind`；候选选项要 ChatEngine，建好引擎后再 bind。
 - 已插件化：剧本（`ScriptPlugin`，注记 + 推进整段搬出 ChatEngine；进度面板 `scriptState/seekScript` 还在引擎里）、候选选项（`OptionsPlugin`：回复自带 `<options>` 块就直接记下、不调模型；否则卡开了自动选项才跑选项阶段，生成还是 `ChatEngine.suggest`，手动「要选项」也走它）。
-- 插图（`plugin/ImagePlugin.kt`）：落楼后有出图块就照块画，否则跑插图 agent（卡设置的分镜模型，没选用正文模型）调 `draw_image`，按锚点插在段落后；图只存在 `Illustrations`，不进楼层原文、不发给文字模型；交给插图 agent 的正文先过 `Tags.content`。玩家手动「配图」「重画」经 `ChatEngine.illustrateFloor/redraw` 调同一个插件，插件页关掉总开关只停自动配图。
+- 插图（`plugin/ImagePlugin.kt`）：落楼后有出图块就照块画，否则跑插图 agent（卡设置的分镜模型，没选用正文模型）调 `draw_image`，按锚点插在段落后；图只存在 `Illustrations`，不进楼层原文、不发给文字模型；交给插图 agent 的正文先过 `Tags.content`。玩家手动「配图」「重画」经 `ChatEngine.illustrateFloor/redraw` 调同一个插件；这两条路本来绕过 `PluginHost` 总开关，现在也先查 `plugins.store.isEnabled("image")`，插件页关掉总开关时手动入口直接提示「先打开插件」，不再偷偷生图烧额度（G20）。
 - 范围：只有附加功能做成插件（剧本、候选选项、插图 / 生图、TTS）；构思、正文、联网搜索、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里（联网仍由 `storyTools` 按卡设置的 web 开关给工具）。
 - 还没插件化：TTS（不接进聊天）。
 - 内置插件的细项在卡设置里；骰子是例外，它有自己的面板（`DicePlugin.panel`），见下一节。其余内置插件 `panel` 仍返回空。
@@ -198,6 +198,7 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - 记录表没有再退回 MVU 变量（`chat/DiceStats.kt`，原来的那一层全留着）：有 `角色` 组时按角色分表，没有就整个 `stat_data` 当一个人的属性；`[值, "说明"]` 取 值；「$」开头的元数据键跳过。
 - **查不到就明确失败**，并且说清楚在找什么：「记录表里没有「艾拉」的「游泳」。找的是：表名含 主角/玩家/… 或 重要角色表/NPC/… 的表，名称列含 姓名/名称，还要有一列列名含「属性」；这局导入的表：…；记录表里的角色：…」。脚本层抛 `DiceException`，`getAttributeValue` 按文档口径返回 null。不猜、不给默认值。
 - **不能被表绑死**：没导入记录表、或这局还没填过表时，面板照常打开，只是退回 MVU / 纯掷骰；表读取抛异常也只会降级，不挡面板。
+- **低数据提示**：表里没有数据时，面板在「检定」下明确提示「先跑一轮正文让 AI 填表，或用显式 targetValue」——记录表是正文每轮填出来的，空表不是 bug；急着检定可以在命令里直接写死目标值，不必等填表。不改掷骰引擎规则、不改默认关闭语义。
 
 ### 检定建议与行动选项
 

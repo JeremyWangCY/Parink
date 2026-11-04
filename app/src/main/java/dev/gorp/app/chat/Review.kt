@@ -124,6 +124,13 @@ object Review {
             target.writeText(json.encodeToString(all(chatId).filterKeys { it in alive }))
         }
 
+        /** 恢复原文后清掉这一楼的评审记录，别让对照里留着已作废的 diff；别的楼不受影响。 */
+        @Synchronized fun remove(chatId: String, messageId: Long) {
+            val target = file(chatId)
+            if (!target.exists()) return
+            target.writeText(json.encodeToString(all(chatId) - messageId))
+        }
+
         fun delete(chatId: String) { file(chatId).delete() }
 
         private companion object {

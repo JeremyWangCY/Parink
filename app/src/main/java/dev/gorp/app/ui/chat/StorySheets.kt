@@ -67,14 +67,11 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     var report by remember { mutableStateOf<Debugger.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var applied by remember { mutableStateOf(false) }
-    var reviewed by remember { mutableStateOf<ChatEngine.Reviewed?>(null) }
-    LaunchedEffect(chatId, messageId) { reviewed = app.chats.reviewed(chatId, messageId) }
     ModalBottomSheet(onDismissRequest = { job?.cancel(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            reviewed?.let { ReviewDiff(it) { feedback -> app.chats.regenerate(chatId, feedback); job?.cancel(); onDismiss() } }
             OutlinedTextField(
                 problem, { problem = it },
                 label = { Text("哪里不对") },
@@ -134,9 +131,9 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     }
 }
 
-/** 评审：分数、改不掉的问题、改前改后对照；最后一楼可以按问题重写。 */
+/** 评审：分数、改不掉的问题、改前改后对照；可以一键恢复原文，最后一楼还能按问题重写。 */
 @Composable
-private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRewrite: (String) -> Unit) {
+private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onRewrite: (String) -> Unit) {
     val tones = LocalTones.current
     val added = androidx.compose.ui.graphics.Color(0xFF22A06B)
     val removed = MaterialTheme.colorScheme.error
@@ -151,6 +148,7 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRewrite: (String) -> Uni
             color = if (low) removed else MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
+        TextButton(onClick = onRestore) { Text("恢复原文") }
         if (reviewed.last && entry.issues.isNotEmpty()) {
             TextButton(onClick = { onRewrite(entry.issues.joinToString("；")) }) { Text("按问题重写") }
         }
@@ -168,6 +166,56 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRewrite: (String) -> Uni
                     TextDiff.Kind.ADDED -> Text("+ " + line.text, style = MaterialTheme.typography.bodySmall, color = added)
                     TextDiff.Kind.REMOVED -> Text("- " + line.text, style = MaterialTheme.typography.bodySmall, color = removed)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 评审对照：独立菜单项，不再藏在调试「日志」里。看改前改后、按问题重写、一键恢复原文。
+ * 恢复走 [ChatEngine.restoreReview]（写回 original 并清掉该楼评审记录），只改文字，不重算状态。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
+    val app = LocalContext.current.applicationContext as GoRPApp
+    val scope = rememberCoroutineScope()
+    val tones = LocalTones.current
+    var reviewed by remember { mutableStateOf<ChatEngine.Reviewed?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(chatId, messageId) {
+        reviewed = app.chats.reviewed(chatId, messageId)
+        loaded = true
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.pageBottom) {
+        Column(
+            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val current = reviewed
+            if (current == null) {
+                if (!loaded) CircularProgressIndicator() else Text("这一楼没有评审记录", color = tones.faint)
+            } else {
+                Text("评审对照", style = MaterialTheme.typography.titleMedium)
+                ReviewDiff(
+                    current,
+                    onRestore = {
+                        if (!busy) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val ok = app.chats.restoreReview(chatId, messageId)
+                                    android.widget.Toast.makeText(app, if (ok) "已恢复原文并清掉评审记录" else "没有评审记录", android.widget.Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    onRewrite = { feedback -> app.chats.regenerate(chatId, feedback); onDismiss() },
+                )
             }
         }
     }

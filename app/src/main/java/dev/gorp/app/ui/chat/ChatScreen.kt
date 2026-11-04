@@ -145,6 +145,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var viewing by remember { mutableStateOf<Pair<java.io.File, Record>?>(null) }
     var prompting by remember { mutableStateOf<Record?>(null) }
     var debugging by remember { mutableStateOf<MessageEntity?>(null) }
+    /** 独立打开的评审对照（不再藏在「日志」里）。 */
+    var reviewing by remember { mutableStateOf<MessageEntity?>(null) }
     var reading by remember { mutableStateOf(false) }
     var plugging by remember { mutableStateOf(false) }
     val round by model.round.collectAsStateWithLifecycle()
@@ -178,6 +180,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     }
 
     debugging?.let { DebugSheet(chatId, it.id) { debugging = null } }
+    reviewing?.let { ReviewSheet(chatId, it.id) { reviewing = null } }
     peeking?.let { section ->
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { peeking = null }, containerColor = LocalTones.current.pageBottom) {
             StatePanel(chatId, Modifier.fillMaxWidth().heightIn(min = 160.dp), summaries = section == "摘要", state = section != "摘要")
@@ -217,6 +220,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
                             DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
                             messages.lastOrNull { it.role != "user" }?.let { last ->
+                                DropdownMenuItem(text = { Text("评审对照") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { more = false; reviewing = last })
                                 DropdownMenuItem(text = { Text("日志") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
                             }
                             DropdownMenuItem(text = { Text("卡设置") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { more = false; configuring = true })
@@ -232,7 +236,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         },
         bottomBar = {
             Column(Modifier.navigationBarsPadding().imePadding()) {
-                if (model.options.isNotEmpty() && generation == null) Chips(model.options) { model.input = it }
+                if (model.options.isNotEmpty() && generation == null) Chips(model.options, onPick = { model.input = it }, onDismiss = model::dismissOptions)
                 if (model.scriptButtons.isNotEmpty()) ScriptButtons(model.scriptButtons, model::clickScriptButton)
                 val last = messages.lastOrNull()
                 if (!running && model.input.isBlank() && last != null && last.role != "user") QuickBar(
@@ -307,6 +311,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onSuggest = model::suggestOptions,
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
                     onDebug = { debugging = message },
+                    onReview = { reviewing = message },
                     images = images[messages.indexOf(message)].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
                     onImage = { viewing = it },
                     onImageAction = { record, action ->
@@ -567,7 +572,7 @@ private fun Toolbox(tools: List<Tool>, onDismiss: () -> Unit) {
 }
 
 /** 酒馆助手脚本的按钮，一行横排在输入框上方。 */
-/** 候选行动：竖排的描边圆角条，点一下填进输入框，可以改了再发。超过两条可以展开。 */
+/** 候选行动：竖排的描边圆角条，点一下填进输入框；默认露 4 条，其余可展开；「×」只对这一楼关掉。 */
 /** 分支树：缩进表示从哪一楼分出来，当前对话加粗，点别的切过去。 */
 @Composable
 private fun BranchTree(nodes: List<dev.gorp.app.chat.Branches.Node>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
@@ -612,11 +617,21 @@ private fun QuickBar(onContinue: () -> Unit, onRegenerate: () -> Unit, onIllustr
 }
 
 @Composable
-private fun Chips(items: List<String>, onPick: (String) -> Unit) {
+private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val tones = LocalTones.current
     var all by remember(items) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        (if (all) items else items.take(2)).forEach { item ->
+        // 右上角「×」：只对这一楼关掉候选选项，下一轮新楼自然重新出现。
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("候选行动", style = MaterialTheme.typography.labelMedium, color = tones.faint, modifier = Modifier.weight(1f))
+            Text(
+                "×",
+                style = MaterialTheme.typography.titleMedium,
+                color = tones.faint,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onDismiss).padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        (if (all) items else items.take(4)).forEach { item ->
             Row(
                 Modifier
                     .clip(Radius.md)
@@ -629,8 +644,8 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
         }
-        if (items.size > 2 && !all) Text(
-            "还有 ${items.size - 2} 条",
+        if (items.size > 4 && !all) Text(
+            "还有 ${items.size - 4} 条",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.clip(CircleShape).clickable { all = true }.padding(8.dp, 4.dp),
@@ -701,6 +716,8 @@ private fun MessageItem(
     onSuggest: () -> Unit,
     onIllustrate: (() -> Unit)?,
     onDebug: () -> Unit,
+    /** 独立打开的评审对照。 */
+    onReview: () -> Unit,
     onImage: (Pair<java.io.File, Record>) -> Unit,
     onImageAction: (Record, ImageAction) -> Unit,
     onEdit: () -> Unit,
@@ -751,6 +768,7 @@ private fun MessageItem(
                     DropdownMenuItem(text = { Text("重写纪要表") }, onClick = { onRefillPeriodic(); menu = false })
                 }
                 onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
+                DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
                 DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
                 DropdownMenuItem(text = { Text("从这里分支") }, onClick = { onFork(); menu = false })
                 DropdownMenuItem(text = { Text("从这里删除") }, onClick = { onRewind(); menu = false })
@@ -771,6 +789,16 @@ private fun MessageItem(
                     }
                     Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, if (current < count - 1) "下一版" else "再生成一版", { onSwipe(1) })
                 }
+            }
+        } else if (!user && Swipes.decode(message.swipes).size > 1) {
+            // 历史楼存过多版也能左右切：ChatEngine.swipe 本来就支持任意 messageId，原来只放行最后一楼。
+            val count = Swipes.decode(message.swipes).size
+            val current = message.swipeId.coerceIn(0, count - 1)
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Action(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
+                Text("${current + 1}/$count", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint)
+                // 最后一版往右不调 onSwipe(1)：model.swipe 失败时会去重新生成最后一楼，那是历史楼不该触发的。
+                Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一版", { onSwipe(1) }, enabled = current < count - 1)
             }
         }
     }

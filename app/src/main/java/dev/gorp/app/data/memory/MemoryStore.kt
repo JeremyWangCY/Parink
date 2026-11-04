@@ -60,6 +60,26 @@ class MemoryStore(private val root: File) {
         write(chatId, memory.copy(summaries = memory.summaries.filter { it.to < summary.from } + summary))
     }
 
+    /**
+     * 玩家手改一段纪要：按 [from]（楼层 id 区间起点）定位，只换文字，区间和其它条不动；
+     * 没有这一条时补一条（按 from 排好序）。给状态面板「编辑纪要」用。
+     */
+    @Synchronized
+    fun putSummary(chatId: String, alive: Set<Long>, from: Long, to: Long, text: String) {
+        val memory = load(chatId, alive)
+        val found = memory.summaries.any { it.from == from }
+        val next = memory.summaries.map { if (it.from == from) it.copy(to = to, text = text) else it }
+            .let { if (found) it else (it + Summary(from, to, text)).sortedBy { summary -> summary.from } }
+        write(chatId, memory.copy(summaries = next))
+    }
+
+    /** 删掉从 [from] 开始的那一段纪要（玩家点「删除」）。 */
+    @Synchronized
+    fun removeSummary(chatId: String, alive: Set<Long>, from: Long) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(summaries = memory.summaries.filter { it.from != from }))
+    }
+
     @Synchronized
     fun putTables(chatId: String, alive: Set<Long>, tables: Tables) {
         val memory = load(chatId, alive)
