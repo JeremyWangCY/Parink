@@ -36,16 +36,16 @@ import kotlin.math.roundToInt
  * 贴在右边的一列短横线，最早的在上；当前看到的那一轮是主色、更长。点一下跳过去，按住上下拖能预览每一轮玩家说了什么，松手跳转。
  */
 @Composable
-internal fun TurnRail(turns: List<String>, current: Int, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
-    if (turns.size < 2) return
+internal fun TurnRail(count: Int, textAt: (Int) -> String, current: Int, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
+    if (count < 2) return
     val tones = LocalTones.current
     val primary = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     var height by remember { mutableStateOf(1) }
     var hover by remember { mutableStateOf<Int?>(null) }
     val pad = with(density) { 6.dp.toPx() }
-    fun at(y: Float): Int = (((y - pad) / (height - 2 * pad).coerceAtLeast(1f)) * (turns.size - 1)).roundToInt().coerceIn(0, turns.lastIndex)
-    fun y(index: Int): Float = pad + (height - 2 * pad) * index / (turns.size - 1).toFloat()
+    fun at(y: Float): Int = (((y - pad) / (height - 2 * pad).coerceAtLeast(1f)) * (count - 1)).roundToInt().coerceIn(0, count - 1)
+    fun y(index: Int): Float = pad + (height - 2 * pad) * index / (count - 1).toFloat()
 
     Box(modifier.fillMaxHeight().onSizeChanged { height = it.height }) {
         Canvas(
@@ -53,8 +53,8 @@ internal fun TurnRail(turns: List<String>, current: Int, onJump: (Int) -> Unit, 
                 .align(Alignment.CenterEnd)
                 .width(22.dp)
                 .fillMaxHeight()
-                .pointerInput(turns.size) { detectTapGestures { onJump(at(it.y)) } }
-                .pointerInput(turns.size) {
+                .pointerInput(count) { detectTapGestures { onJump(at(it.y)) } }
+                .pointerInput(count) {
                     detectVerticalDragGestures(
                         onDragStart = { hover = at(it.y) },
                         onDragEnd = { hover?.let(onJump); hover = null },
@@ -63,11 +63,11 @@ internal fun TurnRail(turns: List<String>, current: Int, onJump: (Int) -> Unit, 
                 },
         ) {
             // 楼层太多时标记会挤成一片，按像素抽稀，当前的和悬停的总是画出来。
-            val step = ((turns.size * 4.dp.toPx()) / size.height).coerceAtLeast(1f)
+            val step = ((count * 4.dp.toPx()) / size.height).coerceAtLeast(1f)
             var next = 0f
-            turns.indices.forEach { index ->
+            repeat(count) { index ->
                 val focused = index == current || index == hover
-                if (!focused && index < next) return@forEach
+                if (!focused && index < next) return@repeat
                 if (!focused) next = index + step
                 val length = if (focused) 14.dp.toPx() else 7.dp.toPx()
                 val y = y(index)
@@ -89,7 +89,7 @@ internal fun TurnRail(turns: List<String>, current: Int, onJump: (Int) -> Unit, 
                 modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(-with(density) { 30.dp.roundToPx() }, top) }.widthIn(max = 220.dp),
             ) {
                 Text(
-                    "${index + 1} · ${turns[index]}",
+                    "${index + 1} · ${textAt(index)}",
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

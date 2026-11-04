@@ -119,6 +119,12 @@ class ChatEngine(
 
     private val scriptCache = java.util.concurrent.ConcurrentHashMap<String, List<ScriptLayer.Script>>()
 
+    /** 每楼 [Turn] 的缓存：几千楼的对话不再对每一楼重跑一遍 [Mvu.forPrompt]。 */
+    private val turnCache = TurnCache(TURN_CACHE)
+
+    /** 整段历史转 [Turn]，命中缓存的不再跑正则；传进来的是同一份列表时是纯查表。 */
+    fun turns(history: List<MessageEntity>): List<Turn> = turnCache.of(history)
+
     fun observeChats(cardId: String) = chats.observeForCard(cardId)
     fun observeRecent() = chats.observeRecent()
     fun observeMessages(chatId: String) = messages.observe(chatId)
@@ -392,7 +398,7 @@ class ChatEngine(
         val current = message.swipeId.coerceIn(versions.indices)
         val target = current + step
         val version = versions.getOrNull(target) ?: return false
-        val alive = withContext(Dispatchers.IO) { messages.all(chatId).map { it.id }.toSet() }
+        val alive = withContext(Dispatchers.IO) { messages.ids(chatId).toSet() }
         val currentMemory = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
         // 切换前：把当前楼这份（当前显示版）的表 / 选项收进当前版，避免切走就丢。
         val currentTables = currentMemory.tables.lastOrNull { it.at == message.id }?.data
@@ -527,8 +533,10 @@ class ChatEngine(
             withContext(Dispatchers.Default) {
                 val variables = TemplateVariables(globals.load(), floor.local, floor.message)
                 // 显示用原文：变量块和状态栏占位留给卡片正则处理。
-                val turns = history.mapIndexed { i, message -> if (i == index) turn(message).copy(text = message.content) else turn(message) }
-                MessageRenderer.render(card, settings.userName.value, turns, index, templates, variables, chatId)
+                // Turn 走缓存：原来每渲染一楼都要把整段历史重新过一遍正则，几千楼时是平方级的开销。
+                val list = turns(history).toMutableList()
+                list[index] = list[index].copy(text = history[index].content)
+                MessageRenderer.render(card, settings.userName.value, list, index, templates, variables, chatId)
             }
         } catch (e: CancellationException) {
             throw e
@@ -544,20 +552,23 @@ class ChatEngine(
         val card = card(chat.cardId)
         val user = settings.userName.value.ifBlank { "你" }
         val macros = Macros(settings.userName.value, card.name)
-        val frames = history.map { message ->
+        // 几千楼的对话整段塞进 JSON 会有好几 MB，光序列化就要几百毫秒、还整份驻留内存；
+        // 卡片页面只看最近这一屏，超过这个数的旧楼只留角色和变量，正文留空。
+        val firstText = (history.size - FRAME_TEXT_FLOORS).coerceAtLeast(0)
+        val frames = history.mapIndexed { index, message ->
             val floor = message.variables?.let(FloorVariables::decode)
             val opening = message.seq == 0 && message.role == OPENING && card.openings.size > 1
             CardFrames.FrameMessage(
                 if (message.role == "user") "user" else "assistant",
                 if (message.role == "user") user else card.name,
-                message.content,
+                if (index >= firstText) message.content else "",
                 floor?.message,
                 swipes = if (opening) card.openings.map { Mvu.strip(macros.render(it.text).trim()) } else null,
                 swipeId = if (opening) card.openings.indexOfFirst { it.id == chat.openingId }.coerceAtLeast(0) else 0,
             )
         }
         val local = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).local
-        return CardFrames.data(frames, local, globals.load(), user, card.name, chatId, worldbooks(chat.cardId))
+        return CardFrames.data(frames, local, globals.load(), user, card.name, chatId, worldbooks(chat.cardId), truncatedBefore = firstText)
     }
 
     private fun launchTurn(chatId: String, feedback: String? = null, prepare: suspend () -> Unit) {
@@ -584,8 +595,11 @@ class ChatEngine(
                 // 只发最近几轮原文，更早的由总结和记录表代替。
                 val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
                 val start = windowStart(history, setup.window, remembered)
-                val turns = history.drop(start).map(::turn)
-                val older = olderSummaries(history.map { it.id }, start, remembered.summaries)
+                // 窗口按轮算、轮可以很长：再按字符预算裁一次，免得一次请求顶爆上下文。
+                // Turn 走缓存，几千楼时这里不再对每一楼重跑一遍正则。
+                val allTurns = turns(history)
+                val (turns, dropped) = Stages.fitBudget(allTurns.subList(start, allTurns.size))
+                val older = olderSummaries(history.map { it.id }, start + dropped, remembered.summaries)
                 val recall = Stages.memory(older, sheets(chat.cardId), remembered.latestTables, turns.takeLast(RECALL_TURNS).joinToString("\n") { it.text })
                 val threads = threadsFile(chatId)?.let { Threads(it, history.size + 1) }
                 val tools = if (setup.tools) storyTools(card, setup, history, base, remembered, sheets(chat.cardId), threads) else null
@@ -855,7 +869,7 @@ class ChatEngine(
                 state.update { it + (chatId to Generation(error = "手改没保存：${failures.joinToString("；")}", side = true)) }
                 return@launch
             }
-            val alive = messages.all(chatId).map { it.id }.toSet()
+            val alive = messages.ids(chatId).toSet()
             withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
             bumpTables()
         }
@@ -981,7 +995,7 @@ class ChatEngine(
         val prompt = stagePrompt(card, setup.options, turns) { base -> Stages.options(base, context(card, emptyList(), turns), settings.userName.value, ahead) }
         val items = Stages.optionsList(ask(model(setup, setup.options), prompt))
         check(items.isNotEmpty()) { "模型没有给出选项" }
-        val alive = messages.all(chatId).map { it.id }.toSet()
+        val alive = messages.ids(chatId).toSet()
         withContext(Dispatchers.IO) { memory.putOptions(chatId, alive, MemoryStore.Options(reply.id, items)) }
     }
 
@@ -1037,7 +1051,7 @@ class ChatEngine(
 
     /** 这一局最新的填表结果（骰子的属性从这里读，和正文、工具看到的是同一份）。 */
     suspend fun latestTables(chatId: String): TableData = withContext(Dispatchers.IO) {
-        memory.load(chatId, messages.all(chatId).map { it.id }.toSet()).latestTables
+        memory.load(chatId, messages.ids(chatId).toSet()).latestTables
     }
 
     /** 当前可用的候选行动：只认最后一楼的。 */
@@ -1206,7 +1220,7 @@ class ChatEngine(
 
     /** regenerate / rewind 的 truncate 之后清理失效楼层的插图（含该楼所有版本的 PNG）。旧数据 messageId 为 null 保守保留。 */
     private suspend fun pruneIllustrations(chatId: String) = withContext(Dispatchers.IO) {
-        val live = messages.all(chatId).map { it.id }.toSet()
+        val live = messages.ids(chatId).toSet()
         illustrator.prune(chatId, live)
     }
 
@@ -1276,6 +1290,10 @@ class ChatEngine(
         const val IMPORTED_OPENING = "__imported__"
         private const val TAG = "GoRP"
         private const val SETTLE_ATTEMPTS = 2
+        /** 每楼 Turn 缓存的上限（几十楼的窗口够用，几万楼也不会一直涨）。 */
+        private const val TURN_CACHE = 4096
+        /** 卡片页面带最近这么多楼的正文；再往前的只留角色，正文留空。 */
+        private const val FRAME_TEXT_FLOORS = 300
         /** 候选选项读最近几楼。 */
         private const val OPTION_TURNS = 6
         /** 按行触发的表在最近几楼里找主键。 */

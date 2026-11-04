@@ -71,6 +71,14 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq")
     suspend fun all(chatId: String): List<MessageEntity>
 
+    /** 只要楼号，不要正文：几千楼时省掉整表正文的读取和字符串分配。 */
+    @Query("SELECT id FROM messages WHERE chatId = :chatId ORDER BY seq")
+    suspend fun ids(chatId: String): List<Long>
+
+    /** 最近 [limit] 楼的窗口（按 seq 正序返回，含 [swipes]）；几千楼的对话只读尾巴，不再整表读一遍。 */
+    @Query("SELECT * FROM (SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq DESC LIMIT :limit) ORDER BY seq")
+    suspend fun tail(chatId: String, limit: Int): List<MessageEntity>
+
     @Query("SELECT COALESCE(MAX(seq), -1) FROM messages WHERE chatId = :chatId")
     suspend fun lastSeq(chatId: String): Int
 

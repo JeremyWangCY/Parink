@@ -97,8 +97,14 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     private val templated = mutableMapOf<Long, Pair<Int, String?>>()
 
-    /** 每楼正则和分段的结果：长楼层在真机上过一遍正则要几秒，原文、深度、规则和变量都没变就不重跑。 */
-    private val regexed = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, List<CardRegex.Segment>>>()
+    /**
+     * 每楼分段结果对应的输入指纹（正文、深度、规则、变量、用户名）。分段结果本身留在 [shown] 里，
+     * 这里只留一个 Int，避免再存一份正文（几千楼的对话一份就是几十 MB）。
+     */
+    private val renderedAt = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    /** 出过 HTML 的楼层：决定还要不要给卡片页面备数据。 */
+    private val htmlFloors: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** 提示词面板；null 为关闭。 */
     var inspector by mutableStateOf<Inspector?>(null)
@@ -186,37 +192,55 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         val chat = engine.chat(chatId) ?: return
         val card = engine.card(chat.cardId)
         val scripts = CardRegex.scripts(card, engine.preset(chat.cardId))
-        // 每一楼用自己那一份变量快照展开宏：卡的正则里常见 {{体力}} 这类写法，靠 stat_data 取值。
-        fun macrosAt(index: Int) = Macros(
-            app.settings.userName.value, card.name,
-            values = Mvu.macroValues(FloorVariables.decode(list.take(index + 1).lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject),
-        )
-        for (index in (list.size - MessageRenderer.DEPTH).coerceAtLeast(0) until list.size) {
-            val message = list[index]
-            // 内容或所用的变量快照变了才重跑模板。
-            val source = Objects.hash(message.content, list.take(index + 1).lastOrNull { it.variables != null }?.variables)
+        val n = list.size
+        val name = app.settings.userName.value
+        // 每楼生效的变量快照：从头带一位算一遍就够。原来每楼都要 list.take(index + 1) 再回扫，
+        // 几千楼时是平方级的分配和扫描，几万楼直接卡死。
+        val vars = arrayOfNulls<String>(n)
+        var carry: String? = null
+        for (i in 0 until n) {
+            list[i].variables?.let { carry = it }
+            vars[i] = carry
+        }
+        // 模板只跑最近 DEPTH 楼，和上游的 depth_limit 一个意思；更早的楼层沿用上次的结果。
+        val first = (n - MessageRenderer.DEPTH).coerceAtLeast(0)
+        for (i in first until n) {
+            val message = list[i]
+            val source = Objects.hash(message.content, vars[i])
             if (templated[message.id]?.first == source) continue
-            templated[message.id] = source to engine.display(chatId, list, index)
+            templated[message.id] = source to engine.display(chatId, list, i)
         }
-        var html = false
-        val next = withContext(Dispatchers.Default) {
-            list.mapIndexed { index, message ->
-                // 先过卡片正则（它可能把变量块换成日志面板），没被处理的变量块再去掉，统一标签再按表拆包或隐藏。
+        val ids = HashSet<Long>(n * 2)
+        for (message in list) ids += message.id
+        // 宏按楼取变量快照，用到了才建（几千楼全建一遍也是一笔开销）。
+        val macros = arrayOfNulls<Macros>(n)
+        fun macrosAt(index: Int): Macros = macros[index] ?: Macros(
+            name, card.name,
+            values = Mvu.macroValues(FloorVariables.decode(vars[index]).message[Mvu.STAT] as? JsonObject),
+        ).also { macros[index] = it }
+        // 只有指纹变了的楼层才重跑正则；[shown] 的写入留在主线程，快照状态别在后台改。
+        val dirty = withContext(Dispatchers.Default) {
+            val out = ArrayList<Pair<Long, List<CardRegex.Segment>>>(16)
+            for (i in 0 until n) {
+                val message = list[i]
                 val text = templated[message.id]?.second ?: message.content
-                val depth = list.lastIndex - index
-                val key = Objects.hash(text, message.role, depth, scripts, list.take(index + 1).lastOrNull { it.variables != null }?.variables, app.settings.userName.value)
-                val segments = regexed[message.id]?.takeIf { it.first == key }?.second
-                    ?: CardRegex.segments(dev.gorp.app.chat.Tags.display(Mvu.strip(CardRegex.apply(text, scripts, message.role == "user", depth, display = true, macrosAt(index)))))
-                        .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
-                        .also { regexed[message.id] = key to it }
-                if (segments.any { it is CardRegex.Segment.Html }) html = true
-                message.id to segments
+                val depth = n - 1 - i
+                val key = Objects.hash(text, message.role, depth, scripts, vars[i], name)
+                if (renderedAt[message.id] == key) continue
+                // 先过卡片正则（它可能把变量块换成日志面板），没被处理的变量块再去掉，统一标签再按表拆包或隐藏。
+                val segments = CardRegex.segments(dev.gorp.app.chat.Tags.display(Mvu.strip(CardRegex.apply(text, scripts, message.role == "user", depth, display = true, macrosAt(i)))))
+                    .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
+                renderedAt[message.id] = key
+                if (segments.any { it is CardRegex.Segment.Html }) htmlFloors += message.id else htmlFloors -= message.id
+                out += message.id to segments
             }
+            out
         }
-        frameData = if (html || this.scripts.isNotEmpty()) engine.frameData(chatId, list) else null
-        shown.keys.retainAll(list.map { it.id }.toSet())
-        regexed.keys.retainAll(list.map { it.id }.toSet())
-        next.forEach { (id, segments) -> if (shown[id] != segments) shown[id] = segments }
+        frameData = if (htmlFloors.isNotEmpty() || this.scripts.isNotEmpty()) engine.frameData(chatId, list) else null
+        shown.keys.retainAll(ids)
+        renderedAt.keys.retainAll(ids)
+        htmlFloors.retainAll(ids)
+        dirty.forEach { (id, segments) -> if (shown[id] != segments) shown[id] = segments }
     }
 
     /** 卡片页面发来的动作（对照 triggerSlash 的 /send、/setinput、/trigger）。 */

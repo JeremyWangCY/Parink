@@ -38,15 +38,16 @@ import dev.gorp.app.ui.theme.Radius
  */
 @Composable
 fun RichText(text: String, modifier: Modifier = Modifier) {
-    val blocks = remember(text) { parse(text) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val code = MaterialTheme.colorScheme.surfaceContainerHigh
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { block ->
+    // 解析和行内样式都跟着正文缓存：几千楼的对话里，正文一长每帧重算一遍就会拖住滚动。
+    val blocks = remember(text, muted, code) { parse(text).map { block -> block to styled(block, muted, code) } }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        blocks.forEach { (block, body) ->
             when (block) {
-                is Block.Paragraph -> Text(inline(block.text, muted, code), style = MaterialTheme.typography.bodyLarge)
+                is Block.Paragraph -> Text(body ?: AnnotatedString(block.text), style = MaterialTheme.typography.bodyLarge)
                 is Block.Heading -> Text(
-                    inline(block.text, muted, code),
+                    body ?: AnnotatedString(block.text),
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = when (block.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 16.sp },
@@ -54,11 +55,11 @@ fun RichText(text: String, modifier: Modifier = Modifier) {
                 )
                 is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(LocalTones.current.rule, Radius.xs))
-                    Text(inline(block.text, muted, code), style = MaterialTheme.typography.bodyLarge, color = muted, modifier = Modifier.padding(start = 12.dp))
+                    Text(body ?: AnnotatedString(block.text), style = MaterialTheme.typography.bodyLarge, color = muted, modifier = Modifier.padding(start = 12.dp))
                 }
                 is Block.Item -> Row {
                     Text(block.marker, style = MaterialTheme.typography.bodyLarge, color = muted, modifier = Modifier.width(22.dp))
-                    Text(inline(block.text, muted, code), style = MaterialTheme.typography.bodyLarge)
+                    Text(body ?: AnnotatedString(block.text), style = MaterialTheme.typography.bodyLarge)
                 }
                 is Block.Code -> Box(
                     Modifier.fillMaxWidth().background(code, Radius.md).horizontalScroll(rememberScrollState()).padding(14.dp, 12.dp),
@@ -69,6 +70,16 @@ fun RichText(text: String, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** 每个块的行内样式；代码块和分隔线直接用原文 / 不画文字。 */
+private fun styled(block: Block, muted: Color, code: Color): AnnotatedString? = when (block) {
+    is Block.Paragraph -> inline(block.text, muted, code)
+    is Block.Heading -> inline(block.text, muted, code)
+    is Block.Quote -> inline(block.text, muted, code)
+    is Block.Item -> inline(block.text, muted, code)
+    is Block.Code -> null
+    Block.Rule -> null
 }
 
 private sealed interface Block {
@@ -131,12 +142,15 @@ private fun parse(text: String): List<Block> {
     return blocks
 }
 
+/** 行内标记按长度优先匹配，顺序不能乱：先长后短，否则 ** 会被当成两个 *。 */
+private val INLINE_TOKENS = listOf("**", "__", "~~", "`", "*", "_")
+
 /** 行内：**粗** __粗__ *斜* _斜_ ~~删~~ `码`。成对才生效。 */
 private fun inline(text: String, muted: Color, codeBackground: Color): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
-        val rest = text.substring(i)
-        val token = listOf("**", "__", "~~", "`", "*", "_").firstOrNull { rest.startsWith(it) }
+        // 这里原来每前进一个字符就 substring 一次尾部（O(n²) 的拷贝）：几万字的楼层会卡住滚动。
+        val token = INLINE_TOKENS.firstOrNull { text.startsWith(it, i) }
         if (token != null) {
             val end = text.indexOf(token, i + token.length)
             // _ 只在词边界生效，避免把 snake_case 拆开。

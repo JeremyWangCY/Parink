@@ -277,7 +277,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             )
         },
         bottomBar = {
-            Column(Modifier.navigationBarsPadding().imePadding()) {
+            // 候选行动、脚本按钮、快捷条都是按条件出现的，高度会变；不铺底色的话正文会从缝里透出来。
+            Column(
+                Modifier
+                    .background(MaterialTheme.colorScheme.background)
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
                 if (model.options.isNotEmpty() && generation == null) Chips(model.options, onPick = { model.input = it }, onDismiss = model::dismissOptions)
                 if (model.scriptButtons.isNotEmpty()) ScriptButtons(model.scriptButtons, model::clickScriptButton)
                 val last = messages.lastOrNull()
@@ -298,11 +304,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         },
     ) { padding ->
         val illustrations by model.illustrations.collectAsStateWithLifecycle()
+        // 楼层号查一次表就够：原来每渲染一楼都要 messages.indexOf(message)，几千楼时是平方级扫描。
+        val indexById = remember(messages) { messages.withIndex().associate { it.value.id to it.index } }
         Box(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
             state = list,
             reverseLayout = true,
-            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 16.dp),
+            contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 24.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             generation?.let { current ->
@@ -330,15 +338,17 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 // 换轮（回复 → 下一条玩家消息）留大间距，同一轮内部留小间距。
                 val newer = reversed.getOrNull(index - 1)
                 val gap = if (newer == null) 0.dp else if (newer.role == "user") 28.dp else 14.dp
+                // 正则还没跑到的楼层用原文兜底；Mvu.strip 是整段正则，按楼缓存，别每次重组都重跑一遍。
+                val plain = remember(message.id, message.content) { listOf(CardRegex.Segment.Text(Mvu.strip(message.content))) }
                 MessageItem(
                     message,
-                    shown = model.shown[message.id] ?: listOf(CardRegex.Segment.Text(Mvu.strip(message.content))),
+                    shown = model.shown[message.id] ?: plain,
                     frame = { html ->
                         frameData?.let {
                             key(html) {
                                 CardFrame(
                                     html,
-                                    CardFrames.forMessage(it, messages.indexOf(message)),
+                                    CardFrames.forMessage(it, indexById[message.id] ?: 0),
                                     model::frameAction,
                                 )
                             }
@@ -388,7 +398,9 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 }
             }
             TurnRail(
-                turns = userAt.map { messages[it].content.trim().replace('\n', ' ') },
+                count = userAt.size,
+                // 只有悬停的那一枚才需要文字，别为了导航条把几千楼的正文各复制一遍。
+                textAt = { turn -> messages[userAt[turn]].content.trim().replace('\n', ' ') },
                 current = current,
                 onJump = { turn ->
                     listScope.launch { scrollToMessage(messages[userAt[turn]].id) }
@@ -592,14 +604,14 @@ private fun Composer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onTools, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onTools, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.AddCircleOutline, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
             }
             val enabled = running || text.isNotBlank()
             Box(
                 Modifier
                     .padding(start = 6.dp)
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(if (enabled) colors.primary else colors.surfaceContainerHighest)
                     .clickable(enabled = enabled, onClick = if (running) onStop else onSend),
@@ -609,7 +621,7 @@ private fun Composer(
                     if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
                     contentDescription = if (running) "停止" else "发送",
                     tint = if (enabled) colors.onPrimary else tones.faint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -800,7 +812,11 @@ private fun MessageItem(
     var menu by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val user = message.role == "user"
-    val copy = { clipboard.setText(AnnotatedString(Mvu.strip(message.content))) }
+    val context = LocalContext.current
+    val copy = {
+        clipboard.setText(AnnotatedString(Mvu.strip(message.content)))
+        android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+    }
     Column(modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         Box {
             val press = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
@@ -808,12 +824,16 @@ private fun MessageItem(
                 Surface(
                     color = LocalTones.current.bubble,
                     shape = Radius.lg,
-                    modifier = Modifier.padding(start = 48.dp).widthIn(max = 320.dp).clip(Radius.lg).then(press),
+                    modifier = Modifier.padding(start = 40.dp).widthIn(max = 360.dp).clip(Radius.lg).then(press),
                 ) {
                     Column(Modifier.padding(16.dp, 10.dp)) { Segments(shown, frame) }
                 }
             } else {
-                Column(Modifier.fillMaxWidth().then(press), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // 阅读宽度上限：平板和折叠屏上正文不拉到整屏宽，一行别超过 40 来个汉字。
+                Column(
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth().then(press),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     val show: @Composable (Pair<java.io.File, Record>) -> Unit = { image -> Illustration(image.first, image.second, onClick = { onImage(image) }, onAction = { onImageAction(image.second, it) }) }
                     // 插图 agent 的图按锚点插在那一段后面；正文自带出图块的图在块原处；都找不到位置的放楼尾。
                     val (pieces, loose) = remember(shown, images) {
@@ -890,7 +910,12 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
             model = coil.request.ImageRequest.Builder(LocalContext.current).data(file).memoryCacheKey("${record.id}:${record.createdAt}").diskCacheKey("${record.id}:${record.createdAt}").build(),
             contentDescription = record.prompt,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).clip(Radius.lg).combinedClickable(onClick = onClick, onLongClick = { menu = true }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .background(LocalTones.current.raised)
+                .clip(Radius.lg)
+                .combinedClickable(onClick = onClick, onLongClick = { menu = true }),
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
             listOf(

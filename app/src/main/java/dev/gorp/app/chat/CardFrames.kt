@@ -32,6 +32,8 @@ object CardFrames {
         charName: String,
         chatId: String,
         worldbooks: JsonObject = JsonObject(emptyMap()),
+        /** 大于 0 表示这之前的楼层正文没带过来（长对话只带尾部），页面可以据此提示只读尾部。 */
+        truncatedBefore: Int = 0,
     ): JsonObject =
         buildJsonObject {
             put(
@@ -57,6 +59,7 @@ object CardFrames {
             put("charName", charName)
             put("chatId", chatId)
             put("worldbooks", worldbooks)
+            if (truncatedBefore > 0) put("truncatedBefore", truncatedBefore)
         }
 
     /** 某一楼的页面数据：共享数据加上当前楼层号。 */

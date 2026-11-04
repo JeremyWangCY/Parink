@@ -198,4 +198,25 @@ object Stages {
     }
 
     const val MAX_SUMMARIES = 30
+
+    /**
+     * 一轮最多带这么多字符的原文（约两万多汉字）。窗口按「轮」算，而一轮可以写很长：
+     * 长跑的对话里单轮上万字很常见，只按轮数裁的话一次请求就可能几十万字符，
+     * 既顶爆上下文（直接 400），又白烧钱。超了就从最早那轮开始丢，至少留最后一轮；
+     * 丢掉的部分由前情纪要和记录表补。
+     */
+    const val PROMPT_CHARS = 48_000
+
+    /** 从最早处裁到 [budget] 字符以内，返回留下的轮次和丢掉的前缀轮数。 */
+    fun fitBudget(turns: List<Turn>, budget: Int = PROMPT_CHARS): Pair<List<Turn>, Int> {
+        var total = 0
+        for (turn in turns) total += turn.text.length
+        if (total <= budget) return turns to 0
+        var drop = 0
+        while (drop < turns.size - 1 && total > budget) {
+            total -= turns[drop].text.length
+            drop++
+        }
+        return turns.drop(drop) to drop
+    }
 }
