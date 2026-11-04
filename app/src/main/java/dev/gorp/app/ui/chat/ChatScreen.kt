@@ -19,6 +19,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -132,6 +135,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     val application = LocalContext.current.applicationContext as Application
     val model: ChatViewModel = viewModel(key = "chat:$chatId") { ChatViewModel(application, chatId) }
     val messages by model.messages.collectAsStateWithLifecycle()
+    val atLatest by model.atLatest.collectAsStateWithLifecycle()
     val generation by model.generation.collectAsStateWithLifecycle()
     val running = generation?.running == true
     var editing by remember { mutableStateOf<MessageEntity?>(null) }
@@ -169,14 +173,26 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var jumped by remember(targetMessageId) { mutableStateOf(false) }
     LaunchedEffect(newest, generation != null) {
         if (targetMessageId != null && !jumped) return@LaunchedEffect
+        // 从图库跳到旧楼层时不在最新处，别把人拽回底部。
+        if (!atLatest) return@LaunchedEffect
         if (list.firstVisibleItemIndex <= 3) list.animateScrollToItem(0) else if (generation != null) list.animateScrollToItem(0)
+    }
+    // 上滑到顶再往前取一页：更早的楼只在需要时读，进内存的永远只有这一屏加几页。
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= info.totalItemsCount - 2 && info.totalItemsCount > 0
+        }.distinctUntilChanged().collect { if (it) model.loadOlder() }
     }
     // 按 messageId 把倒排列表滚到那一楼：正序下标 → 倒排 item index，再逐帧校正（WebView 卡片进屏后高度会变）。
     // TurnRail.onJump 与图库导航共用这一段换算，避免两套滚动校正逻辑。
     suspend fun scrollToMessage(targetId: Long) {
-        val index = messages.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: return
-        val header = (if (generation != null) 1 else 0) + (if (generation == null && round != null && messages.lastOrNull()?.role != "user") 1 else 0)
-        val item = header + (messages.size - 1 - index)
+        // 目标不在内存窗口里（图库点到很早的一楼）就先换窗口，拿回来的就是新窗口。
+        val window = if (messages.any { it.id == targetId }) messages else model.reveal(targetId) ?: return
+        val index = window.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: return
+        val header = (if (generation != null) 1 else 0) + (if (generation == null && round != null && window.lastOrNull()?.role != "user") 1 else 0)
+        val item = header + (window.size - 1 - index)
         list.scrollToItem(item)
         val started = System.currentTimeMillis()
         var steady = 0
@@ -205,7 +221,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     val setupRevision by gorp.setups.revision.collectAsStateWithLifecycle()
     val scripted = remember(model.setup, setupRevision) { model.setup?.first?.let { gorp.setups.get(it).script } != null }
     // 最后一楼是回复时可以重新生成；是玩家消息（失败后关掉了错误）时可以重试。
-    val replayable = messages.lastOrNull()?.takeIf { generation == null && it.role != "opening" }
+    // 跳到旧楼层时最后一楼不是最新楼，不给重试/重新生成，免得对着半截历史续写。
+    val replayable = if (atLatest) messages.lastOrNull()?.takeIf { generation == null && it.role != "opening" } else null
 
     // 第一次发消息时要通知权限：生成在后台跑时通知栏要能显示。只问一次。
     val context = LocalContext.current
@@ -260,7 +277,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             DropdownMenuItem(text = { Text("摘要") }, leadingIcon = { Icon(Icons.Outlined.Summarize, null) }, onClick = { more = false; peeking = "摘要" })
                             DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
                             DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
-                            messages.lastOrNull { it.role != "user" }?.let { last ->
+                            (if (atLatest) messages.lastOrNull { it.role != "user" } else null)?.let { last ->
                                 DropdownMenuItem(text = { Text("评审对照") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { more = false; reviewing = last })
                                 DropdownMenuItem(text = { Text("日志") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
                             }
@@ -327,7 +344,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     }
                 }
             }
-            val showRound = generation == null && round != null && messages.lastOrNull()?.role != "user"
+            val showRound = generation == null && atLatest && round != null && messages.lastOrNull()?.role != "user"
             if (showRound) item(key = "round") {
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterStart) { RoundPill(round!!, onClick = { stats = true }) }
             }
@@ -372,7 +389,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             ImageAction.Prompt -> prompting = record
                             ImageAction.Detail -> model.openDetail(record)
                             ImageAction.Navigate -> {
-                                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                                // floor 是楼号（seq）；界面只装了最近几十楼时不能当下标用。
+                                val id = record.messageId ?: record.floor?.let { f -> messages.firstOrNull { it.seq == f }?.id }
                                 id?.let { listScope.launch { scrollToMessage(it) } }
                             }
                             ImageAction.Save -> model.saveToGallery(record)
@@ -386,31 +404,47 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 )
             }
         }
-        // 右边的楼层导航：玩家每说一次一枚标记。列表是倒排的，消息 i 在第 header + (size-1-i) 项。
-        val userAt = remember(messages) { messages.indices.filter { messages[it].role == "user" } }
-        if (userAt.size >= RAIL_MIN) {
-            val header = (if (generation != null) 1 else 0) + (if (generation == null && round != null && messages.lastOrNull()?.role != "user") 1 else 0)
-            val current by remember(userAt, header) {
+        // 右边的楼层导航：玩家每说一次一枚标记。用整局的轻量索引（只有楼号和开头几个字），
+        // 不跟着列表分页走，几千楼也能一眼看到全局；点一下再按需把那一楼读进来。
+        val rail by model.rail.collectAsStateWithLifecycle()
+        if (rail.size >= RAIL_MIN) {
+            val header = (if (generation != null) 1 else 0) + (if (generation == null && atLatest && round != null && messages.lastOrNull()?.role != "user") 1 else 0)
+            val current by remember(rail, messages, header) {
                 derivedStateOf {
                     val top = list.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
                     val position = messages.size - 1 - (top - header)
-                    userAt.indexOfLast { it <= position }.coerceAtLeast(0)
+                    val seq = messages.getOrNull(position)?.seq ?: 0
+                    rail.indexOfLast { it.seq <= seq }.coerceAtLeast(0)
                 }
             }
             TurnRail(
-                count = userAt.size,
+                count = rail.size,
                 // 只有悬停的那一枚才需要文字，别为了导航条把几千楼的正文各复制一遍。
-                textAt = { turn -> messages[userAt[turn]].content.trim().replace('\n', ' ') },
+                textAt = { turn -> rail[turn].preview.replace('\n', ' ') },
                 current = current,
                 onJump = { turn ->
-                    listScope.launch { scrollToMessage(messages[userAt[turn]].id) }
+                    listScope.launch { scrollToMessage(rail[turn].id) }
                 },
                 modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 72.dp),
             )
         }
-        // 往上翻了就出现回到底部的小圆钮。
+        // 往上翻了就出现回到底部的小圆钮；跳到旧楼层时换成「回到最新」（不然会一直在旧楼这一段里）。
         val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
-        androidx.compose.animation.AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+        androidx.compose.animation.AnimatedVisibility(!atLatest, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    model.jumpToLatest()
+                    listScope.launch { list.animateScrollToItem(0) }
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp),
+            ) {
+                Icon(Icons.Filled.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("回到最新", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(away && atLatest, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
             SmallFloatingActionButton(
                 onClick = { listScope.launch { list.animateScrollToItem(0) } },
                 shape = CircleShape,
@@ -427,7 +461,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         onDismiss = { toolbox = false },
         tools = listOfNotNull(
             Tool("候选行动", Icons.Outlined.TipsAndUpdates) { model.suggestOptions() },
-            Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { generation == null && messages.any { it.role != "user" } },
+            Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { atLatest && generation == null && messages.any { it.role != "user" } },
             Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
             Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
             Tool("提示词", Icons.Outlined.Insights) { model.openInspector() },
@@ -439,7 +473,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     editing?.let { message ->
         var text by remember(message.id) { mutableStateOf(message.content) }
         // 重算状态只允许最后一楼；中间楼把该项禁掉并明确提示。
-        val isLast = messages.lastOrNull()?.id == message.id
+        val isLast = atLatest && messages.lastOrNull()?.id == message.id
         var recompute by remember(message.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editing = null },
@@ -518,7 +552,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             onDeleteSlot = model::deleteSlot,
             onNavigate = { record ->
                 model.closeDetail()
-                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                // floor 是楼号（seq）；界面只装了最近几十楼时不能当下标用。
+                                val id = record.messageId ?: record.floor?.let { f -> messages.firstOrNull { it.seq == f }?.id }
                 id?.let { listScope.launch { scrollToMessage(it) } }
             },
             onDismiss = model::closeDetail,
@@ -543,7 +578,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             model = model,
             onNavigateToFloor = { record ->
                 chatGallery = false
-                val id = record.messageId ?: record.floor?.let { f -> messages.getOrNull(f)?.id }
+                // floor 是楼号（seq）；界面只装了最近几十楼时不能当下标用。
+                                val id = record.messageId ?: record.floor?.let { f -> messages.firstOrNull { it.seq == f }?.id }
                 id?.let { listScope.launch { scrollToMessage(it) } }
             },
             onDismiss = { chatGallery = false; model.reload() },

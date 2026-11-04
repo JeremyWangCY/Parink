@@ -63,10 +63,36 @@ interface ChatDao {
     suspend fun delete(id: String)
 }
 
+/**
+ * 右手边楼层导航用的轻量行：只要 id、楼号和开头几十个字。
+ * 几千楼全量正文是几十 MB，导航条用不着；截断的预览总共几百 KB，可以整局常驻。
+ */
+data class UserFloor(val id: Long, val seq: Int, val preview: String)
+
 @Dao
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq")
     fun observe(chatId: String): Flow<List<MessageEntity>>
+
+    /**
+     * 只订阅最近 [limit] 楼。几千楼的对话整表订阅意味着每次落楼都要重发几百兆字符，
+     * 界面还得把每一楼都排版、跑正则——真正压垮内存和帧率的是这里，不是数据库。
+     * 更早的楼等用户上滑时用 [before] 再取，取到了也不进提示词。
+     */
+    @Query("SELECT * FROM (SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq DESC LIMIT :limit) ORDER BY seq")
+    fun observeTail(chatId: String, limit: Int): Flow<List<MessageEntity>>
+
+    /** [beforeSeq] 之前的 [limit] 楼，按 seq 正序；上滑翻页用。 */
+    @Query("SELECT * FROM (SELECT * FROM messages WHERE chatId = :chatId AND seq < :beforeSeq ORDER BY seq DESC LIMIT :limit) ORDER BY seq")
+    suspend fun before(chatId: String, beforeSeq: Int, limit: Int): List<MessageEntity>
+
+    /** 某一楼在这一局里的楼号（seq 连续，等于下标）。 */
+    @Query("SELECT seq FROM messages WHERE id = :id")
+    suspend fun seqOf(id: Long): Int?
+
+    /** 楼层导航只需要楼号和开头几个字：几千楼不用把正文读进来。 */
+    @Query("SELECT id, seq, substr(content, 1, 48) AS preview FROM messages WHERE chatId = :chatId AND role = 'user' ORDER BY seq")
+    fun observeUserFloors(chatId: String): Flow<List<UserFloor>>
 
     @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq")
     suspend fun all(chatId: String): List<MessageEntity>

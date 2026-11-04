@@ -128,6 +128,25 @@ class ChatEngine(
     fun observeChats(cardId: String) = chats.observeForCard(cardId)
     fun observeRecent() = chats.observeRecent()
     fun observeMessages(chatId: String) = messages.observe(chatId)
+
+    /** 界面只订阅尾巴：几千楼不再整表进内存。 */
+    fun observeTail(chatId: String, limit: Int) = messages.observeTail(chatId, limit)
+
+    /** 上滑翻页：取 [beforeSeq] 之前的一页。 */
+    suspend fun messagesBefore(chatId: String, beforeSeq: Int, limit: Int) = messages.before(chatId, beforeSeq, limit)
+
+    /** 楼号（seq 连续，等于下标）；跳转和分支要用。 */
+    suspend fun floorOf(messageId: Long): Int? = messages.seqOf(messageId)
+
+    /** 全文读一遍只给导出、提示词面板这类一次性任务，界面列表不走这里。 */
+    suspend fun allMessages(chatId: String) = messages.all(chatId)
+
+    /** 这一局最后一楼的 seq；显示层的 depth 要按它算，不能按窗口长度算。 */
+    suspend fun lastFloor(chatId: String) = messages.lastSeq(chatId)
+
+    /** 楼层导航的轻量索引：整局都在，但每楼只带开头几十个字。 */
+    fun observeUserFloors(chatId: String) = messages.observeUserFloors(chatId)
+
     suspend fun chat(id: String) = chats.get(id)
 
     /** 这张卡写正文用的预设：卡自己选的，否则默认。 */

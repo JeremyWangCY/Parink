@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,7 +36,77 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     private val app = application as GoRPApp
     private val engine = app.chats
 
-    val messages = engine.observeMessages(chatId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** 只订阅最近这些楼；更早的等上滑再取。 */
+    private val tail = engine.observeTail(chatId, ChatPaging.TAIL)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 上滑翻出来的旧页，按 seq 正序。 */
+    private val older = MutableStateFlow<List<MessageEntity>>(emptyList())
+
+    /** 跳到很早的楼层时窗口不连着最新楼：这时只显示这一段，底部给「回到最新」。 */
+    private val peek = MutableStateFlow<List<MessageEntity>?>(null)
+
+    /**
+     * 界面上真正在内存里的楼：最近一屏 + 用户上滑翻出来的几页，或者从图库跳过去的那一段。
+     * 几千楼的对话不再整表读进来、也不再逐楼排版（[shown] 只覆盖这些楼）。
+     * 注意这只影响显示：发给模型的上下文由引擎自己按窗口和纪要组装。
+     */
+    val messages: StateFlow<List<MessageEntity>> =
+        combine(peek, older, tail) { detached, pages, end -> detached ?: ChatPaging.merge(pages, end) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 当前窗口是不是贴着最新楼；从图库跳到很早的一楼时为 false。 */
+    val atLatest: StateFlow<Boolean> = combine(peek, tail) { detached, end -> detached == null || end.isEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** 右手边楼层导航：整局都在，但只带每楼开头几十个字，不受分页影响。 */
+    val rail = engine.observeUserFloors(chatId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private var paging = false
+
+    /** 上滑到头：往前再取一页。返回 false 表示没有更早的了。 */
+    suspend fun loadOlder(): Boolean {
+        if (paging) return false
+        val window = messages.value
+        val first = window.firstOrNull() ?: return false
+        if (first.seq <= 0) return false
+        paging = true
+        return try {
+            val page = withContext(Dispatchers.IO) { engine.messagesBefore(chatId, first.seq, ChatPaging.PAGE) }
+            if (page.isEmpty()) return false
+            val jumped = peek.value
+            if (jumped != null) {
+                val next = page + jumped
+                peek.value = next
+                reloadFor(next)
+            } else {
+                val next = page + older.value
+                older.value = next
+                reloadFor(ChatPaging.merge(next, tail.value))
+            }
+            true
+        } finally {
+            paging = false
+        }
+    }
+
+    /** 跳到某一楼（可能不在内存里）：把窗口换成以它结尾的一页，保留它上面的前文。返回新的窗口。 */
+    suspend fun reveal(messageId: Long): List<MessageEntity>? {
+        messages.value.takeIf { list -> list.any { it.id == messageId } }?.let { return it }
+        val seq = withContext(Dispatchers.IO) { engine.floorOf(messageId) } ?: return null
+        val page = withContext(Dispatchers.IO) { engine.messagesBefore(chatId, seq + 1, ChatPaging.PAGE) }
+        if (page.isEmpty()) return null
+        peek.value = page
+        reloadFor(page)
+        return page
+    }
+
+    /** 回到最新：丢掉跳转窗口，恢复尾巴。 */
+    fun jumpToLatest() {
+        peek.value = null
+    }
+
     val generation = engine.generations.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     /** 最近一轮的计量（请求、token、耗时），生成结束后显示在最新一楼下面。 */
     val round = engine.lastRounds.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -111,7 +182,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         private set
 
     fun openInspector() {
-        viewModelScope.launch { inspector = loadInspector(engine, chatId, messages.value) }
+        viewModelScope.launch {
+            val all = withContext(Dispatchers.IO) { engine.allMessages(chatId) }
+            inspector = loadInspector(engine, chatId, all)
+        }
     }
 
     fun closeInspector() {
@@ -124,7 +198,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         viewModelScope.launch {
             try {
                 app.frameCalls.call(chatId, "replaceWorldbook", JsonObject(mapOf("name" to JsonPrimitive(book), "entries" to replaced(current, uid, entry))))
-                if (inspector != null) inspector = loadInspector(engine, chatId, messages.value)
+                if (inspector != null) {
+                    val all = withContext(Dispatchers.IO) { engine.allMessages(chatId) }
+                    inspector = loadInspector(engine, chatId, all)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -147,12 +224,14 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             ) { size, running -> size to running }
                 .collectLatest { (_, running) -> if (!running) reload() }
         }
-        // 候选行动：楼层变了或一轮结束时重读；生成中不显示；这一楼被玩家关掉过就不再显示。
+        // 候选行动：楼层变了或一轮结束时重读；生成中、或者从图库跳到了旧楼层时不显示。
         viewModelScope.launch {
-            combine(messages, generation.map { it?.running == true }.distinctUntilChanged()) { list, running -> list.lastOrNull()?.id to running }
-                .distinctUntilChanged().collectLatest { (lastId, running) ->
+            combine(messages, generation.map { it?.running == true }.distinctUntilChanged(), atLatest) { list, running, latest ->
+                list.lastOrNull()?.id to (running || !latest)
+            }
+                .distinctUntilChanged().collectLatest { (lastId, busy) ->
                     optionsAt = lastId
-                    options = if (running || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
+                    options = if (busy || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
                 }
         }
         // 脚本层的生成事件（对照酒馆的 tavern_events）。
@@ -210,6 +289,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             if (templated[message.id]?.first == source) continue
             templated[message.id] = source to engine.display(chatId, list, i)
         }
+        // 显示侧正则的 depth 要按"离最后一楼多远"算：窗口只装了尾巴时两者一样，
+        // 但从图库跳到很早的一楼时，窗口末楼并不是最新楼，按窗口长度算会把旧楼当成新楼。
+        val newest = withContext(Dispatchers.IO) { engine.lastFloor(chatId) }
         val ids = HashSet<Long>(n * 2)
         for (message in list) ids += message.id
         // 宏按楼取变量快照，用到了才建（几千楼全建一遍也是一笔开销）。
@@ -224,7 +306,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             for (i in 0 until n) {
                 val message = list[i]
                 val text = templated[message.id]?.second ?: message.content
-                val depth = n - 1 - i
+                val depth = (newest - message.seq).coerceAtLeast(0)
                 val key = Objects.hash(text, message.role, depth, scripts, vars[i], name)
                 if (renderedAt[message.id] == key) continue
                 // 先过卡片正则（它可能把变量块换成日志面板），没被处理的变量块再去掉，统一标签再按表拆包或隐藏。
@@ -277,6 +359,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun send() {
         val text = input.trim()
         if (text.isEmpty()) return
+        // 正在翻旧楼层时发消息，先回到最新：不然新楼落在看不见的地方。
+        peek.value = null
         engine.send(chatId, text)
         input = ""
     }
@@ -328,9 +412,11 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     }
 
     /** 从磁盘重读：正文只认选中版本并按 message.id 归档（旧数据 floor 回退），图库保留全部版本。 */
-    fun reload() {
-        val ids = messages.value.map { it.id }
-        illustrations.value = engine.selectedByMessage(chatId, ids)
+    fun reload() = reloadFor(messages.value)
+
+    /** 只给已经在内存里的楼读插图；翻页后拿新窗口调一次，别按整局读。 */
+    private fun reloadFor(list: List<MessageEntity>) {
+        illustrations.value = engine.selectedByMessage(chatId, list.map { it.id })
         gallery.value = engine.gallery(chatId)
     }
 
@@ -379,7 +465,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         android.widget.Toast.makeText(app, "导出的 EPUB 不含记录表/纪要，插图只带每楼当前选中的那一版；想连全部抽卡版本一起留，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
-        val list = messages.value
+        // 导出要整本小说，不能只导界面窗口里那几十楼。
+        val list = withContext(Dispatchers.IO) { engine.allMessages(chatId) }
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
         val packing = android.widget.Toast.makeText(app, "正在打包 EPUB…", android.widget.Toast.LENGTH_SHORT)
         packing.show()
@@ -422,7 +509,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 从这一楼分出一局新对话，打开它。 */
     fun fork(message: MessageEntity, onOpen: (String) -> Unit) = viewModelScope.launch {
-        val floor = messages.value.indexOfFirst { it.id == message.id }.takeIf { it >= 0 } ?: return@launch
+        // 楼号从库里查：界面窗口只装了最近几十楼，下标不等于楼号。
+        val floor = withContext(Dispatchers.IO) { engine.floorOf(message.id) } ?: return@launch
         runCatching { app.branches.fork(chatId, floor) }
             .onSuccess(onOpen)
             .onFailure { android.widget.Toast.makeText(app, "分支失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show() }
