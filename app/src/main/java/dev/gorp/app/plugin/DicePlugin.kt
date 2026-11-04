@@ -23,7 +23,8 @@ import kotlinx.serialization.json.put
  * **属性主要来自记录表**（这一局最新的 [TableData]，和正文填表用的是同一份），记录表读不到才退回当前楼的 MVU 变量；
  * 检定建议表（表名含「检定建议」）的每一行在面板上是一个按钮，点了按 骰子命令 列执行并进流水；
  * 选项表 / 交互列给出的候选行动点一下送进输入框（走 [PluginEffect.Input]，和外部插件同一个通道）。
- * 一样都没导入时照常可用：纯掷骰 + MVU 变量，不报错、不空白面板。
+ * 一样都没导入时照常可用：纯掷骰 + MVU 变量，不报错、不空白面板；面板会提示
+ * 「表里没有数据时，先跑一轮正文让 AI 填表，或用显式 targetValue」。
  *
  * 和上游 AcuDice 的关系：只照它的 API 文档和类型重写了行为和字段名。上游是 AFPL 授权，
  * 它的 JS 和 2.2MB 的 stable.js 产物一行都不能进这个仓库，所以这里没有任何它的代码。
@@ -116,6 +117,10 @@ class DicePlugin(
 
         nodes += PanelNode.Divider
         nodes += PanelNode.Text("检定", "title")
+        // 表里没有数据时把出路写清楚，别让玩家对着空面板猜为什么没有属性。
+        if (data.values.none { it.isNotEmpty() }) {
+            nodes += PanelNode.Text("表里没有数据时，先跑一轮正文让 AI 填表，或用显式 targetValue（检定命令里写死目标值）。", "caption")
+        }
         if (roster.isEmpty()) {
             nodes += PanelNode.Text(book.missing("", "") + "。可以照常掷骰，或者先让正文填一次记录表 / 结算一次变量。", "caption")
         } else {

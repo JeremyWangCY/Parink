@@ -114,13 +114,18 @@ class ScriptPlugin(private val scripts: StoryScripts, private val memory: Memory
 class OptionsPlugin(
     private val keep: suspend (BuiltinPlugin.Turn, List<String>) -> Unit,
     private val suggest: suspend (BuiltinPlugin.Turn) -> Unit,
+    /** 插件页总开关（[PluginStore.isEnabled]），宿主注入；默认开着是给老调用和测试用的。 */
+    private val enabled: () -> Boolean = { true },
 ) : BuiltinPlugin {
     override val manifest = Builtins.OPTIONS
 
     override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
+        // 两层开关在这一处一次判掉：插件页总开关没开、或卡设置没开自动选项，都不产出候选按钮。
+        // 原来「正文自带 <options> 就 keep」在卡开关判断之前直接返回，绕过了开关；现在自带选项和
+        // 模型生成两条路共用同一道门（PluginHost.builtins() 也按总开关过滤，这里再写一次是统一口径）。
+        if (!enabled() || !turn.setup.options.enabled) return
         val own = turn.history.lastOrNull()?.takeIf { it.role != "user" }?.let { Tags.options(it.content) }.orEmpty()
         if (own.isNotEmpty()) return keep(turn, own)
-        if (!turn.setup.options.enabled) return
         turn.phase("候选选项")
         suggest(turn)
     }

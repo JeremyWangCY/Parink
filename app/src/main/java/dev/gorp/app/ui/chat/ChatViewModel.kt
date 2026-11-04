@@ -57,6 +57,20 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     var options by mutableStateOf<List<String>>(emptyList())
         private set
 
+    /**
+     * 只对这一次关掉的候选选项：按楼 id 记。下一轮落新楼时 id 变了，选项自然重新出现，
+     * 不用改 `ChatEngine.swipe` 和 `MemoryStore.options`（另一分支在改那两处）。
+     */
+    var hiddenOptions by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    /** 当前这组件选项属于哪一楼；点「×」时按这个 id 记。 */
+    private var optionsAt: Long? = null
+
+    fun dismissOptions() {
+        optionsAt?.let { hiddenOptions = hiddenOptions + it }
+        options = emptyList()
+    }
+
     /** 这张卡的酒馆助手脚本，在对话的脚本层（[ScriptOverlay]）里跑；卡加载完之前为空。 */
     var scripts by mutableStateOf<List<dev.gorp.app.chat.ScriptLayer.Script>>(emptyList())
         private set
@@ -118,10 +132,13 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 if (!running) illustrations.value = app.chats.illustrations(chatId).groupBy { it.floor ?: -1 }
             }
         }
-        // 候选行动：楼层变了或一轮结束时重读；生成中不显示。
+        // 候选行动：楼层变了或一轮结束时重读；生成中不显示；这一楼被玩家关掉过就不再显示。
         viewModelScope.launch {
             combine(messages, generation.map { it?.running == true }.distinctUntilChanged()) { list, running -> list.lastOrNull()?.id to running }
-                .distinctUntilChanged().collectLatest { (_, running) -> options = if (running) emptyList() else engine.options(chatId) }
+                .distinctUntilChanged().collectLatest { (lastId, running) ->
+                    optionsAt = lastId
+                    options = if (running || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
+                }
         }
         // 脚本层的生成事件（对照酒馆的 tavern_events）。
         viewModelScope.launch {
