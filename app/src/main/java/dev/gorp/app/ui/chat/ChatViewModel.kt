@@ -239,7 +239,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 只重算纪要类周期表，不重复加摘要文字。 */
     fun refillPeriodic() = viewModelScope.launch { engine.refillPeriodic(chatId) }
     fun swipe(message: MessageEntity, step: Int) = viewModelScope.launch {
-        if (!engine.swipe(chatId, message.id, step) && step > 0) engine.regenerate(chatId)
+        // 切版本不改最后一楼 id，options 收集器按 (lastId, running) 去重不会重读；切成功后主动刷新一次。
+        if (engine.swipe(chatId, message.id, step)) options = engine.options(chatId)
+        else if (step > 0) engine.regenerate(chatId)
     }
     fun suggestOptions() = engine.suggestOptions(chatId)
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
@@ -309,5 +311,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         engine.rewind(chatId, message.id)?.let { if (input.isBlank()) input = it }
     }
 
-    fun edit(message: MessageEntity, text: String) = viewModelScope.launch { engine.edit(message.id, text) }
+    fun edit(message: MessageEntity, text: String, recompute: Boolean = false) = viewModelScope.launch {
+        engine.edit(message.id, text)
+        if (recompute) engine.recomputeAfterEdit(chatId, message.id)
+    }
 }

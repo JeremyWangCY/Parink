@@ -346,17 +346,31 @@ class ChatEngine(
     }
 
     /**
-     * 切到这一楼的上一版 / 下一版（[step] 为 -1 / 1），正文和变量快照一起换。超出范围返回 false，
-     * 界面在最后一版再往右时改成重新生成。
+     * 切到这一楼的上一版 / 下一版（[step] 为 -1 / 1）：正文、变量快照，以及这一版对应的记录表 / 候选选项一起换。
+     * 切换前把当前楼这份（当前显示版）的表 / 选项收进当前版（切走不丢、切回也回得来），再从目标版取回写进 memory；
+     * 目标版没有独立表快照时用该楼之前的中性基线兜底，至少不显示上一版正文算出的错版数据。
+     * 超出范围返回 false，界面在最后一版再往右时改成重新生成。
      */
     suspend fun swipe(chatId: String, messageId: Long, step: Int): Boolean {
         if (jobs[chatId]?.isActive == true) return false
         val message = messages.get(messageId) ?: return false
         val versions = Swipes.of(message)
-        val target = message.swipeId.coerceIn(versions.indices) + step
+        val current = message.swipeId.coerceIn(versions.indices)
+        val target = current + step
         val version = versions.getOrNull(target) ?: return false
-        messages.updateSwipe(message.id, version.content, version.variables, Swipes.encode(versions), target)
-        withContext(Dispatchers.IO) { memory.putOptions(chatId, messages.all(chatId).map { it.id }.toSet(), null) }
+        val alive = withContext(Dispatchers.IO) { messages.all(chatId).map { it.id }.toSet() }
+        val currentMemory = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
+        // 切换前：把当前楼这份（当前显示版）的表 / 选项收进当前版，避免切走就丢。
+        val currentTables = currentMemory.tables.lastOrNull { it.at == message.id }?.data
+        val currentOptions = currentMemory.options?.takeIf { it.at == message.id }?.items
+        val captured = SwipeState.capture(versions, current, currentTables, currentOptions)
+        // 切换后：从目标版取回表 / 选项；目标版没存过表就用该楼之前的中性基线兜底。
+        val tableBase = currentMemory.tablesBefore(message.id)
+        val (nextTables, nextOptions) = SwipeState.restore(captured[target], tableBase)
+        // 先把目标版状态写进 memory，再 updateSwipe 触发楼层刷新，保证界面重读 options 时已是新值。
+        withContext(Dispatchers.IO) { memory.putVersionState(chatId, alive, message.id, nextTables, nextOptions) }
+        messages.updateSwipe(message.id, version.content, version.variables, Swipes.encode(captured), target)
+        bumpTables()
         dismissError(chatId)
         return true
     }
@@ -381,6 +395,32 @@ class ChatEngine(
     }
 
     suspend fun edit(messageId: Long, text: String) = messages.updateContent(messageId, text)
+
+    /**
+     * 编辑正文「改完重算状态」：把 [replyId] 传进精简版 [afterReply]（只跑填表 / 变量结算 / 总结，
+     * 跳过正文生成与插件里的插图重画、选项建议）。只允许最后一楼，中间楼由纯函数明确拒绝并提示。
+     * 重算前先清该楼旧的表 / 选项快照，并把变量快照退回前一楼，避免拿编辑前算错的结果当起点累加。
+     */
+    suspend fun recomputeAfterEdit(chatId: String, replyId: Long) {
+        launchTableTask(chatId, "重算状态") {
+            val chat = chats.get(chatId) ?: return@launchTableTask
+            val history = messages.all(chatId)
+            val alive = history.map { it.id }
+            val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive.toSet()) }
+            val plan = EditRecompute.plan(alive, replyId, remembered)
+            if (!plan.allowed) throw IllegalStateException(plan.reason ?: "这一楼不能重算状态")
+            val index = history.indexOfFirst { it.id == replyId }
+            val aliveSet = alive.toSet()
+            // 清掉这一楼旧的表 / 选项：填表的幂等保护才不会跳过、也不会显示编辑前的错版选项。
+            withContext(Dispatchers.IO) { memory.clearAt(chatId, aliveSet, replyId) }
+            // 变量退回前一楼快照：settle 从正确基线算起，不会拿本楼旧快照继续累加。
+            val baseVariables = history.take(index).lastOrNull { it.variables != null }?.variables
+            messages.updateVariables(replyId, baseVariables)
+            settled.remove(replyId)
+            afterReply(chatId, chat.cardId, card(chat.cardId), replyId, withPlugins = false, tableBase = plan.tableBase)
+            bumpTables()
+        }.join()
+    }
 
     /**
      * 卡片页面改某一楼（TavernHelper 的 setChatMessage）。开场楼层带 [swipe] 时换成那个开场白，
@@ -645,8 +685,19 @@ class ChatEngine(
         }
     }
 
-    /** 正文落楼之后：填表、结算 MVU 变量、攒够轮数时总结。每步做完就记下，重试时从没做完的那步接着来。 */
-    private suspend fun afterReply(chatId: String, cardId: String, card: CharacterCard, replyId: Long) {
+    /**
+     * 正文落楼之后：填表、结算 MVU 变量、攒够轮数时总结。每步做完就记下，重试时从没做完的那步接着来。
+     * [withPlugins] 为 false 时是「编辑重算状态」的精简版：只跑这三步，跳过插件（不重画插图、不重新建议选项），
+     * 也不重新生成正文；[tableBase] 非空时作为重填记录表的起点（编辑重算传纯函数算出的中性基线）。
+     */
+    private suspend fun afterReply(
+        chatId: String,
+        cardId: String,
+        card: CharacterCard,
+        replyId: Long,
+        withPlugins: Boolean = true,
+        tableBase: dev.gorp.app.data.memory.TableData? = null,
+    ) {
         val setup = setups.get(cardId)
         val sheets = sheets(cardId)
         val profile = profile(cardId)
@@ -657,7 +708,7 @@ class ChatEngine(
         val regular = sheets.filterNot { it.periodic }
         if (setup.update.enabled && regular.isNotEmpty() && withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tables.none { it.at == replyId }) {
             phase(chatId, "填表")
-            fillTables(chatId, card, setup, regular, history, index, alive, profile?.update)
+            fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase)
         }
         if (Mvu.enabled(card) && replyId !in settled) {
             phase(chatId, "变量结算")
@@ -665,7 +716,7 @@ class ChatEngine(
             settled += replyId
         }
         if (setup.summary.enabled) summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary)
-        plugins?.let { host ->
+        if (withPlugins) plugins?.let { host ->
             // 重新读一次：变量结算改过这一楼，插件看到的是结算后的。
             val latest = messages.all(chatId)
             val at = latest.indexOfFirst { it.id == replyId }.takeIf { it >= 0 } ?: return

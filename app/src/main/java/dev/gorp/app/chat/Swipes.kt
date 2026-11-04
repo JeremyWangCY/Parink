@@ -10,7 +10,14 @@ import kotlinx.serialization.json.Json
  */
 object Swipes {
     @Serializable
-    data class Version(val content: String, val variables: String? = null)
+    data class Version(
+        val content: String,
+        val variables: String? = null,
+        /** 这一版回复填出的记录表快照；null 表示这一版还没单独存过表（旧数据反序列化时也是 null）。 */
+        val tables: dev.gorp.app.data.memory.TableData? = null,
+        /** 这一版回复之后给玩家的候选选项；null 表示这一版没存过选项。 */
+        val options: List<String>? = null,
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
 
