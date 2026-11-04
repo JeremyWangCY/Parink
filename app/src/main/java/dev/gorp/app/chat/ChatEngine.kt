@@ -1148,8 +1148,10 @@ class ChatEngine(
     /** 一个对话的全部插图（含历史版本），供单对话图库用。 */
     fun gallery(chatId: String): List<Record> = illustrator.list(chatId)
 
-    /** 全局图库：按对话分组的全部插图（含历史版本）。 */
-    fun allGallery(): Map<String, List<Record>> = illustrator.allChatIds().associateWith { illustrator.list(it) }
+    /** 全局图库：按对话分组的全部插图（含历史版本）；索引为空的对话不进筛选。 */
+    fun allGallery(): Map<String, List<Record>> = dev.gorp.app.data.image.nonEmptyGallery(
+        illustrator.allChatIds().associateWith { illustrator.list(it) },
+    )
 
     /** 按楼的消息 id 归档的选中插图（旧数据 floor 回退）：正文渲染 / 小说导出共用，且不依赖 Android，便于 JVM 单测。 */
     fun selectedByMessage(chatId: String, messageIds: List<Long>): Map<Long, List<Record>> =

@@ -64,4 +64,15 @@ class OpeningPreviewTest {
         assertTrue(result.text.contains("请坐"))
         assertFalse(result.text.contains("<div"))
     }
+
+    /** 大预览的渲染源：传了宏渲染就先展开 {{user}}，不传则保持原样（既有行为不变）。 */
+    @Test
+    fun renderSourceExpandsMacrosOnlyWhenRenderGiven() {
+        val raw = "<content>{{user}}制服的第二颗扣子</content>"
+        val rendered = OpeningPreview.renderSource(raw, emptyList()) { it.replace("{{user}}", "阿青") }
+        assertTrue(rendered.contains("阿青"))
+        assertFalse(rendered.contains("{{user}}"))
+        // 不传 render：不展开，字面量照旧保留，保证既有调用方 / 单测不动。
+        assertEquals("{{user}}制服的第二颗扣子", OpeningPreview.renderSource(raw, emptyList()))
+    }
 }

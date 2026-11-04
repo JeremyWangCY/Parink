@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,12 +54,14 @@ fun OpeningPreviewSheet(
     card: CharacterCard,
     onStart: (Opening) -> Unit,
     onDismiss: () -> Unit,
+    /** 宏渲染（{{user}} / {{char}} 等），和真实开局一致；默认原样返回，预览单测不受影响。 */
+    renderMacros: (String) -> String = { it },
 ) {
     val tones = LocalTones.current
     val opening = openings[index]
-    // 只在预览打开时算一次：显示正则 + 统一标签取正文 + 拆段。预览不跑模板 / 变量 / 脚本层。
-    val segments = remember(opening.id, card) {
-        CardRegex.segments(OpeningPreview.renderSource(opening.text, CardRegex.scripts(card)))
+    // 只在预览打开时算一次：宏 + 显示正则 + 统一标签取正文 + 拆段。预览不跑模板 / 变量 / 脚本层。
+    val segments = remember(opening.id, card, renderMacros) {
+        CardRegex.segments(OpeningPreview.renderSource(opening.text, CardRegex.scripts(card), renderMacros))
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -107,9 +110,9 @@ fun OpeningPreviewSheet(
                     }
                 }
                 HorizontalDivider(color = tones.rule)
-                // 底部：关闭 / 用这张开局。
+                // 底部：关闭 / 用这张开局。全屏 Dialog 不送 inset，这里自己让开系统手势条。
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedButton(onClick = onDismiss, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("关闭") }

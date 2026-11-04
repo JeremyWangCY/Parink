@@ -59,8 +59,13 @@ object OpeningPreview {
      * 去掉变量协议块，再用统一标签取正文。调用方把结果交给 [CardRegex.segments] 拆段渲染。
      * 不跑模板 / 变量结算 / 脚本层，纯字符串变换，预览零副作用。
      */
-    fun renderSource(raw: String, scripts: List<CardRegex.Script>): String =
-        Tags.content(Mvu.strip(CardRegex.apply(raw, scripts, user = false, depth = 0, display = true)))
+    fun renderSource(
+        raw: String,
+        scripts: List<CardRegex.Script>,
+        render: (String) -> String = { it },
+    ): String =
+        // 宏要在显示正则之前跑，和真实开局一致（先 macros.render 再进渲染管线）。
+        Tags.content(Mvu.strip(CardRegex.apply(render(raw), scripts, user = false, depth = 0, display = true)))
 
     private val HTML_TAG = Regex("<[^>]*>")
     private val SPACES = Regex("\\s+")

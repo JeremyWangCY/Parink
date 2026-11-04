@@ -130,11 +130,14 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         viewModelScope.launch {
             combine(messages, app.presets.active, app.presets.revision, app.setups.revision, app.profiles.revision) { list, _, _, _, _ -> list }.collectLatest(::renderDisplay)
         }
-        // 插图跟着楼层走：一轮结束（generation 清空）时重新读一次索引，正文只认 selected，图库拿全版本。
+        // 插图跟着楼层走：楼层数变化（首次加载完成、落新楼、回退）或一轮结束都重读一次索引。
+        // 只跟 size 不跟内容，避免流式输出期间每帧读盘。
         viewModelScope.launch {
-            generation.map { it?.running == true }.distinctUntilChanged().collectLatest { running ->
-                if (!running) reload()
-            }
+            combine(
+                messages.map { it.size }.distinctUntilChanged(),
+                generation.map { it?.running == true }.distinctUntilChanged(),
+            ) { size, running -> size to running }
+                .collectLatest { (_, running) -> if (!running) reload() }
         }
         // 候选行动：楼层变了或一轮结束时重读；生成中不显示；这一楼被玩家关掉过就不再显示。
         viewModelScope.launch {

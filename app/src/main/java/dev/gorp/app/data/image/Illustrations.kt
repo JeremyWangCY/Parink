@@ -192,3 +192,7 @@ class Illustrations(private val root: File) {
         index(chatId).writeText(json.encodeToString(ListSerializer(Record.serializer()), records))
     }
 }
+
+/** 全局图库筛选：索引里一条记录都没有的对话不算一个筛选条目（空对话目录常留空 index.json）。 */
+internal fun nonEmptyGallery(map: Map<String, List<Record>>): Map<String, List<Record>> =
+    map.filterValues { it.isNotEmpty() }

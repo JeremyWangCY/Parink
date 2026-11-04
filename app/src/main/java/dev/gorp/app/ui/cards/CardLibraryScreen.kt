@@ -690,6 +690,16 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     }
     // 点小卡片打开的全屏预览：显示全文，不触发任何开局副作用；「用这张开局」才复用既有 onNew。
     if (previewing in openings.indices && card != null) {
+        val context = LocalContext.current
+        // 预览里的 {{user}} / {{char}} 和真实开局一样展开，免得看到字面量；lambda 稳定，避免每次重组重算。
+        val previewMacros: (String) -> String = remember(card) {
+            { raw ->
+                dev.gorp.app.chat.Macros(
+                    (context.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value,
+                    card.name,
+                ).render(raw)
+            }
+        }
         OpeningPreviewSheet(
             cardName = entity.name,
             openings = openings,
@@ -701,6 +711,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
                 onNew(opening)
             },
             onDismiss = { previewing = -1 },
+            renderMacros = previewMacros,
         )
     }
     if (configuring && card != null) CardSetupSheet(entity.id, Mvu.enabled(card), onDismiss = { configuring = false })
