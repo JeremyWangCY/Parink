@@ -392,10 +392,42 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
 
     editing?.let { message ->
         var text by remember(message.id) { mutableStateOf(message.content) }
+        // 重算状态只允许最后一楼；中间楼把该项禁掉并明确提示。
+        val isLast = messages.lastOrNull()?.id == message.id
+        var recompute by remember(message.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editing = null },
-            text = { OutlinedTextField(text, { text = it }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) },
-            confirmButton = { TextButton(onClick = { model.edit(message, text); editing = null }) { Text("保存") } },
+            title = { Text("编辑这一楼") },
+            text = {
+                Column {
+                    OutlinedTextField(text, { text = it }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp).clickable { recompute = false },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = !recompute, onClick = { recompute = false })
+                        Text("仅改文字")
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = isLast) { recompute = true },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = recompute, onClick = { recompute = true }, enabled = isLast)
+                        Text(if (isLast) "改完重算状态" else "改完重算状态（仅最后一楼可用）")
+                    }
+                    Text(
+                        when {
+                            recompute && isLast -> "将重算变量 / 记录表 / 纪要；不会重新生成正文，也不重画插图。旧快照会先清掉再算，避免累加。"
+                            !isLast -> "只改这一楼正文，不会重算变量 / 表格 / 纪要 / 选项。中间楼不能重算状态；需要重算请先「从这里删除」回退到这一楼。"
+                            else -> "只改这一楼正文，不会重算变量 / 表格 / 纪要 / 选项，状态仍是旧正文算出来的。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalTones.current.faint,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { model.edit(message, text, recompute && isLast); editing = null }) { Text("保存") } },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } },
         )
     }

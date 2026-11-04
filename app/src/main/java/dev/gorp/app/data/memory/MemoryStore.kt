@@ -71,6 +71,35 @@ class MemoryStore(private val root: File) {
         write(chatId, load(chatId, alive).copy(options = options))
     }
 
+    /**
+     * 清掉第 [at] 楼自己那份表 / 选项快照（编辑正文「改完重算状态」前用）：
+     * 填表的幂等保护才不会跳过、也不会把编辑前的错版选项留在界面上。只动这一楼，别的楼保留。
+     */
+    @Synchronized
+    fun clearAt(chatId: String, alive: Set<Long>, at: Long) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(
+            tables = memory.tables.filter { it.at != at },
+            options = memory.options?.takeIf { it.at != at },
+        ))
+    }
+
+    /**
+     * 切 swipe 版本时把第 [at] 楼的表 / 选项快照换成目标版本的值；只替换这一楼，
+     * 不删后面楼的表（不像 putTables 那样把 at 之后的快照一起丢掉）。
+     * [tables] / [options] 为 null 表示目标版没有独立快照：表就不显示这一楼的（避免错版数据），
+     * 选项就不显示。表按 at 排序后再裁到 KEEP_TABLES，保证 tablesBefore 的「最近一份」语义成立。
+     */
+    @Synchronized
+    fun putVersionState(chatId: String, alive: Set<Long>, at: Long, tables: TableData?, options: List<String>?) {
+        val memory = load(chatId, alive)
+        val kept = memory.tables.filter { it.at != at }
+        val nextTables = (if (tables != null) kept + Tables(at, tables) else kept)
+            .sortedBy { it.at }.takeLast(KEEP_TABLES)
+        val nextOptions = options?.let { Options(at, it) } ?: memory.options?.takeIf { it.at != at }
+        write(chatId, memory.copy(tables = nextTables, options = nextOptions))
+    }
+
     /** 记下第 [mark].at 楼之后剧本读到的位置；同一楼再记就覆盖。 */
     @Synchronized
     fun putScript(chatId: String, alive: Set<Long>, mark: ScriptMark) {
