@@ -322,11 +322,17 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 先备好 jsonl 和文件名，名字交给系统的「另存为」；正文落临时文件，不留在堆上。 */
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
         clearExportTemps()
+        // jsonl 是纯文本叙事格式，只写对话正文，不带插图文件，也不含任何图片数据。
         val (name, text) = engine.exportChat(chatId) {
             android.widget.Toast.makeText(app, "状态段写入失败，本次 jsonl 不含记录表/纪要等状态；插图一律不进 jsonl，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         }
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
-        withContext(Dispatchers.IO) { file.writeText(text) }
+        val packed = runCatching { withContext(Dispatchers.IO) { file.writeText(text) } }
+        if (packed.isFailure) {
+            file.delete()
+            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录，检查存储空间"), android.widget.Toast.LENGTH_LONG).show()
+            return@launch
+        }
         pendingExport = file
         pendingNovel = false
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
@@ -335,22 +341,32 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         clearExportTemps()
-        // 纯文本叙事格式不承载状态、也不带插图文件，导出前明确告知：插图请用整库 zip 备份。
+        // EPUB 只带每楼选中的那一版插图；记录表、纪要、其它抽卡版本都不在里面。
         android.widget.Toast.makeText(app, "导出的 EPUB 不含记录表/纪要，插图只带每楼当前选中的那一版；想连全部抽卡版本一起留，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         val list = messages.value
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
-        withContext(Dispatchers.IO) {
-            val records = engine.selectedByMessage(chatId, list.map { it.id })
-            val floors = list.map { message ->
-                // 图片只带文件引用，写 zip 时才按需读单张，避免上百张插图同时驻留内存。
-                val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
-                    app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, file = it) }
+        val packing = android.widget.Toast.makeText(app, "正在打包 EPUB…", android.widget.Toast.LENGTH_SHORT)
+        packing.show()
+        val packed = runCatching {
+            withContext(Dispatchers.IO) {
+                val records = engine.selectedByMessage(chatId, list.map { it.id })
+                val floors = list.map { message ->
+                    // 图片只带文件引用，写 zip 时才按需读单张，避免上百张插图同时驻留内存。
+                    val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
+                        app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, file = it) }
+                    }
+                    dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
                 }
-                dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
+                java.io.FileOutputStream(file).use { dev.gorp.app.chat.NovelExport.writeEpub(it, chat.title.ifBlank { card.name }, app.settings.userName.value, floors) }
             }
-            java.io.FileOutputStream(file).use { dev.gorp.app.chat.NovelExport.writeEpub(it, chat.title.ifBlank { card.name }, app.settings.userName.value, floors) }
+        }
+        packing.cancel()
+        if (packed.isFailure) {
+            file.delete()
+            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录，检查存储空间"), android.widget.Toast.LENGTH_LONG).show()
+            return@launch
         }
         pendingExport = file
         pendingNovel = true
