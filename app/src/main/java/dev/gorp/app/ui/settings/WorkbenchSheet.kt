@@ -1,68 +1,40 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,19 +42,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.BookEdits
-import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.chat.Workbench
 import dev.gorp.app.chat.Workbench.Step
 import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CardProfiles.Spent
+import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.ui.theme.EaseOutStrong
 import dev.gorp.app.ui.theme.LocalTones
-import dev.gorp.app.ui.theme.Radius
-import dev.gorp.app.ui.theme.pressScale
-import dev.gorp.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -93,7 +64,6 @@ import kotlinx.serialization.json.contentOrNull
  *
  * 面板最高 2/3 屏：顶上一行是初始化的合计用量和进度条，底下一行是主操作，中间滚动。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val app = LocalContext.current.applicationContext as GoRPApp
@@ -118,99 +88,85 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     var started by remember { mutableStateOf(false) }
     // 步骤格子默认只在没跑完时展开；跑着初始化时总是展开。
     var steps by remember(initialized, run != null) { mutableStateOf(run != null && (!initialized || pending)) }
-    var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var diffing by remember { mutableStateOf<Int?>(null) }
-    val tones = LocalTones.current
     val initRunning = status.running && status.step != Step.CUSTOM
     val viewable = run?.let { r -> STEPS.filter { it != Step.SAVE && done(r, it) } }.orEmpty()
-    // 拖动条和导航栏也算在面板里。
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 2 / 3).dp - SHEET_CHROME
     // 跑完了清掉输入框。
     LaunchedEffect(status.running, status.error) { if (started && !status.running && status.error == null) { request = ""; started = false } }
     fun initialize(fresh: Boolean) { started = true; bench.start(cardId, model, fresh = fresh, online = online, request = request.takeIf { fresh || it.isNotBlank() }) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
-        Column(Modifier.heightIn(max = maxHeight).padding(horizontal = 16.dp)) {
-            if (run != null || status.running) Column(Modifier.fillMaxWidth().clip(Radius.sm).clickable(enabled = run != null && !initRunning) { steps = !steps }.padding(vertical = 2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("初始化" + run?.model?.let { " · $it" }.orEmpty(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    run?.spent?.values?.reduceOrNull(Spent::plus)?.let {
-                        Text(it.brief(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
-                    }
-                    if (run != null && !status.running) Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = tones.faint) }
-                        DropdownMenu(menu, { menu = false }) {
-                            if (initialized && pending) DropdownMenuItem(text = { Text("回修") }, onClick = { menu = false; initialize(fresh = false) })
-                            if (initialized) DropdownMenuItem(text = { Text("重新初始化") }, onClick = { menu = false; confirm = "重新初始化" })
-                            DropdownMenuItem(text = { Text("清除初始化", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirm = "清除初始化" })
-                        }
-                    }
-                }
-                run?.let { StepBar(it, status, Modifier.padding(top = 2.dp, bottom = 6.dp)) }
-            }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AnimatedVisibility(
-                    run != null && (steps || initRunning),
-                    enter = expandVertically(tween(220, easing = EaseOutStrong)) + fadeIn(tween(220, easing = EaseOutStrong)),
-                    exit = shrinkVertically(tween(160, easing = EaseOutStrong)) + fadeOut(tween(120, easing = EaseOutStrong)),
-                ) { run?.let { StepGrid(it, status) { step -> viewing = step } } }
-                if (!status.running) {
-                    PresetPick(true)
-                    ChatPresetPick(cardId, true)
-                }
-                if (!initRunning) FilledField(
-                    request, { request = it },
-                    placeholder = { Text(if (initialized) "加一个世界观、人物……" else "要求（可空）") },
-                    minLines = 2, maxLines = 5, enabled = !status.running,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth(),
+    CappedSheet(
+        onDismiss,
+        header = {
+            if (run != null || status.running) {
+                SheetTitle(
+                    "初始化" + run?.model?.let { " · $it" }.orEmpty(),
+                    aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.brief(),
+                    menu = if (run == null || status.running) emptyList() else listOfNotNull(
+                        MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },
+                        MenuItem("重新初始化") { confirm = "重新初始化" }.takeIf { initialized },
+                        MenuItem("清除初始化", danger = true) { confirm = "清除初始化" },
+                    ),
+                    onClick = if (run != null && !initRunning) ({ steps = !steps }) else null,
                 )
-                if (status.running && status.step == Step.CUSTOM) Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    Text(status.action ?: "改造中", style = MaterialTheme.typography.labelMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
-                }
-                status.error?.takeIf { !(steps && run != null) || status.step !in STEPS }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-                customs.asReversed().take(SHOWN_CUSTOMS).forEachIndexed { index, custom ->
-                    Row(Modifier.fillMaxWidth().clip(Radius.sm).clickable { diffing = customs.lastIndex - index }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(custom.request, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { it.brief() + " · " }.orEmpty() + custom.result, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (index == 0 && !status.running) IconButton(onClick = { scope.launch { bench.undoCustom(cardId) } }) {
-                            Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销", tint = tones.faint)
-                        }
-                    }
+                run?.let { r -> SegmentBar(STEPS.map { state(r, status, it) }) }
+            }
+        },
+        bar = {
+            FilterChip(selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip())
+            Pick(model, listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + models.map { it.id to it.label }, Modifier.weight(1f), !status.running) { model = it }
+            if (viewable.isNotEmpty()) SecondaryAction("查看") { viewing = viewable.last() }
+            when {
+                status.running -> PrimaryAction("停止") { bench.stop(cardId) }
+                initialized -> PrimaryAction("改造", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online) }
+                pending -> PrimaryAction(if (run?.saved == true) "回修" else "继续") { initialize(fresh = false) }
+                else -> PrimaryAction("初始化") { initialize(fresh = true) }
+            }
+        },
+    ) {
+        AnimatedVisibility(
+            run != null && (steps || initRunning),
+            enter = expandVertically(tween(220, easing = EaseOutStrong)) + fadeIn(tween(220, easing = EaseOutStrong)),
+            exit = shrinkVertically(tween(160, easing = EaseOutStrong)) + fadeOut(tween(120, easing = EaseOutStrong)),
+        ) {
+            run?.let { r ->
+                // 跑着的和出错的一步占满一行，多给一行写在做什么、错在哪。
+                PairGrid(STEPS, wide = { (status.step == it && (status.running || status.error != null)) || it.name in r.errors }) { step, wide, modifier ->
+                    StepTile(r, status, step, wide, modifier) { viewing = step }
                 }
             }
-            // 主操作固定在底部一行。
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip())
-                Pick(model, listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + models.map { it.id to it.label }, Modifier.weight(1f), !status.running) { model = it }
-                if (viewable.isNotEmpty()) TextButton(onClick = { viewing = viewable.last() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("查看") }
-                when {
-                    status.running -> Button(onClick = { bench.stop(cardId) }, shape = CircleShape) { Text("停止") }
-                    initialized -> Button(onClick = { started = true; bench.customize(cardId, model, request, online) }, enabled = request.isNotBlank(), shape = CircleShape) { Text("改造") }
-                    pending -> Button(onClick = { initialize(fresh = false) }, shape = CircleShape) { Text(if (run?.saved == true) "回修" else "继续") }
-                    else -> Button(onClick = { initialize(fresh = true) }, shape = CircleShape) { Text("初始化") }
-                }
-            }
+        }
+        if (!status.running) {
+            PresetPick(true)
+            ChatPresetPick(cardId, true)
+        }
+        if (!initRunning) FilledField(
+            request, { request = it },
+            placeholder = { Text(if (initialized) "加一个世界观、人物……" else "要求（可空）") },
+            minLines = 2, maxLines = 5, enabled = !status.running,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (status.running && status.step == Step.CUSTOM) Working(status.action ?: "改造中")
+        status.error?.takeIf { !(steps && run != null) || status.step !in STEPS }?.let { ErrorLine(it) }
+        customs.asReversed().take(SHOWN_CUSTOMS).forEachIndexed { index, custom ->
+            HistoryRow(
+                custom.request,
+                custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { it.brief() + " · " }.orEmpty() + custom.result,
+                onClick = { diffing = customs.lastIndex - index },
+                trailing = if (index == 0 && !status.running) ({
+                    IconButton(onClick = { scope.launch { bench.undoCustom(cardId) } }) { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销", tint = LocalTones.current.faint) }
+                }) else null,
+            )
         }
     }
 
     // 重新初始化和清除都会丢掉初始化结果和改造记录（原卡不动），先确认。
     confirm?.let { action ->
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            text = { Text("$action？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = null
-                    if (action == "清除初始化") scope.launch { bench.reset(cardId) } else initialize(fresh = true)
-                }) { Text(action, color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
-        )
+        Confirm("$action？", action = action, onConfirm = {
+            if (action == "清除初始化") scope.launch { bench.reset(cardId) } else initialize(fresh = true)
+        }, onDismiss = { confirm = null })
     }
 
     diffing?.let { at ->
@@ -230,149 +186,120 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
 
     val shown = viewing
     if (shown != null && run != null) StepOutput(
-        run, profile, shown, viewable.ifEmpty { listOf(shown) },
+        cardId, run, profile, shown, viewable.ifEmpty { listOf(shown) },
         editable = !status.running,
         onSave = { app.profiles.put(cardId, it) },
     ) { viewing = null }
 }
 
-/** 进度条：每步一段，做完的填满，出错的标红。 */
-@Composable
-private fun StepBar(run: Workbench.Run, status: Workbench.Status, modifier: Modifier = Modifier) {
-    val tones = LocalTones.current
-    val scheme = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        STEPS.forEach { step ->
-            val current = status.step == step
-            val target = when {
-                bad(run, step) || (current && status.error != null) -> scheme.error
-                done(run, step) -> scheme.primary
-                current && status.running -> scheme.primary.copy(alpha = 0.4f)
-                else -> tones.rule
-            }
-            val color by animateColorAsState(target, tween(200, easing = EaseOutStrong), label = "step")
-            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(color))
-        }
-    }
-}
-
-/** 步骤两列一行；跑着的和出错的一步占满一行，多给一行写在做什么、错在哪。 */
-@Composable
-private fun StepGrid(run: Workbench.Run, status: Workbench.Status, onView: (Step) -> Unit) {
-    fun wide(step: Step) = (status.step == step && (status.running || status.error != null)) || step.name in run.errors
-    val rows = buildList {
-        var half: Step? = null
-        STEPS.forEach { step ->
-            when {
-                wide(step) -> { half?.let { add(listOf(it)) }; half = null; add(listOf(step)) }
-                half == null -> half = step
-                else -> { add(listOf(half!!, step)); half = null }
-            }
-        }
-        half?.let { add(listOf(it)) }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        rows.forEach { row ->
-            if (row.size == 1 && wide(row[0])) StepCell(run, status, row[0], expanded = true, Modifier.fillMaxWidth(), onView)
-            else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                row.forEach { StepCell(run, status, it, expanded = false, Modifier.weight(1f), onView) }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepCell(run: Workbench.Run, status: Workbench.Status, step: Step, expanded: Boolean, modifier: Modifier, onView: (Step) -> Unit) {
-    val tones = LocalTones.current
-    val scheme = MaterialTheme.colorScheme
-    val done = done(run, step)
+private fun state(run: Workbench.Run, status: Workbench.Status, step: Step): Progress {
     val current = status.step == step
-    val failed = bad(run, step) || (current && status.error != null)
-    val press = remember { MutableInteractionSource() }
-    Column(
-        modifier.pressScale(press).clip(Radius.sm)
-            .background(if (failed) scheme.errorContainer.copy(alpha = 0.35f) else tones.raised)
-            .clickable(interactionSource = press, indication = LocalIndication.current, enabled = done && step != Step.SAVE) { onView(step) }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                when {
-                    current && status.running -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                    failed -> Icon(Icons.Filled.ErrorOutline, contentDescription = "失败", tint = scheme.error, modifier = Modifier.size(16.dp))
-                    done -> Icon(Icons.Filled.CheckCircle, contentDescription = "完成", tint = scheme.primary, modifier = Modifier.size(16.dp))
-                    else -> Icon(Icons.Outlined.Circle, contentDescription = null, tint = tones.rule, modifier = Modifier.size(12.dp))
-                }
-            }
-            Text(step.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
-            detail(run, step)?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
-            }
-        }
-        // 用量小字跟在步骤下面；展开的一步再写正在做的事或错在哪。
-        val spent = run.spent[step.name]?.let(::short)
-        val note = if (!expanded) spent
-        else listOfNotNull(spent, if (current && status.running) status.action else run.errors[step.name] ?: status.error?.takeIf { current }).joinToString(" · ").ifEmpty { null }
-        note?.let {
-            Text(
-                it, style = MaterialTheme.typography.labelSmall.tabular(), color = if (expanded && failed) scheme.error else tones.faint,
-                maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 22.dp),
-            )
-        }
+    return when {
+        bad(run, step) || (current && status.error != null) -> Progress.FAILED
+        current && status.running -> Progress.ACTIVE
+        done(run, step) -> Progress.DONE
+        else -> Progress.IDLE
     }
 }
 
-/** 一步的产出：顶上切换步骤，中间可滚动，底下复制、编辑（阶段要求和结构分析）、关闭。 */
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StepTile(run: Workbench.Run, status: Workbench.Status, step: Step, expanded: Boolean, modifier: Modifier, onView: () -> Unit) {
+    val current = status.step == step
+    // 用量小字跟在步骤下面；展开的一步再写正在做的事或错在哪。
+    val spent = run.spent[step.name]?.let(::short)
+    val note = if (!expanded) spent
+    else listOfNotNull(spent, if (current && status.running) status.action else run.errors[step.name] ?: status.error?.takeIf { current }).joinToString(" · ").ifEmpty { null }
+    StatusTile(step.label, state(run, status, step), detail(run, step), note, expanded, enabled = done(run, step) && step != Step.SAVE, modifier = modifier, onClick = onView)
+}
+
+/** 产出弹层要对照的原卡和原模板。 */
+private class Origin(val card: CharacterCard?, val template: List<Sheet>)
+
+/** 各步改了什么：世界书、正则、记录表、开场白逐条对照原卡；没有可对照的返回 null。 */
+private fun changes(run: Workbench.Run, origin: Origin, step: Step): List<StepChanges.Change>? = when (step) {
+    Step.BOOK -> run.book?.ifEmpty { null }?.let { StepChanges.book(origin.card?.book?.entries.orEmpty(), it) }
+    Step.REGEX -> run.regex?.let { StepChanges.regex(origin.card?.extensions?.get("regex_scripts") as? JsonArray, it) }
+    Step.SHEETS -> run.sheetPlan?.takeIf { run.sheets != null }?.let { StepChanges.sheets(it, origin.template, run.sheets) }
+    Step.OPENING -> run.openings?.let { StepChanges.openings(origin.card?.openings.orEmpty(), it) }
+    else -> null
+}
+
+/** 一步的产出：顶上切换步骤和改动汇总，中间可滚动，底下复制、编辑（阶段要求和结构分析）、关闭。 */
 @Composable
 private fun StepOutput(
-    run: Workbench.Run, profile: CardProfiles.Profile?, first: Step, steps: List<Step>, editable: Boolean,
+    cardId: String, run: Workbench.Run, profile: CardProfiles.Profile?, first: Step, steps: List<Step>, editable: Boolean,
     onSave: (CardProfiles.Profile) -> Unit, onDismiss: () -> Unit,
 ) {
-    val tones = LocalTones.current
+    val app = LocalContext.current.applicationContext as GoRPApp
     val clipboard = LocalClipboardManager.current
     var step by remember { mutableStateOf(first) }
     var draft by remember { mutableStateOf<List<String>?>(null) }
+    // 原卡和建表时用的模板，和工作台取法一样；读不到就只列产出。
+    val origin by produceState(Origin(null, emptyList()), cardId) {
+        value = withContext(Dispatchers.IO) {
+            Origin(
+                runCatching { app.cards.load(cardId) }.getOrNull(),
+                runCatching { app.setups.get(cardId).sheets?.ifEmpty { null }?.let(app.sheets::get) ?: app.sheets.resolve(null).orEmpty() }.getOrDefault(emptyList()),
+            )
+        }
+    }
+    val all = remember(run, origin) { STEPS.associateWith { changes(run, origin, it) } }
+    val summary = StepChanges.summary(listOf("世界书" to Step.BOOK, "正则" to Step.REGEX, "表" to Step.SHEETS, "开场白" to Step.OPENING).map { (name, s) -> name to all[s].orEmpty() })
     val fields = profile?.let { fields(it, step) }
-    val text = view(run, profile, step)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
-        val chips = rememberLazyListState()
-        LaunchedEffect(step) { steps.indexOf(step).takeIf { it >= 0 }?.let { chips.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
-        Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.9f).dp).padding(horizontal = 16.dp)) {
-            LazyRow(Modifier.fillMaxWidth(), state = chips, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(steps) { FilterChip(selected = it == step, onClick = { step = it }, label = { Text(it.label) }, enabled = draft == null || it == step, colors = onChip()) }
+    val copy = all[step]?.let { run.errors[step.name]?.let { e -> "✗ $e\n\n" }.orEmpty() + StepChanges.describe(it) + log(run, step) } ?: view(run, profile, step)
+    OutputSheet(
+        steps, step, label = { it.label }, onSelect = { step = it }, tabsEnabled = draft == null,
+        summary = summary, footnote = run.spent[step.name]?.brief().orEmpty(), onDismiss = onDismiss,
+        actions = {
+            val values = draft
+            if (values == null) {
+                SecondaryAction("复制") { clipboard.setText(AnnotatedString(copy)) }
+                if (fields != null && editable) SecondaryAction("编辑") { draft = fields.map { it.second } }
+                PrimaryAction("关闭", onClick = onDismiss)
+            } else {
+                SecondaryAction("取消") { draft = null }
+                PrimaryAction("保存") { profile?.let { onSave(apply(it, step, values)) }; draft = null }
             }
-            Crossfade(step to (draft != null), Modifier.weight(1f, fill = false).padding(top = 8.dp), animationSpec = tween(180, easing = EaseOutStrong), label = "output") { (shown, editing) ->
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val values = draft
-                    when {
-                        editing && values != null && fields != null -> fields.forEachIndexed { index, (name, _) ->
-                            FilledField(
-                                values.getOrElse(index) { "" }, { value -> draft = values.toMutableList().also { it[index] = value } },
-                                label = { Text(name) }, minLines = 3, textStyle = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        shown == Step.SHEETS && run.sheets != null -> run.sheets.forEach { SheetCard(it) }
-                        else -> SelectionContainer { Text(view(run, profile, shown), style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    run.spent[step.name]?.brief().orEmpty(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        },
+    ) { shown ->
+        val values = draft
+        run.errors[shown.name]?.let { ErrorLine(it, maxLines = Int.MAX_VALUE) }
+        val changes = all[shown]
+        when {
+            values != null && fields != null && shown == step -> fields.forEachIndexed { index, (name, _) ->
+                FilledField(
+                    values.getOrElse(index) { "" }, { value -> draft = values.toMutableList().also { it[index] = value } },
+                    label = { Text(name) }, minLines = 3, textStyle = MaterialTheme.typography.bodySmall,
                 )
-                val values = draft
-                if (values == null) {
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("复制") }
-                    if (fields != null && editable) TextButton(onClick = { draft = fields.map { it.second } }) { Text("编辑") }
-                    Button(onClick = onDismiss, shape = CircleShape) { Text("关闭") }
-                } else {
-                    TextButton(onClick = { draft = null }) { Text("取消") }
-                    Button(onClick = { profile?.let { onSave(apply(it, step, values)) }; draft = null }, shape = CircleShape) { Text("保存") }
-                }
             }
+            changes != null -> {
+                if (changes.isEmpty()) Faint("没有改动")
+                // 改了的排前面，保留的放最后。
+                changes.sortedBy { it.mark == StepChanges.Mark.KEEP }.forEach { ChangeItem(it) }
+            }
+            shown == Step.SHEETS && run.sheets != null -> run.sheets.forEach { SheetCard(it) }
+            shown == Step.VERIFY && run.review != null -> run.review.sortedBy { it.pass }.forEach { CheckItem(it.pass, it.item, it.note) }
+            shown == Step.FIX -> Rounds(run.fixes)
+            else -> BodyText(body(run, profile, shown))
+        }
+        run.log[shown.name]?.takeIf { it.isNotEmpty() }?.let { lines -> Block("过程") { lines.forEach { Faint("· $it") } } }
+    }
+}
+
+/** 回修每一轮：试修了哪几项、修好了哪几项、还剩哪些和原因；作废和撤回明说。 */
+@Composable
+private fun Rounds(fixes: List<Workbench.Fix>) {
+    if (fixes.isEmpty()) { Faint("验收全部通过，不用回修"); return }
+    val error = MaterialTheme.colorScheme.error
+    val good = LocalTones.current.good
+    StepChanges.rounds(fixes).forEach { round ->
+        Block("第 ${round.number} 轮 · ${round.before} → ${round.after} 项未过", if (round.discarded != null || round.reverted) error else Color.Unspecified) {
+            round.discarded?.let { Text("回修被丢弃：$it", style = MaterialTheme.typography.bodySmall, color = error) }
+            if (round.reverted) Text("没减少未过项，已撤回", style = MaterialTheme.typography.bodySmall, color = error)
+            round.tried?.let { Faint("试修：" + it.joinToString("、").ifEmpty { "无" }) } ?: Faint("试修：${round.before} 项")
+            if (round.fixed.isNotEmpty()) Text("修好：" + round.fixed.joinToString("、"), style = MaterialTheme.typography.bodySmall, color = good)
+            if (round.discarded == null) BodyText(round.changes)
+            round.left.forEach { left -> CheckItem(false, left.substringBefore('：'), left.substringAfter('：', "")) }
         }
     }
 }
@@ -390,18 +317,21 @@ private fun apply(profile: CardProfiles.Profile, step: Step, values: List<String
     else -> profile
 }
 
-/** 弹层里显示和复制的文字：存过的阶段要求、结构分析以改造结果为准（可能手改过）。 */
-private fun view(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String {
-    val body = when {
-        profile != null && step == Step.GUIDE -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}"
-        profile != null && step == Step.ANALYZE -> profile.analysis
-        step == Step.SHEETS -> run.sheets?.joinToString("\n\n") { sheet ->
-            sheet.name + "\n" + sheet.schema.columns.filter { it.name != "row_id" }.joinToString("、") { it.label } + sheet.note.trim().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
-        } ?: output(run, step)
-        else -> output(run, step)
-    }
-    return run.errors[step.name]?.let { "✗ $it\n\n" }.orEmpty() + body + run.log[step.name]?.joinToString("\n", "\n\n【过程】\n") { "· $it" }.orEmpty()
+/** 正文：存过的阶段要求、结构分析以改造结果为准（可能手改过）。 */
+private fun body(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String = when {
+    profile != null && step == Step.GUIDE -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}"
+    profile != null && step == Step.ANALYZE -> profile.analysis
+    step == Step.SHEETS -> run.sheets?.joinToString("\n\n") { sheet ->
+        sheet.name + "\n" + sheet.schema.columns.filter { it.name != "row_id" }.joinToString("、") { it.label } + sheet.note.trim().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
+    } ?: output(run, step)
+    else -> output(run, step)
 }
+
+private fun log(run: Workbench.Run, step: Step) = run.log[step.name]?.joinToString("\n", "\n\n【过程】\n") { "· $it" }.orEmpty()
+
+/** 复制用的全文：错误、正文、过程。 */
+private fun view(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String =
+    run.errors[step.name]?.let { "✗ $it\n\n" }.orEmpty() + body(run, profile, step) + log(run, step)
 
 /** 「12k/1.2k 80% 45s」：格子里放得下的用量。 */
 private fun short(spent: Spent): String {
@@ -418,7 +348,6 @@ private fun short(spent: Spent): String {
 private fun bad(run: Workbench.Run, step: Step) = step.name in run.errors || (step == Step.VERIFY && run.review?.any { !it.pass } == true)
 
 private val STEPS = Step.entries.filter { it != Step.CUSTOM }
-private val SHEET_CHROME = 80.dp
 
 private fun done(run: Workbench.Run, step: Step) = when (step) {
     Step.INVENTORY -> run.inventory != null
@@ -468,10 +397,13 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
         fun str(key: String) = (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
         "· ${str("scriptName")}  ${str("findRegex").take(80)}"
     } ?: "卡没有正则"
-    Step.FIX -> run.fixes.mapIndexed { index, fix ->
-        "第 ${index + 1} 轮：${fix.before} → ${fix.after} 项未过" + (if (fix.kept) "" else "，已撤回") + "\n" + fix.changes +
-            fix.failed.joinToString("") { "\n✗ $it" }
-    }.joinToString("\n\n").ifEmpty { "验收全部通过，不用回修" }
+    Step.FIX -> StepChanges.rounds(run.fixes).joinToString("\n\n") { round ->
+        "第 ${round.number} 轮：${round.before} → ${round.after} 项未过" +
+            (round.discarded?.let { "\n回修被丢弃：$it" } ?: ((if (round.reverted) "\n没减少未过项，已撤回" else "") + "\n" + round.changes)) +
+            round.tried?.let { "\n试修：" + it.joinToString("、") }.orEmpty() +
+            round.fixed.takeIf { it.isNotEmpty() }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
+            round.left.joinToString("") { "\n✗ $it" }
+    }.ifEmpty { "验收全部通过，不用回修" }
     Step.OPENING -> run.openings?.entries?.joinToString("\n\n") { "【${it.key}】\n${it.value}" } ?: "开场白不用改"
     else -> ""
 }
@@ -479,36 +411,21 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
 /** 工作台预设：接在内置要求后面的一段话，告诉 AI 改完要符合什么格式；可以自己新建、修改。 */
 @Composable
 private fun CustomDiff(custom: CardProfiles.Custom, afterBook: List<BookEdits.Edit>?, afterPlan: String, afterWrite: String, onDismiss: () -> Unit) {
-    val tones = LocalTones.current
-    val added = tones.good
-    val removed = MaterialTheme.colorScheme.error
     val parts = remember(custom, afterBook, afterPlan, afterWrite) {
         listOf(
-            "世界书" to TextDiff.lines(bookText(custom.beforeBook), bookText(afterBook)),
-            "构思" to TextDiff.lines(custom.beforePlan, afterPlan),
-            "正文" to TextDiff.lines(custom.beforeWrite, afterWrite),
-        ).map { (name, lines) -> name to TextDiff.hunks(lines) }.filter { (_, hunks) -> hunks.any { it != null && it.kind != TextDiff.Kind.SAME } }
+            Triple("世界书", bookText(custom.beforeBook), bookText(afterBook)),
+            Triple("构思", custom.beforePlan, afterPlan),
+            Triple("正文", custom.beforeWrite, afterWrite),
+        ).filter { (_, before, after) -> before != after }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(custom.request, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            SelectionContainer {
-                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (parts.isEmpty()) Text("没有改动", style = MaterialTheme.typography.bodySmall, color = tones.faint)
-                    custom.issues.forEach { Text("· $it", style = MaterialTheme.typography.labelMedium, color = removed) }
-                    parts.forEach { (name, hunks) ->
-                        Text(name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                        hunks.forEach { line ->
-                            when (line?.kind) {
-                                null -> Text("…", style = MaterialTheme.typography.bodySmall, color = tones.faint)
-                                TextDiff.Kind.SAME -> Text("  " + line.text, style = MaterialTheme.typography.bodySmall, color = tones.faint)
-                                TextDiff.Kind.ADDED -> Text("+ " + line.text, style = MaterialTheme.typography.bodySmall, color = added)
-                                TextDiff.Kind.REMOVED -> Text("- " + line.text, style = MaterialTheme.typography.bodySmall, color = removed)
-                            }
-                        }
-                    }
-                }
+            DialogBody(scroll = true) {
+                if (parts.isEmpty()) Faint("没有改动")
+                custom.issues.forEach { CheckItem(false, it, "") }
+                parts.forEach { (name, before, after) -> Block(name) { Diff(before, after) } }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
@@ -564,7 +481,7 @@ private fun PresetEditor(old: String?, names: List<String>, onDismiss: () -> Uni
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogBody {
                 FilledField(name, { name = it }, placeholder = { Text("预设名") }, singleLine = true)
                 FilledField(text, { text = it }, placeholder = { Text(PRESET_HINT) }, minLines = 6, maxLines = 12, textStyle = MaterialTheme.typography.bodyMedium)
             }

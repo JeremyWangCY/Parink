@@ -68,6 +68,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
+import dev.gorp.app.chat.TextDiff
+import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.pressScale
 
 // 设置页和各个底部面板共用的 DeepSeek 式零件：灰底圆角分组、无下划线的填充输入框、胶囊按钮条。
 
@@ -351,5 +375,341 @@ internal fun NavRow(title: String, value: String? = null, first: Boolean = false
             if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
         },
+    )
+}
+
+// —— 多步任务：进度段、状态格子、限高面板、底部操作栏、产出弹层、改动对照 ——
+// 统一改风格时只动这一段。
+
+/** 一步的状态。 */
+internal enum class Progress { IDLE, ACTIVE, DONE, FAILED }
+
+@Composable
+private fun progressColor(state: Progress): Color {
+    val scheme = MaterialTheme.colorScheme
+    return when (state) {
+        Progress.DONE -> scheme.primary
+        Progress.FAILED -> scheme.error
+        Progress.ACTIVE -> scheme.primary.copy(alpha = 0.4f)
+        Progress.IDLE -> LocalTones.current.rule
+    }
+}
+
+/** 进度条：每步一段，颜色随状态渐变。 */
+@Composable
+internal fun SegmentBar(states: List<Progress>, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        states.forEach { state ->
+            val color by animateColorAsState(progressColor(state), tween(200, easing = EaseOutStrong), label = "segment")
+            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(color))
+        }
+    }
+}
+
+/**
+ * 一步的小格子：状态图标、名字、[detail] 跟在名字后面，[note] 小字在下一行。
+ * [expanded] 的格子占满一行、[note] 最多三行，失败时标红。
+ */
+@Composable
+internal fun StatusTile(
+    title: String, state: Progress, detail: String?, note: String?, expanded: Boolean, enabled: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    val tones = LocalTones.current
+    val scheme = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    Column(
+        modifier.pressScale(press).clip(Radius.sm)
+            .background(if (state == Progress.FAILED) scheme.errorContainer.copy(alpha = 0.35f) else tones.raised)
+            .clickable(interactionSource = press, indication = LocalIndication.current, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                when (state) {
+                    Progress.ACTIVE -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                    Progress.FAILED -> Icon(Icons.Filled.ErrorOutline, contentDescription = "失败", tint = scheme.error, modifier = Modifier.size(16.dp))
+                    Progress.DONE -> Icon(Icons.Filled.CheckCircle, contentDescription = "完成", tint = scheme.primary, modifier = Modifier.size(16.dp))
+                    Progress.IDLE -> Icon(Icons.Outlined.Circle, contentDescription = null, tint = tones.rule, modifier = Modifier.size(12.dp))
+                }
+            }
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+            detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp)) }
+        }
+        note?.let {
+            Text(
+                it, style = MaterialTheme.typography.labelSmall.tabular(), color = if (expanded && state == Progress.FAILED) scheme.error else tones.faint,
+                maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 22.dp),
+            )
+        }
+    }
+}
+
+/** 两列一行排开；[wide] 的一项单独占满一行。 */
+@Composable
+internal fun <T> PairGrid(items: List<T>, wide: (T) -> Boolean, cell: @Composable (item: T, wide: Boolean, modifier: Modifier) -> Unit) {
+    val rows = mutableListOf<List<T>>()
+    var half = mutableListOf<T>()
+    items.forEach { item ->
+        if (wide(item)) {
+            if (half.isNotEmpty()) rows += half
+            half = mutableListOf()
+            rows += listOf(item)
+        } else {
+            half += item
+            if (half.size == 2) { rows += half; half = mutableListOf() }
+        }
+    }
+    if (half.isNotEmpty()) rows += half
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        rows.forEach { row ->
+            if (row.size == 1 && wide(row[0])) cell(row[0], true, Modifier.fillMaxWidth())
+            else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { cell(it, false, Modifier.weight(1f)) }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * 限高的底部面板：最高 [fraction] 屏（拖动条和导航栏也算在内）。[header] 固定在顶上，
+ * [bar] 是固定在底部的一行操作，中间的 [content] 超出时在面板内滚动，内容短就矮。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CappedSheet(
+    onDismiss: () -> Unit,
+    fraction: Float = 2f / 3,
+    header: (@Composable ColumnScope.() -> Unit)? = null,
+    bar: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val max = (LocalConfiguration.current.screenHeightDp * fraction).dp - SHEET_CHROME
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+        Column(Modifier.heightIn(max = max).padding(horizontal = 16.dp)) {
+            header?.invoke(this)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            ActionBar(content = bar)
+        }
+    }
+}
+
+/** 面板底部固定的一行操作，主按钮放最右。 */
+@Composable
+internal fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** 底部操作栏的主按钮：胶囊。 */
+@Composable
+internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, shape = CircleShape) { Text(text) }
+}
+
+/** 底部操作栏的次要按钮：文字。 */
+@Composable
+internal fun SecondaryAction(text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text(text, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified)
+    }
+}
+
+/** 菜单里的一项；[danger] 的标红。 */
+internal data class MenuItem(val label: String, val danger: Boolean = false, val onClick: () -> Unit)
+
+/** 面板标题行：左边标题，右边小字（合计用量之类）和「更多」菜单。点标题行触发 [onClick]。 */
+@Composable
+internal fun SheetTitle(title: String, aside: String?, menu: List<MenuItem>, onClick: (() -> Unit)? = null) {
+    val tones = LocalTones.current
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(Radius.sm).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        aside?.let { Text(it, style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, maxLines = 1, modifier = Modifier.padding(start = 8.dp)) }
+        if (menu.isNotEmpty()) Box {
+            IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = tones.faint) }
+            DropdownMenu(open, { open = false }) {
+                menu.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item.label, color = if (item.danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
+                        onClick = { open = false; item.onClick() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 一行转圈加灰字：正在做什么。 */
+@Composable
+internal fun Working(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+/** 历史记录一行：标题、灰色小字，右边可放一个图标按钮。 */
+@Composable
+internal fun HistoryRow(title: String, subtitle: String, onClick: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().clip(Radius.sm).clickable(onClick = onClick).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing?.invoke()
+    }
+}
+
+/** 红字错误。 */
+@Composable
+internal fun ErrorLine(text: String, maxLines: Int = 3) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+/**
+ * 产出弹层：顶上一排标签切换（选中的自动滚进来），[summary] 一行汇总，中间滚动，
+ * 底部左边小字 [footnote]、右边 [actions]。最高 0.9 屏，内容短就矮。
+ */
+@Composable
+internal fun <T> OutputSheet(
+    tabs: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, tabsEnabled: Boolean,
+    summary: String?, footnote: String, onDismiss: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.(T) -> Unit,
+) {
+    val tones = LocalTones.current
+    val chips = rememberLazyListState()
+    LaunchedEffect(selected) { tabs.indexOf(selected).takeIf { it >= 0 }?.let { chips.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
+    CappedSheet(
+        onDismiss, fraction = 0.9f,
+        header = {
+            LazyRow(Modifier.fillMaxWidth(), state = chips, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(tabs) { tab -> FilterChip(selected = tab == selected, onClick = { onSelect(tab) }, label = { Text(label(tab)) }, enabled = tabsEnabled || tab == selected, colors = onChip()) }
+            }
+            summary?.takeIf(String::isNotEmpty)?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.primary, maxLines = 2, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+            }
+        },
+        bar = {
+            Text(footnote, style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            actions()
+        },
+    ) {
+        Crossfade(selected, animationSpec = tween(180, easing = EaseOutStrong), label = "output") { shown ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content(shown) }
+        }
+    }
+}
+
+/** 可选中复制的正文。 */
+@Composable
+internal fun BodyText(text: String) {
+    SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** 改动标记的颜色：增绿、删红、改蓝、保留灰。 */
+@Composable
+private fun markColor(mark: StepChanges.Mark): Color = when (mark) {
+    StepChanges.Mark.ADD -> LocalTones.current.good
+    StepChanges.Mark.DROP -> MaterialTheme.colorScheme.error
+    StepChanges.Mark.EDIT -> MaterialTheme.colorScheme.primary
+    StepChanges.Mark.KEEP -> LocalTones.current.faint
+}
+
+/** 一条改动：标记、动作、名字，理由小字；短字段写「前 → 后」，长字段按行对照。 */
+@Composable
+internal fun ChangeItem(change: StepChanges.Change) {
+    val tones = LocalTones.current
+    Block {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(change.mark.sign + " " + change.word, style = MaterialTheme.typography.labelMedium, color = markColor(change.mark))
+            Text(change.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+        }
+        change.reason.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tones.faint) }
+        change.fields.forEach { field ->
+            if (field.long) {
+                if (field.label.isNotEmpty()) Text(field.label, style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 2.dp))
+                Diff(field.before, field.after)
+            } else Row {
+                Text(field.label, style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(end = 6.dp))
+                SelectionContainer {
+                    Text(if (field.before.isEmpty()) field.after else "${field.before} → ${field.after}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/** 两段文字按行对照：加的绿、删的红、没变的灰，中间省略处给「…」。原来是空的就整段当新增。 */
+@Composable
+internal fun Diff(before: String, after: String, context: Int = 1) {
+    val lines = remember(before, after) {
+        if (before.isEmpty()) after.lines().map { TextDiff.Line(TextDiff.Kind.ADDED, it) }
+        else TextDiff.hunks(TextDiff.lines(before, after), context)
+    }
+    DiffLines(lines)
+}
+
+@Composable
+internal fun DiffLines(lines: List<TextDiff.Line?>) {
+    val tones = LocalTones.current
+    val removed = MaterialTheme.colorScheme.error
+    SelectionContainer {
+        Column {
+            lines.forEach { line ->
+                val style = MaterialTheme.typography.bodySmall
+                when (line?.kind) {
+                    null -> Text("…", style = style, color = tones.faint)
+                    TextDiff.Kind.SAME -> Text("  " + line.text, style = style, color = tones.faint)
+                    TextDiff.Kind.ADDED -> Text("+ " + line.text, style = style, color = tones.good)
+                    TextDiff.Kind.REMOVED -> Text("− " + line.text, style = style, color = removed)
+                }
+            }
+        }
+    }
+}
+
+/** 一项检查：没过的红叉加原因，过了的灰勾。 */
+@Composable
+internal fun CheckItem(pass: Boolean, title: String, note: String) {
+    val tones = LocalTones.current
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth()) {
+        Icon(
+            if (pass) Icons.Filled.Check else Icons.Outlined.Close, contentDescription = if (pass) "通过" else "未过",
+            tint = if (pass) tones.faint else scheme.error, modifier = Modifier.padding(top = 2.dp).size(14.dp),
+        )
+        Column(Modifier.padding(start = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.bodySmall, color = if (pass) tones.faint else scheme.onSurface)
+            if (!pass && note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+        }
+    }
+}
+
+/** 弹层里的一块：灰底圆角；[title] 是第一行小标题。 */
+@Composable
+internal fun Block(title: String? = null, titleColor: Color = Color.Unspecified, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(Radius.sm).background(LocalTones.current.raised).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        title?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = titleColor) }
+        content()
+    }
+}
+
+/** 拖动条和导航栏的高度。 */
+private val SHEET_CHROME = 80.dp
+
+/** 对话框正文：竖排，[scroll] 时限高可滚。 */
+@Composable
+internal fun DialogBody(scroll: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        if (scroll) Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()) else Modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
     )
 }
