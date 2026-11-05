@@ -36,6 +36,11 @@ class StoryTools(
     private val originalCount: Int = book?.entries?.size ?: 0,
     /** 按变量条件激活开着时，目录里显示条件。 */
     private val conditions: Boolean = false,
+    /**
+     * 条目正文的 EJS 渲染器（[EjsAuxiliary]）：查书工具只把渲染后的文本交给模型。
+     * 不给时按静态文字降级（去掉 EJS 片段），绝不返回原始源码。
+     */
+    private val ejs: (suspend (String) -> String)? = null,
 ) {
     /** 一楼：[number] 从 1 起，[speaker] 是“玩家”或角色名，[text] 已去掉变量块。 */
     data class Floor(val number: Int, val speaker: String, val text: String)
@@ -106,8 +111,19 @@ class StoryTools(
     private fun resolve(id: String): String = if (items.any { it.id == id }) id else TableLights.find(lights, id.substringAfterLast('/'))?.id ?: id
     private fun mustRead(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in overflow } == true
     private fun titleOf(id: String) = items.firstOrNull { it.id == id }?.title
-    private fun textOf(item: ChatBook.Item, render: Boolean): String =
-        entryOf(item)?.let { if (render) macros.render(WorldBook.content(it)) else WorldBook.content(it) } ?: tables.first { it.first === item }.second
+    /** 同一轮里反复读、反复搜同一条时不重复跑沙箱。 */
+    private val renderedTexts = mutableMapOf<String, String>()
+
+    /** 条目正文：先展开宏再交给模板沙箱，渲染不了就降级成去掉 EJS 的静态文字（查书工具绝不漏源码）。 */
+    private suspend fun textOf(item: ChatBook.Item): String {
+        val entry = entryOf(item) ?: return tables.first { it.first === item }.second
+        val text = macros.render(WorldBook.content(entry))
+        if (!text.contains("<%")) return text
+        renderedTexts[item.id]?.let { return it }
+        val out = ejs?.invoke(text) ?: EjsAuxiliary.plain(text)
+        renderedTexts[item.id] = out
+        return out
+    }
 
     /** 目录里的一行：编号「标题」 条件 触发方式 · 字数；[live] 时再标本轮状态。条件是单独一栏，不拼进标题。 */
     private fun line(item: ChatBook.Item, live: Boolean): String = buildString {
@@ -142,34 +158,50 @@ class StoryTools(
         return page.joinToString("\n") { line(it, live = true) } + if (start + page.size < inside.size) "\n（共 ${inside.size} 条，下一页 offset=${start + page.size}）" else ""
     }
 
-    fun grep(query: String): String {
+    suspend fun grep(query: String): String {
         if (query.isBlank()) throw IllegalArgumentException("query 是空的")
         val hits = mutableListOf<String>()
         for (item in items) {
             if (hits.size >= MAX_HITS) break
-            val text = textOf(item, render = false)
+            // 只在渲染后的正文里找：EJS 源码不参与匹配，也不会出现在摘要里。
+            val text = textOf(item)
             val at = text.indexOf(query, ignoreCase = true)
             val named = item.title.contains(query, ignoreCase = true) || entryOf(item)?.keys.orEmpty().any { it.contains(query, ignoreCase = true) }
             if (at < 0 && !named) continue
             val snippet = if (at >= 0) text.substring((at - CONTEXT).coerceAtLeast(0), (at + query.length + CONTEXT).coerceAtMost(text.length)) else text.take(CONTEXT * 2)
-            hits += line(item, live = true) + "\n  …" + macros.render(snippet).replace('\n', ' ') + "…"
+            hits += line(item, live = true) + "\n  …" + snippet.replace('\n', ' ') + "…"
         }
         return if (hits.isEmpty()) "没有找到「$query」" else hits.joinToString("\n")
     }
 
     /** 读一条或几条：已经在提示词里的只说一声；几条一起读时每条最多 [PAGE] 字。 */
-    fun read(ids: String, offset: Int = 0): String {
+    suspend fun read(ids: String, offset: Int = 0): String {
         val wanted = ids.split(Regex("[,，、\\s]+")).map(String::trim).filter(String::isNotEmpty).map(::resolve).distinct()
         if (wanted.isEmpty()) throw IllegalArgumentException("ids 是空的")
         if (wanted.none { id -> items.any { it.id == id } }) throw IllegalArgumentException("没有编号 ${wanted.joinToString("、")}，先用 list_book 看目录")
         val single = wanted.size == 1
-        return wanted.joinToString("\n\n") { id ->
-            val item = items.firstOrNull { it.id == id } ?: return@joinToString "$id：没有这个编号"
+        val out = StringBuilder()
+        for (id in wanted) {
+            if (out.isNotEmpty()) out.append("\n\n")
+            val item = items.firstOrNull { it.id == id }
+            if (item == null) {
+                out.append("$id：没有这个编号")
+                continue
+            }
             val head = "【$id「${item.title}」" + (item.cond?.let { " 条件：$it" } ?: "") + "】"
-            if (inPrompt(item)) return@joinToString "$head 已经在本轮提示词里，不用再读。"
-            val text = textOf(item, render = true)
-            head + "\n" + if (single) page(text, offset) else text.take(PAGE) + if (text.length > PAGE) "\n（未完，单独读这一条并给 offset=$PAGE）" else ""
+            if (inPrompt(item)) {
+                out.append("$head 已经在本轮提示词里，不用再读。")
+                continue
+            }
+            val text = textOf(item)
+            out.append(head).append("\n")
+            if (single) out.append(page(text, offset))
+            else {
+                out.append(text.take(PAGE))
+                if (text.length > PAGE) out.append("\n（未完，单独读这一条并给 offset=$PAGE）")
+            }
         }
+        return out.toString()
     }
 
     /**

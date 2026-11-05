@@ -33,18 +33,34 @@ object Stages {
      */
     data class Context(val stable: String, val history: String? = null, val triggered: String? = null, val conditional: String? = null)
 
+    /**
+     * [entryTexts] 是已经渲染好的条目文本（见 [EjsAuxiliary]），[cardText] 是渲染好的人物卡字段；
+     * 没给的部分按宏展开后取静态文字，条目里残留的 EJS 一律去掉，不把源码交给模型。
+     */
     fun context(
         card: CharacterCard, macros: Macros, constant: List<WorldEntry>, turns: List<Turn>, userName: String, triggered: List<WorldEntry> = emptyList(),
-        conditional: List<WorldEntry> = emptyList(),
-    ): Context = Context(
-        buildList {
-            add("【人物卡：${card.name}】\n" + macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
-            if (constant.isNotEmpty()) add("【常驻世界书】\n" + constant.joinToString("\n\n") { macros.render(WorldBook.content(it)) })
-        }.joinToString("\n\n"),
-        turns.takeIf { it.isNotEmpty() }?.let { "【最近的正文】\n" + transcript(it, card.name, userName) },
-        triggered.takeIf { it.isNotEmpty() }?.let { "【本轮世界书】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
-        conditional.takeIf { it.isNotEmpty() }?.let { "【当前状态相关设定】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
-    )
+        conditional: List<WorldEntry> = emptyList(), entryTexts: Map<WorldEntry, String> = emptyMap(), cardText: String? = null,
+    ): Context {
+        // 给了渲染结果就只认它（渲染成空就是空，不能再拿原文兜底，否则会被 EJS 压掉的内容会漏出来）。
+        fun entryText(entry: WorldEntry): String? = if (entryTexts.containsKey(entry)) {
+            entryTexts[entry]?.takeIf(String::isNotBlank)
+        } else {
+            EjsAuxiliary.plain(macros.render(WorldBook.content(entry))).takeIf(String::isNotBlank)
+        }
+        val constantTexts = constant.mapNotNull(::entryText)
+        val triggeredTexts = triggered.mapNotNull(::entryText)
+        val conditionalTexts = conditional.mapNotNull(::entryText)
+        val cardBody = cardText ?: EjsAuxiliary.plain(macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
+        return Context(
+            buildList {
+                add("【人物卡：${card.name}】\n" + cardBody)
+                if (constantTexts.isNotEmpty()) add("【常驻世界书】\n" + constantTexts.joinToString("\n\n"))
+            }.joinToString("\n\n"),
+            turns.takeIf { it.isNotEmpty() }?.let { "【最近的正文】\n" + transcript(it, card.name, userName) },
+            triggeredTexts.takeIf { it.isNotEmpty() }?.let { "【本轮世界书】\n" + it.joinToString("\n\n") },
+            conditionalTexts.takeIf { it.isNotEmpty() }?.let { "【当前状态相关设定】\n" + it.joinToString("\n\n") },
+        )
+    }
 
     fun transcript(turns: List<Turn>, charName: String, userName: String): String = turns.joinToString("\n\n") { turn ->
         (if (turn.role == "user") "【${userName.ifBlank { "玩家" }}】" else "【${charName}】") + "\n" + if (turn.role == "user") turn.text.trim() else Tags.content(turn.text)
