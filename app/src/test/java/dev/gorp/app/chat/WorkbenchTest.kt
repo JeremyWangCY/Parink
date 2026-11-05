@@ -125,6 +125,26 @@ class WorkbenchTest {
     }
 
     @Test
+    fun initializationTellsTheModelHowToTreatEjs() {
+        // 卡里的 <% %> 是 EJS：正文和显示会执行，后台阶段不执行。初始化必须知道这条边界，
+        // 否则要么把有信息价值的动态文本整段删掉，要么把模板源码抄进阶段要求和表 note。
+        val analysis = Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记"))
+        assertTrue(analysis.contains("EJS"))
+
+        val sheets = listOf(Sheet("人物", "CREATE TABLE people (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT -- 姓名\n);"))
+        assertTrue(Workbench.sheetsTask(sheets).contains("不要放 EJS"))
+
+        val guide = Workbench.guideTask(card, null, sheets)
+        assertTrue(guide.contains("阶段要求一律写纯文字"))
+        assertTrue(guide.contains("不要放 EJS"))
+
+        val book = Workbench.bookTask(card, null, emptyList())
+        assertTrue(book.contains("EJS"))
+        assertTrue(book.contains("后台阶段不执行"))
+        assertTrue(book.contains("不要为了"))
+    }
+
+    @Test
     fun regexDecisionsApplyToOriginal() {
         val original = Json.parseToJsonElement(
             """[{"scriptName":"隐藏变量","findRegex":"/<UpdateVariable>[\\s\\S]*?<\/UpdateVariable>/g","replaceString":"","placement":[2]},

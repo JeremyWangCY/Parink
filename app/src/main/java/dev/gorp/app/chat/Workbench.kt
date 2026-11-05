@@ -982,7 +982,7 @@ $given"""
         internal fun analyzeTask(card: CharacterCard, inventory: Inventory, notes: List<String>, template: List<Sheet> = emptyList()) = """以下是角色卡「${card.name}」的部件盘点和各块的阅读笔记。整合成一份结构分析（2000 字以内），作为后续改造的依据。笔记有疑问或缺细节时用工具查卡原文；卡改编自已有作品时联网核对原作的人物和设定。分节写：
 1. 卡的类型与玩法；2. 世界观与人物要点；3. 输出格式约定（正文里要有哪些标记、状态栏/选项怎么出；列出旧标签到统一标签的改写表，以及卡里哪些地方用到它们）；
 4. 变量系统（有无 MVU、结构、更新规则要点）；5. 正则与显示（每条正则的作用，哪些在新流程里多余或需要调整）；
-6. 适合跟踪的状态（记录表）与纪要重点；7. 改造建议。
+6. 适合跟踪的状态（记录表）与纪要重点；7. EJS 模板盘点：卡里 `<% … %>` 出现在哪些条目、开场白或正则里，各自做什么（输出动态文本、读写变量、激活世界书、按变量包条件），依赖哪些变量和世界书条目，哪些必须保留、哪些可以改写成 GoRP 支持的宏；8. 改造建议。
 
 【盘点】
 ${describe(inventory)}
@@ -1016,7 +1016,7 @@ ${describe(inventory)}
             }
             append("表规则里已经写清楚的不要重复；\n")
             append("- summary：纪要要保留的重点（纪要表按时间追加，只写会变和会忘的）；\n")
-            append("- review：正文评审要盯的本卡硬伤（人设锚点、设定禁区、容易写崩的称呼和口癖、本卡特有的格式标记），通用的语病和 AI 味不用写。\n")
+            append("- review：正文评审要盯的本卡硬伤（人设锚点、设定禁区、容易写崩的称呼和口癖、本卡特有的格式标记），通用的语病和 AI 味不用写；\n- 阶段要求一律写纯文字：不要放 EJS（`<% … %>`），也不要放只在酒馆运行时才有意义的脚本；需要表达“某条件成立时才生效”时，用一句话写清变量路径和判断，不要复制模板源码。\n")
             append("只输出 JSON：{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"review\":\"…\"}\n")
             if (sheets.isNullOrEmpty()) append("\n（没有记录表。）\n") else {
                 append("\n【记录表】\n")
@@ -1081,7 +1081,7 @@ ${describe(inventory)}
             }
             append(
                 """
-edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
+edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则（纯文字，不要放 EJS 或 `{[sql …]}` 之外的脚本；需要按变量判断时用一句话写清变量路径）；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
 模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note，只补本卡的口吻和属性名，列不要动。
 候选行动的条数、方向、检定分配是程序写在检定建议表 note 开头的${Checks.RULES_HEAD}一段，行数上限也由程序改成 ${Checks.COUNT}，这些你都不用写，也不要改。
@@ -1328,12 +1328,17 @@ $analysis"""
             append("只针对这几项改好后重新输出，格式同上（正则的序号仍按回修前的正则算，世界书序号按改后的书算）。改不了的就不写它。")
         }
 
-        private fun bookTask(card: CharacterCard, sheets: List<Sheet>?, entries: List<WorldEntry>) = buildString {
+        internal fun bookTask(card: CharacterCard, sheets: List<Sheet>?, entries: List<WorldEntry>) = buildString {
             append("""根据结构分析和契约，检查「${card.name}」的世界书在 GoRP 流程里是否合用，只改必须改的。
 GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条目在最近几轮提到时才发，条件条目在变量满足条件时才发；[mvu_update] 条目只给后台结算变量用，[initvar] 是变量初值。
 条件条目：内容只在变量到了某个取值才有意义（好感到 30 以后的剧情、第二章才出现的地点之类）时，给它 condition 字段，写法「变量路径 运算符 值」，运算符用 ≥ ≤ = ≠ > <，多条用「且」「或」连，如「好感≥30」「章节=2 且 地点=学校」；变量路径和 [initvar] 里的一致，不写 stat_data. 前缀。
 目录里已经标了「条件：…」的是程序从整条包在 if 里的 EJS 推出来的，不用再写；推不出来、但内容里写着这类前提的，由你补。condition 写成空串表示这条不按条件。条件只是单独的字段，不要写进 comment 或 content。
 值得改的情况：契约要求补到某条目的规则；会变的状态写死在条目里（交给变量或记录表，条目只留不变的设定）；和记录表重复的内容；关键词太宽（单字、常用词）总被触发，或太窄从不触发；常驻条目过长而大多数轮用不上（改成关键词触发）；条目里规定输出格式时用了旧标签（改写成统一标签，其余内容不动）。
+卡里的 `<% … %>` 是 EJS 模板，正文和楼层显示时会真的执行（能输出动态文本、读写变量、激活世界书条目、按变量包条件）；构思、填表、总结这些后台阶段只取渲染后的文本，不会替你维护变量或激活条目。所以：
+- 有信息价值的动态文本和条件包（比如好感度到 30 才出现的一段）原样保留，不要为了“干净”把 EJS 整段删掉；
+- 纯为酒馆运行时服务的包裹（只做 setvar 记账、只调 activewi 把别的条目拉进来这类）如果 GoRP 已经有对应机制（变量结算、常驻条目、条件条目），可以剥掉，剥掉时把原来靠它出现的内容改成条件条目或常驻，不能直接丢内容；
+- 改一条条目的 EJS 时，同步检查别的条目、开场白、正则有没有读写同一个变量或依赖同一条目，一起改；
+- 不要留下读一个已经没人维护的变量的条目。
 把某个变量的内容交给记录表时，读写它的条目（EJS 里的 getvar、stat_data.xxx、Object.keys(…) 之类）要一起改成不依赖它，或者保留这个变量：不能留下读一个已经没人维护的变量的条目。条目读写到、[initvar] 里却没有的字段，在 [initvar] 条目里补上初值（只补缺的，已有的不动）。
 改之前用 read_part 读全文，用 test_book 拿样例文本看触发情况。没有要改的就输出 []。
 逐条给决定：edit 只给要改的字段（comment、content、keys、secondary_keys、constant、enabled、selective、insertion_order、position、condition），改 content 就给完整的新内容；drop 关闭条目；add 新增（comment、content 必填，不是常驻就要给 keys）。
@@ -1473,7 +1478,9 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 .mapNotNull { ((it as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull }
             val mvu = Mvu.enabled(card)
             val html = scripts.count { FRONTEND.containsMatchIn(it.replace) }
-            val ejs = entries.count { "<%" in it.content } + card.openings.count { "<%" in it.text }
+            val ejsEntries = entries.count { "<%" in it.content }
+            val ejsOpenings = card.openings.count { "<%" in it.text }
+            val ejs = ejsEntries + ejsOpenings
             val markers = scripts.filter { !it.promptOnly }.flatMap { script -> MARKER.findAll(script.find).map { it.groupValues[1] } }
                 .filter { it.lowercase() !in HTML_TAGS }.distinct()
             val type = listOfNotNull("MVU 变量卡".takeIf { mvu }, "前端卡".takeIf { html > 0 || helper.isNotEmpty() }).joinToString(" + ").ifEmpty { "纯文本卡" }
@@ -1485,7 +1492,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 if (mvu) add("MVU 更新规则 ${Mvu.rules(card).size} 条，初值来自" + if (card.openings.any { "<initvar>" in it.text }) "开场白" else "[initvar] 条目")
                 if (scripts.isNotEmpty()) add("正则 ${scripts.size} 条：仅显示 ${scripts.count { it.markdownOnly }}、仅发送 ${scripts.count { it.promptOnly }}、渲染 HTML $html")
                 if (helper.isNotEmpty()) add("酒馆助手脚本 ${helper.size} 个：${helper.joinToString("、").take(200)}")
-                if (ejs > 0) add("EJS 模板 $ejs 处")
+                if (ejs > 0) add("EJS 模板 $ejs 处：世界书 $ejsEntries 条、开场白 $ejsOpenings 个（正文和显示会执行；后台阶段只取渲染文本，不回写变量）")
                 if (markers.isNotEmpty()) add("正则认的输出标记：" + markers.joinToString(" ") { "<$it>" })
                 add(preset?.let { "聊天预设「${it.name}」：启用条目 ${it.enabled.count { item -> !item.marker && item.content.isNotBlank() }} 条、正则 ${it.regex.size} 条" } ?: "没选聊天预设（用内置提示词）")
                 val old = Tags.aliases(material(card, preset).joinToString("\n"))
