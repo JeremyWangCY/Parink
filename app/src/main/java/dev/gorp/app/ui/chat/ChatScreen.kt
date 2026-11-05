@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
@@ -119,6 +120,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.em
+import dev.gorp.app.chat.CheckRoller
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -179,6 +185,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var stats by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var toolbox by remember { mutableStateOf(false) }
+    var rolling by remember { mutableStateOf(false) }
     /** ⋮ 里打开的状态面板：摘要，或变量和表格。 */
     var peeking by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
@@ -325,7 +332,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                if (model.options.isNotEmpty() && generation == null) Chips(model.options, onPick = { model.input = it }, onDismiss = model::dismissOptions)
+                if (model.options.isNotEmpty() && generation == null) Chips(model.options, model.checked, onPick = model::pickOption, onDismiss = model::dismissOptions)
                 if (model.scriptButtons.isNotEmpty()) ScriptButtons(model.scriptButtons, model::clickScriptButton)
                 val last = messages.lastOrNull()
                 if (!running && model.input.isBlank() && last != null && last.role != "user") QuickBar(
@@ -340,7 +347,11 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onSend = { askNotifications(); model.send() },
                     onStop = model::stop,
                     onTools = { toolbox = true },
+                    onDice = { rolling = true },
+                    pending = model.pendingCheck,
+                    onInserted = { model.pendingCheck = null },
                 )
+                if (rolling) CheckPanel(model::checkBook, onDismiss = { rolling = false }) { model.pendingCheck = it; rolling = false }
             }
         },
     ) { padding ->
@@ -704,10 +715,24 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onTools: () -> Unit,
+    onDice: () -> Unit,
+    pending: CheckRoller.Result?,
+    onInserted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tones = LocalTones.current
     val colors = MaterialTheme.colorScheme
+    // 光标位置要自己记：主动检定的结果插在光标处。外面改了文字（点候选行动、发送清空）就把光标放到末尾。
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    if (field.text != text) field = TextFieldValue(text, TextRange(text.length))
+    LaunchedEffect(pending) {
+        val result = pending ?: return@LaunchedEffect
+        val (next, cursor) = CheckRoller.insert(field.text, field.selection.end, result)
+        field = TextFieldValue(next, TextRange(cursor))
+        onText(next)
+        onInserted()
+    }
+    val checkStyle = SpanStyle(fontSize = 0.85.em, color = tones.faint)
     Column(
         modifier
             .padding(12.dp, 4.dp, 12.dp, 10.dp)
@@ -719,8 +744,9 @@ private fun Composer(
         Box(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 8.dp)) {
             if (text.isEmpty()) Text("说点什么，或者描述你的行动", style = MaterialTheme.typography.bodyLarge, color = tones.faint)
             BasicTextField(
-                value = text,
-                onValueChange = onText,
+                value = field,
+                onValueChange = { field = it; if (it.text != text) onText(it.text) },
+                visualTransformation = { CheckMarks.transform(it, checkStyle) },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.primary),
                 maxLines = 6,
@@ -729,6 +755,9 @@ private fun Composer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = onDice, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)
+            }
             IconButton(onClick = onTools, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.AddCircleOutline, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
             }
@@ -831,7 +860,7 @@ private fun QuickBar(onContinue: () -> Unit, onRegenerate: () -> Unit, onIllustr
 }
 
 @Composable
-private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val tones = LocalTones.current
     var all by remember(items) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -853,6 +882,7 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -
                     .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (item.trim() in checked) Icon(Icons.Outlined.Casino, contentDescription = "要检定", tint = tones.faint, modifier = Modifier.padding(end = 6.dp).size(14.dp))
                 Text(item, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }

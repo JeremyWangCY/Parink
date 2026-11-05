@@ -115,7 +115,7 @@ class Workbench(
     data class Inventory(val type: String, val facts: List<String>, val markers: List<String> = emptyList())
 
     @Serializable
-    data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "")
+    data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "", val review: String = "")
 
     /**
      * 在跑的活（初始化或改造）。正常结束、出错、用户停下都会删掉；进程被杀（覆盖安装、系统回收）时来不及删，
@@ -323,7 +323,9 @@ class Workbench(
                 // 阶段要求按定下来的记录表写：填表那一段要对着具体的列和规则，候选行动就写在那张表里。
                 // 设计失败时运行时用的是模板，这里也照模板写，不能当成没有表。
                 if (run.guidance == null) {
-                    val guidanceResult = work(Step.GUIDE, guideTask(card, preset, run.sheets ?: template)) { reply -> json.decodeFromJsonElement(Guidance.serializer(), parseJson(reply)) }
+                    // 检定开关用户没选过就按卡和预设定下来写进卡设置，之后用户随时能改。
+                    val checks = setups.get(cardId).checks ?: Checks.detect(card, preset).also { on -> setups.put(cardId, setups.get(cardId).copy(checks = on)) }
+                    val guidanceResult = work(Step.GUIDE, guideTask(card, preset, run.sheets ?: template, checks)) { reply -> json.decodeFromJsonElement(Guidance.serializer(), parseJson(reply)) }
                     run = run.copy(guidance = guidanceResult)
                     save(cardId, run)
                 }
@@ -411,7 +413,7 @@ class Workbench(
                         cardId,
                         CardProfiles.Profile(
                             run.analysis!!, guidance.plan, guidance.write, guidance.update, guidance.summary, run.sheets, run.regex, run.model, System.currentTimeMillis(),
-                            contract, run.review, run.book?.ifEmpty { null }, openings = run.openings,
+                            contract, run.review, run.book?.ifEmpty { null }, openings = run.openings, reviewGuide = guidance.review,
                         ),
                     )
                     // 已有对话的首楼跟着换；记下最早的原文（重新初始化也不丢上一次之前的），重置时恢复。
@@ -505,6 +507,7 @@ class Workbench(
                 val record = CardProfiles.Custom(
                     request.trim(), change.result, System.currentTimeMillis(), profile.book, profile.plan, profile.write, verdict.score, verdict.issues,
                     beforeOpenings = profile.openings, spent = Spent.merge(emptyMap(), meter.round()),
+                    beforeUpdate = profile.update, beforeSummary = profile.summary, beforeReview = profile.reviewGuide,
                 )
                 withContext(Dispatchers.IO) {
                     val next = profile.copy(
@@ -531,11 +534,11 @@ class Workbench(
         }
     }
 
-    /** 撤销最近一次改造，连开场白和这次同步过的已有对话首楼一起恢复。 */
+    /** 撤销最近一次改造，五段阶段要求、世界书、开场白和这次同步过的已有对话首楼一起恢复。 */
     suspend fun undoCustom(cardId: String) = withContext(Dispatchers.IO) {
         val profile = profiles.get(cardId) ?: return@withContext
         val last = profile.customs.lastOrNull() ?: return@withContext
-        profiles.put(cardId, profile.copy(book = last.beforeBook, plan = last.beforePlan, write = last.beforeWrite, openings = last.beforeOpenings, customs = profile.customs.dropLast(1)))
+        profiles.put(cardId, profile.undoLast())
         last.beforeFloors?.takeIf { it.isNotEmpty() }?.let { engine.syncOpenings(cardId, restore = it) }
     }
 
@@ -907,9 +910,9 @@ ${describe(inventory)}
             if (template.isEmpty()) "" else "\n\n【用户已有的记录表模板】（第 6 节按它来写：这些表是他自己调的，默认沿用，只在卡确实需要、模板又没覆盖时才建议新增；不要建议把它们删掉或整张换掉）\n" +
                 template.joinToString("\n") { "- ${it.name}（${it.schema.columns.drop(1).joinToString("、") { column -> column.label }}）" }
 
-        internal fun guideTask(card: CharacterCard, preset: Preset?, sheets: List<Sheet>?) = buildString {
+        internal fun guideTask(card: CharacterCard, preset: Preset?, sheets: List<Sheet>?, checks: Boolean = false) = buildString {
             val options = sheets.orEmpty().filter { isOptionSheet(it) }
-            append("为「${card.name}」写四个阶段的本卡要求，每段 80-300 字：只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
+            append("为「${card.name}」写五个阶段的本卡要求，每段 80-300 字：只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
             preset?.let { append("- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条）：它已经覆盖的文风、思维链、格式规范不重复；它用的旧标签（<game>、<choice> 之类）在 write 里一句话写明以统一标签为准；\n") }
             append("- plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；\n")
             append("- write：写正文的要求（文风、视角、篇幅、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
@@ -924,10 +927,15 @@ ${describe(inventory)}
             if (options.isNotEmpty()) {
                 val names = options.joinToString("、") { "「${it.name}」" }
                 append("候选行动写进 $names（${options.first().schema.columns.drop(1).joinToString("、") { it.label }} 那几列），一行一条、能直接执行，口吻跟着卡和预设的文风走，几条之间方向要不同；界面把这一列直接显示成输入框上方的按钮，不会再有别的 agent 生成选项；")
+                // 条数和检定分配跟着卡设置的检定开关走，程序每轮另给（见 Checks.rules），这里写死了开关一改就过时。
+                append("条数和哪几条要检定由程序每轮按检定开关另给，这里不写条数；")
+                if (checks) append("本卡有检定：写清候选行动检定时可用的属性名（用表里已有的）和难度尺度；")
+                else append("本卡默认不检定（玩家可以在卡设置里打开），属性和难度点到为止；")
             }
             append("表规则里已经写清楚的不要重复；\n")
-            append("- summary：纪要要保留的重点（纪要表按时间追加，只写会变和会忘的）。\n")
-            append("只输出 JSON：{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}\n")
+            append("- summary：纪要要保留的重点（纪要表按时间追加，只写会变和会忘的）；\n")
+            append("- review：正文评审要盯的本卡硬伤（人设锚点、设定禁区、容易写崩的称呼和口癖、本卡特有的格式标记），通用的语病和 AI 味不用写。\n")
+            append("只输出 JSON：{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"review\":\"…\"}\n")
             if (sheets.isNullOrEmpty()) append("\n（没有记录表。）\n") else {
                 append("\n【记录表】\n")
                 sheets.forEach { sheet ->
@@ -936,21 +944,53 @@ ${describe(inventory)}
             }
         }
 
-        /** 承载候选行动的表、写纪要的表：这两张永远保留，初始化里不能 drop。 */
-        internal fun isOptionSheet(sheet: Sheet) = sheet.name.contains("检定建议") || sheet.name.contains("选项")
+        /**
+         * 五张硬性保护的表：主角信息表、重要角色表、全局数据表、纪要表、建议表（检定建议 / 选项）。按表名认，宁可多认；
+         * 初始化里不能 drop，被变量覆盖的部分只能 edit 删掉那几列。另外表结构一看就是记人的也一样保护（[isCharacterSheet]）。
+         */
+        internal fun isOptionSheet(sheet: Sheet) = sheet.name.contains("建议") || sheet.name.contains("选项")
 
-        internal fun isSummarySheet(sheet: Sheet) = sheet.name.contains("纪要")
+        internal fun isGlobalSheet(sheet: Sheet) = sheet.name.contains("全局")
 
-        internal fun mustKeep(sheet: Sheet) = isOptionSheet(sheet) || isSummarySheet(sheet)
+        internal fun isSummarySheet(sheet: Sheet) = sheet.name.contains("纪要") || sheet.periodic
+
+        /**
+         * 人物表：表名点明是主角、人物、角色（NPC），或者表结构一看就是记人的——有姓名列，
+         * 或者有名字列又带着性别、年龄、身份、关系、好感、性格、外貌这类只有人才有的列。宁可多认。
+         */
+        internal fun isCharacterSheet(sheet: Sheet): Boolean {
+            if (CHARACTER_NAMES.any { it in sheet.name }) return true
+            val schema = runCatching { sheet.schema }.getOrNull() ?: return false
+            if (CHARACTER_NAMES.any { it in schema.label }) return true
+            val labels = schema.columns.map { it.label }
+            if (labels.any { label -> PERSON_NAME_COLUMNS.any { it in label } }) return true
+            val named = labels.any { "名字" in it || "名称" in it || it == "名" }
+            return named && labels.count { label -> PERSON_TRAITS.any { it in label } } >= 1
+        }
+
+        internal fun mustKeep(sheet: Sheet) = isOptionSheet(sheet) || isSummarySheet(sheet) || isGlobalSheet(sheet) || isCharacterSheet(sheet)
+
+        /** drop 的理由要说明这张表已被变量（MVU 之类）或别的表、别的机制覆盖了。 */
+        internal fun coveredReason(why: String) = COVERED_WORDS.any { why.contains(it, ignoreCase = true) }
+
+        private val CHARACTER_NAMES = listOf("主角", "重要角色", "重要人物", "人物", "角色", "NPC", "npc", "主人公", "玩家")
+        private val PERSON_NAME_COLUMNS = listOf("姓名", "角色名", "人物名", "人名", "称呼")
+        private val PERSON_TRAITS = listOf("性别", "年龄", "身份", "关系", "好感", "性格", "外貌", "职业", "种族", "态度")
+        private val COVERED_WORDS = listOf("变量", "MVU", "stat_data", "覆盖", "合并", "重复")
+
+        /** 一次初始化最多去掉模板里这么大比例的表（向下取整，至少能去一张）。 */
+        private const val DROP_SHARE = 3
 
         /** 记录表一次设计完：逐张决定 keep / edit / drop / new，edit 和 new 的同时给出整张表。 */
         internal fun sheetsTask(base: List<Sheet>) = buildString {
             append("一次设计好这张卡的全部记录表。记录表由后台每轮用 SQL 更新，用来跟踪正文里会变的状态。\n")
             if (base.isNotEmpty()) {
                 append(
-                    "下面是用户选用的模板。这些表是他自己调过的，优先级高：逐张默认 keep 原样保留，只有下面两种情况才动：\n" +
-                        "- 这张卡自带变量系统（MVU 之类），并且已经跟踪了这张表同样的状态：那部分每轮由变量结算写，表就重复了——整张 drop，或者 edit 只删掉被覆盖的那几列，其余留着；\n" +
-                        "- 两张表记的其实是同一件事：edit 合并成一张，别留两份。\n" +
+                    "下面是用户选用的模板（比如一整套大表格预设）。这些表是他自己调过的，优先级最高：逐张默认 keep 原样保留，一般不删。只有下面两种情况才动：\n" +
+                        "- 这张卡自带变量系统（MVU 之类）或别的机制，已经跟踪了这张表的一部分状态（比如变量里已经有技能）：用 edit 只删掉被覆盖的那几列，其余列原样留着；整张都被覆盖了才 drop，why 写明被哪个变量或机制覆盖；\n" +
+                        "- 两张表记的其实是同一件事：edit 合并成一张，另一张 drop，why 写明合并进了哪张。\n" +
+                        "主角信息表、重要角色表（以及其他记人物的表）、全局数据表、纪要表、建议表（检定建议、选项）绝对不能 drop：就算变量覆盖了一部分，也只能 edit 删掉那几列。\n" +
+                        "其他表 drop 的 why 不说明被变量或别的表覆盖会被退回；一次最多 drop 模板的三分之一。\n" +
                         "除此之外不要 drop，也不要顺手改列名或整张重写：改了接不上已经按模板填进去的内容，玩家的表也就白调了。缺的状态用 new 加表。\n\n【模板】\n",
                 )
                 base.forEach { sheet -> append(json.encodeToString(Sheet.serializer(), sheet)).append('\n') }
@@ -961,8 +1001,9 @@ ${describe(inventory)}
                 """
 edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，第一列必须是 row_id INTEGER PRIMARY KEY（单行表加 CHECK(row_id = 1)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
-模板里承载候选行动的表（表名含「检定建议」或「选项」）和纪要表（periodic=true）永远保留，不能 drop：它们每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note（行动的口吻、用到的属性名），列不要动。
-模板里没有这两张时才补：候选行动表 5 行，一列 12-60 字的展示文本（每行一条玩家能直接执行的行动）、一列骰子命令（不需要检定的写「无」）；纪要表 periodic=true、按时间追加、一条 100-500 字。
+模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note（行动的口吻、用到的属性名），列不要动。
+模板里没有这两张时才补：候选行动表 ${Checks.COUNT} 行（CHECK(row_id BETWEEN 1 AND ${Checks.COUNT})），一列 12-60 字的展示文本（每行一条玩家能直接执行的行动）、一列骰子命令（要检定的写「检定 <角色> <属性> 难度=<难度>」，不需要检定的写「无」）；
+模板的候选行动表 row_id 上限不到 ${Checks.COUNT} 时，edit 只把上限改成 ${Checks.COUNT}，列和 note 原样；纪要表 periodic=true、按时间追加、一条 100-500 字。
 拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
 只输出 JSON 数组，每张表一项，why 一句话：
 [{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"new","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
@@ -973,7 +1014,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
         private fun contractTask(card: CharacterCard, inventory: Inventory, analysis: String) = """动手改造「${card.name}」之前先定契约，后面每一步都要遵守，最后逐项验收：
 - goal：一两句话，这次改造要达成什么、明确不做什么；
 - keep：红线 3-8 条，改造中绝不能破坏的东西（核心设定、人设锚点、关键的格式标记和显示效果、作者的明确要求），写出具体名字；
-- accept：验收项 3-8 条，只针对工作台能产出的东西：四段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则（开场白和变量结构不改）；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
+- accept：验收项 3-8 条，只针对工作台能产出的东西：五段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则（开场白和变量结构不改）；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
   聊天预设不在产出范围：预设文件（条目和预设正则）工作台不改，预设里的旧标签由 GoRP 运行时统一（显示和发给后台阶段时都认旧写法），验收项不要涉及改预设；
   其中固定一条：${Tags.ACCEPT}。
 只输出 JSON：{"goal":"…","keep":["…"],"accept":["…"]}
@@ -993,7 +1034,7 @@ $analysis"""
                     "再套显示侧正则。所以要显示变量值，正则替换串里写 {{变量名}} 就对；用 check_display 能看实际显示结果。\n",
             )
             append("只输出 JSON 数组：[{\"item\":\"验收项或红线原文\",\"pass\":true,\"note\":\"…\"}]\n\n【阶段要求】\n")
-            run.guidance?.let { append("构思：${it.plan}\n正文：${it.write}\n填表：${it.update}\n总结：${it.summary}\n") }
+            run.guidance?.let { append("构思：${it.plan}\n正文：${it.write}\n填表：${it.update}\n总结：${it.summary}\n评审：${it.review}\n") }
             append("\n【记录表】\n")
             run.sheets.orEmpty().forEach { sheet ->
                 append("- ${sheet.name}（${sheet.schema.columns.drop(1).joinToString("、") { it.label }}）：${sheet.note.replace('\n', ' ').take(NOTE_PREVIEW)}\n")
@@ -1049,10 +1090,14 @@ $analysis"""
             (obj["guidance"] as? JsonObject)?.let { patch ->
                 val old = run.guidance ?: Guidance()
                 val fields = patch.mapValues { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: throw IllegalArgumentException("guidance.$key 应是非空字符串") }
-                val unknown = fields.keys - setOf("plan", "write", "update", "summary")
-                if (unknown.isNotEmpty()) throw IllegalArgumentException("guidance 只有 plan/write/update/summary：${unknown.joinToString()}")
+                val unknown = fields.keys - setOf("plan", "write", "update", "summary", "review")
+                if (unknown.isNotEmpty()) throw IllegalArgumentException("guidance 只有 plan/write/update/summary/review：${unknown.joinToString()}")
                 if (fields.isNotEmpty()) {
-                    out = out.copy(guidance = Guidance(fields["plan"] ?: old.plan, fields["write"] ?: old.write, fields["update"] ?: old.update, fields["summary"] ?: old.summary))
+                    out = out.copy(
+                        guidance = Guidance(
+                            fields["plan"] ?: old.plan, fields["write"] ?: old.write, fields["update"] ?: old.update, fields["summary"] ?: old.summary, fields["review"] ?: old.review,
+                        ),
+                    )
                     changes += "阶段要求：" + fields.keys.joinToString("、")
                 }
             }
@@ -1266,7 +1311,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 val label = Step.entries.firstOrNull { it.name == step }?.label ?: step
                 add(Check("${label}产出可用", false, "几次都没过校验，沿用原样：$message"))
             }
-            val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary).filter { it.second.isNullOrBlank() }.map { it.first }
+            val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
             run.sheets?.let { sheets ->
                 val noNote = sheets.filter { it.note.isBlank() }.map { it.name }
@@ -1301,7 +1346,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
             // 「把 <game> 改写为 <content>」这类说明性的提及不算残留。正则要连统一标签一起认。
             val before = card.book?.entries.orEmpty().size
             val rewritten = run.book.orEmpty().filter { it.action == "edit" && "content" in it.fields }.mapNotNull { it.index }.toSet()
-            val texts = listOfNotNull(guidance?.plan, guidance?.write, guidance?.update, guidance?.summary) +
+            val texts = listOfNotNull(guidance?.plan, guidance?.write, guidance?.update, guidance?.summary, guidance?.review) +
                 book?.entries.orEmpty().filterIndexed { index, entry -> entry.enabled && (index in rewritten || index >= before) }.map { it.content }
             val old = Tags.leftovers(texts.joinToString("\n"))
             add(Check("阶段要求和世界书用统一标签", old.isEmpty(), old.joinToString(" ").takeIf { old.isNotEmpty() }?.let { "还有旧标签：$it" }.orEmpty()))
@@ -1409,17 +1454,25 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                     "new" -> if (item.name in names) errors += "「${item.name}」模板里已有，用 keep 或 edit"
                     else -> errors += "「${item.name}」的 action 只能是 keep/edit/drop/new"
                 }
-                if (item.action == "drop" && kept) errors += "「${item.name}」放候选行动或纪要，每轮都要用，不能 drop"
+                if (item.action == "drop" && kept) {
+                    errors += "「${item.name}」是主角/重要角色、全局数据、纪要或建议表，不能 drop；被变量覆盖的部分用 edit 删掉那几列"
+                } else if (item.action == "drop" && item.name in names && !coveredReason(item.why)) {
+                    errors += "「${item.name}」是用户模板里的表，drop 要在 why 里写明被哪个变量或哪张表覆盖了；没被覆盖就 keep"
+                }
             }
-            // 模板里的表是玩家调过的，默认留着：一次去掉一半以上，多半是在照着自己的想法重画一套。
-            val dropped = plan.count { it.action == "drop" }
-            if (base.size >= 3 && dropped * 2 > base.size) {
-                errors += "模板 ${base.size} 张表要去掉 $dropped 张：只有变量系统或别的表已经把同样的状态覆盖了才 drop，其余用 keep 或 edit"
+            // 模板里的表是玩家调过的，默认留着：一次去掉三分之一以上，多半是在照着自己的想法重画一套。
+            val dropped = plan.count { it.action == "drop" && it.name in names }
+            val limit = maxOf(1, base.size / DROP_SHARE)
+            if (base.size >= 3 && dropped > limit) {
+                errors += "模板 ${base.size} 张表要去掉 $dropped 张，最多 $limit 张：只有变量系统或别的表已经把同样的状态覆盖了才 drop，部分覆盖用 edit 删列，其余 keep"
             }
             plan.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys.forEach { errors += "表「$it」出现了两次" }
-            if (plan.none { it.action != "drop" }) errors += "一张表也没留"
+            // 规划里漏掉的模板表不能就这么没了：按 keep 补在最后。
+            val mentioned = plan.map { it.name }.toSet()
+            val full = plan + base.filter { it.name !in mentioned }.map { SheetPlan(it.name, "keep", "规划未提及，按模板保留") }
+            if (full.none { it.action != "drop" }) errors += "一张表也没留"
             if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
-            return plan
+            return full
         }
 
         /** 一张表的设计；建表语句要能解析。 */

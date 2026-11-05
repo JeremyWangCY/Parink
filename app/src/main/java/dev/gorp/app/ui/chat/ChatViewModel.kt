@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.gorp.app.chat.CheckRoller
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.CardFrames
 import dev.gorp.app.chat.CardRegex
@@ -154,6 +155,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
+
+    /** [options] 里要检定的那几条，按钮带骰子标记。 */
+    var checked by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /**
@@ -258,6 +262,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 .distinctUntilChanged().collectLatest { (lastId, busy, _) ->
                     optionsAt = lastId
                     options = if (busy || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
+                    checked = if (options.isEmpty()) emptySet() else engine.checkedOptions(chatId)
                 }
         }
         // 脚本层的生成事件（对照酒馆的 tavern_events）。
@@ -389,6 +394,20 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         super.onCleared()
     }
 
+    /** 点候选行动：要检定的先在本地掷骰，行动和结果一起填进输入框，不直接发。 */
+    fun pickOption(text: String) {
+        viewModelScope.launch {
+            val result = if (text.trim() in checked) runCatching { engine.rollOption(chatId, text) }.getOrNull() else null
+            input = result?.let { CheckRoller.withResult(text, it) } ?: text
+        }
+    }
+
+    /** 主动检定掷出的结果，等输入框插到光标处后清空。 */
+    var pendingCheck by mutableStateOf<CheckRoller.Result?>(null)
+
+    /** 主动检定面板：属性书和主角名。 */
+    suspend fun checkBook() = engine.checkBook(chatId)
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -407,7 +426,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun refillPeriodic() = viewModelScope.launch { engine.refillPeriodic(chatId) }
     fun swipe(message: MessageEntity, step: Int) = viewModelScope.launch {
         // 切版本不改最后一楼 id，options 收集器按 (lastId, running) 去重不会重读；切成功后主动刷新一次。
-        if (engine.swipe(chatId, message.id, step)) options = engine.options(chatId)
+        if (engine.swipe(chatId, message.id, step)) {
+            options = engine.options(chatId)
+            checked = engine.checkedOptions(chatId)
+        }
         else if (step > 0) engine.regenerate(chatId)
     }
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import dev.gorp.app.data.story.WritingSkills
 import java.io.File
 
 /**
@@ -63,6 +64,11 @@ class CardSetups(private val root: File) {
         val scriptStep: Int = dev.gorp.app.data.story.StoryScripts.DEFAULT_STEP,
         /** 老字段：早期只有正文用 Skill，读进来时并进 [write]。新写的设置只用各阶段自己的 [Stage.skills]。 */
         val skills: List<String> = emptyList(),
+        /**
+         * 候选行动带不带检定（见 [dev.gorp.app.chat.Checks]）。null 是没选过：按卡和预设里有没有检定、属性、骰子机制定，
+         * 初始化时写进来，之后用户随时改。
+         */
+        val checks: Boolean? = null,
     )
 
     private val cache = mutableMapOf<String, Setup>()
@@ -86,6 +92,28 @@ class CardSetups(private val root: File) {
         file.writeText(json.encodeToString(Setup.serializer(), setup))
         cache[cardId] = setup
         changes.value++
+    }
+
+    /**
+     * Skill 分阶段存放后的一次清理：每张卡各阶段的名单里，[valid]（阶段, 名字）认不出的去掉；老的卡级名单并进正文后清空。
+     * 只改有变化的卡，重复跑不出错。
+     */
+    @Synchronized
+    fun pruneSkills(valid: (String, String) -> Boolean) {
+        root.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
+            val id = file.nameWithoutExtension
+            val setup = get(id)
+            fun Stage.pruned(stage: String) = copy(skills = skills.filter { valid(stage, it) })
+            val next = setup.copy(
+                write = setup.write.pruned(WritingSkills.WRITE),
+                review = setup.review.pruned(WritingSkills.REVIEW),
+                plan = setup.plan.pruned(WritingSkills.PLAN),
+                update = setup.update.pruned(WritingSkills.UPDATE),
+                summary = setup.summary.pruned(WritingSkills.SUMMARY),
+                skills = emptyList(),
+            )
+            if (next != setup) put(id, next)
+        }
     }
 
     @Synchronized

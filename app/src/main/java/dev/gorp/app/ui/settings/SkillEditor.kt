@@ -44,19 +44,20 @@ import kotlinx.coroutines.launch
  * 写作 Skill 的编辑页：手写，或贴一段样文让模型提炼文风后再改。
  *
  * 内置的那几条（[WritingSkills.isBuiltin]）是保底：只读，不能改名、改内容、删除，只能在各阶段里开关。
- * 想按自己的口味改，就点「另存一份」，从副本上改——原来的那条还在，随时能切回去。
+ * 想按自己的口味改，就点「另存一份」，从副本上改——原来的那条还在，随时能切回去。副本存在同一个阶段（[stage]）里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SkillEditor(
     app: GoRPApp,
+    stage: String,
     saved: WritingSkills.Skill,
     onDismiss: () -> Unit,
     onSave: (WritingSkills.Skill) -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val builtin = saved.builtin || app.skills.isBuiltin(saved.name)
+    val builtin = saved.builtin || app.skills.isBuiltin(stage, saved.name)
     // 内置的进来是只读；点了「另存一份」才切成可编辑的副本。
     var readonly by remember { mutableStateOf(builtin) }
     var name by remember { mutableStateOf(saved.name) }

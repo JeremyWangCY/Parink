@@ -40,7 +40,24 @@ class CardProfiles(private val root: File) {
         val openings: Map<String, String>? = null,
         /** 初始化时同步过首楼的已有对话：对话 id → 同步前的首楼原文，重置时恢复。 */
         val beforeFloors: Map<String, String>? = null,
-    )
+        /** 正文评审的本卡要求（[review] 已被验收结果占用）；旧档案没有这一项时为空。 */
+        val reviewGuide: String = "",
+    ) {
+        /** 撤销最近一次改造：五段要求、世界书、开场白恢复成改之前的；旧记录没存的那几段保持现在的。 */
+        fun undoLast(): Profile {
+            val last = customs.lastOrNull() ?: return this
+            return copy(
+                book = last.beforeBook,
+                plan = last.beforePlan,
+                write = last.beforeWrite,
+                update = last.beforeUpdate ?: update,
+                summary = last.beforeSummary ?: summary,
+                reviewGuide = last.beforeReview ?: reviewGuide,
+                openings = last.beforeOpenings,
+                customs = customs.dropLast(1),
+            )
+        }
+    }
 
     @Serializable
     data class Custom(
@@ -58,6 +75,10 @@ class CardProfiles(private val root: File) {
         val beforeFloors: Map<String, String>? = null,
         /** 这次改造的用量，按阶段（改造、评审、开场白）。 */
         val spent: Map<String, Spent> = emptyMap(),
+        /** 改之前的填表、总结、评审要求；null 是旧版记录（那时改造不动这三段），撤销时保持现值。 */
+        val beforeUpdate: String? = null,
+        val beforeSummary: String? = null,
+        val beforeReview: String? = null,
     )
 
     /** 工作台一步花掉的：请求、工具调用、输入/输出 token、耗时（毫秒）。 */

@@ -45,7 +45,8 @@ class GoRPApp : Application() {
     private val web by lazy { Web() }
     val images by lazy { ImageSettings(this, settings) }
     val scripts by lazy { dev.gorp.app.data.story.StoryScripts(File(filesDir, "scripts")) }
-    val skills by lazy { dev.gorp.app.data.story.WritingSkills(File(filesDir, "skills")) }
+    /** 各阶段一个目录；头一次用时把旧版放在根目录的 Skill 迁进正文，并清掉各卡阶段名单里对不上的名字。 */
+    val skills by lazy { dev.gorp.app.data.story.WritingSkills(File(filesDir, "skills")).also { it.migrate(setups::pruneSkills) } }
     private val illustrations by lazy { Illustrations(File(filesDir, "illustrations")) }
 
     /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */

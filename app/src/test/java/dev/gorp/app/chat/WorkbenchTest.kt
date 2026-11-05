@@ -59,8 +59,10 @@ class WorkbenchTest {
         assertThrows(IllegalArgumentException::class.java) {
             Workbench.sheetPlan(Workbench.parseJson("""[{"name":"纪要表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
         }
-        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
-        assertEquals(listOf("任务表", "人物"), plan.map { it.name })
+        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"drop","why":"MVU 变量里已有任务"},{"name":"人物","action":"keep"}]"""), template)
+        // 规划里没提到的模板表按 keep 补上，不会被悄悄丢掉。
+        assertEquals(listOf("任务表", "人物", "检定建议表", "纪要表"), plan.map { it.name })
+        assertEquals(listOf("keep", "keep"), plan.drop(2).map { it.action })
         assertTrue(Workbench.mustKeep(template[1]))
         assertTrue(Workbench.mustKeep(template[2]))
         assertFalse(Workbench.mustKeep(template[3]))
@@ -68,20 +70,20 @@ class WorkbenchTest {
 
     @Test
     fun templateTablesAreNotThrownAwayInBulk() {
-        val template = listOf("人物", "任务", "地点", "状态").map { Sheet(it, "CREATE TABLE t_$it (\n  row_id INTEGER PRIMARY KEY -- 行号\n);") }
-        // 去掉三张（过半）当成重画一套，交回去让它重新想。
+        val template = listOf("物品", "任务", "地点", "状态", "势力", "天气").map { Sheet(it, "CREATE TABLE t_$it (\n  row_id INTEGER PRIMARY KEY -- 行号\n);") }
+        // 6 张去掉 3 张（超过三分之一）当成重画一套，交回去让它重新想。
         assertThrows(IllegalArgumentException::class.java) {
             Workbench.sheetPlan(
-                Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"drop"},{"name":"状态","action":"keep"}]"""),
+                Workbench.parseJson("""[{"name":"物品","action":"drop","why":"MVU 覆盖"},{"name":"任务","action":"drop","why":"MVU 覆盖"},{"name":"地点","action":"drop","why":"MVU 覆盖"}]"""),
                 template,
             )
         }
         // 少数让位给变量系统是正常的，照旧放行。
         val plan = Workbench.sheetPlan(
-            Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"keep"},{"name":"状态","action":"keep"}]"""),
+            Workbench.parseJson("""[{"name":"物品","action":"drop","why":"变量里已有背包"},{"name":"任务","action":"drop","why":"MVU 的 stat_data 覆盖了任务"},{"name":"地点","action":"keep"}]"""),
             template,
         )
-        assertEquals(4, plan.size)
+        assertEquals(6, plan.size)
     }
 
     @Test

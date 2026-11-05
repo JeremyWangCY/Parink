@@ -172,7 +172,13 @@ class ChatEngine(
     private fun model(setup: CardSetups.Setup, stage: CardSetups.Stage) = settings.resolve(stage.model ?: setup.write.model)
 
     /** 这个阶段开了哪几条写作 Skill；名字对不上的（Skill 被删了）直接跳过。 */
-    private fun stageSkills(stage: CardSetups.Stage): List<WritingSkills.Skill> = stage.skills.mapNotNull(skillStore::get)
+    /** 一个阶段勾的 Skill，只从这个阶段自己的目录里找（[key] 是 [WritingSkills.STAGES] 里的名字）。 */
+    private fun stageSkills(key: String, stage: CardSetups.Stage): List<WritingSkills.Skill> = stage.skills.mapNotNull { skillStore.get(key, it) }
+
+    /** 这张卡的候选行动带不带检定：卡设置选过就按选的，没选过按卡和正文预设里有没有检定机制。 */
+    fun checksOn(cardId: String, card: CharacterCard): Boolean = setups.get(cardId).checks ?: Checks.detect(card, preset(cardId))
+
+    suspend fun checksOn(cardId: String): Boolean = checksOn(cardId, baseCard(cardId))
 
     /** 用得上的工作台改造结果。 */
     fun profile(cardId: String): CardProfiles.Profile? = setups.get(cardId).takeIf { it.profile }?.let { profiles.get(cardId) }
@@ -643,7 +649,8 @@ class ChatEngine(
                     tools.overflow = activation.overflow.map { it.raw }.toSet()
                 }
                 val rewrite = feedback?.let { "【重写要求】玩家对上一版回复不满意，这一版要做到：$it" }
-                val skills = stageSkills(setup.write)
+                val skills = stageSkills(WritingSkills.WRITE, setup.write)
+                val checkNote = Checks.writeNote(latest.content, sheets(chat.cardId).any { DiceTables.kindOf(it) == DiceTables.Kind.CHECK } && checksOn(chat.cardId, card))
                 val pluginTurn = plugins?.let { BuiltinPlugin.Turn(chatId, chat.cardId, card, setup, history, pluginContext(chatId, card, history), memory = remembered) }
                 val pluginNotes = if (plugins != null && pluginTurn != null) plugins.promptNotes(pluginTurn) {
                     state.update { it + (chatId to Generation(phase = "插件")) }
@@ -658,6 +665,7 @@ class ChatEngine(
                     plan?.let { "【本轮构思（参考，不要照抄或复述）】\n$it" },
                     if (Mvu.enabled(card)) lastChanges(history) else null,
                     profile?.write?.ifBlank { null },
+                    checkNote,
                     rewrite,
                     pluginNotes,
                     Stages.skills(skills, tools != null),
@@ -688,7 +696,7 @@ class ChatEngine(
                     }
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
-                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, profile?.write, text, retag = profile != null) else null
+                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, profile?.write, profile?.reviewGuide, text, retag = profile != null) else null
                 reviewed?.let { text = it.text }
                 val story = Illustrator.markers(text.trim()).second
                 val reply = if (Mvu.enabled(card)) Mvu.withPlaceholder(story) else story
@@ -736,7 +744,9 @@ class ChatEngine(
      * 正文评审：打分，就地改掉硬伤、语病和 AI 味（只输出改动），卡适配过就顺手统一标签。失败就用原文，不挡落楼。
      * 返回的正文就是楼层原文；改前原文和分数落楼后记进评审记录。
      */
-    private suspend fun review(chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, plan: String?, rules: String?, text: String, retag: Boolean): Review.Outcome {
+    private suspend fun review(
+        chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, plan: String?, rules: String?, guidance: String?, text: String, retag: Boolean,
+    ): Review.Outcome {
         val tagged = if (retag) Review.retag(text) else text
         val config = model(setup, setup.review)
         if (!config.ready || text.length < REVIEW_MIN) return Review.Outcome(tagged, text, null, 0)
@@ -744,7 +754,7 @@ class ChatEngine(
         stage(chatId, "评审")
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }
-            val task = Review.task(context(card, emptyList(), turns), previous, plan, rules, tagged, stageSkills(setup.review))
+            val task = Review.task(context(card, emptyList(), turns), previous, plan, rules, tagged, stageSkills(WritingSkills.REVIEW, setup.review), guidance)
             val verdict = agent.run(config, Review.SYSTEM, task, emptyList(), maxCalls = 0) { Review.parse(it) }
             val (fixed, applied) = Review.apply(tagged, verdict.fixes)
             Review.Outcome(fixed, text, verdict, applied)
@@ -769,7 +779,7 @@ class ChatEngine(
             tools?.overflow = activation.overflow.map { it.raw }.toSet()
             val prompt = withContext(Dispatchers.Default) {
                 stagePrompt(card, setup.plan, turns) { base ->
-                    Stages.plan(base, context(card, entries, turns), recall, turns.last().text, guidance, tools != null, tools?.catalog(), stageSkills(setup.plan))
+                    Stages.plan(base, context(card, entries, turns), recall, turns.last().text, guidance, tools != null, tools?.catalog(), stageSkills(WritingSkills.PLAN, setup.plan))
                 }
             }
             if (tools == null) return Stages.planText(ask(config, prompt))
@@ -950,15 +960,21 @@ class ChatEngine(
         var data = base ?: withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tablesBefore(replyId)
         var feedback: String? = null
         var reply = ""
+        val checks = chats.get(chatId)?.cardId?.let { checksOn(it, card) } ?: false
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = stagePrompt(card, setup.update, recent) { base ->
-                Stages.update(base, context, sheets, data, story, guidance, feedback, stageSkills(setup.update))
+                Stages.update(base, context, sheets, data, story, guidance, feedback, stageSkills(WritingSkills.UPDATE, setup.update), checks)
             }
             reply = ask(config, prompt)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
             data = applied.data
-            if (applied.failures.isEmpty()) break
+            if (applied.failures.isEmpty()) {
+                // 候选行动条数或检定条数不对：交回去只重写建议表（截断补不出缺的检定条，也分不清该留哪几条）。最后一次还不对就照用。
+                feedback = Checks.problem(sheets, data, checks) ?: break
+                Log.w(TAG, "填表：$feedback")
+                continue
+            }
             feedback = applied.failures.joinToString("\n")
             applied.failures.forEach { Log.w(TAG, "填表：$it") }
         }
@@ -998,7 +1014,7 @@ class ChatEngine(
                     base, context(card, emptyList(), emptyList()),
                     remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
                     Stages.transcript(turns, card.name, settings.userName.value), periodic, data, profile(chat.cardId)?.summary,
-                    stageSkills(setup.summary),
+                    stageSkills(WritingSkills.SUMMARY, setup.summary),
                 )
             }
             val reply = ask(model(setup, setup.summary), prompt)
@@ -1028,7 +1044,7 @@ class ChatEngine(
         val turns = span.map(::turn)
         val data = remembered.latestTables
         val prompt = stagePrompt(card, setup.summary, turns) { base ->
-            Stages.summary(base, context(card, emptyList(), emptyList()), remembered.summaries.lastOrNull()?.text, Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guidance, stageSkills(setup.summary))
+            Stages.summary(base, context(card, emptyList(), emptyList()), remembered.summaries.lastOrNull()?.text, Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guidance, stageSkills(WritingSkills.SUMMARY, setup.summary))
         }
         val reply = ask(model(setup, setup.summary), prompt)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
@@ -1104,6 +1120,38 @@ class ChatEngine(
             if (sheets.isEmpty()) emptyList() else DiceTables.chips(sheets, remembered.latestTables)
         }.orEmpty()
         DiceTables.merge(own, fromTables, OPTION_MAX)
+    }
+
+    /** 当前候选行动里要检定的那几条（按钮文字），界面给它们加骰子标记。 */
+    suspend fun checkedOptions(chatId: String): Set<String> = withContext(Dispatchers.IO) {
+        val cardId = chats.get(chatId)?.cardId ?: return@withContext emptySet()
+        val sheets = sheets(cardId)
+        if (sheets.isEmpty()) return@withContext emptySet()
+        Checks.checked(sheets, memory.load(chatId, messages.ids(chatId).toSet()).latestTables)
+    }
+
+    /** 玩家点的候选行动 [text] 要检定时给出建议表那一行（属性和难度在命令里），不要检定给 null。骰子插件以后也从这里接。 */
+    suspend fun optionCheck(chatId: String, text: String): CheckSuggestion? = withContext(Dispatchers.IO) {
+        val cardId = chats.get(chatId)?.cardId ?: return@withContext null
+        val sheets = sheets(cardId)
+        DiceTables.suggestions(sheets, memory.load(chatId, messages.ids(chatId).toSet()).latestTables)
+            .firstOrNull { it.label.trim() == text.trim() }?.takeIf(Checks::needsCheck)
+    }
+
+    /** 主动检定面板要的：属性书（记录表 + MVU 变量）和主角名。 */
+    suspend fun checkBook(chatId: String): Pair<DiceBook, String> = withContext(Dispatchers.IO) {
+        val chat = chats.get(chatId)
+        val history = messages.all(chatId)
+        val data = memory.load(chatId, history.map { it.id }.toSet()).latestTables
+        val stat = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
+        DiceBook.of(chat?.cardId?.let(::sheets).orEmpty(), data, stat) to settings.userName.value
+    }
+
+    /** 点了带检定的候选行动：在本地按建议表的属性和难度掷一次。不要检定的给 null。 */
+    suspend fun rollOption(chatId: String, text: String): CheckRoller.Result? {
+        val suggestion = optionCheck(chatId, text) ?: return null
+        val (book, hero) = checkBook(chatId)
+        return CheckRoller.rollCommand(suggestion.command, book, hero)
     }
 
     /** 构思和正文 agent 的只读工具：全部楼层原文、上一楼结算后的变量、最新的记录表。 */
