@@ -115,26 +115,32 @@ internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         LazyColumn(Modifier.fillMaxHeight(0.92f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(sheets, key = { it.name }) { sheet ->
-                Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(sheet.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        if (sheet.periodic) Tag("随总结")
-                        if (sheet.keyed) Tag("按行触发")
-                        sheet.schema.maxRows?.let { Tag("限 $it 行", warn = true) }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        sheet.schema.columns.filter { it.name != "row_id" }.forEach { column ->
-                            Text(
-                                column.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.clip(CircleShape).background(tones.page).padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                    if (sheet.note.isNotBlank()) Text(sheet.note.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            items(sheets, key = { it.name }) { sheet -> SheetCard(sheet) }
+        }
+    }
+}
+
+/** 一张表：表名和规则标记，列名做成胶囊，备注在最下。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SheetCard(sheet: Sheet) {
+    val tones = LocalTones.current
+    Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(sheet.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (sheet.periodic) Tag("随总结")
+            if (sheet.keyed) Tag("按行触发")
+            sheet.schema.maxRows?.let { Tag("限 $it 行", warn = true) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            sheet.schema.columns.filter { it.name != "row_id" }.forEach { column ->
+                Text(
+                    column.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.clip(CircleShape).background(tones.page).padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
+        if (sheet.note.isNotBlank()) Text(sheet.note.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
