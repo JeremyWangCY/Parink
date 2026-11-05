@@ -28,49 +28,51 @@ data class Sheet(
     val periodic: Boolean = false,
     val keyed: Boolean = false,
     val index: List<String> = emptyList(),
+    /**
+     * 模板里的中文表头（TavernDB 的 content 第一行），按位置对应 ddl 的列；和 ddl 列注释对不上时以它为准。
+     * 列数对不上（ddl 改过、表头没跟着改）就不用，退回 ddl 的 `-- 注释`。
+     */
+    val headers: List<String> = emptyList(),
 ) {
-    val schema: Schema by lazy { Schema.parse(ddl) }
+    val schema: Schema by lazy { Schema.parse(ddl).labelled(headers) }
 }
 
-/** 从建表语句读出的结构。[maxRows] 来自 row_id 的 CHECK（=1 或 BETWEEN 1 AND n）。 */
+/**
+ * 从建表语句读出的结构。[Column.name] 是 SQL 里的列名（数据 [Row] 的键），[Column.label] 是中文表头（提示词、界面、
+ * 索引列和骰子表按它认列）。[maxRows] 来自 row_id 的 CHECK（=1 或 BETWEEN 1 AND n）。解析见 [DdlParser]。
+ */
 data class Schema(val table: String, val label: String, val columns: List<Column>, val maxRows: Int?) {
     data class Column(val name: String, val label: String, val notNull: Boolean, val unique: Boolean, val integer: Boolean)
 
     fun column(name: String) = columns.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
+    /** 按中文表头找列，找不到再按列名找。 */
+    fun columnByLabel(label: String) = columns.firstOrNull { it.label == label.trim() } ?: column(label.trim())
+
     /** 按行触发时用来匹配正文的列：第一个 UNIQUE 文本列，没有就第一个文本列。 */
     val key: Column? get() = columns.firstOrNull { it.unique && !it.integer } ?: columns.firstOrNull { it.name != ROW_ID && !it.integer }
 
-    companion object {
-        private val HEAD = Regex("""CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?(\w+)[`"]?\s*\((?:\s*--\s*(.*))?""", RegexOption.IGNORE_CASE)
-        private val COLUMN = Regex("""^\s*[`"]?(\w+)[`"]?\s+(INTEGER|TEXT|REAL|NUMERIC|INT)\b(.*?)(?:--\s*(.*))?$""", RegexOption.IGNORE_CASE)
-        private val SINGLE = Regex("""CHECK\s*\(\s*row_id\s*=\s*1\s*\)""", RegexOption.IGNORE_CASE)
-        private val RANGE = Regex("""CHECK\s*\(\s*row_id\s+BETWEEN\s+1\s+AND\s+(\d+)\s*\)""", RegexOption.IGNORE_CASE)
-
-        fun parse(ddl: String): Schema {
-            val head = HEAD.find(ddl) ?: throw IllegalArgumentException("不是建表语句")
-            var maxRows: Int? = null
-            val columns = ddl.substring(head.range.last + 1).lines().mapNotNull { line ->
-                val match = COLUMN.find(line) ?: return@mapNotNull null
-                val (name, type, rest) = match.destructured
-                if (name.uppercase() in KEYWORDS) return@mapNotNull null
-                if (name.equals(ROW_ID, ignoreCase = true)) {
-                    if (SINGLE.containsMatchIn(rest)) maxRows = 1
-                    RANGE.find(rest)?.let { maxRows = it.groupValues[1].toInt() }
-                }
-                Column(
-                    name,
-                    match.groupValues[4].trim().substringBefore('，').substringBefore(',').ifBlank { name },
-                    notNull = Regex("NOT\\s+NULL", RegexOption.IGNORE_CASE).containsMatchIn(rest),
-                    unique = Regex("\\bUNIQUE\\b", RegexOption.IGNORE_CASE).containsMatchIn(rest),
-                    integer = type.uppercase().startsWith("INT"),
-                )
-            }
-            if (columns.none { it.name.equals(ROW_ID, ignoreCase = true) }) throw IllegalArgumentException("${head.groupValues[1]} 缺 row_id 列")
-            return Schema(head.groupValues[1], head.groupValues[2].trim().ifBlank { head.groupValues[1] }, columns, maxRows)
+    /**
+     * 用模板表头覆盖列的中文名：表头和列一样多时逐列对应；少一列且第一列是 row_id 时从第二列起对应（表头没写 row_id）。
+     * row_id 那一格（模板里常写成 "row_id"）不覆盖；空格子保留原来的名字。对不上就原样返回。
+     */
+    fun labelled(headers: List<String>): Schema {
+        if (headers.isEmpty()) return this
+        val offset = when {
+            headers.size == columns.size -> 0
+            headers.size == columns.size - 1 && columns.firstOrNull()?.name.equals(ROW_ID, ignoreCase = true) -> 1
+            else -> return this
         }
+        return copy(
+            columns = columns.mapIndexed { i, column ->
+                val header = headers.getOrNull(i - offset)?.trim().orEmpty()
+                if (i < offset || column.name.equals(ROW_ID, ignoreCase = true) || header.isBlank()) column else column.copy(label = header)
+            },
+        )
+    }
 
-        private val KEYWORDS = setOf("PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT")
+    companion object {
+        fun parse(ddl: String): Schema = DdlParser.parse(ddl)
     }
 }
 
@@ -89,6 +91,9 @@ object Sheets {
             val schema = runCatching { Schema.parse(ddl) }.getOrNull() ?: return@mapNotNull null
             val examples = listOf("initNode", "insertNode", "updateNode", "deleteNode").mapNotNull { source.string(it)?.ifBlank { null } }.distinct()
             val frequency = update?.string("updateFrequency")?.toIntOrNull() ?: -1
+            // content 第一行是中文表头（第一格通常是 "row_id" 或 null），按位置对应 ddl 的列。
+            val headers = ((sheet["content"] as? JsonArray)?.firstOrNull() as? JsonArray).orEmpty()
+                .map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }
             Sheet(
                 name = sheet.string("name") ?: schema.label,
                 ddl = ddl,
@@ -98,6 +103,7 @@ object Sheets {
                 keyed = export?.flag("enabled") == true && export.flag("splitByRow"),
                 index = (export?.get("extraIndexColumns") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
                     .takeIf { export?.flag("extraIndexEnabled") == true }.orEmpty(),
+                headers = headers.takeIf { schema.labelled(it) != schema }.orEmpty(),
             ) to (sheet.string("orderNo")?.toIntOrNull() ?: Int.MAX_VALUE)
         }
         if (sheets.isEmpty()) throw IllegalArgumentException("没有找到表（sheet_*）")
