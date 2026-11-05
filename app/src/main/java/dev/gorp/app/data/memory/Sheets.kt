@@ -28,6 +28,8 @@ data class Sheet(
     val periodic: Boolean = false,
     val keyed: Boolean = false,
     val index: List<String> = emptyList(),
+    /** 模板 exportConfig 的蓝灯 / 绿灯设置；旧数据没有时按 [keyed]、[index] 推（见 TableLights）。 */
+    val export: SheetExport? = null,
 ) {
     val schema: Schema by lazy { Schema.parse(ddl) }
 }
@@ -46,6 +48,17 @@ data class Schema(val table: String, val label: String, val columns: List<Column
         private val COLUMN = Regex("""^\s*[`"]?(\w+)[`"]?\s+(INTEGER|TEXT|REAL|NUMERIC|INT)\b(.*?)(?:--\s*(.*))?$""", RegexOption.IGNORE_CASE)
         private val SINGLE = Regex("""CHECK\s*\(\s*row_id\s*=\s*1\s*\)""", RegexOption.IGNORE_CASE)
         private val RANGE = Regex("""CHECK\s*\(\s*row_id\s+BETWEEN\s+1\s+AND\s+(\d+)\s*\)""", RegexOption.IGNORE_CASE)
+
+        /**
+         * row_id 是程序用的内部列，不要模型负责：建表语句里没有就补在第一列（紧跟 CREATE TABLE 那一行）。
+         * 有了就原样返回；不是建表语句也原样返回，交给 [parse] 报错。
+         */
+        fun withRowId(ddl: String): String {
+            val head = HEAD.find(ddl) ?: return ddl
+            val body = ddl.substring(head.range.last + 1)
+            if (body.lines().any { line -> COLUMN.find(line)?.groupValues?.get(1)?.equals(ROW_ID, ignoreCase = true) == true }) return ddl
+            return ddl.substring(0, head.range.last + 1) + "\n  row_id INTEGER PRIMARY KEY," + body
+        }
 
         fun parse(ddl: String): Schema {
             val head = HEAD.find(ddl) ?: throw IllegalArgumentException("不是建表语句")
@@ -98,6 +111,7 @@ object Sheets {
                 keyed = export?.flag("enabled") == true && export.flag("splitByRow"),
                 index = (export?.get("extraIndexColumns") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
                     .takeIf { export?.flag("extraIndexEnabled") == true }.orEmpty(),
+                export = SheetExport.from(export),
             ) to (sheet.string("orderNo")?.toIntOrNull() ?: Int.MAX_VALUE)
         }
         if (sheets.isEmpty()) throw IllegalArgumentException("没有找到表（sheet_*）")

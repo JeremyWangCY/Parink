@@ -59,8 +59,10 @@ class WorkbenchTest {
         assertThrows(IllegalArgumentException::class.java) {
             Workbench.sheetPlan(Workbench.parseJson("""[{"name":"纪要表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
         }
-        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"drop"},{"name":"人物","action":"keep"}]"""), template)
-        assertEquals(listOf("任务表", "人物"), plan.map { it.name })
+        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"drop","why":"MVU 变量里已有任务"},{"name":"人物","action":"keep"}]"""), template)
+        // 规划里没提到的模板表按 keep 补上，不会被悄悄丢掉。
+        assertEquals(listOf("任务表", "人物", "检定建议表", "纪要表"), plan.map { it.name })
+        assertEquals(listOf("keep", "keep"), plan.drop(2).map { it.action })
         assertTrue(Workbench.mustKeep(template[1]))
         assertTrue(Workbench.mustKeep(template[2]))
         assertFalse(Workbench.mustKeep(template[3]))
@@ -68,20 +70,20 @@ class WorkbenchTest {
 
     @Test
     fun templateTablesAreNotThrownAwayInBulk() {
-        val template = listOf("人物", "任务", "地点", "状态").map { Sheet(it, "CREATE TABLE t_$it (\n  row_id INTEGER PRIMARY KEY -- 行号\n);") }
-        // 去掉三张（过半）当成重画一套，交回去让它重新想。
+        val template = listOf("物品", "任务", "地点", "状态", "势力", "天气").map { Sheet(it, "CREATE TABLE t_$it (\n  row_id INTEGER PRIMARY KEY -- 行号\n);") }
+        // 6 张去掉 3 张（超过三分之一）当成重画一套，交回去让它重新想。
         assertThrows(IllegalArgumentException::class.java) {
             Workbench.sheetPlan(
-                Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"drop"},{"name":"状态","action":"keep"}]"""),
+                Workbench.parseJson("""[{"name":"物品","action":"drop","why":"MVU 覆盖"},{"name":"任务","action":"drop","why":"MVU 覆盖"},{"name":"地点","action":"drop","why":"MVU 覆盖"}]"""),
                 template,
             )
         }
         // 少数让位给变量系统是正常的，照旧放行。
         val plan = Workbench.sheetPlan(
-            Workbench.parseJson("""[{"name":"人物","action":"drop"},{"name":"任务","action":"drop"},{"name":"地点","action":"keep"},{"name":"状态","action":"keep"}]"""),
+            Workbench.parseJson("""[{"name":"物品","action":"drop","why":"变量里已有背包"},{"name":"任务","action":"drop","why":"MVU 的 stat_data 覆盖了任务"},{"name":"地点","action":"keep"}]"""),
             template,
         )
-        assertEquals(4, plan.size)
+        assertEquals(6, plan.size)
     }
 
     @Test
@@ -222,9 +224,10 @@ class WorkbenchTest {
         assertEquals(listOf("keep", "new"), plan.map { it.action })
         assertEquals(listOf("人物", "状态"), sheets.map { it.name })
         // 建表语句不合法、漏了 sheet：错误一起交回去改。
-        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"CREATE TABLE people (\n  name TEXT -- 姓名\n);"}},{"name":"状态","action":"new"}]"""
+        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"people 表：名字"}},{"name":"状态","action":"new"}]"""
         val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), base) }
-        assertTrue("row_id" in error.message!! && "要带 sheet" in error.message!!)
+        // 缺 row_id 由程序补，不再算错（见 WorkbenchFixTest）；不是建表语句照样报。
+        assertTrue(error.message, "建表语句" in error.message!! && "要带 sheet" in error.message!!)
     }
 
     @Test
@@ -234,7 +237,7 @@ class WorkbenchTest {
         assertFalse(failed.pass)
         assertTrue("row_id" in failed.note)
         val patch = Workbench.parseJson("""{"sheets":[{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}]}""")
-        val fixed = Workbench.fix(patch, run, library.book!!.entries, null)!!.first
+        val fixed = Workbench.fix(patch, run, library.book!!.entries, null).run
         assertTrue(fixed.errors.isEmpty())
         assertTrue(Workbench.checks(library, Workbench.inventory(library), fixed).none { it.item == "记录表产出可用" })
     }

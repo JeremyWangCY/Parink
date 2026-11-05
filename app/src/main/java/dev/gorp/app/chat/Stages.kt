@@ -8,46 +8,62 @@ import dev.gorp.app.data.memory.MemoryStore
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableData
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
 
 /**
- * 正文前后的辅助阶段：构思、填表、总结。每个阶段可以单独选模型和预设：
- * 选了预设就用预设组好的请求（去掉末尾的 assistant 预填）再接一条任务消息；没选就用内置系统提示加一段上下文。
- * 本卡的要求（工作台写的 [CardProfiles.Profile]）附在任务里。
+ * 正文前后的辅助阶段：构思、评审、填表、总结。每个阶段可以单独选模型，提示词都按同一个顺序拼（前缀稳定，缓存好命中）：
+ * system = 基础提示词 → 阶段预设里开着的条目 → 本卡要求 → 这一阶段固定的规则；
+ * 消息 = 人物卡和常驻世界书（构思再加世界书目录）【断点】→ 最近的正文【断点】→ 本轮触发的条目和任务。
+ * ST 预设只归正文，这里不用。
  */
 object Stages {
-    private const val PLAN = """你是长篇互动小说的剧情策划，只做构思，不写正文。
+    const val PLAN = """你是长篇互动小说的剧情策划，只做构思，不写正文。
 根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。
 人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。"""
 
-    private const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表。
+    const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表。
 只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。"""
 
-    private const val SUMMARY = """你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。
+    const val SUMMARY = """你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。
 保留事件因果、人物关系和状态的变化、悬而未决的伏笔，以及关键对白的要义；不评价，不推测后续。"""
 
-    /** 内置提示词用的上下文：人物卡、本轮世界书、最近原文。 */
-    fun context(card: CharacterCard, macros: Macros, entries: List<WorldEntry>, turns: List<Turn>, userName: String): String = buildList {
-        add("【人物卡：${card.name}】\n" + macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
-        if (entries.isNotEmpty()) add("【世界书】\n" + entries.joinToString("\n\n") { macros.render(WorldBook.content(it)) })
-        if (turns.isNotEmpty()) add("【最近的正文】\n" + transcript(turns, card.name, userName))
-    }.joinToString("\n\n")
+    /**
+     * 阶段的上下文，按稳定程度分三段：[stable] 人物卡和常驻世界书，整局不变；[history] 最近的正文，只往后长；
+     * [triggered] 本轮关键词触发的世界书（只有构思带），每轮都变，放在最后。
+     */
+    data class Context(val stable: String, val history: String? = null, val triggered: String? = null, val conditional: String? = null)
+
+    fun context(
+        card: CharacterCard, macros: Macros, constant: List<WorldEntry>, turns: List<Turn>, userName: String, triggered: List<WorldEntry> = emptyList(),
+        conditional: List<WorldEntry> = emptyList(),
+    ): Context = Context(
+        buildList {
+            add("【人物卡：${card.name}】\n" + macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
+            if (constant.isNotEmpty()) add("【常驻世界书】\n" + constant.joinToString("\n\n") { macros.render(WorldBook.content(it)) })
+        }.joinToString("\n\n"),
+        turns.takeIf { it.isNotEmpty() }?.let { "【最近的正文】\n" + transcript(it, card.name, userName) },
+        triggered.takeIf { it.isNotEmpty() }?.let { "【本轮世界书】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
+        conditional.takeIf { it.isNotEmpty() }?.let { "【当前状态相关设定】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
+    )
 
     fun transcript(turns: List<Turn>, charName: String, userName: String): String = turns.joinToString("\n\n") { turn ->
         (if (turn.role == "user") "【${userName.ifBlank { "玩家" }}】" else "【${charName}】") + "\n" + if (turn.role == "user") turn.text.trim() else Tags.content(turn.text)
     }
 
+    /**
+     * 构思。唯一能查资料的阶段：[catalog] 是世界书目录（放在断点前，整局不变），[tools] 为 true 时提示可以调工具。
+     * [guide] 是本卡的构思要求（每轮一样，进 system）；[notes] 是本轮才有的提示（续接线索、重写要求、插件），跟任务一起放最后。
+     */
     fun plan(
-        base: Prompt?, context: String, memory: String?, input: String, guidance: String?, tools: Boolean = false,
-        catalog: String? = null, skills: List<WritingSkills.Skill> = emptyList(),
+        context: Context, memory: String?, input: String, guide: String?, tools: Boolean = false,
+        catalog: String? = null, entries: List<StagePresets.Entry> = emptyList(), notes: String? = null, recall: Boolean = false,
     ): Prompt = stage(
-        base, PLAN, context,
+        PLAN, entries, guide?.let { "【本卡的构思要求】\n" + it.trim() }, null, context, catalog,
         buildString {
             memory?.let { append(it).append("\n\n") }
+            notes?.takeIf(String::isNotBlank)?.let { append(it.trim()).append("\n\n") }
             append("【任务：构思下一段正文】\n玩家本轮输入：\n").append(input.trim())
             if (tools) append("\n\n上面没有的资料（世界书条目全文、变量、记录表、更早的剧情原文）可以调工具查，够用了就停。")
-            catalog?.let { append("\n\n").append(it) }
-            skills(skills, tools)?.let { append("\n\n").append(it) }
             append(
                 """
 
@@ -61,56 +77,72 @@ object Stages {
 - （需要避免的重复、矛盾或越权）
 </plan>""",
             )
+            if (recall) append(
+                """
+<recall>编码索引（理由）, 编码索引（理由）; 名字（理由）, 名字</recall>
+
+记忆召回：先看纪要索引和人物等表格的索引，判断本轮牵涉哪些过往事件和人物，写进 <recall>。分号前写纪要的编码索引，分号后写人物、地点等表格行的名字或别名，每项括号里写一句为什么相关。
+只写本轮真用得上的，几条都行，没有就写空的 <recall></recall>。召回的条目程序会把全文交给正文，「相关前情」里写条目名和要点就行，不用抄全文。""",
+            )
         },
-        guidance?.let { "【本卡的构思要求】\n" + it.trim() },
     )
 
+    /** [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。 */
     fun update(
-        base: Prompt?, context: String, sheets: List<Sheet>, data: TableData, story: String, guidance: String?, feedback: String?,
-        skills: List<WritingSkills.Skill> = emptyList(),
+        context: Context, sheets: List<Sheet>, data: TableData, story: String, guide: String?, feedback: String?,
+        entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false,
     ): Prompt = stage(
-        base, UPDATE, context,
+        UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
-            append("【任务：根据新正文更新记录表】\n\n【表格规则】\n").append(Sheets.rules(sheets))
-            append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
+            append("【表格规则】\n").append(Sheets.rules(sheets))
+            sheets.firstOrNull { DiceTables.kindOf(it) == DiceTables.Kind.CHECK }?.let { append("\n\n").append(Checks.rules(it, checks)) }
+            append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
+        },
+        context, null,
+        buildString {
+            append("【任务：根据新正文更新记录表】\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
-            append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
-            skills(skills, tools = false)?.let { append("\n\n").append(it) }
         },
-        guidance?.let { "【本卡的填表要求】\n" + it.trim() },
     )
 
     fun summary(
-        base: Prompt?,
-        context: String,
+        context: Context,
         previous: String?,
         story: String,
         sheets: List<Sheet>,
         data: TableData,
-        guidance: String?,
-        skills: List<WritingSkills.Skill> = emptyList(),
+        guide: String?,
+        entries: List<StagePresets.Entry> = emptyList(),
     ): Prompt = stage(
-        base, SUMMARY, context,
+        SUMMARY, entries, guide?.let { "【本卡的总结要求】\n" + it.trim() },
+        buildString {
+            append("输出 <summary>300-800 字的纪要</summary>。")
+            if (sheets.isNotEmpty()) append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets))
+        },
+        context, null,
         buildString {
             append("【任务：总结这一段剧情】\n")
             previous?.let { append("\n【上一段纪要】\n").append(it.trim()).append("\n") }
             append("\n【要总结的正文】\n").append(story.trim())
-            append("\n\n输出 <summary>300-800 字的纪要</summary>。")
-            if (sheets.isNotEmpty()) {
-                append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets))
-                append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
-            }
-            skills(skills, tools = false)?.let { append("\n\n").append(it) }
+            if (sheets.isNotEmpty()) append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
         },
-        guidance?.let { "【本卡的总结要求】\n" + it.trim() },
     )
 
-    /** 正文请求附带的记忆：较早的总结和记录表。 */
-    fun memory(summaries: List<MemoryStore.Summary>, sheets: List<Sheet>, data: TableData, recent: String): String? = listOfNotNull(
+    /**
+     * 构思和正文附带的记忆：较早的总结和记录表（[TableLights]）。表格的蓝灯全给，绿灯只给关键词出现在 [scan] 里的；
+     * [recalled] 是构思召回、另起一段注入的行（[Recall.note]），这里跳过，免得同一行出现两次。
+     * 放在历史之后（本轮信息里）：表格每轮都可能被填表改，进稳定前缀会让缓存每轮失效。
+     */
+    fun memory(summaries: List<MemoryStore.Summary>, tables: List<TableLights.Entry>, scan: String, recalled: Set<String> = emptySet()): String? = listOfNotNull(
         summaries.takeLast(MAX_SUMMARIES).takeIf { it.isNotEmpty() }?.joinToString("\n\n") { it.text.trim() }?.let { "【前情纪要】\n$it" },
-        Sheets.forStory(sheets, data, recent)?.let { "【记录表】\n$it" },
+        TableLights.render(TableLights.active(tables, scan).filter { it.id !in recalled })?.let { "【记录表】\n$it" },
     ).joinToString("\n\n").ifBlank { null }
+
+    /** 构思的结果：[text] 是给正文看的构思（去掉了 `<recall>`），[recall] 是 `<recall>` 里的原文。 */
+    data class Planned(val text: String, val recall: String?)
+
+    fun planned(reply: String): Planned? = planText(reply)?.let { text -> Recall.strip(text).ifBlank { null }?.let { Planned(it, Recall.tag(reply)) } }
 
     fun planText(reply: String): String? =
         (Regex("""<plan>([\s\S]*?)(?:</plan>|$)""").find(reply)?.groupValues?.get(1) ?: reply).trim().ifBlank { null }
@@ -123,28 +155,6 @@ object Stages {
     fun script(name: String, excerpt: String, percent: Int) = "【剧本：$name（进度 $percent%）】\n" +
         "下面是剧本当前进度附近的原文。本轮沿着它把接下来的情节自然地演出来，不照抄原文，不一次演完；" +
         "玩家偏离剧本时尊重玩家的选择，不硬拉回主线，等合适的时机再靠拢。\n<script>\n$excerpt\n</script>"
-
-    /** 写作 Skill：有工具时只给目录，按场景用 read_skill 读全文；没工具时直接给全文。 */
-    fun skills(skills: List<WritingSkills.Skill>, tools: Boolean): String? {
-        if (skills.isEmpty()) return null
-        return if (tools) {
-            "【写作 Skills】下面是可用的写作方法简介。本轮场景用得上哪个，就先调 read_skill 读全文再写；用不上就不读。正文里不要提到 Skill。\n" +
-                skills.joinToString("\n") { "- ${it.name}：${it.description}" }
-        } else {
-            "【写作 Skills】按本轮场景取用适合的写作方法，用不上的忽略；正文里不要提到 Skill。\n\n" +
-                skills.joinToString("\n\n") { "## ${it.name}\n适用：${it.description}\n${it.body}" }
-        }
-    }
-
-    fun readSkill(skills: List<WritingSkills.Skill>): Agent.Tool = Agent.tool(
-        "read_skill", "读一个写作 Skill 的全文（名字见提示词里的写作 Skills 简介）。",
-        mapOf("name" to ("string" to "Skill 名字")),
-        describe = { "读 Skill：${(it["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()}" },
-    ) { args ->
-        val name = (args["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-        val skill = skills.firstOrNull { it.name == name } ?: throw IllegalArgumentException("没有这个 Skill，可用的：${skills.joinToString { it.name }}")
-        skill.body
-    }
 
     /** 文风提炼：读样文，整理成一份写作 Skill。 */
     fun distill(sample: String, request: String?) = Prompt(
@@ -164,10 +174,10 @@ object Stages {
         ),
     )
 
-    fun distilled(reply: String): WritingSkills.Skill {
+    fun distilled(reply: String): StagePresets.Entry {
         val obj = Workbench.parseJson(reply) as? kotlinx.serialization.json.JsonObject ?: throw IllegalArgumentException("要一个 JSON 对象")
         fun text(key: String) = (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
-        val skill = WritingSkills.Skill(text("name"), text("description"), text("body"))
+        val skill = StagePresets.Entry(text("name"), text("description"), text("body"))
         require(skill.name.isNotBlank() && skill.body.isNotBlank()) { "name 和 body 不能为空" }
         return skill
     }
@@ -176,15 +186,19 @@ object Stages {
 只总结样文里确实体现出来的手法，不自行发明；不评价好坏，不复述剧情。"""
 
     /**
-     * 拼阶段提示词。[fixed] 是每轮都一样的本卡要求：没有预设时放进 system（前缀不变，缓存能命中），
-     * 每轮都变的上下文和任务放在最后；有预设时跟任务一起追加在末尾。
+     * 拼阶段提示词：system = [system] + 开着的条目 + [guide]（本卡要求）+ [rules]（这一阶段每轮一样的规则）；
+     * 消息依次是稳定部分（加 [catalog]）、历史、本轮触发的条目和任务。前两条打缓存断点。
      */
-    private fun stage(base: Prompt?, system: String, context: String, task: String, fixed: String? = null): Prompt {
-        val rules = fixed?.takeIf(String::isNotBlank)
-        if (base == null) return Prompt(rules?.let { "$system\n\n$it" } ?: system, listOf(PromptMessage("user", "$context\n\n$task")))
-        val messages = base.messages.dropLastWhile { it.role == "assistant" }
-        return base.copy(messages = messages + PromptMessage("user", rules?.let { "$it\n\n$task" } ?: task))
-    }
+    fun stage(system: String, entries: List<StagePresets.Entry>, guide: String?, rules: String?, context: Context, catalog: String?, task: String): Prompt = Prompt(
+        listOfNotNull(system, StagePresets.block(entries), guide?.takeIf(String::isNotBlank), rules?.takeIf(String::isNotBlank)).joinToString("\n\n"),
+        listOfNotNull(
+            PromptMessage("user", listOfNotNull(context.stable, catalog?.takeIf(String::isNotBlank)).joinToString("\n\n"), cache = true),
+            // 条件条目变量变了才变：在稳定部分之后、历史之前。
+            context.conditional?.let { PromptMessage("user", it) },
+            context.history?.let { PromptMessage("user", it, cache = true) },
+            PromptMessage("user", listOfNotNull(context.triggered, task).joinToString("\n\n")),
+        ),
+    )
 
     const val MAX_SUMMARIES = 30
 

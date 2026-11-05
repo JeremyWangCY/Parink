@@ -254,7 +254,7 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
     Step.VERIFY -> run.review?.sortedBy { it.pass }?.joinToString("\n") { (if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty()
     Step.READ -> run.notes.mapIndexed { index, note -> "【${index + 1}】\n$note" }.joinToString("\n\n")
     Step.ANALYZE -> run.analysis.orEmpty()
-    Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}" }.orEmpty()
+    Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
     Step.BOOK -> run.book?.ifEmpty { null }?.let(BookEdits::describe) ?: "不改"
     Step.REGEX -> run.regex?.joinToString("\n") { item ->
         val obj = item as? JsonObject

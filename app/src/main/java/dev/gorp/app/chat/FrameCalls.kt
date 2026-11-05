@@ -152,7 +152,7 @@ class FrameCalls(
     private suspend fun generate(chatId: String, cardId: String, config: JsonObject, raw: Boolean): String {
         val model = engine.writer(cardId)
         check(model.ready) { "先在设置里填好模型和 API Key" }
-        val card = engine.card(cardId)
+        val card = engine.chatCard(chatId, cardId)
         val history = engine.history(chatId)
         val turns = history.map(ChatEngine::turn).let { all ->
             when (val limit = (config["max_chat_history"] as? JsonPrimitive)?.intOrNull) {

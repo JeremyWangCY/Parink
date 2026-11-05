@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.gorp.app.chat.CheckRoller
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.CardFrames
 import dev.gorp.app.chat.CardRegex
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -115,6 +117,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     val generation = engine.generations.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     /** 最近一轮的计量（请求、token、耗时），生成结束后显示在最新一楼下面。 */
     val round = engine.lastRounds.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /** 最近一轮构思召回的记忆，在用量明细里列出来。 */
+    val recalled = engine.lastRecalls.map { it[chatId].orEmpty() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     var title by mutableStateOf("")
         private set
@@ -154,6 +158,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
+
+    /** [options] 里要检定的那几条，按钮带骰子标记。 */
+    var checked by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /**
@@ -246,6 +253,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             ) { size, running -> size to running }
                 .collectLatest { (_, running) -> if (!running) reload() }
         }
+        // 插图占位、填图、失败随时会写索引：跟着重读，画好一张就显示一张，不等一轮结束。
+        viewModelScope.launch {
+            engine.illustrationRevision.drop(1).collectLatest { reload() }
+        }
         // 候选行动：楼层变了、一轮结束、或记录表被重填/手改时重读；生成中、或者从图库跳到了旧楼层时不显示。
         // 表也要跟着版本走：候选行动可能直接来自记录表（检定建议表那五行），表变了它就是旧的了。
         viewModelScope.launch {
@@ -258,6 +269,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 .distinctUntilChanged().collectLatest { (lastId, busy, _) ->
                     optionsAt = lastId
                     options = if (busy || lastId == null || lastId in hiddenOptions) emptyList() else engine.options(chatId)
+                    checked = if (options.isEmpty()) emptySet() else engine.checkedOptions(chatId)
                 }
         }
         // 脚本层的生成事件（对照酒馆的 tavern_events）。
@@ -296,7 +308,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     private suspend fun renderDisplay(list: List<MessageEntity>) {
         val chat = engine.chat(chatId) ?: return
         val card = engine.card(chat.cardId)
-        val scripts = CardRegex.scripts(card, engine.preset(chat.cardId))
+        val scripts = CardRegex.scripts(card, engine.writePreset(chat.cardId, engine.profile(chat.cardId)))
         val n = list.size
         val name = app.settings.userName.value
         // 每楼生效的变量快照：从头带一位算一遍就够。原来每楼都要 list.take(index + 1) 再回扫，
@@ -389,6 +401,20 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         super.onCleared()
     }
 
+    /** 点候选行动：要检定的先在本地掷骰，行动和结果一起填进输入框，不直接发。 */
+    fun pickOption(text: String) {
+        viewModelScope.launch {
+            val result = if (text.trim() in checked) runCatching { engine.rollOption(chatId, text) }.getOrNull() else null
+            input = result?.let { CheckRoller.withResult(text, it) } ?: text
+        }
+    }
+
+    /** 主动检定掷出的结果，等输入框插到光标处后清空。 */
+    var pendingCheck by mutableStateOf<CheckRoller.Result?>(null)
+
+    /** 主动检定面板：属性书和主角名。 */
+    suspend fun checkBook() = engine.checkBook(chatId)
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -407,13 +433,19 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun refillPeriodic() = viewModelScope.launch { engine.refillPeriodic(chatId) }
     fun swipe(message: MessageEntity, step: Int) = viewModelScope.launch {
         // 切版本不改最后一楼 id，options 收集器按 (lastId, running) 去重不会重读；切成功后主动刷新一次。
-        if (engine.swipe(chatId, message.id, step)) options = engine.options(chatId)
+        if (engine.swipe(chatId, message.id, step)) {
+            options = engine.options(chatId)
+            checked = engine.checkedOptions(chatId)
+        }
         else if (step > 0) engine.regenerate(chatId)
     }
     fun illustrate(message: MessageEntity) = engine.illustrateFloor(chatId, message.id)
     fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
     /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
     fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
+
+    /** 没画成的插图占位再画一次。 */
+    fun retryIllustration(record: dev.gorp.app.data.image.Record) = engine.retryIllustration(chatId, record)
     /** 切换生效版本（上一张 / 下一张）。 */
     fun selectIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.selectIllustration(chatId, record.id)

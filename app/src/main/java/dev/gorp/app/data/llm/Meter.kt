@@ -19,6 +19,8 @@ class Meter : AbstractCoroutineContextElement(Key) {
         val name: String,
         val requests: Int = 0,
         val tools: Int = 0,
+        /** 查世界书（list_book / read_entries）的次数，不算在 [tools] 里。 */
+        val bookReads: Int = 0,
         val input: Int = 0,
         val cached: Int = 0,
         val output: Int = 0,
@@ -32,6 +34,7 @@ class Meter : AbstractCoroutineContextElement(Key) {
     data class Round(val stages: List<Stage>, val millis: Long, val finishedAt: Long) {
         val requests get() = stages.sumOf { it.requests }
         val tools get() = stages.sumOf { it.tools }
+        val bookReads get() = stages.sumOf { it.bookReads }
         val input get() = stages.sumOf { it.input }
         val cached get() = stages.sumOf { it.cached }
         val output get() = stages.sumOf { it.output }
@@ -74,6 +77,8 @@ class Meter : AbstractCoroutineContextElement(Key) {
     }
 
     fun tool(at: String? = null) = edit(at ?: stage) { it.copy(tools = it.tools + 1) }
+
+    fun bookRead(at: String? = null) = edit(at ?: stage) { it.copy(bookReads = it.bookReads + 1) }
 
     @Synchronized fun round(): Round = System.currentTimeMillis().let { now -> Round(stages.values.toList(), now - started, now) }
 }

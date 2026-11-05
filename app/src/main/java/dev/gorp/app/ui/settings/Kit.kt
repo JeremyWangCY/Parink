@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.gorp.app.ui.theme.tabular
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -352,4 +353,90 @@ internal fun NavRow(title: String, value: String? = null, first: Boolean = false
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
         },
     )
+}
+
+/** 分组里展开的正文、行下面的状态字的内边距，和行文字左边对齐。 */
+internal val RowTextPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+
+/** 行尾开关：行本身点开详情、开关单独管启用时用。不撑 48dp 触控区，行高和其他行一致。 */
+@Composable
+internal fun TrailingSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Switch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
+    }
+}
+
+/** 占位块（内容还没出来、或没做成）的高度：和一张插图的常见高度差不多，换成图时不会大跳。 */
+internal val PlaceholderHeight = 160.dp
+
+/** 内容还没出来时的占位：浅灰圆角块，中间小转圈加一行灰字。 */
+@Composable
+internal fun PendingBlock(label: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().height(PlaceholderHeight).clip(Radius.lg).background(LocalTones.current.raised),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+        Faint(label, Modifier.padding(start = 8.dp))
+    }
+}
+
+/** 没做成的占位：同样大小，标题、错误原文，右下角「重试」（可选「删除」）。 */
+@Composable
+internal fun FailedBlock(title: String, error: String, onRetry: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null) {
+    val ink = MaterialTheme.colorScheme.onErrorContainer
+    Column(
+        modifier.fillMaxWidth().heightIn(min = PlaceholderHeight).clip(Radius.lg).background(MaterialTheme.colorScheme.errorContainer).padding(RowTextPadding),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = ink)
+        if (error.isNotBlank()) Text(error, style = MaterialTheme.typography.bodySmall, color = ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.align(Alignment.End)) {
+            if (onDelete != null) TextButton(onClick = onDelete) { Text("删除") }
+            TextButton(onClick = onRetry) { Text("重试") }
+        }
+    }
+}
+
+/**
+ * 默认收起的只读内容：[header] 那一行末尾放 [label] 开关，点开在下面展开，
+ * 最多占屏幕 2/3 高、内部滚动。[available] 为 false 时只显示 [header]（开关先藏着，行的位置不变）。
+ */
+@Composable
+internal fun Collapsible(
+    label: String,
+    modifier: Modifier = Modifier,
+    available: Boolean = true,
+    header: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 2 / 3).dp
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            header()
+            if (available) TextButton(onClick = { open = !open }) { Text(if (open) "收起" else label) }
+        }
+        if (available && open) {
+            Column(
+                Modifier
+                    .padding(top = 8.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = max)
+                    .clip(Radius.md)
+                    .background(LocalTones.current.raised)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(RowTextPadding),
+                content = content,
+            )
+        }
+    }
+}
+
+
+/** 世界书条目的灯：[blue] 为真是蓝灯（常驻），否则绿灯（关键词触发）。条目行和表格条目共用。 */
+@Composable
+internal fun Lamp(blue: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(8.dp).clip(CircleShape).background(if (blue) MaterialTheme.colorScheme.primary else LocalTones.current.good))
 }

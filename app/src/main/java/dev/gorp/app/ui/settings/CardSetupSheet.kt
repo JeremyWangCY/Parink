@@ -60,6 +60,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -77,8 +78,13 @@ import androidx.compose.runtime.toMutableStateList
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StoryScripts
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
+import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CardSetups
+import dev.gorp.app.chat.Review
+import dev.gorp.app.chat.Stages
+import dev.gorp.app.chat.PresetTune
+import dev.gorp.app.chat.Workbench
 import dev.gorp.app.data.card.Worldbooks
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
@@ -87,7 +93,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 一张卡的运行设置：每轮四个阶段各用哪个模型和预设、发几轮原文、记录表模板、工作台改造结果、额外挂的世界书。改了立即生效。
+ * 一张卡的运行设置：每轮五个阶段各用哪个模型、预设和本卡要求、发几轮原文、记录表模板、工作台改造结果、额外挂的世界书。改了立即生效。
  * [mvu] 的卡填表阶段同时结算变量。[onAllSettings] 去全局设置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -112,6 +118,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val scriptNames by app.scripts.names.collectAsStateWithLifecycle()
     val skillList by app.skills.all.collectAsStateWithLifecycle()
     fun save(next: CardSetups.Setup) = app.setups.put(cardId, next)
+    // 检定没选过时显示按卡和预设猜的默认值，点了才写进设置。
+    val checks by produceState(setup.checks ?: false, cardId, revision) { value = setup.checks ?: app.chats.checksOn(cardId) }
 
     val writer = app.settings.resolve(setup.write.model)
     val modelChoices = models.map { it.id to it.label }
@@ -137,7 +145,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     if (profile?.sheets != null && setup.profile && setup.sheets != "") "改造" else setup.sheets,
                     buildList {
                         if (profile?.sheets != null && setup.profile) add("改造" to "改造版")
-                        add(null to "默认（${defaultSheets ?: "无"}）")
+                        add(null to "默认（${defaultSheets.ifEmpty { "无" }}）")
                         add("" to "不填表")
                         addAll(sheetNames.map { it to it })
                     },
@@ -147,6 +155,23 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             Group {
                 SwitchRow("查资料", setup.tools, first = true) { save(setup.copy(tools = it, web = setup.web && it)) }
                 SwitchRow("联网", setup.web) { save(setup.copy(web = it, tools = it || setup.tools)) }
+                SwitchRow("检定", checks) { save(setup.copy(checks = it)) }
+                SwitchRow("世界书按原位置", setup.worldLegacy) { save(setup.copy(worldLegacy = it)) }
+                SwitchRow("世界书按变量条件激活", setup.worldConditions) { save(setup.copy(worldConditions = it)) }
+                ValueRow(
+                    "人称", setup.person,
+                    listOf<Pair<CardSetups.Person?, String>>(null to (profile?.tune?.person?.let { "默认（${it.label}）" } ?: "不指定")) + CardSetups.Person.entries.map { it to it.label },
+                ) { save(setup.copy(person = it)) }
+                // 初始化优化过的正文预设：文风和互斥组各一行，切换时对应正则跟着开关。
+                profile?.tune?.takeIf { setup.profile }?.let { tune ->
+                    fun tuned(next: PresetTune) = app.profiles.put(cardId, profile.copy(tune = next))
+                    if (tune.styles.size > 1) ValueRow("文风", tune.styles.firstOrNull { tune.entries[it] == true }, tune.styles.map { it to (presetItemName(app, setup, it)) }) { id ->
+                        id?.let { tuned(tune.chooseStyle(it)) }
+                    }
+                    tune.groups.forEach { group ->
+                        ValueRow(group.name, group.chosen, group.options.map { it.entry to it.label }) { tuned(tune.choose(group.name, it)) }
+                    }
+                }
                 ValueRow(
                     "剧本",
                     setup.script?.takeIf { it in scriptNames },
@@ -183,6 +208,10 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 else {
                     SwitchRow("改造版", setup.profile, first = true, leading = { Monogram("", Icons.Outlined.AutoFixHigh) }) { save(setup.copy(profile = it)) }
                     NavRow("工作台", profile.model) { bench = true }
+                    // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
+                    profile.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
+                        NavRow("更新建议表规则", "写进填表规则") { app.profiles.put(cardId, profile.copy(sheets = dev.gorp.app.chat.Checks.prepare(sheets))) }
+                    }
                 }
             }
             if (onAllSettings != null) {
@@ -192,7 +221,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     }
     if (bench) WorkbenchSheet(cardId) { bench = false }
     if (staging) StagesSheet(
-        setup, mvu, skillList, app,
+        setup, mvu, skillList, app, profile,
+        onGuide = { next -> app.profiles.put(cardId, next) },
         (listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + modelChoices) to
             (listOf<Pair<String?, String>>(null to "默认（${defaultPreset?.name ?: "不用预设"}）", "" to "不用预设") + presetChoices),
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
@@ -245,125 +275,181 @@ private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, o
 private fun StagesSheet(
     setup: CardSetups.Setup,
     mvu: Boolean,
-    skills: List<WritingSkills.Skill>,
+    skills: Map<String, List<StagePresets.Entry>>,
     app: GoRPApp,
+    profile: CardProfiles.Profile?,
+    onGuide: (CardProfiles.Profile) -> Unit,
     write: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     other: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     onDismiss: () -> Unit,
     save: (CardSetups.Setup) -> Unit,
 ) {
+    // 没初始化过的卡也能直接写：保存时新建一份只有阶段要求的改造结果。
+    val base = profile ?: CardProfiles.Profile(model = "手写")
+    fun guide(change: (CardProfiles.Profile) -> CardProfiles.Profile) = onGuide(change(base).let { if (profile == null) it.copy(createdAt = System.currentTimeMillis()) else it })
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            StageRow("正文", setup.write, null, write, skills, app) { save(setup.copy(write = it)) }
-            StageRow("评审", setup.review, setup.review.enabled, other, skills, app) { save(setup.copy(review = it)) }
-            StageRow("构思", setup.plan, setup.plan.enabled, other, skills, app) { save(setup.copy(plan = it)) }
-            StageRow(if (mvu) "填表·变量" else "填表", setup.update, setup.update.enabled, other, skills, app) { save(setup.copy(update = it)) }
-            StageRow("总结", setup.summary, setup.summary.enabled, other, skills, app) { save(setup.copy(summary = it)) }
+            StageRow("正文", StagePresets.WRITE, setup.write, null, write, skills, app, Guide(base.write, null) { text -> guide { it.copy(write = text) } }) { save(setup.copy(write = it)) }
+            StageRow("评审", StagePresets.REVIEW, setup.review, setup.review.enabled, other, skills, app, Guide(base.reviewGuide, Review.SYSTEM + "\n\n" + Review.RULES) { text -> guide { it.copy(reviewGuide = text) } }) {
+                save(setup.copy(review = it))
+            }
+            StageRow("构思", StagePresets.PLAN, setup.plan, setup.plan.enabled, other, skills, app, Guide(base.plan, Stages.PLAN) { text -> guide { it.copy(plan = text) } }) { save(setup.copy(plan = it)) }
+            StageRow(if (mvu) "填表·变量" else "填表", StagePresets.UPDATE, setup.update, setup.update.enabled, other, skills, app, Guide(base.update, Stages.UPDATE) { text -> guide { it.copy(update = text) } }) {
+                save(setup.copy(update = it))
+            }
+            StageRow("总结", StagePresets.SUMMARY, setup.summary, setup.summary.enabled, other, skills, app, Guide(base.summary, Stages.SUMMARY) { text -> guide { it.copy(summary = text) } }) { save(setup.copy(summary = it)) }
         }
     }
 }
 
-/** 一个阶段一组：首行是名称（[enabled] 不为空时带开关），下面模型、预设、Skill 各一行。 */
+/** 正文预设里条目的显示名。 */
+private fun presetItemName(app: GoRPApp, setup: CardSetups.Setup, id: String): String =
+    app.presets.resolve(setup.write.preset)?.prompts?.firstOrNull { it.identifier == id }?.name ?: id
+
+/** 一个阶段的本卡要求：[text] 是工作台写的（可改），[base] 是内置的基础提示词（只读，没有时为 null）。 */
+private class Guide(val text: String, val base: String?, val onSave: (String) -> Unit)
+
+/** 一个阶段一组：首行是名称（[enabled] 不为空时带开关），下面模型、（正文才有的）ST 预设、阶段预设各一行。 */
 @Composable
 private fun StageRow(
     label: String,
+    key: String,
     stage: CardSetups.Stage,
     enabled: Boolean?,
     choices: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
-    skills: List<WritingSkills.Skill>,
+    all: Map<String, List<StagePresets.Entry>>,
     app: GoRPApp,
+    guide: Guide,
     onChange: (CardSetups.Stage) -> Unit,
 ) {
     var picking by remember { mutableStateOf(false) }
+    val entries = all[key].orEmpty()
     Group {
         if (enabled != null) SwitchRow(label, enabled, first = true) { onChange(stage.copy(enabled = it)) }
         else GroupRow(label, first = true)
         val active = enabled != false
         ValueRow("模型", stage.model, choices.first, enabled = active) { onChange(stage.copy(model = it)) }
-        ValueRow("预设", stage.preset, choices.second, enabled = active) { onChange(stage.copy(preset = it)) }
-        val names = skills.filter { it.name in stage.skills }.map { it.name }
-        NavRow(
-            "写作 Skill",
-            when {
-                names.isEmpty() -> "不用"
-                names.size <= 2 -> names.joinToString(" · ")
-                else -> "${names.size} 条"
-            },
-        ) { picking = true }
+        // ST 预设只归正文。
+        if (key == StagePresets.WRITE) ValueRow("ST 预设", stage.preset, choices.second, enabled = active) { onChange(stage.copy(preset = it)) }
+        val on = entries.filter { StagePresets.isOn(it, stage) }
+        val tokens = residentTokens(on, guide, stage)
+        NavRow("预设", "${on.size + if (StagePresets.cardOn(stage) && guide.text.isNotBlank()) 1 else 0} 条 · ${tokens} tok") { picking = true }
     }
-    if (picking) StageSkillsSheet(label, stage.skills, skills, app, onChange = { onChange(stage.copy(skills = it)) }) { picking = false }
+    if (picking) StagePresetSheet(key, stage, entries, guide, app, onChange) { picking = false }
+}
+
+/** 常驻部分（开着的条目和本卡要求）的 token 估算。 */
+private fun residentTokens(on: List<StagePresets.Entry>, guide: Guide, stage: CardSetups.Stage): Int =
+    Workbench.estimateTokens((StagePresets.block(on).orEmpty()) + if (StagePresets.cardOn(stage)) guide.text else "")
+
+/** 本卡要求的编辑页：上面是可折叠的只读基础提示词，下面是本卡要求全文。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(guide.text) }
+    var showBase by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+        Column(
+            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            guide.base?.let { base ->
+                FilterChip(showBase, onClick = { showBase = !showBase }, label = { Text("基础提示词") }, shape = CircleShape, colors = onChip())
+                AnimatedVisibility(showBase, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                    Text(base, style = MaterialTheme.typography.bodySmall, color = LocalTones.current.faint)
+                }
+            }
+            FilledField(text, { text = it }, label = { Text("本卡要求") }, minLines = 10, maxLines = 24, textStyle = MaterialTheme.typography.bodySmall)
+            SheetActions(onDismiss = onDismiss, saveEnabled = text != guide.text, onSave = { guide.onSave(text.trim()); onDismiss() })
+        }
+    }
 }
 
 /**
- * 一个阶段用哪几条写作 Skill：一行一条，右边开关。点一行改内容。
- * 内置的带「内置」标记，改了等于另存一份，原来那条还在。
+ * 一个阶段的预设：基础提示词（只读，点开看）、内置条目、用户条目、本卡要求，各一行带开关；点一行看或改内容。
+ * 常驻部分超过 [StagePresets.TOKEN_HINT] 时底下提示一句。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StageSkillsSheet(
-    label: String,
-    chosen: List<String>,
-    skills: List<WritingSkills.Skill>,
+private fun StagePresetSheet(
+    key: String,
+    stage: CardSetups.Stage,
+    skills: List<StagePresets.Entry>,
+    guide: Guide,
     app: GoRPApp,
-    onChange: (List<String>) -> Unit,
+    onChange: (CardSetups.Stage) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var editing by remember { mutableStateOf<WritingSkills.Skill?>(null) }
+    var editing by remember { mutableStateOf<StagePresets.Entry?>(null) }
+    var guiding by remember { mutableStateOf(false) }
+    var showBase by remember { mutableStateOf(false) }
+    val chosen = stage.skills
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Text(
-                "「$label」这一步用哪几条写作方法。勾上的会写进这一阶段的提示词。",
-                style = MaterialTheme.typography.bodySmall,
-                color = LocalTones.current.faint,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
             Group {
+                guide.base?.let { base ->
+                    GroupRow("基础提示词", first = true, badge = { Tag("只读") }, onClick = { showBase = !showBase })
+                    AnimatedVisibility(showBase, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                        Text(base, style = MaterialTheme.typography.bodySmall, color = LocalTones.current.faint, modifier = Modifier.padding(RowTextPadding))
+                    }
+                }
                 skills.forEachIndexed { index, skill ->
                     GroupRow(
                         skill.name,
-                        first = index == 0,
+                        first = index == 0 && guide.base == null,
                         subtitle = skill.description,
                         badge = if (skill.builtin) ({ Tag("内置") }) else null,
                         leading = { Monogram("", Icons.Outlined.EditNote) },
                         onClick = { editing = skill },
                         trailing = {
-                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                Switch(
-                                    skill.name in chosen,
-                                    { on ->
-                                        onChange(if (on) chosen + skill.name else chosen - skill.name)
-                                    },
-                                    modifier = Modifier.padding(end = 10.dp),
+                            TrailingSwitch(StagePresets.isOn(skill, stage)) { on ->
+                                onChange(
+                                    if (skill.builtin) stage.copy(off = if (on) stage.off - skill.name else stage.off + skill.name)
+                                    else stage.copy(skills = if (on) chosen + skill.name else chosen - skill.name),
                                 )
                             }
                         },
                     )
                 }
-                AddRow("新建写作 Skill", first = skills.isEmpty()) { editing = WritingSkills.Skill("") }
+                GroupRow(
+                    StagePresets.CARD,
+                    subtitle = guide.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: "空",
+                    leading = { Monogram("", Icons.Outlined.EditNote) },
+                    onClick = { guiding = true },
+                    trailing = {
+                        TrailingSwitch(StagePresets.cardOn(stage)) { on ->
+                            onChange(stage.copy(off = if (on) stage.off - StagePresets.CARD else stage.off + StagePresets.CARD))
+                        }
+                    },
+                )
+                AddRow("新建条目") { editing = StagePresets.Entry("") }
             }
+            val tokens = residentTokens(skills.filter { StagePresets.isOn(it, stage) }, guide, stage)
+            if (tokens > StagePresets.TOKEN_HINT) Faint("常驻约 $tokens tok，偏长", Modifier.padding(RowTextPadding))
         }
     }
+    if (guiding) GuideEditor(guide, onDismiss = { guiding = false })
     editing?.let { skill ->
         SkillEditor(
-            app, skill,
+            app, key, skill,
             onDismiss = { editing = null },
             onSave = { next ->
-                app.skills.save(next, skill.name.takeIf { it.isNotBlank() && it != next.name })
+                app.skills.save(key, next, skill.name.takeIf { it.isNotBlank() && it != next.name })
                 // 刚建好就用上：这一步本来就要用它，才点进来建。
-                if (next.name !in chosen) onChange(chosen + next.name)
+                if (next.name !in chosen) onChange(stage.copy(skills = chosen - skill.name + next.name))
                 editing = null
             },
             onDelete = if (skill.name.isNotBlank() && !skill.builtin) ({
-                app.skills.delete(skill.name)
-                onChange(chosen - skill.name)
+                app.skills.delete(key, skill.name)
+                onChange(stage.copy(skills = chosen - skill.name))
                 editing = null
             }) else null,
         )

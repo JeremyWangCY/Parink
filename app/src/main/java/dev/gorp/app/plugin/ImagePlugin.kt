@@ -14,7 +14,9 @@ import dev.gorp.app.data.image.Illustrations
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.data.llm.LlmClient
 import dev.gorp.app.data.llm.ModelSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -85,9 +87,9 @@ class ImagePlugin(
             }
             turn.phase("插图 · " + shot.title.ifBlank { "${drawn + 1}" })
             val seed = if (setup.imageSeed) Illustrator.seed(shot.figures) else null
-            val bytes = imageClient.generate(config, composed.positive, composed.negative, composed.captions, seed)
-            illustrations.put(
-                turn.chatId, bytes,
+            // 先在锚点放占位，正文那里马上显示「画图中」；画好一张填一张，不等这一楼全部画完。
+            val held = illustrations.hold(
+                turn.chatId,
                 Record(
                     id = "", prompt = composed.positive, negative = composed.negative, model = config.label, floor = floor, slot = first + drawn,
                     createdAt = System.currentTimeMillis(), characters = composed.captions, anchor = Illustrator.anchor(paragraphs[shot.after - 1]), seed = seed,
@@ -95,10 +97,13 @@ class ImagePlugin(
                 ),
             )
             drawn++
-            "已画好，插在第 ${shot.after} 段后。"
+            when (val failure = paint(turn.chatId, held) { imageClient.generate(config, composed.positive, composed.negative, composed.captions, seed) }) {
+                null -> "已画好，插在第 ${shot.after} 段后。"
+                else -> "这张没画成（$failure），已在正文里标成失败，玩家可以重试。接着画下一张，或回复「完成」。"
+            }
         }
         val user = settings.userName.value
-        val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user)
+        val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user).stable
         val task = Illustrator.agentTask(turn.card.name, context, paragraphs, user, config.api, style, library, null)
         agent.run(settings.resolve(setup.imageModel ?: setup.write.model), SYSTEM, task, listOf(draw), maxCalls = Illustrator.MAX_PER_FLOOR + 2) { it }
     }
@@ -109,14 +114,12 @@ class ImagePlugin(
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val done = illustrations.floor(turn.chatId, floor).mapNotNull { it.block }.toSet()
         var left = budget(turn.chatId, turn.setup).let { if (turn.setup.imageBudget <= 0) Int.MAX_VALUE else it }
-        blocks.take(MAX_BLOCKS).forEachIndexed { block, payload ->
-            if (block in done || left <= 0) return@forEachIndexed
+        val queued = blocks.take(MAX_BLOCKS).mapIndexedNotNull { block, payload ->
+            if (block in done || left <= 0) return@mapIndexedNotNull null
             left--
-            turn.phase("插图 · ${payload.title.ifBlank { "${block + 1}" }}")
             val negative = payload.sceneUc.ifBlank { Illustrator.Style.NEGATIVE }
-            val bytes = imageClient.generate(config, payload.scene, negative, payload.characters)
-            illustrations.put(
-                turn.chatId, bytes,
+            payload to illustrations.hold(
+                turn.chatId,
                 Record(
                     id = "", prompt = payload.scene, negative = negative, model = config.label, floor = floor, slot = block,
                     createdAt = System.currentTimeMillis(), characters = payload.characters, block = block,
@@ -125,6 +128,35 @@ class ImagePlugin(
                 ),
             )
         }
+        queued.forEach { (payload, held) ->
+            turn.phase("插图 · ${payload.title.ifBlank { "${(held.block ?: 0) + 1}" }}")
+            paint(turn.chatId, held) { imageClient.generate(config, held.prompt, held.negative, held.characters) }
+        }
+    }
+
+    /**
+     * 给占位 [held] 出图：画好填进去，返回 null；没画成把错误原文记在占位上，返回错误。
+     * 停止（取消）也记成失败再往外抛，占位不会一直转圈。
+     */
+    private suspend fun paint(chatId: String, held: Record, generate: suspend () -> ByteArray): String? = try {
+        val bytes = generate()
+        withContext(Dispatchers.IO) { illustrations.fill(chatId, held.id, bytes) }
+        null
+    } catch (e: CancellationException) {
+        withContext(NonCancellable + Dispatchers.IO) { illustrations.fail(chatId, held.id, "停止了") }
+        throw e
+    } catch (e: Exception) {
+        val why = e.message ?: e.javaClass.simpleName
+        withContext(Dispatchers.IO) { illustrations.fail(chatId, held.id, why) }
+        why
+    }
+
+    /** 重试没画成的占位：位置、提示词、种子都不变，用现在的插图服务再画一次。 */
+    suspend fun retry(chatId: String, setup: CardSetups.Setup, record: Record) {
+        val config = images.resolve(setup.imageProfile)
+        check(config.ready) { "先在设置的「插图」页配好插图服务" }
+        val held = withContext(Dispatchers.IO) { illustrations.retry(chatId, record.id) } ?: return
+        paint(chatId, held) { imageClient.generate(config, held.prompt, held.negative, held.characters, held.seed) }
     }
 
     /** 改提示词重画：走 [Illustrations.putVersion] 新增一个版本，不覆盖原图，位置不变。 */
@@ -150,7 +182,7 @@ class ImagePlugin(
     /** 今天还能自动画几张；不限时是 [Illustrator.MAX_PER_FLOOR]。 */
     private suspend fun budget(chatId: String, setup: CardSetups.Setup): Int =
         if (setup.imageBudget <= 0) Illustrator.MAX_PER_FLOOR
-        else withContext(Dispatchers.IO) { Illustrator.budgetLeft(illustrations.list(chatId).map { it.createdAt }, setup.imageBudget) }
+        else withContext(Dispatchers.IO) { Illustrator.budgetLeft(illustrations.list(chatId).filter { it.done }.map { it.createdAt }, setup.imageBudget) }
 
     private companion object {
         const val MAX_BLOCKS = 4

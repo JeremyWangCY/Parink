@@ -26,7 +26,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.gorp.app.chat.Recall
 import dev.gorp.app.data.llm.Meter
+import dev.gorp.app.ui.settings.Faint
+import dev.gorp.app.ui.settings.Group
+import dev.gorp.app.ui.settings.GroupRow
+import dev.gorp.app.ui.settings.Lamp
+import dev.gorp.app.ui.settings.RowTextPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.chartHues
 import java.util.Locale
@@ -38,6 +52,7 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
     val parts = buildList {
         add("${round.requests} 次请求")
         if (round.tools > 0) add("${round.tools} 次查询")
+        if (round.bookReads > 0) add("查书 ${round.bookReads} 次")
         if (round.counted) {
             add("入 ${tokens(round.input)}" + if (round.cached > 0) "（命中 ${percent(round.cached, round.input)}）" else "")
             add("出 ${tokens(round.output)}")
@@ -57,7 +72,7 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
 /** 各阶段明细：顶上一条按输入 token 分色的占比条，下面每阶段一行。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
+internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyList(), onDismiss: () -> Unit) {
     val tones = LocalTones.current
     val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
@@ -96,7 +111,7 @@ internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
                         }
                         listOf(
                             stage.requests.toString(),
-                            stage.tools.takeIf { it > 0 }?.toString() ?: "—",
+                            listOfNotNull(stage.tools.takeIf { it > 0 }?.toString(), stage.bookReads.takeIf { it > 0 }?.let { "书 $it" }).joinToString("\n").ifEmpty { "—" },
                             if (round.counted) tokens(stage.input) + if (stage.cached > 0) "\n命中 ${percent(stage.cached, stage.input)}" else "" else "—",
                             if (round.counted) tokens(stage.output) else "—",
                             stage.firstToken?.let(::seconds) ?: "—",
@@ -109,6 +124,40 @@ internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
                 }
             }
             if (!round.counted) Text("模型服务没有返回用量，只记了次数和时间。", style = MaterialTheme.typography.labelSmall, color = tones.faint)
+            if (recalled.isNotEmpty()) RecallList(recalled)
+        }
+    }
+}
+
+/** 构思召回的记忆：每条一行（名字和理由），点开看全文。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecallList(recalled: List<Recall.Item>) {
+    var open by remember { mutableStateOf<Recall.Item?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Faint("构思召回的记忆 · ${recalled.size}")
+        Group(Modifier) {
+            recalled.forEachIndexed { index, item ->
+                GroupRow(
+                    "${item.entry.sheet} · ${item.entry.title}",
+                    subtitle = item.why.ifBlank { null },
+                    first = index == 0,
+                    leading = { Lamp(item.entry.light == dev.gorp.app.chat.TableLights.Light.BLUE) },
+                    onClick = { open = item },
+                )
+            }
+        }
+    }
+    open?.let { item ->
+        ModalBottomSheet(onDismissRequest = { open = null }, containerColor = LocalTones.current.page) {
+            Text(item.entry.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            item.why.takeIf(String::isNotBlank)?.let { Faint("召回理由：$it", Modifier.padding(start = 24.dp, bottom = 8.dp)) }
+            Group(Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    item.entry.text, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 2 / 3).dp).verticalScroll(rememberScrollState()).padding(RowTextPadding),
+                )
+            }
         }
     }
 }

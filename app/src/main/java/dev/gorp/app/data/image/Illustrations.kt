@@ -3,8 +3,11 @@ package dev.gorp.app.data.image
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 插图库：每张图一个文件（files/illustrations/<对话 id>/<图 id>.png），旁边记一张索引 [Record]。
@@ -39,7 +42,19 @@ data class Record(
     val slotId: String = "",
     /** 该槽位当前生效的版本；正文渲染 / 导出只认它。 */
     val selected: Boolean = true,
-)
+    /** 空是画好了；[PENDING] 是占位（正在画，还没有 PNG），[FAILED] 是没画成、可以重试。 */
+    val status: String = "",
+    /** 没画成时的错误原文。 */
+    val error: String = "",
+) {
+    /** 画好了、有 PNG 的：图库、额度、导出只认这些。 */
+    val done get() = status.isEmpty()
+
+    companion object {
+        const val PENDING = "pending"
+        const val FAILED = "failed"
+    }
+}
 
 /** 一个角色的提示词、负面词和画面中心（0–1，没写就让 NovelAI 自己排位置）。 */
 @Serializable
@@ -68,6 +83,13 @@ fun associateSelectedByMessage(records: List<Record>, messageIds: List<Long>): M
 class Illustrations(private val root: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 
+    /** 每次写索引加一：占位、填图、失败都会变，聊天页跟着重读，不用等一轮结束。 */
+    private val changes = MutableStateFlow(0L)
+    val revision: StateFlow<Long> = changes
+
+    /** 这次进程里正在画的占位；索引里是 [Record.PENDING] 却不在这里的，是上次没画完就退出了，按失败算。 */
+    private val drawing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     private fun dir(chatId: String) = File(root, chatId)
     private fun index(chatId: String) = File(dir(chatId), "index.json")
 
@@ -82,7 +104,48 @@ class Illustrations(private val root: File) {
         val file = index(chatId)
         if (!file.exists()) return emptyList()
         val raw = runCatching { json.decodeFromString<List<Record>>(file.readText()) }.getOrDefault(emptyList())
-        return raw.map { if (it.slotId.isEmpty()) it.copy(slotId = it.id) else it }.sortedBy { it.createdAt }
+        return raw.map { if (it.slotId.isEmpty()) it.copy(slotId = it.id) else it }
+            .map { if (it.status == Record.PENDING && it.id !in drawing) it.copy(status = Record.FAILED, error = it.error.ifBlank { INTERRUPTED }) else it }
+            .sortedBy { it.createdAt }
+    }
+
+    /** 先占位：还没有图，正文里对应位置显示「画图中」。返回带 id 的记录，画好用 [fill]，失败用 [fail]。 */
+    fun hold(chatId: String, record: Record): Record {
+        val id = record.id.ifBlank { UUID.randomUUID().toString() }
+        val held = record.copy(id = id, status = Record.PENDING, error = "")
+        drawing += id
+        write(chatId, list(chatId).filterNot { it.id == id } + held)
+        return held
+    }
+
+    /** 失败的占位重新开始画：状态改回占位，位置和提示词不变。 */
+    fun retry(chatId: String, id: String): Record? {
+        val all = list(chatId)
+        val target = all.firstOrNull { it.id == id && it.status == Record.FAILED } ?: return null
+        drawing += id
+        val held = target.copy(status = Record.PENDING, error = "")
+        write(chatId, all.map { if (it.id == id) held else it })
+        return held
+    }
+
+    /** 占位画好了：写 PNG，状态清空。占位已经被删掉（玩家删了、楼层回退）就丢掉这张图。 */
+    fun fill(chatId: String, id: String, bytes: ByteArray, update: (Record) -> Record = { it }): Record? {
+        drawing -= id
+        val all = list(chatId)
+        val target = all.firstOrNull { it.id == id } ?: return null
+        dir(chatId).mkdirs()
+        image(chatId, id).writeBytes(bytes)
+        val saved = update(target).copy(id = id, status = "", error = "", createdAt = System.currentTimeMillis())
+        write(chatId, all.map { if (it.id == id) saved else it })
+        return saved
+    }
+
+    /** 占位没画成：记下错误原文，正文里显示失败和重试。 */
+    fun fail(chatId: String, id: String, error: String) {
+        drawing -= id
+        val all = list(chatId)
+        if (all.none { it.id == id }) return
+        write(chatId, all.map { if (it.id == id) it.copy(status = Record.FAILED, error = error) else it })
     }
 
     /** 只认选中版本：正文渲染、小说导出、按楼 / 按楼层查询统一走它。 */
@@ -190,6 +253,11 @@ class Illustrations(private val root: File) {
     private fun write(chatId: String, records: List<Record>) {
         dir(chatId).mkdirs()
         index(chatId).writeText(json.encodeToString(ListSerializer(Record.serializer()), records))
+        changes.value++
+    }
+
+    private companion object {
+        const val INTERRUPTED = "上次没画完就中断了"
     }
 }
 

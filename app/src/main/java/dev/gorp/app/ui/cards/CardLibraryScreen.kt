@@ -111,6 +111,7 @@ import dev.gorp.app.data.card.Opening
 import dev.gorp.app.data.db.CardEntity
 import dev.gorp.app.data.db.ChatSummary
 import dev.gorp.app.data.db.RecentChat
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -235,7 +236,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
             when (home) {
                 HOME_CHATS -> RecentList(recent, onOpenChat)
                 HOME_BENCH -> if (loaded != null) BenchList(cards, model) { bench = it }
-                HOME_BOOKS -> BookList(cards, model, onImport = pickBooks)
+                HOME_BOOKS -> BookList(cards, recent, model, onImport = pickBooks)
                 else -> if (loaded != null && cards.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = pick) { Text("导入角色卡") }
@@ -434,15 +435,32 @@ private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onOp
 /** 世界书页：全局世界书，点开勾选挂到哪些卡上，长按删除。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun BookList(cards: List<CardEntity>, model: CardLibraryViewModel, onImport: () -> Unit) {
+private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: CardLibraryViewModel, onImport: () -> Unit) {
     val tones = LocalTones.current
     val books by model.books.collectAsStateWithLifecycle()
     val bound by model.bookCards.collectAsStateWithLifecycle()
+    val chatBook by model.chatBook.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    if (books.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TextButton(onClick = onImport) { Text("导入世界书") } }
-    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp)) {
+    var picking by remember { mutableStateOf(false) }
+    var chatTitle by remember { mutableStateOf("") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp)) {
+        // 每个对话自己的一本：原书加对话里的改动和记录表。
+        item(key = "chat-book") {
+            Row(
+                Modifier.fillMaxWidth().clip(Radius.md).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("对话世界书", style = MaterialTheme.typography.bodyLarge)
+                    Text("每个对话自己的一本，改动只落在那个对话里", style = MaterialTheme.typography.bodySmall, color = tones.faint)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint)
+            }
+        }
+        if (books.isEmpty()) item(key = "import") {
+            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { TextButton(onClick = onImport) { Text("导入世界书") } }
+        }
         items(books, key = { it.first }) { (name, count) ->
             val press = remember { MutableInteractionSource() }
             Row(
@@ -455,6 +473,16 @@ private fun BookList(cards: List<CardEntity>, model: CardLibraryViewModel, onImp
                 Text("$count 条", style = MaterialTheme.typography.labelMedium.tabular(), color = tones.faint)
             }
         }
+    }
+    if (picking) ChatPickSheet(recent, onPick = { chat -> picking = false; chatTitle = chat.title.ifBlank { chat.cardName }; model.openChatBook(chat.id) }, onDismiss = { picking = false })
+    chatBook?.let { (chatId, view) ->
+        ChatBookSheet(
+            title = chatTitle,
+            view = view,
+            onSave = { uid, raw -> model.saveChatEntry(chatId, uid, raw) },
+            onRevert = { uid -> model.revertChatEntry(chatId, uid) },
+            onDismiss = { model.openChatBook(null) },
+        )
     }
     open?.let { name ->
         ModalBottomSheet(onDismissRequest = { open = null }, containerColor = tones.page) {

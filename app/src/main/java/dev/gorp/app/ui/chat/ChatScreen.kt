@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
@@ -119,6 +120,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.unit.em
+import dev.gorp.app.chat.CheckRoller
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -132,6 +138,9 @@ import dev.gorp.app.chat.Tags
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.ui.settings.CardSetupSheet
+import dev.gorp.app.ui.settings.Collapsible
+import dev.gorp.app.ui.settings.FailedBlock
+import dev.gorp.app.ui.settings.PendingBlock
 import dev.gorp.app.ui.settings.ReadingSheet
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
@@ -173,12 +182,14 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var selecting by remember { mutableStateOf<MessageEntity?>(null) }
     var plugging by remember { mutableStateOf(false) }
     val round by model.round.collectAsStateWithLifecycle()
+    val recalled by model.recalled.collectAsStateWithLifecycle()
     val galleryAll by model.gallery.collectAsStateWithLifecycle()
     val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
     val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     var stats by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var toolbox by remember { mutableStateOf(false) }
+    var rolling by remember { mutableStateOf(false) }
     /** ⋮ 里打开的状态面板：摘要，或变量和表格。 */
     var peeking by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
@@ -325,7 +336,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                if (model.options.isNotEmpty() && generation == null) Chips(model.options, onPick = { model.input = it }, onDismiss = model::dismissOptions)
+                if (model.options.isNotEmpty() && generation == null) Chips(model.options, model.checked, onPick = model::pickOption, onDismiss = model::dismissOptions)
                 if (model.scriptButtons.isNotEmpty()) ScriptButtons(model.scriptButtons, model::clickScriptButton)
                 val last = messages.lastOrNull()
                 if (!running && model.input.isBlank() && last != null && last.role != "user") QuickBar(
@@ -340,7 +351,11 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onSend = { askNotifications(); model.send() },
                     onStop = model::stop,
                     onTools = { toolbox = true },
+                    onDice = { rolling = true },
+                    pending = model.pendingCheck,
+                    onInserted = { model.pendingCheck = null },
                 )
+                if (rolling) CheckPanel(model::checkBook, onDismiss = { rolling = false }) { model.pendingCheck = it; rolling = false }
             }
         },
     ) { padding ->
@@ -375,16 +390,22 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                                 // 流式正文按 ~14fps 取样再渲染：每个 token 都整段重跑 Markdown 解析和排版，
                                 // 几千字的长楼层会一路抖；取样只影响显示，落库的仍是完整正文。
                                 val latest = androidx.compose.runtime.rememberUpdatedState(current)
-                                val streamed by androidx.compose.runtime.produceState(current.text) {
+                                val streamed by androidx.compose.runtime.produceState(current.text to current.draft) {
                                     while (true) {
                                         delay(70)
-                                        val next = latest.value.text
+                                        val next = latest.value.text to latest.value.draft
                                         if (next != value) value = next
                                     }
                                 }
                                 // 流式中的正文也过统一标签表；只剩思维链、选项这类隐藏块时仍显示等待。
-                                val shown = remember(streamed) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed)) }
-                                if (shown.isEmpty()) Breathing(current.phase) else RichText(shown)
+                                val shown = remember(streamed.first) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed.first)) }
+                                if (shown.isEmpty()) {
+                                    // 评审开着时正文不推到这里，只有进度；草稿默认收起，想看再点开（只读，评审后会换成改过的）。
+                                    Collapsible("看草稿", available = current.draft.isNotBlank(), header = { Breathing(current.phase) }) {
+                                        val draft = remember(streamed.second) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed.second)) }
+                                        RichText(draft)
+                                    }
+                                } else RichText(shown)
                             }
                         }
                     }
@@ -440,6 +461,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             }
                             ImageAction.Save -> model.saveToGallery(record)
                             ImageAction.Delete -> deleting = record
+                            ImageAction.Retry -> model.retryIllustration(record)
                         }
                     },
                     onEdit = { editing = message },
@@ -543,7 +565,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             dismissButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
         )
     }
-    if (stats) round?.let { RoundSheet(it, onDismiss = { stats = false }) } ?: run { stats = false }
+    if (stats) round?.let { RoundSheet(it, recalled, onDismiss = { stats = false }) } ?: run { stats = false }
     if (toolbox) Toolbox(
         onDismiss = { toolbox = false },
         tools = listOfNotNull(
@@ -704,10 +726,24 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onTools: () -> Unit,
+    onDice: () -> Unit,
+    pending: CheckRoller.Result?,
+    onInserted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tones = LocalTones.current
     val colors = MaterialTheme.colorScheme
+    // 光标位置要自己记：主动检定的结果插在光标处。外面改了文字（点候选行动、发送清空）就把光标放到末尾。
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    if (field.text != text) field = TextFieldValue(text, TextRange(text.length))
+    LaunchedEffect(pending) {
+        val result = pending ?: return@LaunchedEffect
+        val (next, cursor) = CheckRoller.insert(field.text, field.selection.end, result)
+        field = TextFieldValue(next, TextRange(cursor))
+        onText(next)
+        onInserted()
+    }
+    val checkStyle = SpanStyle(fontSize = 0.85.em, color = tones.faint)
     Column(
         modifier
             .padding(12.dp, 4.dp, 12.dp, 10.dp)
@@ -719,8 +755,9 @@ private fun Composer(
         Box(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 8.dp)) {
             if (text.isEmpty()) Text("说点什么，或者描述你的行动", style = MaterialTheme.typography.bodyLarge, color = tones.faint)
             BasicTextField(
-                value = text,
-                onValueChange = onText,
+                value = field,
+                onValueChange = { field = it; if (it.text != text) onText(it.text) },
+                visualTransformation = { CheckMarks.transform(it, checkStyle) },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.primary),
                 maxLines = 6,
@@ -729,6 +766,9 @@ private fun Composer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = onDice, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)
+            }
             IconButton(onClick = onTools, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.AddCircleOutline, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
             }
@@ -831,7 +871,7 @@ private fun QuickBar(onContinue: () -> Unit, onRegenerate: () -> Unit, onIllustr
 }
 
 @Composable
-private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val tones = LocalTones.current
     var all by remember(items) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -853,6 +893,7 @@ private fun Chips(items: List<String>, onPick: (String) -> Unit, onDismiss: () -
                     .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (item.trim() in checked) Icon(Icons.Outlined.Casino, contentDescription = "要检定", tint = tones.faint, modifier = Modifier.padding(end = 6.dp).size(14.dp))
                 Text(item, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
@@ -890,12 +931,13 @@ private fun ScriptButtons(buttons: Map<String, List<String>>, onClick: (String, 
     }
 }
 
-/** 等首字时：小转圈、在跑哪一步、已经多少秒，放在一个浅灰胶囊里。 */
+/** 等首字时：小转圈、在跑哪一步、这一步已经多少秒，放在一个浅灰胶囊里。秒数按阶段（「正文 · 1.2k 字」取「正文」）重新计。 */
 @Composable
 private fun Breathing(phase: String?) {
     val tones = LocalTones.current
-    var seconds by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
+    val stage = phase?.substringBefore(" · ")
+    var seconds by remember(stage) { mutableIntStateOf(0) }
+    LaunchedEffect(stage) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
     Row(
         Modifier.clip(CircleShape).background(tones.raised).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1040,12 +1082,17 @@ private fun MenuRule() {
     )
 }
 
-enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete }
+enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete, Retry }
 
 /** 一张楼层插图：圆角、限高；点开看大图，长按重新抽卡、改提示词、看详情/切版本、回到那一层、存相册、删除。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit, onAction: (ImageAction) -> Unit) {
+    // 先占位再画：还在画的转圈，没画成的给错误原文和重试；画好一张换一张。
+    when (record.status) {
+        Record.PENDING -> { PendingBlock("画图中"); return }
+        Record.FAILED -> { FailedBlock("这张没画成", record.error, onRetry = { onAction(ImageAction.Retry) }, onDelete = { onAction(ImageAction.Delete) }); return }
+    }
     if (!file.exists()) return
     var menu by remember { mutableStateOf(false) }
     Box {

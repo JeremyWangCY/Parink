@@ -24,6 +24,8 @@ object CardRegex {
         val promptOnly: Boolean,
         val minDepth: Int?,
         val maxDepth: Int?,
+        /** 只有 [parse] 带 keepDisabled 时才会是 false（预设优化要知道原本关着的正则）。 */
+        val enabled: Boolean = true,
     )
 
     /** 文本片段：普通正文，或要放进 WebView 的 HTML。 */
@@ -39,9 +41,10 @@ object CardRegex {
     /** 预设和人物卡一起用时，预设的在前（ST 先跑全局和预设正则，再跑角色正则）。 */
     fun scripts(card: CharacterCard, preset: Preset?): List<Script> = preset?.regex.orEmpty() + scripts(card)
 
-    fun parse(array: JsonArray?): List<Script> = array.orEmpty().mapNotNull { item ->
+    fun parse(array: JsonArray?, keepDisabled: Boolean = false): List<Script> = array.orEmpty().mapNotNull { item ->
         val raw = item as? JsonObject ?: return@mapNotNull null
-        if (raw.bool("disabled") == true || raw.bool("enabled") == false) return@mapNotNull null
+        val off = raw.bool("disabled") == true || raw.bool("enabled") == false
+        if (off && !keepDisabled) return@mapNotNull null
         Script(
             name = raw.str("scriptName") ?: raw.str("name") ?: raw.str("id").orEmpty(),
             find = raw.str("findRegex") ?: return@mapNotNull null,
@@ -52,6 +55,7 @@ object CardRegex {
             promptOnly = raw.bool("promptOnly") == true,
             minDepth = (raw["minDepth"] as? JsonPrimitive)?.intOrNull,
             maxDepth = (raw["maxDepth"] as? JsonPrimitive)?.intOrNull,
+            enabled = !off,
         )
     }
 

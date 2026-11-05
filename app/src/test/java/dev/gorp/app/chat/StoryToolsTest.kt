@@ -46,17 +46,20 @@ class StoryToolsTest {
 
     @Test
     fun readsBookVariablesTablesAndHistory() {
-        assertEquals(listOf("worldbook_list", "worldbook_grep", "worldbook_read", "read_variables", "read_table", "recall_history"), tools.all.map { it.spec.name })
+        assertEquals(listOf("list_book", "read_entries", "search_book", "read_variables", "recall_history"), tools.all.map { it.spec.name })
+        assertTrue(tools.all.filter { it.spec.name.endsWith("_book") || it.spec.name == "read_entries" }.all { it.book })
         tools.inPrompt = setOf(card.book!!.entries[2].raw)
-        val list = call("worldbook_list")
-        assertTrue(!list.contains("mvu_update") && list.contains("1「龙王」") && list.contains("已在提示词里"))
-        assertTrue(call("worldbook_grep", "query" to "城市").startsWith("0「学院」"))
-        assertEquals("卡塞尔学院位于路明非的城市", call("worldbook_read", "index" to 0))
+        val folders = call("list_book")
+        assertTrue(folders.contains("设定（2 条，1 条已在提示词里）") && folders.contains("表格/人物（1 条"))
+        val list = call("list_book", "folder" to "设定")
+        assertTrue(!list.contains("mvu_update") && list.contains("3「龙王」") && list.contains("已在提示词里"))
+        assertTrue(call("search_book", "query" to "城市").startsWith("1「学院」"))
+        assertTrue(call("read_entries", "ids" to "1").endsWith("卡塞尔学院位于路明非的城市"))
         assertEquals("12", call("read_variables", "path" to "角色.艾拉.好感度"))
         assertTrue(!call("read_variables").contains("meta"))
         assertThrows(IllegalArgumentException::class.java) { call("read_variables", "path" to "角色.莉莉") }
-        val table = call("read_table", "name" to "人物", "query" to "诺诺")
-        assertTrue(table.contains("诺诺") && !table.contains("芬格尔"))
+        val table = call("search_book", "query" to "诺诺")
+        assertTrue(table.startsWith("表格/人物「人物」") && table.contains("诺诺"))
         assertTrue(call("recall_history", "query" to "伞").contains("第 2 楼（路明非）"))
         assertTrue(call("recall_history", "floor" to 1).contains("递来一把伞"))
     }
@@ -67,7 +70,7 @@ class StoryToolsTest {
         listOf(
             """{"choices":[{"delta":{"reasoning_content":"想一想"}}]}""",
             """{"choices":[{"delta":{"content":"先查"}}]}""",
-            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"worldbook_grep","arguments":""}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"search_book","arguments":""}}]}}]}""",
             """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"query\":"}}]}}]}""",
             """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"龙王\"}"}}]}}]}""",
             """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
@@ -75,7 +78,7 @@ class StoryToolsTest {
         val reply = stream.finish()
         assertEquals("先查", reply.text)
         assertEquals("tool_calls", reply.finish)
-        assertEquals("worldbook_grep", reply.calls.single().name)
+        assertEquals("search_book", reply.calls.single().name)
         assertEquals("龙王", (reply.calls.single().arguments["query"] as JsonPrimitive).content)
         assertTrue(reply.raw.toString().contains("reasoning_content"))
     }
@@ -96,16 +99,19 @@ class StoryToolsTest {
         assertEquals("角色", (call.arguments["path"] as JsonPrimitive).content)
     }
 
-    @Test fun catalogListsEntriesOutsidePromptAndOverflowFirst() {
+    @Test fun catalogIsStableAndOverflowGoesToNote() {
         val entries = card.book!!.entries
         tools.inPrompt = setOf(entries[0].raw)
         tools.overflow = setOf(entries[2].raw)
         val catalog = tools.catalog()!!
-        assertTrue(catalog.contains("写之前先读：\n1「龙王」 龙王 · 4 字"))
-        assertTrue("学院" !in catalog.substringAfter("】"))
-        assertTrue(call("worldbook_read", "index" to 0).contains("已经在本轮提示词里"))
+        // 目录稳定：不随本轮状态变。
+        assertTrue(catalog.contains("1「学院」 关键词：学院 · ") && catalog.contains("3「龙王」 关键词：龙王 · 4 字"))
+        assertTrue("已在提示词里" !in catalog && "mvu_update" !in catalog)
+        assertEquals("【本轮必读】关键词命中、但篇幅放不下的条目，写之前先用 read_entries 读：3「龙王」", tools.mustReadNote())
+        assertTrue(call("read_entries", "ids" to "1").contains("已经在本轮提示词里"))
         tools.inPrompt = entries.map { it.raw }.toSet()
-        assertEquals(null, tools.catalog())
+        assertEquals(catalog, tools.catalog())
+        assertEquals(null, tools.mustReadNote())
     }
 
     @Test fun overBudgetHitsBecomeOverflow() {

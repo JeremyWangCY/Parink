@@ -15,19 +15,39 @@ import kotlinx.serialization.json.intOrNull
  */
 object WorldBook {
     /** [overflow] 是关键词命中了但预算放不下的条目，开了工具时列进目录让 agent 必读（对照 ElecKoi 设定库的“命中即必读”）。 */
-    class Activation(val constant: List<WorldEntry>, val triggered: List<WorldEntry>, val overflow: List<WorldEntry> = emptyList())
+    /**
+     * 三类按优先级去重：[constant] 常驻（进稳定前缀）> [conditional] 条件满足（稳定前缀之后、历史之前，变量变了才变）> [triggered] 关键词（历史之后）。
+     * [unmet] 是条件没满足的条目，只进目录。
+     */
+    class Activation(
+        val constant: List<WorldEntry>,
+        val triggered: List<WorldEntry>,
+        val overflow: List<WorldEntry> = emptyList(),
+        val conditional: List<WorldEntry> = emptyList(),
+        val unmet: List<WorldEntry> = emptyList(),
+    ) {
+        /** 进提示词的全部条目，按 常驻、条件、关键词 排。 */
+        val all: List<WorldEntry> get() = constant + conditional + triggered
+    }
 
-    /** [recent] 从新到旧：本轮输入在最前。[forced] 是 [uid]。 */
-    fun activate(book: CharacterBook?, recent: List<String>, forced: Set<Int> = emptySet()): Activation {
+    /**
+     * [recent] 从新到旧：本轮输入在最前。[forced] 是 [uid]。
+     * [conditions] 打开时有变量条件（[WorldCond]）的条目只看 [state]：满足就进 [Activation.conditional]，不看常驻和关键词；不满足就不进提示词。
+     * 关着时和以前一样。
+     */
+    fun activate(book: CharacterBook?, recent: List<String>, forced: Set<Int> = emptySet(), state: JsonObject? = null, conditions: Boolean = false): Activation {
         if (book == null) return Activation(emptyList(), emptyList())
         val eligible = book.entries.filter { content(it).isNotBlank() && !isMvuUpdate(it) && !isSpecial(it) }
-        val usable = priorityOrder(eligible.filter { it.enabled })
+        val gated = if (conditions) eligible.mapNotNull { entry -> WorldCond.of(entry)?.let { entry to it } }.toMap() else emptyMap()
+        val usable = priorityOrder(eligible.filter { it.enabled && it !in gated })
+        val met = priorityOrder(gated.filter { (entry, cond) -> entry.enabled && cond.test(state) }.keys.toList())
+        val unmet = gated.keys.filter { it.enabled && it !in met }
         val constant = usable.filter { it.constant || "@@activate" in decorators(it) }
         val selected = mutableListOf<WorldEntry>()
         val overflow = mutableListOf<WorldEntry>()
         // tokenBudget 为 0 是不限。
         var budget = if (book.tokenBudget <= 0) Int.MAX_VALUE
-        else book.tokenBudget - constant.filter { it.ext("ignore_budget")?.booleanOrNull != true }.sumOf { estimateTokens(it.content) }
+        else book.tokenBudget - (constant + met).filter { it.ext("ignore_budget")?.booleanOrNull != true }.sumOf { estimateTokens(it.content) }
         val candidates = usable.filterNot { it in constant || "@@dont_activate" in decorators(it) }.toMutableList()
         var recursion = emptyList<String>()
         while (true) {
@@ -55,8 +75,8 @@ object WorldBook {
             if (recursion.isEmpty()) break
         }
         // activewi 能激活被禁用的条目（上游会把 disable 改成 false）。
-        selected += eligible.filter { uid(book, it) in forced && it !in constant && it !in selected }
-        return Activation(promptOrder(constant), promptOrder(selected), overflow.filter { it !in selected })
+        selected += eligible.filter { uid(book, it) in forced && it !in constant && it !in met && it !in selected }
+        return Activation(promptOrder(constant), promptOrder(selected), overflow.filter { it !in selected }, promptOrder(met), unmet.filter { it !in selected })
     }
 
     /** 模板运行时认的条目编号：卡里的 id，没有就用下标。 */

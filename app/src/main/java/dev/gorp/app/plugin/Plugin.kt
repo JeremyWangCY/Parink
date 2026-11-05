@@ -76,7 +76,7 @@ object Plugins {
     const val MAX_SOURCE = 1 shl 20
 
     /** 内置工具的名字，插件不能占用。 */
-    val RESERVED_TOOLS = setOf("worldbook_list", "worldbook_grep", "worldbook_read", "read_variables", "read_table", "recall_history", "web_search", "fetch_url", "read_skill")
+    val RESERVED_TOOLS = setOf("list_book", "read_entries", "search_book", "read_variables", "recall_history", "web_search", "fetch_url", "read_skill")
 
     /** 读插件文件开头的清单；不合规就抛出说明原因的 IllegalArgumentException。 */
     fun parse(source: String): PluginManifest {

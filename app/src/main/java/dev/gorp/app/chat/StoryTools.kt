@@ -31,39 +31,53 @@ class StoryTools(
     web: Web?,
     private val summaries: List<Summary> = emptyList(),
     private val threads: Threads? = null,
+    /** 对话里改过或新增的条目号（目录里分「原书 / 改动 / 新增」）和原书条数。 */
+    private val edited: Set<Int> = emptySet(),
+    private val originalCount: Int = book?.entries?.size ?: 0,
+    /** 按变量条件激活开着时，目录里显示条件。 */
+    private val conditions: Boolean = false,
 ) {
     /** 一楼：[number] 从 1 起，[speaker] 是“玩家”或角色名，[text] 已去掉变量块。 */
     data class Floor(val number: Int, val speaker: String, val text: String)
 
     var inPrompt: Set<JsonObject> = emptySet()
+    /** 本轮已经进了提示词的表格条目编号（蓝灯、触发的绿灯、构思召回的）。 */
+    var tablesInPrompt: Set<String> = emptySet()
     var overflow: Set<JsonObject> = emptySet()
 
-    private val entries: List<WorldEntry> = book?.entries.orEmpty()
-        .filter { it.enabled && !WorldBook.isMvuUpdate(it) && !WorldBook.isSpecial(it) && WorldBook.content(it).isNotBlank() }
+    /** 世界书条目（目录项, 原始条目）和记录表（目录项, 全文）合成一本书的目录。 */
+    private val world: List<Pair<ChatBook.Item, WorldEntry>> = book?.let { current ->
+        current.entries.filter { it.enabled && ChatBook.visible(it) }.map { ChatBook.item(current, it, edited, originalCount, conditions) to it }
+    }.orEmpty()
+    /** 表格条目（蓝灯 / 绿灯），ChatEngine 也用它算本轮注入哪些。 */
+    val lights: List<TableLights.Entry> = TableLights.entries(sheets, data)
+    private val tables: List<Pair<ChatBook.Item, String>> = ChatBook.tables(lights)
+    private val items: List<ChatBook.Item> = world.map { it.first } + tables.map { it.first }
 
     val all: List<Agent.Tool> = buildList {
-        if (entries.isNotEmpty()) {
+        if (items.isNotEmpty() || sheets.isNotEmpty()) {
             add(
                 tool(
-                    "worldbook_list", "分页列出世界书条目：序号、名字、触发方式、字数，已经在本轮提示词里的会标出。不知道搜什么词时先浏览。",
-                    mapOf("offset" to ("integer" to "从第几条开始，默认 0")), required = emptyList(),
-                    describe = { "翻世界书目录" },
-                ) { args -> list(args.int("offset") ?: 0) },
+                    "list_book", "看世界书目录（记录表也在里面，在「表格」文件夹）。不给 folder 列出各文件夹；给 folder 列出里面的条目：编号、标题、条件、触发方式、字数、本轮是否已在提示词里。",
+                    mapOf("folder" to ("string" to "文件夹名，如「设定」「表格/重要角色表」"), "offset" to ("integer" to "从第几条开始，默认 0")), required = emptyList(),
+                    describe = { "翻世界书：${it.optString("folder") ?: "目录"}" }, book = true,
+                ) { args -> list(args.optString("folder"), args.int("offset") ?: 0) },
             )
             add(
                 tool(
-                    "worldbook_grep", "在世界书的名字、关键词和正文里按字面搜索，不区分大小写。没结果就换别名或更短的词。",
+                    "read_entries", "按编号读世界书条目或记录表的全文，可以一次读几条（逗号隔开）。只读一条且很长时用 offset 分段读。查表格也用它，如「表格/重要角色表/3」。",
+                    mapOf("ids" to ("string" to "条目编号，逗号隔开，见目录"), "offset" to ("integer" to "只读一条时的起始字数，默认 0")),
+                    required = listOf("ids"),
+                    describe = { args -> "读世界书：" + (args.optString("ids").orEmpty().split(',').mapNotNull { titleOf(it.trim()) }.joinToString("、").ifBlank { args.optString("ids").orEmpty() }) },
+                    book = true,
+                ) { args -> read(args.string("ids"), args.int("offset") ?: 0) },
+            )
+            add(
+                tool(
+                    "search_book", "在世界书和记录表的标题、关键词和正文里按字面搜，不区分大小写。没结果就换别名或更短的词。",
                     mapOf("query" to ("string" to "要找的词")),
-                    describe = { "搜世界书：${it.optString("query")}" },
+                    describe = { "搜世界书：${it.optString("query")}" }, book = true,
                 ) { args -> grep(args.string("query")) },
-            )
-            add(
-                tool(
-                    "worldbook_read", "读世界书第 index 条的全文，长的从 offset 字开始分段读。",
-                    mapOf("index" to ("integer" to "条目序号（见目录或搜索结果）"), "offset" to ("integer" to "起始字数，默认 0")),
-                    required = listOf("index"),
-                    describe = { "读世界书：${it.int("index")?.let(entries::getOrNull)?.comment ?: it.int("index")}" },
-                ) { args -> read(args.int("index") ?: throw IllegalArgumentException("缺参数 index"), args.int("offset") ?: 0) },
             )
         }
         if (stat != null) add(
@@ -72,14 +86,6 @@ class StoryTools(
                 mapOf("path" to ("string" to "变量路径，默认顶层"), "offset" to ("integer" to "结果太长时的起始字数，默认 0")), required = emptyList(),
                 describe = { "查变量：${it.optString("path") ?: "顶层"}" },
             ) { args -> variables(args.optString("path").orEmpty(), args.int("offset") ?: 0) },
-        )
-        if (sheets.isNotEmpty()) add(
-            tool(
-                "read_table", "查记录表的整行（提示词里按行触发的表平时只给索引）。query 按字面过滤行，不给就列全表。表：" + sheets.joinToString("、") { it.name },
-                mapOf("name" to ("string" to "表名"), "query" to ("string" to "要找的人名、地名等"), "offset" to ("integer" to "从第几行起，默认 0")),
-                required = listOf("name"),
-                describe = { "查表：${it.optString("name")} ${it.optString("query").orEmpty()}".trim() },
-            ) { args -> table(args.string("name"), args.optString("query"), args.int("offset") ?: 0) },
         )
         if (floors.isNotEmpty()) add(
             tool(
@@ -93,59 +99,105 @@ class StoryTools(
         addAll(WebTools.of(web))
     }
 
-    fun list(offset: Int): String {
-        val start = offset.coerceIn(0, entries.size)
-        val page = entries.subList(start, (start + PAGE_ENTRIES).coerceAtMost(entries.size))
-        return page.mapIndexed { i, entry ->
-            val how = if (entry.constant) "常驻" else entry.keys.joinToString(",", "关键词：").take(KEYS)
-            "${start + i}「${entry.comment}」$how · ${entry.content.length} 字" + mark(entry)
-        }.joinToString("\n") + if (start + page.size < entries.size) "\n（共 ${entries.size} 条，下一页 offset=${start + page.size}）" else ""
+    private fun entryOf(item: ChatBook.Item) = world.firstOrNull { it.first === item }?.second
+    private fun inPrompt(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in inPrompt } == true || item.id in tablesInPrompt
+
+    /** 编号不在目录里时，按表格行的关键词（编码索引、姓名、别名）找：「AM0003」「表格/重要角色表/沈知遥」都行。 */
+    private fun resolve(id: String): String = if (items.any { it.id == id }) id else TableLights.find(lights, id.substringAfterLast('/'))?.id ?: id
+    private fun mustRead(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in overflow } == true
+    private fun titleOf(id: String) = items.firstOrNull { it.id == id }?.title
+    private fun textOf(item: ChatBook.Item, render: Boolean): String =
+        entryOf(item)?.let { if (render) macros.render(WorldBook.content(it)) else WorldBook.content(it) } ?: tables.first { it.first === item }.second
+
+    /** 目录里的一行：编号「标题」 条件 触发方式 · 字数；[live] 时再标本轮状态。条件是单独一栏，不拼进标题。 */
+    private fun line(item: ChatBook.Item, live: Boolean): String = buildString {
+        append(item.id).append("「").append(item.title).append("」")
+        item.cond?.let { append(" 条件：").append(it) }
+        if (item.cond == null) append(" ").append(item.how)
+        append(" · ").append(item.chars).append(" 字")
+        if (live) append(
+            when {
+                inPrompt(item) -> " · 已在提示词里"
+                mustRead(item) -> " · 本轮命中，需要读"
+                item.cond != null -> " · 条件没满足"
+                else -> ""
+            },
+        )
+    }
+
+    fun list(folder: String?, offset: Int): String {
+        if (folder.isNullOrBlank()) {
+            val lines = items.groupBy { it.folder }.map { (name, list) ->
+                if (name.startsWith(ChatBook.TABLES + "/")) "$name（${list.size} 条，${list.count(::inPrompt)} 条已在提示词里）"
+                else "$name（${list.size} 条，${list.count(::inPrompt)} 条已在提示词里）"
+            }
+            val empty = sheets.filter { sheet -> TableLights.export(sheet) != null && items.none { it.id == "${ChatBook.TABLES}/${sheet.name}" || it.folder == "${ChatBook.TABLES}/${sheet.name}" } }
+                .map { "${ChatBook.TABLES}/${it.name}（空）" }
+            return (lines + empty).joinToString("\n").ifBlank { "世界书是空的" }
+        }
+        val inside = items.filter { it.folder == folder || it.folder.startsWith("$folder/") || it.id == folder }
+        if (inside.isEmpty()) throw IllegalArgumentException("没有文件夹「$folder」，有：${items.map { it.folder }.distinct().joinToString("、")}")
+        val start = offset.coerceIn(0, inside.size)
+        val page = inside.subList(start, (start + PAGE_ENTRIES).coerceAtMost(inside.size))
+        return page.joinToString("\n") { line(it, live = true) } + if (start + page.size < inside.size) "\n（共 ${inside.size} 条，下一页 offset=${start + page.size}）" else ""
     }
 
     fun grep(query: String): String {
         if (query.isBlank()) throw IllegalArgumentException("query 是空的")
         val hits = mutableListOf<String>()
-        entries.forEachIndexed { index, entry ->
-            if (hits.size >= MAX_HITS) return@forEachIndexed
-            val text = WorldBook.content(entry)
+        for (item in items) {
+            if (hits.size >= MAX_HITS) break
+            val text = textOf(item, render = false)
             val at = text.indexOf(query, ignoreCase = true)
-            val named = entry.comment.contains(query, ignoreCase = true) || entry.keys.any { it.contains(query, ignoreCase = true) }
-            if (at < 0 && !named) return@forEachIndexed
+            val named = item.title.contains(query, ignoreCase = true) || entryOf(item)?.keys.orEmpty().any { it.contains(query, ignoreCase = true) }
+            if (at < 0 && !named) continue
             val snippet = if (at >= 0) text.substring((at - CONTEXT).coerceAtLeast(0), (at + query.length + CONTEXT).coerceAtMost(text.length)) else text.take(CONTEXT * 2)
-            hits += "$index「${entry.comment}」…${macros.render(snippet).replace('\n', ' ')}…" + mark(entry)
+            hits += line(item, live = true) + "\n  …" + macros.render(snippet).replace('\n', ' ') + "…"
         }
         return if (hits.isEmpty()) "没有找到「$query」" else hits.joinToString("\n")
     }
 
-    fun read(index: Int, offset: Int): String {
-        val entry = entries.getOrNull(index) ?: throw IllegalArgumentException("序号 0-${entries.lastIndex}")
-        if (entry.raw in inPrompt) return "「${entry.comment}」已经在本轮提示词里，不用再读。"
-        return page(macros.render(WorldBook.content(entry)), offset)
-    }
-
-    /** 提示词里的世界书目录：没进提示词的条目，命中但超预算的排在前面要求先读；太多时只列一部分，其余用 worldbook_list 翻。 */
-    fun catalog(): String? {
-        val rest = entries.withIndex().filter { it.value.raw !in inPrompt }
-        if (rest.isEmpty()) return null
-        val (must, optional) = rest.partition { it.value.raw in overflow }
-        fun line(item: IndexedValue<WorldEntry>) = "${item.index}「${item.value.comment}」" +
-            (if (item.value.keys.isEmpty()) "" else item.value.keys.joinToString(",", " ").take(KEYS)) + " · ${WorldBook.content(item.value).length} 字"
-        return buildString {
-            append("【世界书目录】下面的条目没放进提示词，需要时用 worldbook_read 按序号读全文。")
-            if (must.isNotEmpty()) append("\n本轮关键词命中、但篇幅放不下的，写之前先读：\n").append(must.joinToString("\n", transform = ::line))
-            if (optional.isNotEmpty()) {
-                if (must.isNotEmpty()) append("\n其余：")
-                append("\n").append(optional.take(CATALOG_LINES).joinToString("\n", transform = ::line))
-                if (optional.size > CATALOG_LINES) append("\n（还有 ${optional.size - CATALOG_LINES} 条，用 worldbook_list 从 offset=${optional[CATALOG_LINES].index} 往后翻）")
-            }
+    /** 读一条或几条：已经在提示词里的只说一声；几条一起读时每条最多 [PAGE] 字。 */
+    fun read(ids: String, offset: Int = 0): String {
+        val wanted = ids.split(Regex("[,，、\\s]+")).map(String::trim).filter(String::isNotEmpty).map(::resolve).distinct()
+        if (wanted.isEmpty()) throw IllegalArgumentException("ids 是空的")
+        if (wanted.none { id -> items.any { it.id == id } }) throw IllegalArgumentException("没有编号 ${wanted.joinToString("、")}，先用 list_book 看目录")
+        val single = wanted.size == 1
+        return wanted.joinToString("\n\n") { id ->
+            val item = items.firstOrNull { it.id == id } ?: return@joinToString "$id：没有这个编号"
+            val head = "【$id「${item.title}」" + (item.cond?.let { " 条件：$it" } ?: "") + "】"
+            if (inPrompt(item)) return@joinToString "$head 已经在本轮提示词里，不用再读。"
+            val text = textOf(item, render = true)
+            head + "\n" + if (single) page(text, offset) else text.take(PAGE) + if (text.length > PAGE) "\n（未完，单独读这一条并给 offset=$PAGE）" else ""
         }
     }
 
-    private fun mark(entry: WorldEntry) = when (entry.raw) {
-        in inPrompt -> " · 已在提示词里"
-        in overflow -> " · 本轮命中，需要读"
-        else -> ""
+    /**
+     * 放进稳定前缀的目录：各文件夹里的条目（编号、标题、条件、触发方式、字数），不标本轮状态，对话里不改书就整局不变。
+     * 表格只列表名，行在 list_book 里看。太多时只列一部分，其余用 list_book 翻。
+     */
+    fun catalog(): String? {
+        if (items.isEmpty() && sheets.isEmpty()) return null
+        return buildString {
+            append("【世界书目录】常驻的和本轮触发的已经放进提示词；其余的需要时用 read_entries 按编号读，list_book 翻目录、看本轮哪些已经生效，search_book 按字面搜。")
+            append("带「条件」的条目在条件满足时自动生效。查记录表也用这几个工具，表在「${ChatBook.TABLES}」文件夹。")
+            world.map { it.first }.groupBy { it.folder }.forEach { (folder, list) ->
+                append("\n## ").append(folder).append("\n")
+                append(list.take(CATALOG_LINES).joinToString("\n") { line(it, live = false) })
+                if (list.size > CATALOG_LINES) append("\n（还有 ${list.size - CATALOG_LINES} 条，用 list_book 看「$folder」从 offset=$CATALOG_LINES 往后翻）")
+            }
+            val shown = sheets.mapNotNull { sheet -> TableLights.export(sheet)?.let { sheet to it } }
+            if (shown.isNotEmpty()) append("\n## ${ChatBook.TABLES}\n").append(
+                shown.joinToString("\n") { (sheet, export) ->
+                    "${ChatBook.TABLES}/${sheet.name}" + if (export.split) "（按行：索引常驻，提到才给整行；可直接按编码索引、名字读）" else "（整表常驻）"
+                },
+            )
+        }
     }
+
+    /** 本轮才有的提示：关键词命中、篇幅放不下的条目要先读（放在本轮任务旁边，不进稳定前缀）。 */
+    fun mustReadNote(): String? = world.filter { it.second.raw in overflow && it.second.raw !in inPrompt }.takeIf { it.isNotEmpty() }
+        ?.joinToString("、", "【本轮必读】关键词命中、但篇幅放不下的条目，写之前先用 read_entries 读：") { "${it.first.id}「${it.first.title}」" }
 
     fun variables(path: String, offset: Int = 0): String {
         var node: JsonElement = Mvu.withoutMeta(stat ?: throw IllegalArgumentException("这张卡没有变量"))
@@ -161,18 +213,6 @@ class StoryTools(
             return current.entries.joinToString("\n") { (key, value) -> "$key：" + value.toString().let { if (it.length > SHORT) it.take(SHORT) + "…（展开看 path）" else it } }
         }
         return page(pretty.encodeToString(JsonElement.serializer(), current), offset)
-    }
-
-    fun table(name: String, query: String?, offset: Int = 0): String {
-        val sheet = sheets.firstOrNull { it.name == name || it.schema.table.equals(name, ignoreCase = true) }
-            ?: throw IllegalArgumentException("没有表「$name」，有：${sheets.joinToString("、") { it.name }}")
-        val rows = data[sheet.schema.table].orEmpty()
-        if (rows.isEmpty()) return "「${sheet.name}」是空的"
-        val hit = if (query.isNullOrBlank()) rows else rows.filter { row -> row.values.any { it.contains(query, ignoreCase = true) } }
-        if (hit.isEmpty()) return "「${sheet.name}」里没有「$query」"
-        val start = offset.coerceIn(0, hit.size)
-        val end = (start + MAX_ROWS).coerceAtMost(hit.size)
-        return Sheets.rows(sheet, hit.subList(start, end)) + if (end < hit.size) "\n（共 ${hit.size} 行，下一页 offset=$end）" else ""
     }
 
     fun recall(query: String?, floor: Int?, offset: Int): String {
@@ -217,11 +257,9 @@ class StoryTools(
         const val PAGE = 4000
         const val PAGE_ENTRIES = 50
         const val CATALOG_LINES = 60
-        const val KEYS = 60
         const val MAX_HITS = 15
         const val MAX_NOTES = 5
         const val NOTE_CHARS = 300
-        const val MAX_ROWS = 30
         const val CONTEXT = 60
         const val VALUE_LIMIT = 3000
         const val SHORT = 80
