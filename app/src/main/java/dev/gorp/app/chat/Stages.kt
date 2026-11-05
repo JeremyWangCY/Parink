@@ -31,10 +31,11 @@ object Stages {
      * 阶段的上下文，按稳定程度分三段：[stable] 人物卡和常驻世界书，整局不变；[history] 最近的正文，只往后长；
      * [triggered] 本轮关键词触发的世界书（只有构思带），每轮都变，放在最后。
      */
-    data class Context(val stable: String, val history: String? = null, val triggered: String? = null)
+    data class Context(val stable: String, val history: String? = null, val triggered: String? = null, val conditional: String? = null)
 
     fun context(
         card: CharacterCard, macros: Macros, constant: List<WorldEntry>, turns: List<Turn>, userName: String, triggered: List<WorldEntry> = emptyList(),
+        conditional: List<WorldEntry> = emptyList(),
     ): Context = Context(
         buildList {
             add("【人物卡：${card.name}】\n" + macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
@@ -42,6 +43,7 @@ object Stages {
         }.joinToString("\n\n"),
         turns.takeIf { it.isNotEmpty() }?.let { "【最近的正文】\n" + transcript(it, card.name, userName) },
         triggered.takeIf { it.isNotEmpty() }?.let { "【本轮世界书】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
+        conditional.takeIf { it.isNotEmpty() }?.let { "【当前状态相关设定】\n" + it.joinToString("\n\n") { entry -> macros.render(WorldBook.content(entry)) } },
     )
 
     fun transcript(turns: List<Turn>, charName: String, userName: String): String = turns.joinToString("\n\n") { turn ->
@@ -175,6 +177,8 @@ object Stages {
         listOfNotNull(system, StagePresets.block(entries), guide?.takeIf(String::isNotBlank), rules?.takeIf(String::isNotBlank)).joinToString("\n\n"),
         listOfNotNull(
             PromptMessage("user", listOfNotNull(context.stable, catalog?.takeIf(String::isNotBlank)).joinToString("\n\n"), cache = true),
+            // 条件条目变量变了才变：在稳定部分之后、历史之前。
+            context.conditional?.let { PromptMessage("user", it) },
             context.history?.let { PromptMessage("user", it, cache = true) },
             PromptMessage("user", listOfNotNull(context.triggered, task).joinToString("\n\n")),
         ),

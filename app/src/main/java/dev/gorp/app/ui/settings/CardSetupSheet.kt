@@ -157,6 +157,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 SwitchRow("联网", setup.web) { save(setup.copy(web = it, tools = it || setup.tools)) }
                 SwitchRow("检定", checks) { save(setup.copy(checks = it)) }
                 SwitchRow("世界书按原位置", setup.worldLegacy) { save(setup.copy(worldLegacy = it)) }
+                SwitchRow("世界书按变量条件激活", setup.worldConditions) { save(setup.copy(worldConditions = it)) }
                 ValueRow(
                     "人称", setup.person,
                     listOf<Pair<CardSetups.Person?, String>>(null to (profile?.tune?.person?.let { "默认（${it.label}）" } ?: "不指定")) + CardSetups.Person.entries.map { it to it.label },

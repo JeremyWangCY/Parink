@@ -76,6 +76,8 @@ class CardSetups(private val root: File) {
         val checks: Boolean? = null,
         /** 兼容开关「世界书按原位置」：关着时本轮触发的条目挪到历史末尾（前缀稳定，缓存好命中）；开着照 ST 放回 worldInfoBefore/After。 */
         val worldLegacy: Boolean = false,
+        /** 世界书按变量条件激活（见 [dev.gorp.app.chat.WorldCond]）：有条件的条目满足时放在历史之前。关掉和以前一样。 */
+        val worldConditions: Boolean = true,
         /** 正文用第几人称；null 跟随初始化判断的默认值（[CardProfiles] 里的 tune），都没有就不提。 */
         val person: Person? = null,
     )

@@ -28,7 +28,8 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
 
     /** 一个工具：[describe] 是给界面看的一行（“搜索：龙族”），[run] 的返回交给模型，出错就把错误当结果。 */
     /** [cached]：只读、同样参数结果不变的工具；同一次运行里重复调用直接给上次的结果（插件工具可能有副作用，不缓存）。 */
-    class Tool(val spec: ToolSpec, val describe: (JsonObject) -> String, val cached: Boolean = false, val run: suspend (JsonObject) -> String)
+    /** [book]：查世界书的工具（list_book / read_entries），不占 maxCalls，单独记进 [dev.gorp.app.data.llm.Meter] 的 bookReads；只防失控，最多 [BOOK_CALLS] 次。 */
+    class Tool(val spec: ToolSpec, val describe: (JsonObject) -> String, val cached: Boolean = false, val book: Boolean = false, val run: suspend (JsonObject) -> String)
 
     suspend fun <T> run(
         config: ModelConfig,
@@ -60,12 +61,19 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         val byName = tools.associateBy { it.spec.name }
         val turns = mutableListOf<Turn>()
         var calls = 0
+        var reads = 0
         var failures = 0
         // 借鉴 ElecKoi 的“同一轮不要重复相同搜索”：重复调用不再执行，也不再把整段结果塞进上下文。
         val seen = mutableSetOf<String>()
         var feedback: String? = null
         while (true) {
-            val offer = if (calls < maxCalls && !stop()) tools.map { it.spec } else emptyList()
+            // 一般工具次数用完后只留查书的工具；查书的也到了上限就都不给。
+            val offer = when {
+                stop() -> emptyList()
+                calls < maxCalls -> tools.filter { !it.book || reads < BOOK_CALLS }.map { it.spec }
+                reads < BOOK_CALLS -> tools.filter { it.book }.map { it.spec }
+                else -> emptyList()
+            }
             val shown = StringBuilder()
             val stream = onText?.let { show -> { delta: String -> shown.append(delta); show(shown.toString()) } }
             val reply = try {
@@ -90,8 +98,10 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
                     call to if (tool?.cached == true && key in seen) "（同样的参数前面已经查过，结果见上文，不再重复）"
                     else execute(tool, call, onCall).also { seen += key }
                 }
-                calls += reply.calls.size
-                turns += Turn.Results(results, if (calls >= maxCalls || stop()) "工具次数用完了，根据已有的资料直接给出最终结果。" else null)
+                val booked = reply.calls.count { byName[it.name]?.book == true }
+                reads += booked
+                calls += reply.calls.size - booked
+                turns += Turn.Results(results, if ((calls >= maxCalls && reads >= BOOK_CALLS) || stop()) "工具次数用完了，根据已有的资料直接给出最终结果。" else if (calls >= maxCalls) "其他工具次数用完了，还可以查世界书；查完直接给出最终结果。" else null)
                 continue
             }
             if (reply.text.isBlank()) {
@@ -118,7 +128,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
     private suspend fun execute(tool: Tool?, call: ToolCall, onCall: (String) -> Unit): String {
         if (tool == null) return "错误：没有工具 ${call.name}"
         val context = kotlin.coroutines.coroutineContext
-        context[dev.gorp.app.data.llm.Meter]?.tool(context[dev.gorp.app.data.llm.StageName]?.name)
+        context[dev.gorp.app.data.llm.Meter]?.let { meter -> if (tool.book) meter.bookRead(context[dev.gorp.app.data.llm.StageName]?.name) else meter.tool(context[dev.gorp.app.data.llm.StageName]?.name) }
         onCall(runCatching { tool.describe(call.arguments) }.getOrDefault(call.name))
         return try {
             tool.run(call.arguments).take(RESULT_LIMIT)
@@ -142,6 +152,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         const val MAX_CALLS = 24
         private const val ATTEMPTS = 3
         const val RESULT_LIMIT = 8000
+        const val BOOK_CALLS = 40
 
         /** 拼一个工具；[params] 是 名字 → (类型, 说明)，[required] 是必填的名字。 */
         fun tool(
@@ -152,6 +163,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
             describe: (JsonObject) -> String,
             /** 有副作用的工具（例如出图）传 false。 */
             cached: Boolean = true,
+            book: Boolean = false,
             run: suspend (JsonObject) -> String,
         ) = Tool(
             ToolSpec(
@@ -164,7 +176,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
                     putJsonArray("required") { required.forEach { add(JsonPrimitive(it)) } }
                 },
             ),
-            describe, cached = cached, run = run,
+            describe, cached = cached, book = book, run = run,
         )
 
         fun JsonObject.string(key: String): String =

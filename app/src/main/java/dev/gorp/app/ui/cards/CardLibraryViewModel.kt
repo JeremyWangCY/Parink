@@ -97,6 +97,30 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
         loadBookCards(name)
     }
 
+    /** 打开的对话世界书：对话 id 和内容（读回来之前内容是 null）。 */
+    val chatBook = MutableStateFlow<Pair<String, dev.gorp.app.chat.ChatEngine.ChatBookView?>?>(null)
+
+    fun openChatBook(chatId: String?) {
+        chatBook.value = chatId?.let { it to null }
+        if (chatId != null) reloadChatBook(chatId)
+    }
+
+    private fun reloadChatBook(chatId: String) = viewModelScope.launch {
+        val view = runCatching { engine.chatBook(chatId) }.onFailure { messageChannel.trySend("读不了对话世界书：${it.message}") }.getOrNull()
+        if (chatBook.value?.first == chatId) chatBook.value = chatId to view
+    }
+
+    /** 改或新增（[uid] 为 null）对话里的一条，只落在这个对话里。 */
+    fun saveChatEntry(chatId: String, uid: Int?, raw: kotlinx.serialization.json.JsonObject) = viewModelScope.launch {
+        runCatching { engine.putChatEntry(chatId, uid, raw) }.onFailure { messageChannel.trySend("没存上：${it.message}") }
+        reloadChatBook(chatId)
+    }
+
+    fun revertChatEntry(chatId: String, uid: Int) = viewModelScope.launch {
+        engine.revertChatEntry(chatId, uid)
+        reloadChatBook(chatId)
+    }
+
     fun coverFile(id: String) = library.coverFile(id)
 
     fun import(uris: List<Uri>) = viewModelScope.launch {

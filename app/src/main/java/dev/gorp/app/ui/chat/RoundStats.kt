@@ -38,6 +38,7 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
     val parts = buildList {
         add("${round.requests} 次请求")
         if (round.tools > 0) add("${round.tools} 次查询")
+        if (round.bookReads > 0) add("查书 ${round.bookReads} 次")
         if (round.counted) {
             add("入 ${tokens(round.input)}" + if (round.cached > 0) "（命中 ${percent(round.cached, round.input)}）" else "")
             add("出 ${tokens(round.output)}")
@@ -96,7 +97,7 @@ internal fun RoundSheet(round: Meter.Round, onDismiss: () -> Unit) {
                         }
                         listOf(
                             stage.requests.toString(),
-                            stage.tools.takeIf { it > 0 }?.toString() ?: "—",
+                            listOfNotNull(stage.tools.takeIf { it > 0 }?.toString(), stage.bookReads.takeIf { it > 0 }?.let { "书 $it" }).joinToString("\n").ifEmpty { "—" },
                             if (round.counted) tokens(stage.input) + if (stage.cached > 0) "\n命中 ${percent(stage.cached, stage.input)}" else "" else "—",
                             if (round.counted) tokens(stage.output) else "—",
                             stage.firstToken?.let(::seconds) ?: "—",

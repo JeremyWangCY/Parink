@@ -120,6 +120,8 @@ class ChatEngine(
     private val agent = Agent(client)
     private val reviews = notes?.let { Review.Log(java.io.File(it, "reviews")) }
     private fun threadsFile(chatId: String) = notes?.let { java.io.File(it, "threads/$chatId.json") }
+    /** 对话自己的世界书（写时复制）：chats/<对话 id>/book/。 */
+    private val chatBooks = (files ?: notes?.parentFile)?.let { ChatBooks(java.io.File(it, "chats")) }
     private val state = MutableStateFlow<Map<String, Generation>>(emptyMap())
     val generations: StateFlow<Map<String, Generation>> = state
     private val jobs = mutableMapOf<String, Job>()
@@ -233,6 +235,60 @@ class ChatEngine(
         return card.copy(book = book, extensions = JsonObject(card.extensions + ("regex_scripts" to regex)))
     }
 
+    /** 对话用的卡：在 [card] 上套这个对话自己改过的世界书条目（没改过就是原书）。 */
+    suspend fun chatCard(chatId: String, cardId: String): CharacterCard {
+        val card = card(cardId)
+        val overrides = chatOverrides(chatId)
+        return if (overrides.isEmpty()) card else card.copy(book = ChatBook.apply(card.book, overrides))
+    }
+
+    private suspend fun chatOverrides(chatId: String): Map<Int, JsonObject> = withContext(Dispatchers.IO) { chatBooks?.overrides(chatId).orEmpty() }
+
+    /** 条件条目看的变量：[history] 里最后一楼结算后的快照。 */
+    private fun worldOf(setup: CardSetups.Setup, history: List<MessageEntity>): PromptBuilder.World {
+        val floor = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables)
+        return PromptBuilder.World.of(floor.local, floor.message, setup.worldConditions)
+    }
+
+    /**
+     * 对话世界书页：原书、改动、新增的条目和记录表，带本轮状态（按当前楼层和变量模拟激活，不跑模板）。
+     * 条目的原文给编辑用；表格只能看。
+     */
+    class ChatBookView(val items: List<ChatBook.Item>, val entries: Map<String, JsonObject>, val texts: Map<String, String>, val active: Set<String>, val originals: Map<String, JsonObject>)
+
+    suspend fun chatBook(chatId: String): ChatBookView? {
+        val chat = chats.get(chatId) ?: return null
+        val setup = setups.get(chat.cardId)
+        val original = card(chat.cardId)
+        val overrides = chatOverrides(chatId)
+        val book = ChatBook.apply(original.book, overrides) ?: CharacterBook(original.name, emptyList())
+        val history = messages.all(chatId)
+        val activation = withContext(Dispatchers.Default) { PromptBuilder.activation(original.copy(book = book), history.map(::turn), worldOf(setup, history)) }
+        val active = activation.all.map { WorldBook.uid(book, it).toString() }.toSet()
+        val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
+        val originalCount = original.book?.entries?.size ?: 0
+        val world = book.entries.map { ChatBook.item(book, it, overrides.keys, originalCount, setup.worldConditions) to it }
+        val tables = ChatBook.tables(sheets(chat.cardId), remembered.latestTables)
+        val originals = original.book?.let { b -> b.entries.associate { WorldBook.uid(b, it).toString() to it.raw } }.orEmpty()
+        val items = world.map { it.first } + tables.map { it.first }
+        val view = ChatBookView(items, world.associate { it.first.id to it.second.raw }, tables.associate { it.first.id to it.second }, active, originals)
+        withContext(Dispatchers.IO) { chatBooks?.writeIndex(chatId, items.filter { it.source != ChatBook.Source.TABLE }) }
+        return view
+    }
+
+    /** 改对话里的一条（[uid] 为 null 是新增），只落在这个对话里；返回条目号。 */
+    suspend fun putChatEntry(chatId: String, uid: Int?, raw: JsonObject): Int {
+        val chat = chats.get(chatId) ?: error("对话不存在")
+        val store = chatBooks ?: error("存不了对话世界书")
+        val overrides = chatOverrides(chatId)
+        val id = uid ?: ChatBook.nextUid(card(chat.cardId).book, overrides)
+        withContext(Dispatchers.IO) { store.put(chatId, id, if (uid == null) JsonObject(raw + ("id" to JsonPrimitive(id))) else raw) }
+        return id
+    }
+
+    /** 撤销对话里的改动，回到原书（新增的就是删掉）。 */
+    suspend fun revertChatEntry(chatId: String, uid: Int) = withContext(Dispatchers.IO) { chatBooks?.revert(chatId, uid) ?: false }
+
     /** 合并了世界书、没套改造结果的卡（工作台读这个）。 */
     suspend fun baseCard(cardId: String): CharacterCard = loaded.getOrPut(cardId) { withBooks(cardId, rawCard(cardId)) }
 
@@ -290,11 +346,13 @@ class ChatEngine(
     /** 没有真实记录时按当前楼层预估（模板原样、不跑 EJS）。 */
     suspend fun estimatePrompt(chatId: String): PromptRecord? {
         val chat = chats.get(chatId) ?: return null
-        val card = card(chat.cardId)
-        val history = messages.all(chatId).map(::turn)
+        val card = chatCard(chatId, chat.cardId)
+        val all = messages.all(chatId)
+        val history = all.map(::turn)
+        val world = worldOf(setups.get(chat.cardId), all)
         return withContext(Dispatchers.Default) {
-            val activation = PromptBuilder.activation(card, history)
-            PromptRecord(PromptBuilder.build(card, settings.userName.value, history, writePreset(chat.cardId, profile(chat.cardId)), settings.persona.value, writeLead(setups.get(chat.cardId), profile(chat.cardId)), setups.get(chat.cardId).worldLegacy), (activation.constant + activation.triggered).map { it.raw }.toSet(), 0L)
+            val activation = PromptBuilder.activation(card, history, world)
+            PromptRecord(PromptBuilder.build(card, settings.userName.value, history, writePreset(chat.cardId, profile(chat.cardId)), settings.persona.value, writeLead(setups.get(chat.cardId), profile(chat.cardId)), setups.get(chat.cardId).worldLegacy, world), activation.all.map { it.raw }.toSet(), 0L)
         }
     }
 
@@ -362,7 +420,7 @@ class ChatEngine(
     /** 整段对话导出成 ST 的 jsonl：楼层原文、每楼的 MVU 变量，外加首行 gorp_state 私有段（状态写不进时降级成老格式）。 */
     suspend fun exportChat(chatId: String, onStateMissing: (() -> Unit)? = null): Pair<String, String> {
         val chat = chats.get(chatId) ?: error("对话不存在")
-        val card = card(chat.cardId)
+        val card = chatCard(chat.id, chat.cardId)
         fun vars(text: String?) = text?.let { FloorVariables.decode(it).message.takeIf { vars -> vars.isNotEmpty() } }
         val all = messages.all(chatId)
         val floors = all.map { message ->
@@ -408,7 +466,7 @@ class ChatEngine(
         chats.delete(id)
         withContext(Dispatchers.IO) {
             memory.delete(id); illustrator.delete(id)
-            reviews?.delete(id); threadsFile(id)?.delete(); branches?.forget(id)
+            reviews?.delete(id); threadsFile(id)?.delete(); branches?.forget(id); chatBooks?.delete(id)
         }
         state.update { it - id }
     }
@@ -545,7 +603,7 @@ class ChatEngine(
             val baseVariables = history.take(index).lastOrNull { it.variables != null }?.variables
             messages.updateVariables(replyId, baseVariables)
             settled.remove(replyId)
-            afterReply(chatId, chat.cardId, card(chat.cardId), replyId, withPlugins = false, tableBase = plan.tableBase)
+            afterReply(chatId, chat.cardId, chatCard(chat.id, chat.cardId), replyId, withPlugins = false, tableBase = plan.tableBase)
             bumpTables()
         }.join()
     }
@@ -558,7 +616,7 @@ class ChatEngine(
         if (jobs[chatId]?.isActive == true) return
         val chat = chats.get(chatId) ?: return
         val message = messages.all(chatId).getOrNull(index) ?: return
-        val card = card(chat.cardId)
+        val card = chatCard(chat.id, chat.cardId)
         val opening = swipe?.let { card.openings.getOrNull(it) }
         if (message.role == OPENING && opening != null) {
             val rendered = Macros(settings.userName.value, card.name).render(opening.text).trim()
@@ -600,7 +658,7 @@ class ChatEngine(
     /** 第 [index] 楼的显示文本：用这一楼及之前最近的变量快照渲染。不需要渲染或渲染失败时返回 null（显示原文）。 */
     suspend fun display(chatId: String, history: List<MessageEntity>, index: Int): String? {
         val chat = chats.get(chatId) ?: return null
-        val card = card(chat.cardId)
+        val card = chatCard(chat.id, chat.cardId)
         if (!MessageRenderer.needed(card, history[index].content)) return null
         val floor = FloorVariables.decode(history.take(index + 1).lastOrNull { it.variables != null }?.variables)
         return try {
@@ -623,7 +681,7 @@ class ChatEngine(
     /** 卡片 HTML 页面看到的聊天和变量。 */
     suspend fun frameData(chatId: String, history: List<MessageEntity>): JsonObject? {
         val chat = chats.get(chatId) ?: return null
-        val card = card(chat.cardId)
+        val card = chatCard(chat.id, chat.cardId)
         val user = settings.userName.value.ifBlank { "你" }
         val macros = Macros(settings.userName.value, card.name)
         // 几千楼的对话整段塞进 JSON 会有好几 MB，光序列化就要几百毫秒、还整份驻留内存；
@@ -664,7 +722,7 @@ class ChatEngine(
                 if (latest?.role != "user") { state.update { it - chatId }; return@launch }
                 // 变量从上一楼的快照算起：重试、重新生成都基于同一份状态，不会重复累加。
                 val base = FloorVariables.decode(history.dropLast(1).lastOrNull { it.variables != null }?.variables)
-                val card = card(chat.cardId)
+                val card = chatCard(chat.id, chat.cardId)
                 val profile = profile(chat.cardId)
                 // 只发最近几轮原文，更早的由总结和记录表代替。
                 val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
@@ -676,9 +734,10 @@ class ChatEngine(
                 val older = olderSummaries(history.map { it.id }, start + dropped, remembered.summaries)
                 val recall = Stages.memory(older, sheets(chat.cardId), remembered.latestTables, turns.takeLast(RECALL_TURNS).joinToString("\n") { it.text })
                 val threads = threadsFile(chatId)?.let { Threads(it, history.size + 1) }
-                val tools = if (setup.tools) storyTools(card, setup, history, base, remembered, sheets(chat.cardId), threads) else null
-                if (tools != null) withContext(Dispatchers.Default) { PromptBuilder.activation(card, turns) }.let { activation ->
-                    tools.inPrompt = (activation.constant + activation.triggered).map { it.raw }.toSet()
+                val world = PromptBuilder.World.of(base.local, base.message, setup.worldConditions)
+                val tools = if (setup.tools) storyTools(chatId, card, setup, history, base, remembered, sheets(chat.cardId), threads) else null
+                if (tools != null) withContext(Dispatchers.Default) { PromptBuilder.activation(card, turns, world) }.let { activation ->
+                    tools.inPrompt = activation.all.map { it.raw }.toSet()
                     tools.overflow = activation.overflow.map { it.raw }.toSet()
                 }
                 val rewrite = feedback?.let { "【重写要求】玩家对上一版回复不满意，这一版要做到：$it" }
@@ -691,7 +750,7 @@ class ChatEngine(
                     stage(chatId, "插件")
                 } else null
                 val pluginTools = if (tools != null && plugins != null && pluginTurn != null) plugins.tools(pluginTurn) else emptyList()
-                val plan = if (setup.plan.enabled) plan(chatId, card, setup, turns, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools) else null
+                val plan = if (setup.plan.enabled) plan(chatId, card, setup, turns, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world) else null
                 // 评审开着：正文照样流式请求（不会撞上网关超时，停了也留得住已写的），但只在后台拼，界面只看进度。
                 val hidden = setup.review.enabled
                 state.update { it + (chatId to Generation.writing("", hidden)) }
@@ -703,11 +762,12 @@ class ChatEngine(
                     checkNote,
                     rewrite,
                     pluginNotes,
-                    writeTools?.let { listOfNotNull(WRITE_TOOLS, it.catalog()).joinToString("\n\n") },
+                    writeTools?.let { listOfNotNull(WRITE_TOOLS, it.mustReadNote()).joinToString("\n\n") },
                 ).joinToString("\n\n").ifBlank { null }
                 val built = withContext(Dispatchers.Default) {
                     PromptBuilder.compose(card, settings.userName.value, turns, templates, TemplateVariables(globals.load(), base.local, base.message), chatId, notes, writePreset(chat.cardId, profile), settings.persona.value,
-                        lead = writeLead(setup, profile), legacyWorld = setup.worldLegacy,
+                        // 世界书目录整局不变，跟着正文的常驻部分放在最前面。
+                        lead = listOfNotNull(writeLead(setup, profile), writeTools?.catalog()).joinToString("\n\n").ifBlank { null }, legacyWorld = setup.worldLegacy, world = world,
                     )
                 }
                 built.errors.forEach { Log.w(TAG, "模板：$it") }
@@ -732,7 +792,7 @@ class ChatEngine(
                     }
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
-                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write), guide(setup.review, profile?.reviewGuide), text, retag = profile != null) else null
+                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write), guide(setup.review, profile?.reviewGuide), text, retag = profile != null, world = world) else null
                 reviewed?.let { text = it.text }
                 val story = Illustrator.markers(text.trim()).second
                 val reply = if (Mvu.enabled(card)) Mvu.withPlaceholder(story) else story
@@ -782,6 +842,7 @@ class ChatEngine(
      */
     private suspend fun review(
         chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, plan: String?, rules: String?, guidance: String?, text: String, retag: Boolean,
+        world: PromptBuilder.World = PromptBuilder.World(),
     ): Review.Outcome {
         val tagged = if (retag) Review.retag(text) else text
         val config = model(setup, setup.review)
@@ -790,7 +851,7 @@ class ChatEngine(
         stage(chatId, "评审")
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }.ifBlank { null }
-            val prompt = Review.prompt(context(card, constant(card, turns), emptyList()).copy(history = previous), plan, rules, tagged, stageSkills(StagePresets.REVIEW, setup.review), guidance)
+            val prompt = Review.prompt(context(card, staged(card, turns, world), emptyList()).copy(history = previous), plan, rules, tagged, stageSkills(StagePresets.REVIEW, setup.review), guidance)
             val verdict = agent.run(config, prompt, emptyList(), maxCalls = 0) { Review.parse(it) }
             val (fixed, applied) = Review.apply(tagged, verdict.fixes)
             Review.Outcome(fixed, text, verdict, applied)
@@ -805,19 +866,20 @@ class ChatEngine(
     /** 构思阶段：列出相关前情，规划本轮走向。失败不挡正文。 */
     private suspend fun plan(
         chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, recall: String?, guidance: String?, notes: String?, tools: StoryTools?, extra: List<Agent.Tool>,
+        world: PromptBuilder.World = PromptBuilder.World(),
     ): String? {
         val config = model(setup, setup.plan)
         if (!config.ready) return null
         state.update { it + (chatId to Generation(phase = "构思")) }
         stage(chatId, "构思")
         return try {
-            val activation = withContext(Dispatchers.Default) { PromptBuilder.activation(card, turns) }
-            tools?.inPrompt = (activation.constant + activation.triggered).map { it.raw }.toSet()
+            val activation = withContext(Dispatchers.Default) { PromptBuilder.activation(card, turns, world) }
+            tools?.inPrompt = activation.all.map { it.raw }.toSet()
             tools?.overflow = activation.overflow.map { it.raw }.toSet()
             val prompt = withContext(Dispatchers.Default) {
                 Stages.plan(
-                    context(card, activation.constant, turns, activation.triggered), recall, turns.last().text, guidance, tools != null, tools?.catalog(),
-                    stageSkills(StagePresets.PLAN, setup.plan), notes,
+                    context(card, activation, turns, triggered = true), recall, turns.last().text, guidance, tools != null, tools?.catalog(),
+                    stageSkills(StagePresets.PLAN, setup.plan), listOfNotNull(notes, tools?.mustReadNote()).joinToString("\n\n").ifBlank { null },
                 )
             }
             if (tools == null) return Stages.planText(ask(config, prompt))
@@ -919,7 +981,7 @@ class ChatEngine(
     /** 打开对话里的插件面板时用的上下文。 */
     suspend fun pluginContext(chatId: String): PluginHost.Ctx? {
         val chat = chats.get(chatId) ?: return null
-        return pluginContext(chatId, card(chat.cardId), messages.all(chatId))
+        return pluginContext(chatId, chatCard(chat.id, chat.cardId), messages.all(chatId))
     }
 
     private fun phase(chatId: String, label: String) {
@@ -941,7 +1003,7 @@ class ChatEngine(
         if (jobs[chatId]?.isActive == true) return
         launchTableTask(chatId, "重填表") {
             val chat = chats.get(chatId) ?: return@launchTableTask
-            val card = card(chat.cardId)
+            val card = chatCard(chat.id, chat.cardId)
             val setup = setups.get(chat.cardId)
             val history = messages.all(chatId)
             val index = history.indexOfFirst { it.id == replyId }
@@ -993,7 +1055,7 @@ class ChatEngine(
         val config = model(setup, setup.update)
         val story = Tags.content(Mvu.forPrompt(history[index].content))
         val recent = history.take(index + 1).takeLast(STAGE_TURNS).map(::turn)
-        val context = context(card, constant(card, recent), recent.dropLast(1))
+        val context = context(card, staged(card, recent, worldOf(setup, history.take(index + 1))), recent.dropLast(1))
         // 重填时显式传 plan.base；正常落楼则用 load 之后的 tablesBefore（两者都不含该楼旧数据）。
         var data = base ?: withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tablesBefore(replyId)
         var feedback: String? = null
@@ -1025,7 +1087,7 @@ class ChatEngine(
     fun refillPeriodic(chatId: String) {
         launchTableTask(chatId, "重算纪要表") {
             val chat = chats.get(chatId) ?: return@launchTableTask
-            val card = card(chat.cardId)
+            val card = chatCard(chat.id, chat.cardId)
             val setup = setups.get(chat.cardId)
             val history = messages.all(chatId)
             val alive = history.map { it.id }
@@ -1046,7 +1108,7 @@ class ChatEngine(
             // 以当前最新表为起点，重算后的周期表覆盖旧值，其它表（后续楼填的）原样保留。
             val data = remembered.latestTables
             val prompt = Stages.summary(
-                context(card, constant(card, turns), emptyList()),
+                context(card, staged(card, turns, worldOf(setup, history)), emptyList()),
                 remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
                 Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary),
                 stageSkills(StagePresets.SUMMARY, setup.summary),
@@ -1078,7 +1140,7 @@ class ChatEngine(
         val turns = span.map(::turn)
         val data = remembered.latestTables
         val prompt = Stages.summary(
-            context(card, constant(card, turns), emptyList()), remembered.summaries.lastOrNull()?.text,
+            context(card, staged(card, turns, worldOf(setup, history.take(index + 1))), emptyList()), remembered.summaries.lastOrNull()?.text,
             Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance), stageSkills(StagePresets.SUMMARY, setup.summary),
         )
         val reply = ask(model(setup, setup.summary), prompt)
@@ -1190,7 +1252,7 @@ class ChatEngine(
     }
 
     /** 构思和正文 agent 的只读工具：全部楼层原文、上一楼结算后的变量、最新的记录表。 */
-    private fun storyTools(card: CharacterCard, setup: CardSetups.Setup, history: List<MessageEntity>, base: FloorVariables, remembered: MemoryStore.Memory, sheets: List<Sheet>, threads: Threads?): StoryTools {
+    private suspend fun storyTools(chatId: String, card: CharacterCard, setup: CardSetups.Setup, history: List<MessageEntity>, base: FloorVariables, remembered: MemoryStore.Memory, sheets: List<Sheet>, threads: Threads?): StoryTools {
         val user = settings.userName.value.ifBlank { "玩家" }
         val floors = history.dropLast(1).mapIndexed { index, message ->
             StoryTools.Floor(index + 1, if (message.role == "user") user else card.name, Mvu.forPrompt(message.content))
@@ -1202,14 +1264,19 @@ class ChatEngine(
             val to = history.indexOfFirst { it.id == summary.to }.takeIf { it >= 0 } ?: return@mapNotNull null
             StoryTools.Summary(from + 1, to + 1, summary.text)
         }
-        return StoryTools(card.book, Macros(settings.userName.value, card.name), floors, stat, sheets, remembered.latestTables, web.takeIf { setup.web }, summaries, threads)
+        val cardId = chats.get(chatId)?.cardId
+        return StoryTools(
+            card.book, Macros(settings.userName.value, card.name), floors, stat, sheets, remembered.latestTables, web.takeIf { setup.web }, summaries, threads,
+            edited = chatOverrides(chatId).keys, originalCount = cardId?.let { card(it).book?.entries?.size } ?: card.book?.entries?.size ?: 0, conditions = setup.worldConditions,
+        )
     }
 
-    private fun context(card: CharacterCard, constant: List<WorldEntry>, turns: List<Turn>, triggered: List<WorldEntry> = emptyList()) =
-        Stages.context(card, Macros(settings.userName.value, card.name), constant, turns, settings.userName.value, triggered)
+    /** 阶段的上下文：常驻进稳定部分，条件满足的跟在后面，[triggered] 时再带本轮关键词触发的（只有构思带）。 */
+    private fun context(card: CharacterCard, activation: WorldBook.Activation, turns: List<Turn>, triggered: Boolean = false) =
+        Stages.context(card, Macros(settings.userName.value, card.name), activation.constant, turns, settings.userName.value, if (triggered) activation.triggered else emptyList(), activation.conditional)
 
     /** 常驻世界书（整局不变，进阶段提示词的稳定部分）。 */
-    private fun constant(card: CharacterCard, turns: List<Turn>): List<WorldEntry> = PromptBuilder.activation(card, turns).constant
+    private fun staged(card: CharacterCard, turns: List<Turn>, world: PromptBuilder.World): WorldBook.Activation = PromptBuilder.activation(card, turns, world)
 
     private suspend fun ask(config: ModelConfig, prompt: Prompt): String {
         val reply = StringBuilder()
@@ -1224,7 +1291,7 @@ class ChatEngine(
             try {
                 val chat = chats.get(chatId)
                 val last = messages.all(chatId).lastOrNull()?.takeIf { it.role == "assistant" }
-                if (chat != null && last != null) afterReply(chatId, chat.cardId, card(chat.cardId), last.id)
+                if (chat != null && last != null) afterReply(chatId, chat.cardId, chatCard(chat.id, chat.cardId), last.id)
                 state.update { it - chatId }
             } catch (e: CancellationException) {
                 state.update { it - chatId }
@@ -1314,7 +1381,7 @@ class ChatEngine(
             val chat = chats.get(chatId) ?: return@launchSide
             val history = messages.all(chatId)
             val index = history.indexOfFirst { it.id == messageId }.takeIf { it >= 0 } ?: return@launchSide
-            val card = card(chat.cardId)
+            val card = chatCard(chat.id, chat.cardId)
             pictures.draw(BuiltinPlugin.Turn(chatId, chat.cardId, card, setups.get(chat.cardId), history, pluginContext(chatId, card, history), replyId = messageId, phase = { phase(chatId, it) }), index)
         }
     }

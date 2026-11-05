@@ -1329,11 +1329,13 @@ $analysis"""
 
         private fun bookTask(card: CharacterCard, sheets: List<Sheet>?, entries: List<WorldEntry>) = buildString {
             append("""根据结构分析和契约，检查「${card.name}」的世界书在 GoRP 流程里是否合用，只改必须改的。
-GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条目在最近几轮提到时才发；[mvu_update] 条目只给后台结算变量用，[initvar] 是变量初值。
+GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条目在最近几轮提到时才发，条件条目在变量满足条件时才发；[mvu_update] 条目只给后台结算变量用，[initvar] 是变量初值。
+条件条目：内容只在变量到了某个取值才有意义（好感到 30 以后的剧情、第二章才出现的地点之类）时，给它 condition 字段，写法「变量路径 运算符 值」，运算符用 ≥ ≤ = ≠ > <，多条用「且」「或」连，如「好感≥30」「章节=2 且 地点=学校」；变量路径和 [initvar] 里的一致，不写 stat_data. 前缀。
+目录里已经标了「条件：…」的是程序从整条包在 if 里的 EJS 推出来的，不用再写；推不出来、但内容里写着这类前提的，由你补。condition 写成空串表示这条不按条件。条件只是单独的字段，不要写进 comment 或 content。
 值得改的情况：契约要求补到某条目的规则；会变的状态写死在条目里（交给变量或记录表，条目只留不变的设定）；和记录表重复的内容；关键词太宽（单字、常用词）总被触发，或太窄从不触发；常驻条目过长而大多数轮用不上（改成关键词触发）；条目里规定输出格式时用了旧标签（改写成统一标签，其余内容不动）。
 把某个变量的内容交给记录表时，读写它的条目（EJS 里的 getvar、stat_data.xxx、Object.keys(…) 之类）要一起改成不依赖它，或者保留这个变量：不能留下读一个已经没人维护的变量的条目。条目读写到、[initvar] 里却没有的字段，在 [initvar] 条目里补上初值（只补缺的，已有的不动）。
 改之前用 read_part 读全文，用 test_book 拿样例文本看触发情况。没有要改的就输出 []。
-逐条给决定：edit 只给要改的字段（comment、content、keys、secondary_keys、constant、enabled、selective、insertion_order、position），改 content 就给完整的新内容；drop 关闭条目；add 新增（comment、content 必填，不是常驻就要给 keys）。
+逐条给决定：edit 只给要改的字段（comment、content、keys、secondary_keys、constant、enabled、selective、insertion_order、position、condition），改 content 就给完整的新内容；drop 关闭条目；add 新增（comment、content 必填，不是常驻就要给 keys）。
 只输出 JSON 数组：[{"index":3,"action":"edit","keys":["…"],"reason":"…"},{"index":5,"action":"drop","reason":"…"},{"action":"add","comment":"…","content":"…","keys":["…"],"reason":"…"}]
 
 【记录表】
@@ -1343,6 +1345,7 @@ GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条
             entries.forEachIndexed { index, entry ->
                 val flags = listOfNotNull(
                     "常驻".takeIf { entry.constant }, "关闭".takeIf { !entry.enabled },
+                    WorldCond.of(entry)?.let { "条件：${it.format()}" },
                     entry.keys.takeIf { it.isNotEmpty() }?.joinToString(",", "关键词：")?.take(120),
                 )
                 append("$index「${entry.comment}」${entry.content.length} 字 ${flags.joinToString(" · ")}：${entry.content.replace('\n', ' ').take(NOTE_PREVIEW)}\n")
@@ -1423,6 +1426,7 @@ book 的格式和初始化时一样：序号按下面列出的当前世界书算
             entries.forEachIndexed { index, entry ->
                 val flags = listOfNotNull(
                     "常驻".takeIf { entry.constant }, "关闭".takeIf { !entry.enabled },
+                    WorldCond.of(entry)?.let { "条件：${it.format()}" },
                     entry.keys.takeIf { it.isNotEmpty() }?.joinToString(",", "关键词：")?.take(120),
                 )
                 append("$index「${entry.comment}」${entry.content.length} 字 ${flags.joinToString(" · ")}：${entry.content.replace('\n', ' ').take(NOTE_PREVIEW)}\n")

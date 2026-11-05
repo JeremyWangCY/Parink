@@ -29,19 +29,20 @@ object BookEdits {
         val reason: String = "",
     )
 
-    val FIELDS = setOf("comment", "content", "keys", "secondary_keys", "constant", "enabled", "selective", "insertion_order", "position")
+    /** condition 是 GoRP 自己的字段（[WorldCond]），套用时写进 extensions.gorp_condition。 */
+    val FIELDS = setOf("comment", "content", "keys", "secondary_keys", "constant", "enabled", "selective", "insertion_order", "position", "condition")
 
     fun apply(book: CharacterBook?, edits: List<Edit>?): CharacterBook? {
         if (edits.isNullOrEmpty()) return book
         val entries = book?.entries.orEmpty().toMutableList()
         edits.forEach { edit ->
             when (edit.action) {
-                "add" -> entries += WorldEntry.from(added(entries, edit.fields))
+                "add" -> entries += WorldEntry.from(withCondition(added(entries, edit.fields)))
                 else -> {
                     val index = edit.index ?: return@forEach
                     val entry = entries.getOrNull(index)?.takeIf { it.comment == edit.comment && it.content.hashCode() == edit.hash } ?: return@forEach
                     val change = if (edit.action == "drop") mapOf("enabled" to JsonPrimitive(false)) else edit.fields
-                    entries[index] = WorldEntry.from(JsonObject(entry.raw + change))
+                    entries[index] = WorldEntry.from(withCondition(JsonObject(entry.raw + change)))
                 }
             }
         }
@@ -130,6 +131,13 @@ object BookEdits {
         } + edit.reason.takeIf(String::isNotBlank)?.let { "\n   $it" }.orEmpty()
     }
 
+    /** 把 condition 字段挪进 extensions。 */
+    private fun withCondition(raw: JsonObject): JsonObject {
+        val condition = (raw["condition"] as? JsonPrimitive)?.contentOrNull ?: return raw
+        val rest = JsonObject(raw - "condition")
+        return JsonObject(rest + ("extensions" to JsonObject((rest["extensions"] as? JsonObject).orEmpty() + (WorldCond.FIELD to JsonPrimitive(condition.trim())))))
+    }
+
     private fun added(entries: List<WorldEntry>, fields: JsonObject): JsonObject {
         val id = (entries.mapNotNull { it.id }.maxOrNull() ?: entries.size) + 1
         val defaults = mapOf(
@@ -144,12 +152,17 @@ object BookEdits {
             "keys", "secondary_keys" -> "$key 应是字符串数组".takeIf { (value as? JsonArray)?.all { (it as? JsonPrimitive)?.isString == true } != true }
             "constant", "enabled", "selective" -> "$key 应是 true/false".takeIf { (value as? JsonPrimitive)?.booleanOrNull == null }
             "insertion_order" -> "$key 应是整数".takeIf { (value as? JsonPrimitive)?.intOrNull == null }
+            "condition" -> (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { text ->
+                "condition「$text」认不出：写成「变量路径 运算符 值」，运算符用 ≥ ≤ = ≠ > <，多条用「且」「或」".takeIf { text.isNotBlank() && WorldCond.parse(text) == null }
+            } ?: "$key 应是字符串".takeIf { (value as? JsonPrimitive)?.isString != true }
             else -> "$key 应是字符串".takeIf { (value as? JsonPrimitive)?.isString != true }
         }
     }
 
-    /** 改完是开着、非常驻、没有关键词的条目：永远不会触发。 */
+    /** 改完是开着、非常驻、没有关键词也没有条件的条目：永远不会触发。 */
     private fun needsKeys(fields: JsonObject, entry: WorldEntry?): Boolean {
+        val condition = (fields["condition"] as? JsonPrimitive)?.contentOrNull ?: entry?.let { WorldCond.of(it)?.format() }
+        if (!condition.isNullOrBlank()) return false
         val constant = (fields["constant"] as? JsonPrimitive)?.booleanOrNull ?: entry?.constant ?: false
         val enabled = (fields["enabled"] as? JsonPrimitive)?.booleanOrNull ?: entry?.enabled ?: true
         val keys = (fields["keys"] as? JsonArray)?.let { it.isNotEmpty() } ?: entry?.keys?.isNotEmpty() ?: false
