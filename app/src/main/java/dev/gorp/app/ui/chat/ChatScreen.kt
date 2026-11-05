@@ -138,6 +138,9 @@ import dev.gorp.app.chat.Tags
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.ui.settings.CardSetupSheet
+import dev.gorp.app.ui.settings.Collapsible
+import dev.gorp.app.ui.settings.FailedBlock
+import dev.gorp.app.ui.settings.PendingBlock
 import dev.gorp.app.ui.settings.ReadingSheet
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
@@ -386,16 +389,22 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                                 // 流式正文按 ~14fps 取样再渲染：每个 token 都整段重跑 Markdown 解析和排版，
                                 // 几千字的长楼层会一路抖；取样只影响显示，落库的仍是完整正文。
                                 val latest = androidx.compose.runtime.rememberUpdatedState(current)
-                                val streamed by androidx.compose.runtime.produceState(current.text) {
+                                val streamed by androidx.compose.runtime.produceState(current.text to current.draft) {
                                     while (true) {
                                         delay(70)
-                                        val next = latest.value.text
+                                        val next = latest.value.text to latest.value.draft
                                         if (next != value) value = next
                                     }
                                 }
                                 // 流式中的正文也过统一标签表；只剩思维链、选项这类隐藏块时仍显示等待。
-                                val shown = remember(streamed) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed)) }
-                                if (shown.isEmpty()) Breathing(current.phase) else RichText(shown)
+                                val shown = remember(streamed.first) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed.first)) }
+                                if (shown.isEmpty()) {
+                                    // 评审开着时正文不推到这里，只有进度；草稿默认收起，想看再点开（只读，评审后会换成改过的）。
+                                    Collapsible("看草稿", available = current.draft.isNotBlank(), header = { Breathing(current.phase) }) {
+                                        val draft = remember(streamed.second) { dev.gorp.app.chat.Tags.display(Mvu.strip(streamed.second)) }
+                                        RichText(draft)
+                                    }
+                                } else RichText(shown)
                             }
                         }
                     }
@@ -451,6 +460,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             }
                             ImageAction.Save -> model.saveToGallery(record)
                             ImageAction.Delete -> deleting = record
+                            ImageAction.Retry -> model.retryIllustration(record)
                         }
                     },
                     onEdit = { editing = message },
@@ -920,12 +930,13 @@ private fun ScriptButtons(buttons: Map<String, List<String>>, onClick: (String, 
     }
 }
 
-/** 等首字时：小转圈、在跑哪一步、已经多少秒，放在一个浅灰胶囊里。 */
+/** 等首字时：小转圈、在跑哪一步、这一步已经多少秒，放在一个浅灰胶囊里。秒数按阶段（「正文 · 1.2k 字」取「正文」）重新计。 */
 @Composable
 private fun Breathing(phase: String?) {
     val tones = LocalTones.current
-    var seconds by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
+    val stage = phase?.substringBefore(" · ")
+    var seconds by remember(stage) { mutableIntStateOf(0) }
+    LaunchedEffect(stage) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
     Row(
         Modifier.clip(CircleShape).background(tones.raised).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1070,12 +1081,17 @@ private fun MenuRule() {
     )
 }
 
-enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete }
+enum class ImageAction { Reroll, Prompt, Detail, Navigate, Save, Delete, Retry }
 
 /** 一张楼层插图：圆角、限高；点开看大图，长按重新抽卡、改提示词、看详情/切版本、回到那一层、存相册、删除。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit, onAction: (ImageAction) -> Unit) {
+    // 先占位再画：还在画的转圈，没画成的给错误原文和重试；画好一张换一张。
+    when (record.status) {
+        Record.PENDING -> { PendingBlock("画图中"); return }
+        Record.FAILED -> { FailedBlock("这张没画成", record.error, onRetry = { onAction(ImageAction.Retry) }, onDelete = { onAction(ImageAction.Delete) }); return }
+    }
     if (!file.exists()) return
     var menu by remember { mutableStateOf(false) }
     Box {

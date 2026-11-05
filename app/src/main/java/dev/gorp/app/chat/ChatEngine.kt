@@ -62,9 +62,28 @@ import java.util.UUID
 /**
  * 正在进行的一轮：流式正文，或失败原因（保留玩家输入，可原样重试）。
  * [settlement] 表示正文已落楼、在结算（或结算失败待重试）MVU 变量。
+ * [draft] 是评审开着时还没评审的草稿：不当正文显示，只在「看草稿」里给玩家看。
  */
-data class Generation(val text: String = "", val error: String? = null, val settlement: Boolean = false, val phase: String? = null, val side: Boolean = false) {
+data class Generation(
+    val text: String = "", val error: String? = null, val settlement: Boolean = false, val phase: String? = null, val side: Boolean = false,
+    val draft: String = "",
+) {
     val running get() = error == null
+
+    companion object {
+        /**
+         * 正文写到一半的状态。评审开着（[hidden]）时草稿会被评审改掉，先给玩家看了再整段换掉很难受：
+         * 正文不推给界面，只报进度（写了多少字），草稿另放在 [draft]；评审关着照常边写边显示。
+         */
+        fun writing(text: String, hidden: Boolean): Generation =
+            if (hidden) Generation(phase = "正文 · " + size(text), draft = text) else Generation(text)
+
+        /** 「1.2k 字」这样的字数，不算空白。 */
+        fun size(text: String): String {
+            val count = text.count { !it.isWhitespace() }
+            return if (count < 1000) "$count 字" else String.format(java.util.Locale.ROOT, "%.1fk 字", count / 1000.0)
+        }
+    }
 }
 
 /**
@@ -673,7 +692,9 @@ class ChatEngine(
                 } else null
                 val pluginTools = if (tools != null && plugins != null && pluginTurn != null) plugins.tools(pluginTurn) else emptyList()
                 val plan = if (setup.plan.enabled) plan(chatId, card, setup, turns, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools) else null
-                state.update { it + (chatId to Generation()) }
+                // 评审开着：正文照样流式请求（不会撞上网关超时，停了也留得住已写的），但只在后台拼，界面只看进度。
+                val hidden = setup.review.enabled
+                state.update { it + (chatId to Generation.writing("", hidden)) }
                 stage(chatId, "正文")
                 val notes = listOfNotNull(
                     recall,
@@ -701,13 +722,13 @@ class ChatEngine(
                     text = agent.run(
                         config, built.prompt, writeTools.all + pluginTools,
                         onCall = { label -> state.update { it + (chatId to Generation(phase = "查资料 · $label")) } },
-                        onText = { delta -> text = delta; state.update { it + (chatId to Generation(delta)) } },
+                        onText = { delta -> text = delta; state.update { it + (chatId to Generation.writing(delta, hidden)) } },
                         maxCalls = WRITE_CALLS,
                     ) { it }
                 } else {
                     client.stream(config, built.prompt).collect { delta ->
                         text += delta
-                        state.update { it + (chatId to Generation(text)) }
+                        state.update { it + (chatId to Generation.writing(text, hidden)) }
                     }
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
@@ -765,7 +786,7 @@ class ChatEngine(
         val tagged = if (retag) Review.retag(text) else text
         val config = model(setup, setup.review)
         if (!config.ready || text.length < REVIEW_MIN) return Review.Outcome(tagged, text, null, 0)
-        state.update { it + (chatId to Generation(text, phase = "评审")) }
+        state.update { it + (chatId to Generation(phase = "评审", draft = text)) }
         stage(chatId, "评审")
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }.ifBlank { null }
@@ -1264,11 +1285,11 @@ class ChatEngine(
     fun illustrations(chatId: String): List<Record> = illustrator.selected(chatId)
 
     /** 一个对话的全部插图（含历史版本），供单对话图库用。 */
-    fun gallery(chatId: String): List<Record> = illustrator.list(chatId)
+    fun gallery(chatId: String): List<Record> = illustrator.list(chatId).filter { it.done }
 
     /** 全局图库：按对话分组的全部插图（含历史版本）；索引为空的对话不进筛选。 */
     fun allGallery(): Map<String, List<Record>> = dev.gorp.app.data.image.nonEmptyGallery(
-        illustrator.allChatIds().associateWith { illustrator.list(it) },
+        illustrator.allChatIds().associateWith { id -> illustrator.list(id).filter { it.done } },
     )
 
     /** 按楼的消息 id 归档的选中插图（旧数据 floor 回退）：正文渲染 / 小说导出共用，且不依赖 Android，便于 JVM 单测。 */
@@ -1308,6 +1329,18 @@ class ChatEngine(
     }
 
     /** 重新抽卡：沿用原提示词只换 seed，新增一个版本，不覆盖原图。 */
+    /** 没画成的占位再画一次，位置和提示词不变。 */
+    fun retryIllustration(chatId: String, record: Record) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, "重画插图") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            pictures.retry(chatId, setups.get(chat.cardId), record)
+        }
+    }
+
+    /** 插图索引每写一次就变：占位、填图、失败都会让聊天页重读。 */
+    val illustrationRevision get() = illustrator.revision
+
     fun reroll(chatId: String, record: Record) = launchSide(chatId, "重新抽卡") {
         val chat = chats.get(chatId) ?: return@launchSide
         pictures.reroll(chatId, setups.get(chat.cardId), record)

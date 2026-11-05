@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -250,6 +251,10 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             ) { size, running -> size to running }
                 .collectLatest { (_, running) -> if (!running) reload() }
         }
+        // 插图占位、填图、失败随时会写索引：跟着重读，画好一张就显示一张，不等一轮结束。
+        viewModelScope.launch {
+            engine.illustrationRevision.drop(1).collectLatest { reload() }
+        }
         // 候选行动：楼层变了、一轮结束、或记录表被重填/手改时重读；生成中、或者从图库跳到了旧楼层时不显示。
         // 表也要跟着版本走：候选行动可能直接来自记录表（检定建议表那五行），表变了它就是旧的了。
         viewModelScope.launch {
@@ -436,6 +441,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun redraw(record: dev.gorp.app.data.image.Record, prompt: String? = null) = engine.redraw(chatId, record, prompt)
     /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
     fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
+
+    /** 没画成的插图占位再画一次。 */
+    fun retryIllustration(record: dev.gorp.app.data.image.Record) = engine.retryIllustration(chatId, record)
     /** 切换生效版本（上一张 / 下一张）。 */
     fun selectIllustration(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         engine.selectIllustration(chatId, record.id)
