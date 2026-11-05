@@ -94,7 +94,7 @@ object Stages {
     ): Prompt = stage(
         UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
-            append("【表格规则】\n").append(Sheets.rules(sheets))
+            append("【表格规则】\n").append(Sheets.rules(sheets, data))
             sheets.firstOrNull { DiceTables.kindOf(it) == DiceTables.Kind.CHECK }?.let { append("\n\n").append(Checks.rules(it, checks)) }
             append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
         },
@@ -118,7 +118,7 @@ object Stages {
         SUMMARY, entries, guide?.let { "【本卡的总结要求】\n" + it.trim() },
         buildString {
             append("输出 <summary>300-800 字的纪要</summary>。")
-            if (sheets.isNotEmpty()) append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets))
+            if (sheets.isNotEmpty()) append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets, data))
         },
         context, null,
         buildString {
