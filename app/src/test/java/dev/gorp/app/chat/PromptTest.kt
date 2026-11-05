@@ -46,8 +46,9 @@ class PromptTest {
         assertTrue(prompt.system.contains("设定: 艾拉是骑士\n小明 表示玩家。"))
         assertTrue(prompt.system.contains("【人物卡系统提示】\n别替小明说话"))
         assertTrue(prompt.system.contains("【常驻世界书】\n常驻设定"))
-        assertEquals(PromptBuilder.SEED, prompt.messages.take(3))
-        assertEquals(PromptMessage("assistant", "艾拉抬头"), prompt.messages[3])
+        assertEquals(PromptBuilder.SEED, prompt.messages.take(3).map { it.copy(cache = false) })
+        assertTrue("开局对话末尾打断点", prompt.messages[2].cache)
+        assertEquals(PromptMessage("assistant", "艾拉抬头"), prompt.messages[3].copy(cache = false))
         assertEquals("【附加要求】\n保持第三人称\n\n【本轮演出指引】\n你好", prompt.messages.last().text)
     }
 

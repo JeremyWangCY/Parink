@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,26 +60,32 @@ class BookEditsTest {
         )
         val regex = Json.parseToJsonElement("""[{"scriptName":"状态","findRegex":"/<s>/g","replaceString":"{{体力}}"}]""") as kotlinx.serialization.json.JsonArray
         val run = Workbench.Run("m", guidance = Workbench.Guidance("p", "w", "u", "s"), book = book, regex = regex)
-        val (fixed, changes) = Workbench.fix(
+        val patch = Workbench.fix(
             Workbench.parseJson(
                 """{"guidance":{"write":"新的正文要求"},
                 "book":[{"index":0,"action":"edit","content":"卡塞尔学院在芝加哥"},{"index":3,"action":"edit","constant":true},{"index":2,"action":"drop"}],
                 "regex":[{"index":0,"action":"edit","replaceString":"体力 {{stat_data.体力.0}}"}],"note":"修状态栏"}""",
             ),
             run, entries, null,
-        )!!
+        )
+        val fixed = patch.run
         assertEquals("新的正文要求", fixed.guidance!!.write)
         assertEquals("p", fixed.guidance!!.plan)
-        assertTrue(changes.contains("修状态栏"))
+        assertEquals("修状态栏", patch.note)
+        assertTrue(patch.rejected.isEmpty())
         val applied = BookEdits.apply(card.book, fixed.book)!!.entries
         assertEquals(listOf("学校"), applied[0].keys)
         assertEquals("卡塞尔学院在芝加哥", applied[0].content)
         assertFalse(applied[2].enabled)
         assertTrue(applied[3].constant && applied[3].comment == "艾拉")
         assertTrue(fixed.regex.toString().contains("stat_data.体力.0") && fixed.regex.toString().contains("/<s>/g"))
-        assertNull(Workbench.fix(Workbench.parseJson("""{"note":"开场白改不了"}"""), run, entries, null))
-        assertThrows(IllegalArgumentException::class.java) { Workbench.fix(Workbench.parseJson("""{"book":[{"index":9,"action":"drop"}]}"""), run, entries, null) }
-        val removed = Workbench.fix(Workbench.parseJson("""{"book":[{"index":3,"action":"drop"}]}"""), run, entries, null)!!.first
+        assertTrue(Workbench.fix(Workbench.parseJson("""{"note":"开场白改不了"}"""), run, entries, null).changes.isEmpty())
+        // 坏的一条只丢它自己，记下哪条、为什么。
+        val bad = Workbench.fix(Workbench.parseJson("""{"book":[{"index":9,"action":"drop"}]}"""), run, entries, null)
+        assertEquals("世界书", bad.rejected.single().part)
+        assertTrue(bad.rejected.single().error, "序号 9" in bad.rejected.single().error)
+        assertSame(run.book, bad.run.book)
+        val removed = Workbench.fix(Workbench.parseJson("""{"book":[{"index":3,"action":"drop"}]}"""), run, entries, null).run
         assertEquals(3, BookEdits.apply(card.book, removed.book)!!.entries.size)
     }
 

@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StoryScripts
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +62,8 @@ fun WritingPanel(app: GoRPApp) {
     val tones = LocalTones.current
     val skills by app.skills.all.collectAsStateWithLifecycle()
     val scripts by app.scripts.names.collectAsStateWithLifecycle()
-    var editing by remember { mutableStateOf<WritingSkills.Skill?>(null) }
+    // 正在编辑的：（阶段, Skill）。每个阶段的 Skill 在自己的目录里，同名互不相干。
+    var editing by remember { mutableStateOf<Pair<String, StagePresets.Entry>?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -82,19 +83,22 @@ fun WritingPanel(app: GoRPApp) {
         }
     }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        item {
-            Group {
-                skills.forEachIndexed { index, skill ->
-                    GroupRow(
-                        skill.name,
-                        first = index == 0,
-                        subtitle = skill.description,
-                        badge = if (skill.builtin) ({ Tag("内置") }) else null,
-                        leading = { Monogram("", Icons.Outlined.EditNote) },
-                        onClick = { editing = skill },
-                    )
+        StagePresets.STAGES.forEach { stage ->
+            val list = skills[stage].orEmpty()
+            item(key = stage) {
+                Group {
+                    list.forEachIndexed { index, skill ->
+                        GroupRow(
+                            skill.name,
+                            first = index == 0,
+                            subtitle = skill.description,
+                            badge = if (skill.builtin) ({ Tag("内置") }) else null,
+                            leading = { Monogram("", Icons.Outlined.EditNote) },
+                            onClick = { editing = stage to skill },
+                        )
+                    }
+                    AddRow("添加${StagePresets.label(stage)} 条目", first = list.isEmpty()) { editing = stage to StagePresets.Entry("") }
                 }
-                AddRow("添加写作 Skill", first = skills.isEmpty()) { editing = WritingSkills.Skill("") }
             }
         }
         item {
@@ -114,12 +118,12 @@ fun WritingPanel(app: GoRPApp) {
             }
         }
     }
-    editing?.let { skill ->
+    editing?.let { (stage, skill) ->
         SkillEditor(
-            app, skill,
+            app, stage, skill,
             onDismiss = { editing = null },
-            onSave = { app.skills.save(it, skill.name.takeIf { name -> name.isNotBlank() && name != it.name }); editing = null },
-            onDelete = if (skill.name.isNotBlank() && !skill.builtin) ({ app.skills.delete(skill.name); editing = null }) else null,
+            onSave = { app.skills.save(stage, it, skill.name.takeIf { name -> name.isNotBlank() && name != it.name }); editing = null },
+            onDelete = if (skill.name.isNotBlank() && !skill.builtin) ({ app.skills.delete(stage, skill.name); editing = null }) else null,
         )
     }
     deleting?.let { name ->

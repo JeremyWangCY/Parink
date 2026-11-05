@@ -32,6 +32,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -206,7 +207,7 @@ private fun state(run: Workbench.Run, status: Workbench.Status, step: Step): Pro
 private fun StepTile(run: Workbench.Run, status: Workbench.Status, step: Step, expanded: Boolean, modifier: Modifier, onView: () -> Unit) {
     val current = status.step == step
     // 用量小字跟在步骤下面；展开的一步再写正在做的事或错在哪。
-    val spent = run.spent[step.name]?.let(::short)
+    val spent = listOfNotNull(run.spent[step.name]?.let(::short), run.issues[step.name]?.let(::tally)).joinToString(" · ").ifEmpty { null }
     val note = if (!expanded) spent
     else listOfNotNull(spent, if (current && status.running) status.action else run.errors[step.name] ?: status.error?.takeIf { current }).joinToString(" · ").ifEmpty { null }
     StatusTile(step.label, state(run, status, step), detail(run, step), note, expanded, enabled = done(run, step) && step != Step.SAVE, modifier = modifier, onClick = onView)
@@ -217,10 +218,10 @@ private class Origin(val card: CharacterCard?, val template: List<Sheet>)
 
 /** 各步改了什么：世界书、正则、记录表、开场白逐条对照原卡；没有可对照的返回 null。 */
 private fun changes(run: Workbench.Run, origin: Origin, step: Step): List<StepChanges.Change>? = when (step) {
-    Step.BOOK -> run.book?.ifEmpty { null }?.let { StepChanges.book(origin.card?.book?.entries.orEmpty(), it) }
-    Step.REGEX -> run.regex?.let { StepChanges.regex(origin.card?.extensions?.get("regex_scripts") as? JsonArray, it) }
-    Step.SHEETS -> run.sheetPlan?.takeIf { run.sheets != null }?.let { StepChanges.sheets(it, origin.template, run.sheets) }
-    Step.OPENING -> run.openings?.let { StepChanges.openings(origin.card?.openings.orEmpty(), it) }
+    Step.BOOK -> run.book?.ifEmpty { null }?.let { StepChanges.book(origin.card?.book?.entries.orEmpty(), it, run.before?.book.orEmpty()) }
+    Step.REGEX -> run.regex?.let { StepChanges.regex(run.before?.regex ?: origin.card?.extensions?.get("regex_scripts") as? JsonArray, it) }
+    Step.SHEETS -> run.sheetPlan?.takeIf { run.sheets != null }?.let { StepChanges.sheets(it, run.before?.sheets ?: origin.template, run.sheets) }
+    Step.OPENING -> run.openings?.let { StepChanges.openings(origin.card?.openings.orEmpty(), it, run.before?.openings.orEmpty()) }
     else -> null
 }
 
@@ -246,7 +247,7 @@ private fun StepOutput(
     val all = remember(run, origin) { STEPS.associateWith { changes(run, origin, it) } }
     val summary = StepChanges.summary(listOf("世界书" to Step.BOOK, "正则" to Step.REGEX, "表" to Step.SHEETS, "开场白" to Step.OPENING).map { (name, s) -> name to all[s].orEmpty() })
     val fields = profile?.let { fields(it, step) }
-    val copy = all[step]?.let { run.errors[step.name]?.let { e -> "✗ $e\n\n" }.orEmpty() + StepChanges.describe(it) + log(run, step) } ?: view(run, profile, step)
+    val copy = all[step]?.let { problems(run, step) + StepChanges.describe(it) + log(run, step) } ?: view(run, profile, step)
     OutputSheet(
         steps, step, label = { it.label }, onSelect = { step = it }, tabsEnabled = draft == null,
         summary = summary, footnote = run.spent[step.name]?.brief().orEmpty(), onDismiss = onDismiss,
@@ -263,7 +264,11 @@ private fun StepOutput(
         },
     ) { shown ->
         val values = draft
-        run.errors[shown.name]?.let { ErrorLine(it, maxLines = Int.MAX_VALUE) }
+        val issues = run.issues[shown.name]
+        val counted = issues?.let(::tally)
+        if (issues != null && counted != null) Block(counted, MaterialTheme.colorScheme.error) {
+            issues.messages.asReversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        } else run.errors[shown.name]?.let { ErrorLine(it, maxLines = Int.MAX_VALUE) }
         val changes = all[shown]
         when {
             values != null && fields != null && shown == step -> fields.forEachIndexed { index, (name, _) ->
@@ -299,6 +304,11 @@ private fun Rounds(fixes: List<Workbench.Fix>) {
             round.tried?.let { Faint("试修：" + it.joinToString("、").ifEmpty { "无" }) } ?: Faint("试修：${round.before} 项")
             if (round.fixed.isNotEmpty()) Text("修好：" + round.fixed.joinToString("、"), style = MaterialTheme.typography.bodySmall, color = good)
             if (round.discarded == null) BodyText(round.changes)
+            round.tries.forEachIndexed { index, (applied, rejected) ->
+                Faint((if (index == 0) "产出" else "重试 $index") + "：采纳 " + applied.joinToString("、").ifEmpty { "无" })
+                rejected.forEach { Text("退回 $it", style = MaterialTheme.typography.labelSmall, color = error) }
+            }
+            round.dropped.forEach { Text("丢掉 $it", style = MaterialTheme.typography.bodySmall, color = error) }
             round.left.forEach { left -> CheckItem(false, left.substringBefore('：'), left.substringAfter('：', "")) }
         }
     }
@@ -306,20 +316,20 @@ private fun Rounds(fixes: List<Workbench.Fix>) {
 
 /** 能改的产出：阶段要求四段、结构分析，改的是存下的改造结果。 */
 private fun fields(profile: CardProfiles.Profile, step: Step): List<Pair<String, String>>? = when (step) {
-    Step.GUIDE -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "总结" to profile.summary)
+    Step.GUIDE -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "总结" to profile.summary, "评审" to profile.reviewGuide)
     Step.ANALYZE -> listOf("结构分析" to profile.analysis)
     else -> null
 }
 
 private fun apply(profile: CardProfiles.Profile, step: Step, values: List<String>): CardProfiles.Profile = when (step) {
-    Step.GUIDE -> profile.copy(plan = values[0], write = values[1], update = values[2], summary = values[3])
+    Step.GUIDE -> profile.copy(plan = values[0], write = values[1], update = values[2], summary = values[3], reviewGuide = values[4])
     Step.ANALYZE -> profile.copy(analysis = values[0])
     else -> profile
 }
 
 /** 正文：存过的阶段要求、结构分析以改造结果为准（可能手改过）。 */
 private fun body(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String = when {
-    profile != null && step == Step.GUIDE -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}"
+    profile != null && step == Step.GUIDE -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}" + profile.reviewGuide.takeIf(String::isNotBlank)?.let { "\n\n【评审】\n$it" }.orEmpty()
     profile != null && step == Step.ANALYZE -> profile.analysis
     step == Step.SHEETS -> run.sheets?.joinToString("\n\n") { sheet ->
         sheet.name + "\n" + sheet.schema.columns.filter { it.name != "row_id" }.joinToString("、") { it.label } + sheet.note.trim().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
@@ -331,7 +341,19 @@ private fun log(run: Workbench.Run, step: Step) = run.log[step.name]?.joinToStri
 
 /** 复制用的全文：错误、正文、过程。 */
 private fun view(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String =
-    run.errors[step.name]?.let { "✗ $it\n\n" }.orEmpty() + body(run, profile, step) + log(run, step)
+    problems(run, step) + body(run, profile, step) + log(run, step)
+
+/** 复制时顶上的出错记录：有次数就写次数和原文，没有就写最后一次错误。 */
+private fun problems(run: Workbench.Run, step: Step): String {
+    val issues = run.issues[step.name]
+    val counted = issues?.let(::tally)
+    if (issues != null && counted != null) return counted + issues.messages.joinToString("") { "\n✗ $it" } + "\n\n"
+    return run.errors[step.name]?.let { "✗ $it\n\n" }.orEmpty()
+}
+
+/** 「出错 2 次 · 重试 1 次」；都没有时为 null。 */
+private fun tally(issues: Workbench.Issues): String? =
+    listOfNotNull("出错 ${issues.errors} 次".takeIf { issues.errors > 0 }, "重试 ${issues.retries} 次".takeIf { issues.retries > 0 }).joinToString(" · ").ifEmpty { null }
 
 /** 「12k/1.2k 80% 45s」：格子里放得下的用量。 */
 private fun short(spent: Spent): String {
@@ -390,7 +412,7 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
     Step.VERIFY -> run.review?.sortedBy { it.pass }?.joinToString("\n") { (if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty()
     Step.READ -> run.notes.mapIndexed { index, note -> "【${index + 1}】\n$note" }.joinToString("\n\n")
     Step.ANALYZE -> run.analysis.orEmpty()
-    Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}" }.orEmpty()
+    Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
     Step.BOOK -> run.book?.ifEmpty { null }?.let(BookEdits::describe) ?: "不改"
     Step.REGEX -> run.regex?.joinToString("\n") { item ->
         val obj = item as? JsonObject
@@ -402,6 +424,8 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
             (round.discarded?.let { "\n回修被丢弃：$it" } ?: ((if (round.reverted) "\n没减少未过项，已撤回" else "") + "\n" + round.changes)) +
             round.tried?.let { "\n试修：" + it.joinToString("、") }.orEmpty() +
             round.fixed.takeIf { it.isNotEmpty() }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
+            round.tries.withIndex().joinToString("") { (index, t) -> "\n" + (if (index == 0) "产出" else "重试 $index") + "：采纳 " + t.first.joinToString("、").ifEmpty { "无" } + t.second.joinToString("") { "\n  退回 $it" } } +
+            round.dropped.joinToString("") { "\n丢掉 $it" } +
             round.left.joinToString("") { "\n✗ $it" }
     }.ifEmpty { "验收全部通过，不用回修" }
     Step.OPENING -> run.openings?.entries?.joinToString("\n\n") { "【${it.key}】\n${it.value}" } ?: "开场白不用改"

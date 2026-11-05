@@ -21,8 +21,9 @@ internal object StepChanges {
 
     data class Change(val mark: Mark, val word: String, val title: String, val reason: String = "", val fields: List<Field> = emptyList())
 
-    fun book(entries: List<WorldEntry>, edits: List<BookEdits.Edit>?): List<Change> = edits.orEmpty().map { edit ->
-        val entry = edit.index?.let(entries::getOrNull)
+    /** [snapshot] 是初始化时存下的原条目（序号 → 条目），有就以它为准，没有再拿现在的卡对照。 */
+    fun book(entries: List<WorldEntry>, edits: List<BookEdits.Edit>?, snapshot: Map<Int, JsonObject> = emptyMap()): List<Change> = edits.orEmpty().map { edit ->
+        val entry = edit.index?.let { index -> snapshot[index]?.let(WorldEntry::from) ?: entries.getOrNull(index) }
         val title = (edit.index?.let { "$it " }.orEmpty()) + edit.comment.ifBlank { str(edit.fields, "comment") }
         when (edit.action) {
             "add" -> Change(Mark.ADD, "新增", str(edit.fields, "comment"), edit.reason, bookFields(null, edit.fields))
@@ -106,9 +107,10 @@ internal object StepChanges {
     private fun labels(sheet: Sheet) = sheet.schema.columns.filter { it.name != "row_id" }.map { it.label }
 
     /** 开场白：改写了的逐个给原文和改写后的对照。 */
-    fun openings(original: List<Opening>, rewritten: Map<String, String>?): List<Change> = rewritten.orEmpty().map { (id, text) ->
+    /** [snapshot] 是改写前存下的原文（id → 原文），有就以它为准。 */
+    fun openings(original: List<Opening>, rewritten: Map<String, String>?, snapshot: Map<String, String> = emptyMap()): List<Change> = rewritten.orEmpty().map { (id, text) ->
         val index = original.indexOfFirst { it.id == id }
-        Change(Mark.EDIT, "改写", if (index >= 0) "开场白 ${index + 1}" else id, fields = listOf(Field("", original.getOrNull(index)?.text.orEmpty(), text, long = true)))
+        Change(Mark.EDIT, "改写", if (index >= 0) "开场白 ${index + 1}" else id, fields = listOf(Field("", snapshot[id] ?: original.getOrNull(index)?.text.orEmpty(), text, long = true)))
     }
 
     /** 「+3 ~12 −2」：只数增改删，保留不算。 */
@@ -132,15 +134,29 @@ internal object StepChanges {
     }
 
     /** 回修一轮：试着修哪几项、修好了哪几项、还剩哪些（带原因）；整轮作废时给出原文。 */
-    data class Round(val number: Int, val before: Int, val after: Int, val tried: List<String>?, val fixed: List<String>, val left: List<String>, val discarded: String?, val reverted: Boolean, val changes: String)
+    data class Round(
+        val number: Int, val before: Int, val after: Int, val tried: List<String>?, val fixed: List<String>, val left: List<String>,
+        val discarded: String?, val reverted: Boolean, val changes: String,
+        /** 每次产出：采纳了哪些、退回了哪些（「部分 名字：错误」）。 */
+        val tries: List<Pair<List<String>, List<String>>> = emptyList(),
+        /** 重试完仍没过校验、最后丢掉的项。 */
+        val dropped: List<String> = emptyList(),
+    )
 
     fun rounds(fixes: List<Workbench.Fix>): List<Round> = fixes.mapIndexed { index, fix ->
-        // 每轮试修的是上一轮剩下的；第一轮之前的未过项没单独存，只知道个数。
-        val tried = (if (index == 0) null else fixes[index - 1].failed.map(::item)) ?: fix.failed.takeIf { fix.after == fix.before }?.map(::item)
+        // 这轮要修的项有记录就用记录；旧进度没有，按上一轮剩下的推，第一轮只知道个数。
+        val tried = fix.targets.ifEmpty { null }?.map(::item)
+            ?: (if (index == 0) null else fixes[index - 1].failed.map(::item)) ?: fix.failed.takeIf { fix.after == fix.before }?.map(::item)
         val discarded = fix.changes.removePrefix(INVALID).takeIf { fix.changes.startsWith(INVALID) }
         val fixed = tried.orEmpty() - fix.failed.map(::item).toSet()
-        Round(index + 1, fix.before, fix.after, tried, if (discarded != null || !fix.kept) emptyList() else fixed, fix.failed, discarded, !fix.kept && discarded == null, fix.changes)
+        Round(
+            index + 1, fix.before, fix.after, tried, if (discarded != null || !fix.kept) emptyList() else fixed, fix.failed, discarded, !fix.kept && discarded == null, fix.changes,
+            tries = fix.tries.map { it.applied to it.rejected.map(::rejected) },
+            dropped = fix.rejected.map(::rejected),
+        )
     }
+
+    private fun rejected(item: Workbench.Rejected) = "${item.part} ${item.name}：${item.error}"
 
     /** 「项目：原因」里的项目名。 */
     private fun item(text: String) = text.substringBefore('：')

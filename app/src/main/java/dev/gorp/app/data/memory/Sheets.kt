@@ -47,6 +47,17 @@ data class Schema(val table: String, val label: String, val columns: List<Column
         private val SINGLE = Regex("""CHECK\s*\(\s*row_id\s*=\s*1\s*\)""", RegexOption.IGNORE_CASE)
         private val RANGE = Regex("""CHECK\s*\(\s*row_id\s+BETWEEN\s+1\s+AND\s+(\d+)\s*\)""", RegexOption.IGNORE_CASE)
 
+        /**
+         * row_id 是程序用的内部列，不要模型负责：建表语句里没有就补在第一列（紧跟 CREATE TABLE 那一行）。
+         * 有了就原样返回；不是建表语句也原样返回，交给 [parse] 报错。
+         */
+        fun withRowId(ddl: String): String {
+            val head = HEAD.find(ddl) ?: return ddl
+            val body = ddl.substring(head.range.last + 1)
+            if (body.lines().any { line -> COLUMN.find(line)?.groupValues?.get(1)?.equals(ROW_ID, ignoreCase = true) == true }) return ddl
+            return ddl.substring(0, head.range.last + 1) + "\n  row_id INTEGER PRIMARY KEY," + body
+        }
+
         fun parse(ddl: String): Schema {
             val head = HEAD.find(ddl) ?: throw IllegalArgumentException("不是建表语句")
             var maxRows: Int? = null

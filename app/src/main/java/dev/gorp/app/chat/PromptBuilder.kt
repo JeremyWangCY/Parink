@@ -53,10 +53,13 @@ object PromptBuilder {
     )
 
     /** 不跑模板的组装：模板原样保留。 */
-    fun build(card: CharacterCard, userName: String, history: List<Turn>, preset: Preset? = null, persona: String = ""): Prompt {
+    fun build(
+        card: CharacterCard, userName: String, history: List<Turn>, preset: Preset? = null, persona: String = "",
+        lead: String? = null, legacyWorld: Boolean = false,
+    ): Prompt {
         val latestUser = history.indexOfLast { it.role == "user" }
         val activation = WorldBook.activate(card.book, scanSources(history, latestUser))
-        return assemble(card, activation, history, latestUser, segments(card, userName, history, activation, TemplateVariables(), preset, persona), preset = preset)
+        return assemble(card, activation, history, latestUser, segments(card, userName, history, activation, TemplateVariables(), preset, persona), preset = preset, lead = lead, legacyWorld = legacyWorld)
     }
 
     /**
@@ -73,6 +76,10 @@ object PromptBuilder {
         notes: String? = null,
         preset: Preset? = null,
         persona: String = "",
+        /** 正文的常驻部分（开着的预设条目、本卡要求、人称），放在最前面。 */
+        lead: String? = null,
+        /** 卡设置「世界书按原位置」：打开时本轮触发的条目照 ST 放回 worldInfoBefore/After，关着挪到历史末尾。 */
+        legacyWorld: Boolean = false,
     ): Built {
         val latestUser = history.indexOfLast { it.role == "user" }
         val scan = scanSources(history, latestUser)
@@ -82,13 +89,13 @@ object PromptBuilder {
             val texts = segments(card, userName, history, activation, variables, preset, persona)
             val pending = texts.filterValues { "<%" in it }
             val activated = activation.constant + activation.triggered
-            if (templates == null || pending.isEmpty()) return Built(assemble(card, activation, history, latestUser, texts, notes, preset), null, emptyList(), activated)
+            if (templates == null || pending.isEmpty()) return Built(assemble(card, activation, history, latestUser, texts, notes, preset, lead, legacyWorld), null, emptyList(), activated)
             val result = templates.render(job(card, userName, history, variables, pending, chatId))
             val active = (activation.constant + activation.triggered).map { WorldBook.uid(card.book!!, it) }.toSet()
             val more = result.activated.toSet() - forced - active
             if (more.isEmpty() || pass == PASSES) {
                 val rendered = texts.mapValuesTo(LinkedHashMap()) { (id, text) -> result.outputs[id] ?: text }
-                return Built(assemble(card, activation, history, latestUser, rendered, notes, preset), result.variables, result.errors, activated)
+                return Built(assemble(card, activation, history, latestUser, rendered, notes, preset, lead, legacyWorld), result.variables, result.errors, activated)
             }
             forced = forced + more
         }
@@ -213,10 +220,15 @@ object PromptBuilder {
         texts: Map<String, String>,
         notes: String?,
         preset: Preset,
+        lead: String? = null,
+        legacyWorld: Boolean = false,
     ): Prompt {
         val text = { id: String -> texts[id].orEmpty().trim() }
         val entries = WorldBook.promptOrder(activation.constant + activation.triggered)
-        val wi = { positions: Set<Int> -> entries.filter { WorldBook.placement(it) in positions }.map { text(entryId(card, it)) }.filter(String::isNotEmpty) }
+        // 本轮触发的条目每轮都变：默认不放进前面的 worldInfo 块（那会把后面整段历史的缓存都打掉），挪到末尾按深度 0 注入；
+        // 条目自己指定按深度注入的照原样。兼容开关打开时一切照 ST。
+        val moved = if (legacyWorld) emptySet() else activation.triggered.filter { WorldBook.placement(it) != 4 }.toSet()
+        val wi = { positions: Set<Int> -> entries.filter { WorldBook.placement(it) in positions && it !in moved }.map { text(entryId(card, it)) }.filter(String::isNotEmpty) }
         val out = mutableListOf<PromptMessage>()
         val add = { role: String, body: String -> if (body.isNotBlank()) out += PromptMessage(role, body) }
         val block = { list: List<String> -> if (list.isNotEmpty()) add("system", preset.wiFormat.replace("{0}", list.joinToString("\n"))) }
@@ -242,11 +254,15 @@ object PromptBuilder {
                     val injections = buildList {
                         preset.enabled.filter { !it.marker && it.position == 1 }.forEach { add(Injection(it.depth, it.role, it.order, text(PRESET + it.identifier))) }
                         entries.filter { WorldBook.placement(it) == 4 }.forEach { add(Injection(WorldBook.depth(it), WorldBook.role(it), it.insertionOrder, text(entryId(card, it)))) }
+                        entries.filter { it in moved }.forEach { add(Injection(0, "system", it.insertionOrder, text(entryId(card, it)))) }
                         depthPrompt(card)?.let(::add)
                         notes?.let { add(Injection(0, "system", 0, it)) }
                     }.filter { it.text.isNotEmpty() }
+                    // 断点：历史之前的最后一条（前面整段每轮一样），和历史里最后一条 assistant（下一轮只往后追加）。
+                    if (out.isNotEmpty()) out[out.lastIndex] = out.last().copy(cache = true)
+                    val lastReply = history.indexOfLast { it.role != "user" }
                     val chat = history.mapIndexed { index, turn ->
-                        if (turn.role == "user") PromptMessage("user", text("msg:$index")) else PromptMessage("assistant", texts["msg:$index"].orEmpty())
+                        if (turn.role == "user") PromptMessage("user", text("msg:$index")) else PromptMessage("assistant", texts["msg:$index"].orEmpty(), cache = index == lastReply)
                     }
                     // 距末尾 depth 楼的位置插入；同一深度按 system、user、assistant 各合成一条。
                     for (index in 0..chat.size) {
@@ -261,7 +277,7 @@ object PromptBuilder {
             }
         }
         val messages = if (preset.squash) squash(out) else out
-        return Prompt("", messages, preset.sampling)
+        return Prompt(lead.orEmpty(), messages, preset.sampling)
     }
 
     /** 人物卡的 depth_prompt（角色备注）。 */
@@ -275,7 +291,7 @@ object PromptBuilder {
     internal fun squash(messages: List<PromptMessage>): List<PromptMessage> = buildList {
         for (message in messages) {
             val last = lastOrNull()
-            if (last != null && last.role == "system" && message.role == "system") set(lastIndex, last.copy(text = last.text + "\n" + message.text))
+            if (last != null && last.role == "system" && message.role == "system") set(lastIndex, last.copy(text = last.text + "\n" + message.text, cache = last.cache || message.cache))
             else add(message)
         }
     }
@@ -288,8 +304,10 @@ object PromptBuilder {
         texts: Map<String, String>,
         notes: String? = null,
         preset: Preset? = null,
+        lead: String? = null,
+        legacyWorld: Boolean = false,
     ): Prompt {
-        if (preset != null) return presetAssemble(card, activation, history, texts, notes, preset)
+        if (preset != null) return presetAssemble(card, activation, history, texts, notes, preset, lead, legacyWorld)
         val text = { id: String -> texts[id].orEmpty().trim() }
         // 只写变量、不产出文字的模板条目渲染完是空的，不占位置。
         val entries = { list: List<WorldEntry> -> list.map { text(entryId(card, it)) }.filter(String::isNotEmpty) }
@@ -298,6 +316,7 @@ object PromptBuilder {
 
         val system = buildList {
             add(STORY)
+            lead?.takeIf(String::isNotBlank)?.let(::add)
             add(
                 buildList {
                     add("【故事设定 · 人物卡】\n名字: ${card.name}")
@@ -310,17 +329,20 @@ object PromptBuilder {
             if (card.mesExample.isNotBlank()) add("【文风示例】\n" + text(EXAMPLE))
             if (card.systemPrompt.isNotBlank()) add("【人物卡系统提示】\n" + text(SYSTEM))
             if (constant.isNotEmpty()) add("【常驻世界书】\n" + constant.joinToString("\n\n"))
+            if (legacyWorld && triggered.isNotEmpty()) add("【本轮世界书上下文】\n" + triggered.joinToString("\n\n"))
         }.joinToString("\n\n")
 
         val tail = buildList {
-            if (triggered.isNotEmpty()) add("【本轮世界书上下文】\n" + triggered.joinToString("\n\n"))
+            if (!legacyWorld && triggered.isNotEmpty()) add("【本轮世界书上下文】\n" + triggered.joinToString("\n\n"))
             if (card.postHistoryInstructions.isNotBlank()) add("【附加要求】\n" + text(POST_HISTORY))
             notes?.let(::add)
         }
-        val messages = SEED + history.mapIndexed { index, turn ->
+        // 断点：开局对话末尾（system 和开局每轮一样），和历史里最后一条 assistant。
+        val lastReply = history.indexOfLast { it.role != "user" }
+        val messages = SEED.dropLast(1) + SEED.last().copy(cache = true) + history.mapIndexed { index, turn ->
             val body = if (turn.role == "user") text("msg:$index") else texts["msg:$index"].orEmpty()
             if (index == latestUser && tail.isNotEmpty()) PromptMessage("user", tail.joinToString("\n\n") + "\n\n【本轮演出指引】\n" + body)
-            else PromptMessage(if (turn.role == "user") "user" else "assistant", body)
+            else PromptMessage(if (turn.role == "user") "user" else "assistant", body, cache = index == lastReply)
         }
         return Prompt(system, messages)
     }

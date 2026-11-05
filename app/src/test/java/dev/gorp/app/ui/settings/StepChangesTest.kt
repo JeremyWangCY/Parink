@@ -94,4 +94,23 @@ class StepChangesTest {
         assertEquals("建表语句不合法", rounds[2].discarded)
         assertEquals(emptyList<String>(), rounds[2].fixed)
     }
+
+    @Test fun snapshotsAndFixRecordsWin() {
+        val edits = listOf(BookEdits.Edit("edit", 0, "地点", fields = obj("content" to "新内容")))
+        // 现在的卡已经被改过，快照里才是原样。
+        val changes = StepChanges.book(entries, edits, mapOf(0 to obj("comment" to "地点", "content" to "快照原文")))
+        assertEquals("快照原文", changes.single().fields.single().before)
+        val opening = StepChanges.openings(listOf(Opening("primary", "现在")), mapOf("primary" to "改写"), mapOf("primary" to "原来"))
+        assertEquals("原来", opening.single().fields.single().before)
+        val fix = Workbench.Fix(
+            2, 1, "改了", kept = true, failed = listOf("乙：还缺"), targets = listOf("甲：缺", "乙：缺"),
+            tries = listOf(Workbench.FixTry(listOf("世界书 条目 1"), listOf(Workbench.Rejected("记录表", "人物", "列名重复")))),
+            rejected = listOf(Workbench.Rejected("记录表", "人物", "列名重复")),
+        )
+        val round = StepChanges.rounds(listOf(fix)).single()
+        assertEquals(listOf("甲", "乙"), round.tried)
+        assertEquals(listOf("甲"), round.fixed)
+        assertEquals(listOf("记录表 人物：列名重复"), round.dropped)
+        assertEquals(listOf("世界书 条目 1") to listOf("记录表 人物：列名重复"), round.tries.single())
+    }
 }

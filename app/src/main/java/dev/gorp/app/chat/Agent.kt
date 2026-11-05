@@ -40,8 +40,9 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         stop: () -> Boolean = { false },
         /** 不为 null 就走流式；工作台传空回调，只为让中转网关一直有数据、不因长时间没响应掐断（504）。 */
         onText: ((String) -> Unit)? = null,
+        onRetry: (String) -> Unit = {},
         parse: (String) -> T,
-    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, parse)
+    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, onRetry, parse)
 
     /** [onText] 收到的是这一轮到目前为止的全文；这一轮转去调工具时收到空串。[stop] 为真（例如用量到了预算）时同工具次数用完：不再给工具。 */
     suspend fun <T> run(
@@ -52,6 +53,8 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         onText: ((String) -> Unit)? = null,
         maxCalls: Int = MAX_CALLS,
         stop: () -> Boolean = { false },
+        /** 产出没过 [parse] 或空着、要交回去重来时，带着原因调一次（工作台记重试次数）。 */
+        onRetry: (String) -> Unit = {},
         parse: (String) -> T,
     ): T {
         val byName = tools.associateBy { it.spec.name }
@@ -94,6 +97,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
             if (reply.text.isBlank()) {
                 feedback = "没有输出（结束原因：${reply.finish ?: "未知"}）"
                 if (++failures >= ATTEMPTS) throw IllegalStateException(feedback)
+                onRetry(feedback!!)
                 nudge(turns, "上次没有输出就停了。直接给出最终结果。")
                 continue
             }
@@ -104,6 +108,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
             } catch (e: Exception) {
                 feedback = e.message ?: e.javaClass.simpleName
                 if (++failures >= ATTEMPTS) throw IllegalStateException(feedback)
+                onRetry(feedback!!)
                 turns += Turn.Assistant(reply.text, emptyList(), null)
                 turns += Turn.User("上面的结果有问题：$feedback\n请修正后重新输出完整结果。")
             }
