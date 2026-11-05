@@ -58,6 +58,8 @@ object EjsAuxiliary {
         val errors = result.errors.toMutableList()
         val rendered = LinkedHashMap<String, String>()
         for ((id, text) in texts) {
+            // 没交给沙箱的（本来就不含 EJS）原样留着，不能要求它也有渲染结果。
+            if (id !in pending) { rendered[id] = text; continue }
             val out = result.outputs[id]
             rendered[id] = when {
                 out == null -> {
