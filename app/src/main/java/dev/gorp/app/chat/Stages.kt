@@ -71,7 +71,7 @@ object Stages {
     ): Prompt = stage(
         base, UPDATE, context,
         buildString {
-            append("【任务：根据新正文更新记录表】\n\n【表格规则】\n").append(Sheets.rules(sheets))
+            append("【任务：根据新正文更新记录表】\n\n【表格规则】\n").append(Sheets.rules(sheets, data))
             append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
@@ -98,7 +98,7 @@ object Stages {
             append("\n【要总结的正文】\n").append(story.trim())
             append("\n\n输出 <summary>300-800 字的纪要</summary>。")
             if (sheets.isNotEmpty()) {
-                append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets))
+                append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets, data))
                 append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             }
             skills(skills, tools = false)?.let { append("\n\n").append(it) }

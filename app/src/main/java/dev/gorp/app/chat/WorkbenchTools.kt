@@ -7,6 +7,8 @@ import dev.gorp.app.chat.Agent.Companion.tool
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.card.WorldEntry
 import dev.gorp.app.data.memory.Schema
+import dev.gorp.app.data.memory.Sheet
+import dev.gorp.app.data.memory.TableSql
 import dev.gorp.app.data.web.Web
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -89,6 +91,8 @@ class WorkbenchTools(
             schema.maxRows?.let { append("（最多 $it 行）") }
             append("\n").append(schema.columns.joinToString("\n") { "- ${it.name}：${it.label}" + if (it.notNull) " 必填" else "" })
             if (bad.isNotEmpty()) append("\n问题：表名和列名要用英文 snake_case：${bad.joinToString()}")
+            // 真在 SQLite 里建一次：CHECK 写法 SQLite 不认时，填表会去掉那条 CHECK 降级建表，这里提前告诉设计者。
+            TableSql.check(listOf(Sheet(schema.label, args.string("ddl")))).forEach { append("\nSQLite：").append(it) }
         }
     }
 

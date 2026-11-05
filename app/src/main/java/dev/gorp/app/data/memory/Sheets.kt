@@ -134,12 +134,22 @@ object Sheets {
     /** 一张表的若干行，中文列名，不带 row_id（前台工具查表用）。 */
     fun rows(sheet: Sheet, rows: List<Row>): String = table(sheet.schema.columns.filter { it.name != ROW_ID }, rows)
 
-    /** 填表规则：每张表的建表语句、规则和示例。 */
-    fun rules(sheets: List<Sheet>): String = sheets.joinToString("\n\n") { sheet ->
-        buildString {
-            append("### ${sheet.name}\n").append(sheet.ddl.trim())
-            if (sheet.note.isNotBlank()) append("\n规则：").append(sheet.note.trim())
-            if (sheet.examples.isNotBlank()) append("\n").append(sheet.examples.trim())
+    /**
+     * 填表规则：每张表的建表语句、规则和示例。给了 [data] 就把规则和示例里的 `{[sql "SELECT …"]}` 宏换成当前表的查询结果
+     * （见 [TableSql.expand]）；不给就原样输出宏（工作台改表设计时要看到宏本身）。
+     */
+    fun rules(sheets: List<Sheet>, data: TableData? = null): String {
+        val texts = sheets.flatMap { listOf(it.note.trim(), it.examples.trim()) }
+        val expanded = if (data == null) texts else TableSql.expand(texts, sheets, data)
+        return sheets.indices.joinToString("\n\n") { i ->
+            val sheet = sheets[i]
+            val note = expanded[i * 2]
+            val examples = expanded[i * 2 + 1]
+            buildString {
+                append("### ${sheet.name}\n").append(sheet.ddl.trim())
+                if (note.isNotBlank()) append("\n规则：").append(note)
+                if (examples.isNotBlank()) append("\n").append(examples)
+            }
         }
     }
 

@@ -957,6 +957,7 @@ class ChatEngine(
             reply = ask(config, prompt)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
+            applied.warnings.forEach { Log.w(TAG, "填表建表：$it") }
             data = applied.data
             if (applied.failures.isEmpty()) break
             feedback = applied.failures.joinToString("\n")
@@ -1042,6 +1043,7 @@ class ChatEngine(
         val sql = Sheets.extract(reply) ?: return
         val applied = TableSql.apply(periodic, data, sql)
         applied.failures.forEach { Log.w(TAG, "纪要表：$it") }
+        applied.warnings.forEach { Log.w(TAG, "纪要表建表：$it") }
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data)) }
     }
 

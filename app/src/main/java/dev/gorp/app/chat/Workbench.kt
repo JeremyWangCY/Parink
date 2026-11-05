@@ -19,6 +19,7 @@ import dev.gorp.app.data.llm.PromptMessage
 import dev.gorp.app.data.memory.Schema
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.SheetStore
+import dev.gorp.app.data.memory.TableSql
 import dev.gorp.app.data.web.Web
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -1276,6 +1277,9 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                     sheet.index.filter { it !in labels }.map { "${sheet.name}.$it" }
                 }
                 add(Check("索引列都在表里", badIndex.isEmpty(), badIndex.joinToString("、")))
+                // 建表语句在 SQLite 里原样建一次、规则里的 {[sql …]} 查询宏跑一次：不认的 CHECK 填表时会被去掉，查询失败会原样写进提示词。
+                val sqlite = TableSql.check(sheets)
+                add(Check("建表语句和查询宏 SQLite 能直接执行", sqlite.isEmpty(), sqlite.joinToString("；")))
             }
             if (Mvu.enabled(card)) {
                 val before = Mvu.rules(card).size
