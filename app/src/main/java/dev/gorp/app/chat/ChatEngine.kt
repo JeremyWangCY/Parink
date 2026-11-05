@@ -131,6 +131,9 @@ class ChatEngine(
     private val rounds = MutableStateFlow<Map<String, Meter.Round>>(emptyMap())
     /** 每个对话最近一轮的计量（只在内存里，重开 App 就没了）。 */
     val lastRounds: StateFlow<Map<String, Meter.Round>> = rounds
+    private val recalls = MutableStateFlow<Map<String, List<Recall.Item>>>(emptyMap())
+    /** 每个对话最近一轮构思召回的记忆（认出来的，带理由和全文）。 */
+    val lastRecalls: StateFlow<Map<String, List<Recall.Item>>> = recalls
     /** 记录表被重填 / 手改后自增：状态面板据此重新读表（手改不改消息，靠它刷新）。 */
     private val tableEdits = MutableStateFlow(0L)
     val tableRevision: StateFlow<Long> = tableEdits
@@ -732,13 +735,17 @@ class ChatEngine(
                 val allTurns = turns(history)
                 val (turns, dropped) = Stages.fitBudget(allTurns.subList(start, allTurns.size))
                 val older = olderSummaries(history.map { it.id }, start + dropped, remembered.summaries)
-                val recall = Stages.memory(older, sheets(chat.cardId), remembered.latestTables, turns.takeLast(RECALL_TURNS).joinToString("\n") { it.text })
+                // 表格条目：蓝灯常驻，绿灯扫玩家这轮输入 + 最近 scanDepth 楼（构思之后再加上构思）。
+                val lights = TableLights.entries(sheets(chat.cardId), remembered.latestTables)
+                val scan = turns.takeLast((card.book?.scanDepth ?: DEFAULT_SCAN) + 1).joinToString("\n") { it.text }
+                val recall = Stages.memory(older, lights, scan)
                 val threads = threadsFile(chatId)?.let { Threads(it, history.size + 1) }
                 val world = PromptBuilder.World.of(base.local, base.message, setup.worldConditions)
                 val tools = if (setup.tools) storyTools(chatId, card, setup, history, base, remembered, sheets(chat.cardId), threads) else null
                 if (tools != null) withContext(Dispatchers.Default) { PromptBuilder.activation(card, turns, world) }.let { activation ->
                     tools.inPrompt = activation.all.map { it.raw }.toSet()
                     tools.overflow = activation.overflow.map { it.raw }.toSet()
+                    tools.tablesInPrompt = TableLights.active(lights, scan).map { it.id }.toSet()
                 }
                 val rewrite = feedback?.let { "【重写要求】玩家对上一版回复不满意，这一版要做到：$it" }
                 // 只有构思查资料；构思关着时正文自己查。
@@ -750,13 +757,20 @@ class ChatEngine(
                     stage(chatId, "插件")
                 } else null
                 val pluginTools = if (tools != null && plugins != null && pluginTurn != null) plugins.tools(pluginTurn) else emptyList()
-                val plan = if (setup.plan.enabled) plan(chatId, card, setup, turns, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world) else null
+                val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = lights.any { it.row != null }) else null
+                val plan = planned?.text
+                // 构思召回的行和本轮扫到的绿灯合并：召回的另起一段（既定事实），表格那段跳过它们，同一行只给一次。
+                val recalled = Recall.of(planned?.recall, lights)
+                if (recalled.unknown.isNotEmpty()) Log.w(TAG, "构思召回里认不出：${recalled.unknown.joinToString("、")}")
+                recalls.update { it + (chatId to recalled.items) }
+                val writeMemory = if (planned == null) recall else Stages.memory(older, lights, scan + "\n" + planned.text, recalled.ids)
                 // 评审开着：正文照样流式请求（不会撞上网关超时，停了也留得住已写的），但只在后台拼，界面只看进度。
                 val hidden = setup.review.enabled
                 state.update { it + (chatId to Generation.writing("", hidden)) }
                 stage(chatId, "正文")
                 val notes = listOfNotNull(
-                    recall,
+                    writeMemory,
+                    Recall.note(recalled),
                     plan?.let { "【本轮构思（参考，不要照抄或复述）】\n$it" },
                     if (Mvu.enabled(card)) lastChanges(history) else null,
                     checkNote,
@@ -866,8 +880,8 @@ class ChatEngine(
     /** 构思阶段：列出相关前情，规划本轮走向。失败不挡正文。 */
     private suspend fun plan(
         chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, recall: String?, guidance: String?, notes: String?, tools: StoryTools?, extra: List<Agent.Tool>,
-        world: PromptBuilder.World = PromptBuilder.World(),
-    ): String? {
+        world: PromptBuilder.World = PromptBuilder.World(), recallOn: Boolean = false,
+    ): Stages.Planned? {
         val config = model(setup, setup.plan)
         if (!config.ready) return null
         state.update { it + (chatId to Generation(phase = "构思")) }
@@ -879,12 +893,12 @@ class ChatEngine(
             val prompt = withContext(Dispatchers.Default) {
                 Stages.plan(
                     context(card, activation, turns, triggered = true), recall, turns.last().text, guidance, tools != null, tools?.catalog(),
-                    stageSkills(StagePresets.PLAN, setup.plan), listOfNotNull(notes, tools?.mustReadNote()).joinToString("\n\n").ifBlank { null },
+                    stageSkills(StagePresets.PLAN, setup.plan), listOfNotNull(notes, tools?.mustReadNote()).joinToString("\n\n").ifBlank { null }, recall = recallOn,
                 )
             }
-            if (tools == null) return Stages.planText(ask(config, prompt))
+            if (tools == null) return Stages.planned(ask(config, prompt))
             agent.run(config, prompt, tools.all + extra, onCall = { label -> state.update { it + (chatId to Generation(phase = "构思 · $label")) } }, maxCalls = PLAN_CALLS) {
-                Stages.planText(it) ?: throw IllegalStateException("构思是空的")
+                Stages.planned(it) ?: throw IllegalStateException("构思是空的")
             }
         } catch (e: CancellationException) {
             throw e
@@ -1501,7 +1515,7 @@ class ChatEngine(
         /** 填表顺手给的候选行动最多留几条。 */
         private const val OPTION_MAX = 8
         /** 按行触发的表在最近几楼里找主键。 */
-        private const val RECALL_TURNS = 4
+        private const val DEFAULT_SCAN = 2
         private const val PLUGIN_FLOORS = 10
         private const val PLUGIN_TEXT = 6000
         private const val PLAN_CALLS = 10

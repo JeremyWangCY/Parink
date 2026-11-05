@@ -28,6 +28,8 @@ data class Sheet(
     val periodic: Boolean = false,
     val keyed: Boolean = false,
     val index: List<String> = emptyList(),
+    /** 模板 exportConfig 的蓝灯 / 绿灯设置；旧数据没有时按 [keyed]、[index] 推（见 TableLights）。 */
+    val export: SheetExport? = null,
 ) {
     val schema: Schema by lazy { Schema.parse(ddl) }
 }
@@ -109,6 +111,7 @@ object Sheets {
                 keyed = export?.flag("enabled") == true && export.flag("splitByRow"),
                 index = (export?.get("extraIndexColumns") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
                     .takeIf { export?.flag("extraIndexEnabled") == true }.orEmpty(),
+                export = SheetExport.from(export),
             ) to (sheet.string("orderNo")?.toIntOrNull() ?: Int.MAX_VALUE)
         }
         if (sheets.isEmpty()) throw IllegalArgumentException("没有找到表（sheet_*）")

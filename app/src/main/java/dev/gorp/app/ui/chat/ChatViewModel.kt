@@ -117,6 +117,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     val generation = engine.generations.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     /** 最近一轮的计量（请求、token、耗时），生成结束后显示在最新一楼下面。 */
     val round = engine.lastRounds.map { it[chatId] }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /** 最近一轮构思召回的记忆，在用量明细里列出来。 */
+    val recalled = engine.lastRecalls.map { it[chatId].orEmpty() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     var title by mutableStateOf("")
         private set

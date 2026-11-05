@@ -33,6 +33,7 @@ import dev.gorp.app.ui.settings.Faint
 import dev.gorp.app.ui.settings.FilledField
 import dev.gorp.app.ui.settings.Group
 import dev.gorp.app.ui.settings.GroupRow
+import dev.gorp.app.ui.settings.Lamp
 import dev.gorp.app.ui.settings.NavRow
 import dev.gorp.app.ui.settings.RowTextPadding
 import dev.gorp.app.ui.settings.SheetActions
@@ -90,7 +91,7 @@ internal fun ChatBookSheet(
                 val list = view.items.filter { it.source == source }
                 if (list.isEmpty() && source != ChatBook.Source.ADDED) return@forEach
                 item(key = "h:${source.name}") {
-                    Faint(source.label + if (list.isNotEmpty()) " · ${list.size}" else "", Modifier.padding(start = 32.dp, top = 12.dp))
+                    Faint(source.label + (if (list.isNotEmpty()) " · ${list.size}" else "") + if (source == ChatBook.Source.TABLE) " · $FROM_TABLES" else "", Modifier.padding(start = 32.dp, top = 12.dp))
                 }
                 item(key = "g:${source.name}") {
                     Group {
@@ -99,6 +100,7 @@ internal fun ChatBookSheet(
                                 titleOf(item),
                                 subtitle = subtitleOf(item),
                                 first = index == 0,
+                                leading = item.blue?.let { blue -> { Lamp(blue) } },
                                 badge = { if (item.id in view.active) Tag("生效中") },
                                 onClick = { editing = item },
                             )
@@ -111,7 +113,7 @@ internal fun ChatBookSheet(
     }
     editing?.let { item ->
         val raw = view?.entries?.get(item.id)
-        if (raw == null) TextSheet(titleOf(item), view?.texts?.get(item.id).orEmpty()) { editing = null }
+        if (raw == null) TextSheet(titleOf(item), view?.texts?.get(item.id).orEmpty(), note = FROM_TABLES.takeIf { item.source == ChatBook.Source.TABLE }) { editing = null }
         else EntrySheet(
             raw = raw,
             canRevert = item.source != ChatBook.Source.ORIGINAL,
@@ -130,15 +132,18 @@ private fun subtitleOf(item: ChatBook.Item) = listOfNotNull(
     item.how.takeIf { item.cond == null }, "${item.chars} 字", "已关闭".takeIf { !item.enabled },
 ).joinToString(" · ")
 
+private const val FROM_TABLES = "来自记录表·只读，改表格请去表格界面"
+
 @Composable
 private fun twoThirds() = (LocalConfiguration.current.screenHeightDp * 2 / 3).dp
 
 /** 只读的全文（记录表）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TextSheet(title: String, text: String, onDismiss: () -> Unit) {
+private fun TextSheet(title: String, text: String, note: String? = null, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         Text(title, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        note?.let { Faint(it, Modifier.padding(start = 24.dp, bottom = 8.dp)) }
         Group(Modifier.padding(bottom = 24.dp)) {
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = twoThirds()).verticalScroll(rememberScrollState()).padding(RowTextPadding))
         }

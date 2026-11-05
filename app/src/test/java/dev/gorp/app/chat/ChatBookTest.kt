@@ -150,8 +150,9 @@ class ChatBookTest {
 
     @Test fun tableEntriesFollowFilling() {
         val before = ChatBook.tables(listOf(people, places), mapOf("people" to listOf(mapOf("row_id" to "1", "name" to "丙", "intro" to "学长"))))
-        assertEquals(listOf("表格/人物/1"), before.map { it.first.id })
-        assertEquals("丙", before.single().first.title)
+        assertEquals(listOf("表格/人物/索引", "表格/人物/1"), before.map { it.first.id })
+        assertEquals("丙", before[1].first.title)
+        assertEquals(listOf(true, false), before.map { it.first.blue })
         val after = ChatBook.tables(
             listOf(people, places),
             mapOf(
@@ -159,11 +160,12 @@ class ChatBookTest {
                 "places" to listOf(mapOf("row_id" to "1", "name" to "图书馆")),
             ),
         )
-        assertEquals(listOf("表格/人物/1", "表格/人物/2", "表格/地点"), after.map { it.first.id })
-        assertTrue(after[0].second.contains("已毕业"))
+        assertEquals(listOf("表格/人物/索引", "表格/人物/1", "表格/人物/2", "表格/地点"), after.map { it.first.id })
+        assertTrue(after[1].second.contains("已毕业"))
         assertTrue(after.all { it.first.source == ChatBook.Source.TABLE })
-        // 按行的表一行一条，不整表常驻。
-        assertTrue(after.filter { it.first.folder == "表格/人物" }.all { !it.second.contains("师姐") || !it.second.contains("学长") })
+        // 按行的表一行一条（绿灯），不整表常驻；不按行的整表一条蓝灯。
+        assertTrue(after.filter { it.first.id.last().isDigit() && it.first.folder == "表格/人物" }.all { !it.second.contains("师姐") || !it.second.contains("学长") })
+        assertEquals(true, after.last().first.blue)
     }
 
     @Test fun catalogShowsConditionAsItsOwnField() {
@@ -172,7 +174,7 @@ class ChatBookTest {
         assertTrue(catalog.contains("2「告白」 条件：好感≥30"))
         assertTrue(catalog.contains("5「推断」 条件：章节=2"))
         assertTrue("〔" !in catalog)
-        assertTrue(catalog.contains("表格/人物（按行，提到才给整行）"))
+        assertTrue(catalog.contains("表格/人物（按行：索引常驻，提到才给整行"))
         val read = runBlocking { tools.all.first { it.spec.name == "read_entries" }.run(obj("""{"ids":"2,4"}""")) }
         assertTrue(read.contains("告白内容") && read.contains("结局内容") && "〔" !in read)
     }

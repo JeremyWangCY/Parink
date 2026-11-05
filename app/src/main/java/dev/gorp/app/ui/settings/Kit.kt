@@ -434,3 +434,9 @@ internal fun Collapsible(
     }
 }
 
+
+/** 世界书条目的灯：[blue] 为真是蓝灯（常驻），否则绿灯（关键词触发）。条目行和表格条目共用。 */
+@Composable
+internal fun Lamp(blue: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(8.dp).clip(CircleShape).background(if (blue) MaterialTheme.colorScheme.primary else LocalTones.current.good))
+}

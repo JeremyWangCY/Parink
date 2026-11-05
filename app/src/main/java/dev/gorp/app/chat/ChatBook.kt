@@ -2,9 +2,7 @@ package dev.gorp.app.chat
 
 import dev.gorp.app.data.card.CharacterBook
 import dev.gorp.app.data.card.WorldEntry
-import dev.gorp.app.data.memory.ROW_ID
 import dev.gorp.app.data.memory.Sheet
-import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -91,6 +89,8 @@ object ChatBook {
         val chars: Int,
         val source: Source,
         val enabled: Boolean = true,
+        /** 蓝灯（常驻）为真、绿灯（关键词）为假；按条件生效的没有灯。 */
+        val blue: Boolean? = null,
     )
 
     const val TABLES = "表格"
@@ -136,24 +136,23 @@ object ChatBook {
             book.entries.indexOf(entry) < originalCount -> Source.EDITED
             else -> Source.ADDED
         }
-        return Item(uid.toString(), folder(entry), entry.comment, cond?.format(), how, WorldBook.content(entry).length, source, entry.enabled)
+        return Item(uid.toString(), folder(entry), entry.comment, cond?.format(), how, WorldBook.content(entry).length, source, entry.enabled, blue = if (cond != null) null else entry.constant)
     }
 
-    /** 记录表在书里的条目：按行触发的表一行一条（标题是主键），其余一张表一条；空表不出现。 */
-    fun tables(sheets: List<Sheet>, data: TableData): List<Pair<Item, String>> = sheets.flatMap { sheet ->
-        val rows = data[sheet.schema.table].orEmpty()
-        if (rows.isEmpty()) return@flatMap emptyList()
-        val folder = "$TABLES/${sheet.name}"
-        if (!sheet.keyed) {
-            val text = Sheets.rows(sheet, rows)
-            return@flatMap listOf(Item(folder, TABLES, sheet.name, null, "表格", text.length, Source.TABLE) to text)
+    /**
+     * 记录表在书里的条目（[TableLights]）：不拆行的表整表一条蓝灯；拆行的表一条蓝灯索引 + 每行一条绿灯（进行中这类常驻行是蓝灯）。
+     * 检定建议这类不进世界书的表、空表不出现。
+     */
+    fun tables(sheets: List<Sheet>, data: TableData): List<Pair<Item, String>> = tables(TableLights.entries(sheets, data))
+
+    fun tables(entries: List<TableLights.Entry>): List<Pair<Item, String>> = entries.map { entry ->
+        val folder = "$TABLES/${entry.sheet}"
+        val how = when {
+            entry.row == null -> "表格·常驻"
+            entry.light == TableLights.Light.BLUE -> "表格·常驻行"
+            else -> entry.keys.joinToString(",", "表格·关键词：").take(KEYS)
         }
-        val key = sheet.schema.key
-        rows.map { row ->
-            val text = Sheets.rows(sheet, listOf(row))
-            val title = key?.let { row[it.name] }?.ifBlank { null } ?: "第 ${row[ROW_ID]} 行"
-            Item("$folder/${row[ROW_ID]}", folder, title, null, "表格·提到才给整行", text.length, Source.TABLE) to text
-        }
+        Item(entry.id, folder, entry.title, null, how, entry.text.length, Source.TABLE, blue = entry.light == TableLights.Light.BLUE) to entry.text
     }
 
     private const val KEYS = 60

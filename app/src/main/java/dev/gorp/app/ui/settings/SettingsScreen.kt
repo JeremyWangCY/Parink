@@ -157,7 +157,7 @@ private fun SettingsRoot(app: GoRPApp, onOpen: (Int) -> Unit) {
     val values = mapOf(
         0 to remember(models) { app.settings.config.label },
         1 to (preset?.name ?: "不用"),
-        2 to (sheets ?: "不填"),
+        2 to sheets.ifEmpty { "不填" },
         8 to "全部对话的插图",
     )
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {

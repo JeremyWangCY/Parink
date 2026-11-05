@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,7 +80,7 @@ fun SheetList(store: SheetStore) {
                     "不填表",
                     first = true,
                     leading = { Monogram("", Icons.Outlined.Block) },
-                    trailing = { DefaultMark(active == null) { store.select(null) } },
+                    trailing = { DefaultMark(active.isEmpty()) { store.select(null) } },
                     onClick = { store.select(null) },
                 )
                 names.forEach { name ->
@@ -89,7 +90,11 @@ fun SheetList(store: SheetStore) {
                         subtitle = sheets?.joinToString("、") { it.name },
                         leading = { Monogram(sheets?.size?.toString() ?: name) },
                         trailing = {
-                            IconButton(onClick = { deleting = name }) { Icon(Icons.Outlined.Delete, contentDescription = "删除模板", tint = tones.faint) }
+                            IconButton(onClick = {
+                                val copied = runCatching { store.copy(name) }
+                                Toast.makeText(context, copied.fold({ "已另存为：$it" }, { "另存失败：${it.message}" }), Toast.LENGTH_SHORT).show()
+                            }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "另存副本", tint = tones.faint) }
+                            if (name != SheetStore.BUILTIN) IconButton(onClick = { deleting = name }) { Icon(Icons.Outlined.Delete, contentDescription = "删除模板", tint = tones.faint) }
                             DefaultMark(active == name) { store.select(name) }
                         },
                         onClick = { viewing = name },

@@ -145,7 +145,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     if (profile?.sheets != null && setup.profile && setup.sheets != "") "改造" else setup.sheets,
                     buildList {
                         if (profile?.sheets != null && setup.profile) add("改造" to "改造版")
-                        add(null to "默认（${defaultSheets ?: "无"}）")
+                        add(null to "默认（${defaultSheets.ifEmpty { "无" }}）")
                         add("" to "不填表")
                         addAll(sheetNames.map { it to it })
                     },

@@ -182,6 +182,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var selecting by remember { mutableStateOf<MessageEntity?>(null) }
     var plugging by remember { mutableStateOf(false) }
     val round by model.round.collectAsStateWithLifecycle()
+    val recalled by model.recalled.collectAsStateWithLifecycle()
     val galleryAll by model.gallery.collectAsStateWithLifecycle()
     val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
     val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
@@ -564,7 +565,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             dismissButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
         )
     }
-    if (stats) round?.let { RoundSheet(it, onDismiss = { stats = false }) } ?: run { stats = false }
+    if (stats) round?.let { RoundSheet(it, recalled, onDismiss = { stats = false }) } ?: run { stats = false }
     if (toolbox) Toolbox(
         onDismiss = { toolbox = false },
         tools = listOfNotNull(

@@ -56,7 +56,7 @@ object Stages {
      */
     fun plan(
         context: Context, memory: String?, input: String, guide: String?, tools: Boolean = false,
-        catalog: String? = null, entries: List<StagePresets.Entry> = emptyList(), notes: String? = null,
+        catalog: String? = null, entries: List<StagePresets.Entry> = emptyList(), notes: String? = null, recall: Boolean = false,
     ): Prompt = stage(
         PLAN, entries, guide?.let { "【本卡的构思要求】\n" + it.trim() }, null, context, catalog,
         buildString {
@@ -76,6 +76,13 @@ object Stages {
 注意：
 - （需要避免的重复、矛盾或越权）
 </plan>""",
+            )
+            if (recall) append(
+                """
+<recall>编码索引（理由）, 编码索引（理由）; 名字（理由）, 名字</recall>
+
+记忆召回：先看纪要索引和人物等表格的索引，判断本轮牵涉哪些过往事件和人物，写进 <recall>。分号前写纪要的编码索引，分号后写人物、地点等表格行的名字或别名，每项括号里写一句为什么相关。
+只写本轮真用得上的，几条都行，没有就写空的 <recall></recall>。召回的条目程序会把全文交给正文，「相关前情」里写条目名和要点就行，不用抄全文。""",
             )
         },
     )
@@ -122,11 +129,20 @@ object Stages {
         },
     )
 
-    /** 正文请求附带的记忆：较早的总结和记录表。 */
-    fun memory(summaries: List<MemoryStore.Summary>, sheets: List<Sheet>, data: TableData, recent: String): String? = listOfNotNull(
+    /**
+     * 构思和正文附带的记忆：较早的总结和记录表（[TableLights]）。表格的蓝灯全给，绿灯只给关键词出现在 [scan] 里的；
+     * [recalled] 是构思召回、另起一段注入的行（[Recall.note]），这里跳过，免得同一行出现两次。
+     * 放在历史之后（本轮信息里）：表格每轮都可能被填表改，进稳定前缀会让缓存每轮失效。
+     */
+    fun memory(summaries: List<MemoryStore.Summary>, tables: List<TableLights.Entry>, scan: String, recalled: Set<String> = emptySet()): String? = listOfNotNull(
         summaries.takeLast(MAX_SUMMARIES).takeIf { it.isNotEmpty() }?.joinToString("\n\n") { it.text.trim() }?.let { "【前情纪要】\n$it" },
-        Sheets.forStory(sheets, data, recent)?.let { "【记录表】\n$it" },
+        TableLights.render(TableLights.active(tables, scan).filter { it.id !in recalled })?.let { "【记录表】\n$it" },
     ).joinToString("\n\n").ifBlank { null }
+
+    /** 构思的结果：[text] 是给正文看的构思（去掉了 `<recall>`），[recall] 是 `<recall>` 里的原文。 */
+    data class Planned(val text: String, val recall: String?)
+
+    fun planned(reply: String): Planned? = planText(reply)?.let { text -> Recall.strip(text).ifBlank { null }?.let { Planned(it, Recall.tag(reply)) } }
 
     fun planText(reply: String): String? =
         (Regex("""<plan>([\s\S]*?)(?:</plan>|$)""").find(reply)?.groupValues?.get(1) ?: reply).trim().ifBlank { null }

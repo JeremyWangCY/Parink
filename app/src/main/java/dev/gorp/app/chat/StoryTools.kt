@@ -41,13 +41,17 @@ class StoryTools(
     data class Floor(val number: Int, val speaker: String, val text: String)
 
     var inPrompt: Set<JsonObject> = emptySet()
+    /** 本轮已经进了提示词的表格条目编号（蓝灯、触发的绿灯、构思召回的）。 */
+    var tablesInPrompt: Set<String> = emptySet()
     var overflow: Set<JsonObject> = emptySet()
 
     /** 世界书条目（目录项, 原始条目）和记录表（目录项, 全文）合成一本书的目录。 */
     private val world: List<Pair<ChatBook.Item, WorldEntry>> = book?.let { current ->
         current.entries.filter { it.enabled && ChatBook.visible(it) }.map { ChatBook.item(current, it, edited, originalCount, conditions) to it }
     }.orEmpty()
-    private val tables: List<Pair<ChatBook.Item, String>> = ChatBook.tables(sheets, data)
+    /** 表格条目（蓝灯 / 绿灯），ChatEngine 也用它算本轮注入哪些。 */
+    val lights: List<TableLights.Entry> = TableLights.entries(sheets, data)
+    private val tables: List<Pair<ChatBook.Item, String>> = ChatBook.tables(lights)
     private val items: List<ChatBook.Item> = world.map { it.first } + tables.map { it.first }
 
     val all: List<Agent.Tool> = buildList {
@@ -96,7 +100,10 @@ class StoryTools(
     }
 
     private fun entryOf(item: ChatBook.Item) = world.firstOrNull { it.first === item }?.second
-    private fun inPrompt(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in inPrompt } == true
+    private fun inPrompt(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in inPrompt } == true || item.id in tablesInPrompt
+
+    /** 编号不在目录里时，按表格行的关键词（编码索引、姓名、别名）找：「AM0003」「表格/重要角色表/沈知遥」都行。 */
+    private fun resolve(id: String): String = if (items.any { it.id == id }) id else TableLights.find(lights, id.substringAfterLast('/'))?.id ?: id
     private fun mustRead(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in overflow } == true
     private fun titleOf(id: String) = items.firstOrNull { it.id == id }?.title
     private fun textOf(item: ChatBook.Item, render: Boolean): String =
@@ -121,10 +128,10 @@ class StoryTools(
     fun list(folder: String?, offset: Int): String {
         if (folder.isNullOrBlank()) {
             val lines = items.groupBy { it.folder }.map { (name, list) ->
-                if (name.startsWith(ChatBook.TABLES + "/")) "$name（按行，${list.size} 行）"
+                if (name.startsWith(ChatBook.TABLES + "/")) "$name（${list.size} 条，${list.count(::inPrompt)} 条已在提示词里）"
                 else "$name（${list.size} 条，${list.count(::inPrompt)} 条已在提示词里）"
             }
-            val empty = sheets.filter { sheet -> items.none { it.id == "${ChatBook.TABLES}/${sheet.name}" || it.folder == "${ChatBook.TABLES}/${sheet.name}" } }
+            val empty = sheets.filter { sheet -> TableLights.export(sheet) != null && items.none { it.id == "${ChatBook.TABLES}/${sheet.name}" || it.folder == "${ChatBook.TABLES}/${sheet.name}" } }
                 .map { "${ChatBook.TABLES}/${it.name}（空）" }
             return (lines + empty).joinToString("\n").ifBlank { "世界书是空的" }
         }
@@ -152,7 +159,7 @@ class StoryTools(
 
     /** 读一条或几条：已经在提示词里的只说一声；几条一起读时每条最多 [PAGE] 字。 */
     fun read(ids: String, offset: Int = 0): String {
-        val wanted = ids.split(Regex("[,，、\\s]+")).map(String::trim).filter(String::isNotEmpty).distinct()
+        val wanted = ids.split(Regex("[,，、\\s]+")).map(String::trim).filter(String::isNotEmpty).map(::resolve).distinct()
         if (wanted.isEmpty()) throw IllegalArgumentException("ids 是空的")
         if (wanted.none { id -> items.any { it.id == id } }) throw IllegalArgumentException("没有编号 ${wanted.joinToString("、")}，先用 list_book 看目录")
         val single = wanted.size == 1
@@ -179,7 +186,12 @@ class StoryTools(
                 append(list.take(CATALOG_LINES).joinToString("\n") { line(it, live = false) })
                 if (list.size > CATALOG_LINES) append("\n（还有 ${list.size - CATALOG_LINES} 条，用 list_book 看「$folder」从 offset=$CATALOG_LINES 往后翻）")
             }
-            if (sheets.isNotEmpty()) append("\n## ${ChatBook.TABLES}\n").append(sheets.joinToString("\n") { "${ChatBook.TABLES}/${it.name}" + if (it.keyed) "（按行，提到才给整行）" else "" })
+            val shown = sheets.mapNotNull { sheet -> TableLights.export(sheet)?.let { sheet to it } }
+            if (shown.isNotEmpty()) append("\n## ${ChatBook.TABLES}\n").append(
+                shown.joinToString("\n") { (sheet, export) ->
+                    "${ChatBook.TABLES}/${sheet.name}" + if (export.split) "（按行：索引常驻，提到才给整行；可直接按编码索引、名字读）" else "（整表常驻）"
+                },
+            )
         }
     }
 

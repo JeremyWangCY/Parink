@@ -50,7 +50,7 @@ class StoryToolsTest {
         assertTrue(tools.all.filter { it.spec.name.endsWith("_book") || it.spec.name == "read_entries" }.all { it.book })
         tools.inPrompt = setOf(card.book!!.entries[2].raw)
         val folders = call("list_book")
-        assertTrue(folders.contains("设定（2 条，1 条已在提示词里）") && folders.contains("表格（1 条"))
+        assertTrue(folders.contains("设定（2 条，1 条已在提示词里）") && folders.contains("表格/人物（1 条"))
         val list = call("list_book", "folder" to "设定")
         assertTrue(!list.contains("mvu_update") && list.contains("3「龙王」") && list.contains("已在提示词里"))
         assertTrue(call("search_book", "query" to "城市").startsWith("1「学院」"))
