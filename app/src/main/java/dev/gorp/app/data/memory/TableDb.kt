@@ -23,7 +23,7 @@ internal class TableDb(private val db: SqlDb) : AutoCloseable {
             return null
         }
         if (has(schema)) return schema
-        val ddl = TableSql.split(sheet.ddl).firstOrNull()?.trim().orEmpty()
+        val ddl = TableSql.split(DdlParser.repairCommas(sheet.ddl)).firstOrNull()?.trim().orEmpty()
         val full = attempt(ddl, schema.table, keep = true)
         if (full == null) return created(schema)
         val checks = checkSpans(ddl)

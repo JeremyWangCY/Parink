@@ -25,7 +25,38 @@ internal object DdlParser {
 
     private class Piece(val text: String, var comment: String?)
 
-    fun parse(ddl: String): Schema {
+    /**
+     * 常见的手误：逗号写在了注释后面（`name TEXT -- 姓名,`），SQL 里那个逗号被注释掉了，整条 ddl 不成立。
+     * 把这种行的逗号挪回注释前面；下一行就是右括号（最后一列）或代码本来就以逗号结尾时不动。
+     */
+    fun repairCommas(ddl: String): String {
+        val lines = ddl.split('\n')
+        var quote: Char? = null
+        val code = lines.map { line ->
+            var cut = -1
+            var i = 0
+            while (i < line.length) {
+                val c = line[i]
+                if (quote != null) { if (c == quote) quote = null }
+                else if (c == '\'' || c == '"' || c == '`') quote = c
+                else if (c == '-' && line.startsWith("--", i)) { cut = i; break }
+                i++
+            }
+            cut
+        }
+        return lines.mapIndexed { index, line ->
+            val cut = code[index]
+            if (cut < 0) return@mapIndexed line
+            val before = line.substring(0, cut).trimEnd()
+            val comment = line.substring(cut + 2).trimEnd()
+            val next = lines.drop(index + 1).map { it.substringBefore("--").trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            if (!comment.endsWith(",") || before.isBlank() || before.endsWith(",") || before.endsWith("(") || next.startsWith(")")) line
+            else "$before, --" + comment.dropLast(1).trimEnd()
+        }.joinToString("\n")
+    }
+
+    fun parse(source: String): Schema {
+        val ddl = repairCommas(source)
         val head = HEAD.find(ddl) ?: throw IllegalArgumentException("不是建表语句")
         val table = unquote(head.groupValues[1])
         var tableComment: String? = null

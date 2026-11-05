@@ -154,6 +154,17 @@ class SheetsTest {
     }
 
     @Test
+    fun commaWrittenAfterTheCommentStillSeparatesColumns() {
+        // 逗号写在注释后面会被 SQL 当成注释的一部分；解析和建表都按挪回去处理，最后一列行尾的逗号不动。
+        val sheet = Sheet("备忘", "CREATE TABLE memo ( -- 备忘\n  row_id INTEGER PRIMARY KEY -- 行号,\n  text TEXT NOT NULL -- 内容,\n  note TEXT -- 备注,\n);")
+        assertEquals(listOf("行号", "内容", "备注"), sheet.schema.columns.map { it.label })
+        val applied = TableSql.apply(listOf(sheet), emptyMap(), "INSERT INTO memo (text) VALUES ('a'); INSERT INTO memo (note) VALUES ('b');")
+        assertEquals(emptyList<String>(), applied.warnings)
+        assertEquals(1, applied.failures.size)
+        assertEquals("a", applied.data["memo"]!!.single()["text"])
+    }
+
+    @Test
     fun templateHeadersOverrideDdlComments() {
         val template = """
         {"sheet_a": {"name": "人物表", "orderNo": 1,
