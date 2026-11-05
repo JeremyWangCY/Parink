@@ -424,8 +424,8 @@ class Workbench(
                     var note: String? = null
                     var invalid: String? = null
                     try {
-                        work(Step.FIX, fixTask(card, contract, run, failed, entries), maxCalls = FIX_CALLS) { reply ->
-                            val patch = fix(parseJson(reply), current, entries, originalRegex, best.regex ?: originalRegex, regexAccepted)
+                        work(Step.FIX, fixTask(card, contract, run, failed, entries, preset), maxCalls = FIX_CALLS) { reply ->
+                            val patch = fix(parseJson(reply), current, entries, originalRegex, best.regex ?: originalRegex, regexAccepted, preset)
                             current = patch.run
                             regexAccepted = patch.regexDecisions
                             applied += patch.changes
@@ -1142,9 +1142,9 @@ $analysis"""
             checks.forEach { append(if (it.pass) "通过：" else "未过：").append(it.item).append(it.note.takeIf(String::isNotBlank)?.let { "（$it）" }.orEmpty()).append('\n') }
         }
 
-        internal fun fixTask(card: CharacterCard, contract: Contract, run: Run, failed: List<Check>, entries: List<WorldEntry>) = buildString {
+        internal fun fixTask(card: CharacterCard, contract: Contract, run: Run, failed: List<Check>, entries: List<WorldEntry>, preset: Preset? = null) = buildString {
             append("「${card.name}」的改造结果验收没过。针对下面的未过项回修，只改和它们有关的地方，已经通过的不要动，红线不能碰。\n")
-            append("能改的只有四样：阶段要求、记录表、世界书改动、正则。开场白剧情和已有变量不能改；变量缺字段可以在 [initvar] 条目里补初值（只补，不删不改名）；某项只能靠别的改的，就不管它，在 note 里说明。\n")
+            append("能改的有五样：阶段要求、记录表、世界书改动、正则、预设调整（文风、互斥组、人称、思考块）。开场白剧情和已有变量不能改；变量缺字段可以在 [initvar] 条目里补初值（只补，不删不改名）；某项只能靠别的改的，就不管它，在 note 里说明。\n")
             append("没人读的表：要么在构思（plan）里写明什么时候读它、读来做什么，要么把它从记录表里去掉，不要只在说明里提一句。\n")
             append("改之前用测试工具核实（test_regex / render_opening 看显示，test_book 看触发，check_sheet 校验表）。\n")
             // 实测回修 24 次工具里 15 次在重读整卡：结构分析和现在的改造结果都在下面，卡只按未过项点名的地方查。
@@ -1153,7 +1153,8 @@ $analysis"""
             append("\n").append(describe(contract))
             run.analysis?.let { append("\n\n【结构分析】\n").append(it.take(ANALYSIS_PREVIEW)) }
             append("\n\n【现在的改造结果】\n")
-            append(reviewTask(card, contract, run, emptyList()).substringAfter("【阶段要求】").substringBefore("【程序检查】").let { "【阶段要求】$it" })
+            append(reviewTask(card, contract, run, emptyList(), preset).substringAfter("【阶段要求】").substringBefore("【程序检查】").let { "【阶段要求】$it" })
+            preset?.let { PresetTune.options(run.tune, it) }?.takeIf(String::isNotBlank)?.let { append("【预设调整可选项】\n").append(it) }
             val book = BookEdits.apply(card.book, run.book)?.entries.orEmpty()
             if (book.size > entries.size) {
                 append("\n【新增的世界书条目】（序号接在原书后面）\n")
@@ -1166,6 +1167,7 @@ $analysis"""
  "sheets":[整张表的 JSON，同记录表那步的格式，按 name 替换或新增],
  "book":[世界书决定，同世界书那步的格式；序号按改后的书算，同一条的字段会和之前的改动合并],
  "regex":[正则决定，同正则那步的格式；序号按现在的正则算],
+ "tune":{"style":"文风条目 id","groups":{"互斥组名":"要开的条目 id"},"person":"第一人称/第二人称/第三人称","think":["还要统一成 <think> 的旧标签名"],"why":{"文风":"理由"}}（预设调整，只写要改的项；id 见可选项，程序会让每组恰好开一个、正则跟着开关）,
  "note":"一句话：改了什么"}
 都不用改（未过项改不了）就输出 {"note":"原因"}。""",
             )
@@ -1199,7 +1201,7 @@ $analysis"""
          */
         fun fix(
             element: JsonElement, run: Run, entries: List<WorldEntry>, originalRegex: JsonArray?,
-            regexBase: JsonArray? = null, regexAccepted: List<JsonElement> = emptyList(),
+            regexBase: JsonArray? = null, regexAccepted: List<JsonElement> = emptyList(), preset: Preset? = null,
         ): Patch {
             val obj = element as? JsonObject ?: throw IllegalArgumentException("应是 JSON 对象")
             val changes = mutableListOf<String>()
@@ -1287,8 +1289,20 @@ $analysis"""
                     changes += "正则 $count 处"
                 }
             }
+            (obj["tune"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.let { patch ->
+                if (preset == null) { rejected += Rejected("预设调整", "tune", "这张卡没有正文预设，没有可调的"); return@let }
+                val revision = PresetTune.revise(out.tune, patch, preset)
+                revision.rejected.forEach { (name, error) -> rejected += Rejected("预设调整", name, error) }
+                if (revision.changes.isNotEmpty()) {
+                    out = out.copy(tune = revision.tune)
+                    changes += "预设调整：" + revision.changes.joinToString("、")
+                }
+            }
             // 回修补上了之前没成的步骤，就不再算它失败。
-            val patched = listOfNotNull(Step.SHEETS.name.takeIf { out.sheets !== run.sheets }, Step.BOOK.name.takeIf { out.book !== run.book }, Step.REGEX.name.takeIf { out.regex !== run.regex })
+            val patched = listOfNotNull(
+                Step.SHEETS.name.takeIf { out.sheets !== run.sheets }, Step.BOOK.name.takeIf { out.book !== run.book }, Step.REGEX.name.takeIf { out.regex !== run.regex },
+                TUNE_STEP.takeIf { out.tune !== run.tune },
+            )
             out = out.copy(errors = out.errors - patched.toSet())
             val note = (obj["note"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
             return Patch(out, changes, rejected, note, regexDecisions)

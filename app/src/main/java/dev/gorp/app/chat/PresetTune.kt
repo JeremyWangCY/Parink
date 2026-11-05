@@ -227,6 +227,90 @@ data class PresetTune(
             return tune
         }
 
+        /** 回修改预设调整的结果：[tune] 是套上能用的几项之后的，[changes] 采纳了什么，[rejected] 项名 → 为什么没采纳。 */
+        data class Revision(val tune: PresetTune, val changes: List<String>, val rejected: List<Pair<String, String>>)
+
+        /**
+         * 回修里改预设调整（JSON 见 Workbench.fixTask 的 tune 字段）：`style` 换文风，`groups` 组名 → 要开的条目，`person` 改人称，
+         * `think` 追加要统一成 `<think>` 的旧标签名，`why` 补理由。逐项套用、逐项校验：条目要在预设里、组和选项要存在，
+         * 套上后不能多出问题（每组恰好开一个、正则跟着开关、文风只开一个），不过的只丢那一项。[tune] 为 null 时从空的调整开始。
+         */
+        fun revise(tune: PresetTune?, patch: JsonObject, preset: Preset): Revision {
+            var current = tune ?: PresetTune()
+            val changes = mutableListOf<String>()
+            val rejected = mutableListOf<Pair<String, String>>()
+            val items = preset.prompts.filter { !it.marker }.associateBy { it.identifier }
+            fun count(t: PresetTune) = problems(t, preset).count { !it.endsWith(NO_REGEX) }
+            fun take(name: String, next: PresetTune, change: String) {
+                if (count(next) > count(current)) rejected += name to ("套上之后：" + (problems(next, preset) - problems(current, preset).toSet()).joinToString("；"))
+                else { current = next; changes += change }
+            }
+            fun text(element: JsonElement?) = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+            patch["style"]?.let { raw ->
+                val id = text(raw)
+                val item = items[id]
+                when {
+                    item == null -> rejected += "文风" to "「$id」不是预设条目的 id"
+                    id !in current.styles && !isStyle(item) -> rejected += "文风" to "「${item.name}」不是文风条目"
+                    current.groups.any { group -> group.options.any { it.entry == id } } -> rejected += "文风" to "「${item.name}」在互斥组里，不能当文风"
+                    else -> {
+                        // 新选的文风放到留下的里面（最多 3 个），预设里其余文风全关。
+                        val styles = (listOf(id) + (current.styles - id)).take(3)
+                        val off = preset.prompts.filter(::isStyle).map { it.identifier } + current.styles
+                        val next = current.copy(entries = current.entries + off.associateWith { false } + (id to true), styles = styles)
+                        take("文风", next, "文风换成「${item.name}」")
+                    }
+                }
+            }
+            (patch["groups"] as? JsonObject)?.forEach { (name, raw) ->
+                val id = text(raw)
+                val group = current.groups.firstOrNull { it.name == name }
+                when {
+                    group == null -> rejected += "互斥组「$name」" to "没有这个组，有：${current.groups.joinToString("、") { it.name }.ifEmpty { "（无）" }}"
+                    group.options.none { it.entry == id } -> rejected += "互斥组「$name」" to "「$id」不是这个组的选项，选项：${group.options.joinToString("、") { it.entry }}"
+                    else -> take("互斥组「$name」", current.choose(name, id), "互斥组「$name」开「${items[id]?.name ?: id}」")
+                }
+            }
+            patch["person"]?.let { raw ->
+                val said = text(raw)
+                val person = Person.entries.firstOrNull { said == it.label || said.equals(it.name, ignoreCase = true) || (said.isNotEmpty() && it.label.startsWith(said)) }
+                if (person == null) rejected += "人称" to "person 要写「第一人称」「第二人称」「第三人称」之一"
+                else { current = current.copy(person = person); changes += "人称改成${person.label}" }
+            }
+            (patch["think"] as? JsonArray)?.let { raw ->
+                val tags = raw.map { text(it).trim('<', '>', '/', ' ') }.filter { it.isNotEmpty() && !it.equals("think", ignoreCase = true) && it !in THINK_TAGS }
+                val bad = tags.filterNot { TAG_NAME.matches(it) }
+                if (bad.isNotEmpty()) rejected += "思考块" to "「${bad.joinToString("、")}」不是标签名"
+                val added = (tags - bad.toSet()).filter { it !in current.think }
+                if (added.isNotEmpty()) {
+                    val think = current.think + added
+                    // 改写从预设原文重算：思考标签之外的改写只有这一种来源。
+                    val rewrites = preset.prompts.filter { !it.marker }.mapNotNull { item ->
+                        unifyThink(item.content, think).takeIf { it != item.content }?.let { item.identifier to it }
+                    }.toMap()
+                    val regexFind = preset.scripts.mapNotNull { script -> unifyThinkRegex(script.find, think).takeIf { it != script.find }?.let { script.name to it } }.toMap()
+                    current = current.copy(think = think, rewrites = rewrites, regexFind = regexFind)
+                    changes += "思考块另外统一：" + added.joinToString("、") { "<$it>" }
+                }
+            }
+            (patch["why"] as? JsonObject)?.let { raw ->
+                val why = raw.mapNotNull { (key, value) -> text(value).takeIf(String::isNotEmpty)?.let { key to it } }.toMap()
+                if (why.isNotEmpty()) current = current.copy(why = current.why + why)
+            }
+            return Revision(current, changes, rejected)
+        }
+
+        /** 回修时给模型看的可选项：文风候选和各互斥组的选项，都带 id。 */
+        fun options(tune: PresetTune?, preset: Preset): String = buildString {
+            val names = preset.prompts.associate { it.identifier to it.name }
+            val styles = (tune?.styles.orEmpty() + preset.prompts.filter(::isStyle).map { it.identifier }).distinct()
+            if (styles.isNotEmpty()) append("文风候选：").append(styles.joinToString("、") { "$it「${names[it] ?: it}」" }).append('\n')
+            tune?.groups?.forEach { group ->
+                append("互斥组「${group.name}」选项：").append(group.options.joinToString("、") { "${it.entry}「${names[it.entry] ?: it.label}」" }).append('\n')
+            }
+        }
+
         private const val NO_REGEX = "没有对应的正则"
         private val TAG_NAME = Regex("""[\p{L}_][\p{L}\p{N}_-]*""")
 
