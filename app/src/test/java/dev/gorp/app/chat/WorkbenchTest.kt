@@ -224,9 +224,10 @@ class WorkbenchTest {
         assertEquals(listOf("keep", "new"), plan.map { it.action })
         assertEquals(listOf("人物", "状态"), sheets.map { it.name })
         // 建表语句不合法、漏了 sheet：错误一起交回去改。
-        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"CREATE TABLE people (\n  name TEXT -- 姓名\n);"}},{"name":"状态","action":"new"}]"""
+        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"people 表：名字"}},{"name":"状态","action":"new"}]"""
         val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), base) }
-        assertTrue("row_id" in error.message!! && "要带 sheet" in error.message!!)
+        // 缺 row_id 由程序补，不再算错（见 WorkbenchFixTest）；不是建表语句照样报。
+        assertTrue(error.message, "建表语句" in error.message!! && "要带 sheet" in error.message!!)
     }
 
     @Test
@@ -236,7 +237,7 @@ class WorkbenchTest {
         assertFalse(failed.pass)
         assertTrue("row_id" in failed.note)
         val patch = Workbench.parseJson("""{"sheets":[{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}]}""")
-        val fixed = Workbench.fix(patch, run, library.book!!.entries, null)!!.first
+        val fixed = Workbench.fix(patch, run, library.book!!.entries, null).run
         assertTrue(fixed.errors.isEmpty())
         assertTrue(Workbench.checks(library, Workbench.inventory(library), fixed).none { it.item == "记录表产出可用" })
     }

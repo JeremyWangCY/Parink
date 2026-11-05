@@ -36,21 +36,21 @@ object Review {
 输出 JSON：{"score":8,"issues":["改不掉、需要重写才能解决的问题"],"fixes":[{"find":"正文里原样的一句","replace":"改后的句子"}]}。find 必须一字不差地出现在正文里，尽量短，不能带尖括号；删掉就 replace 留空；没什么要改就 fixes 给空数组。只输出 JSON。"""
 
     /**
-     * [guidance] 是工作台写的本卡评审要求，每轮都一样，跟在固定规则后面（前缀不变，缓存能命中）。
+     * 评审请求：system = [SYSTEM] + 开着的评审条目 + 本卡评审要求 + [RULES] + 正文的阶段要求（都每轮一样）；
+     * 消息 = 卡设定【断点】→ 前文【断点】→ 本轮构思和要评审的正文。[context] 的 history 就是前文。
      */
-    fun task(
-        context: String, previous: String, plan: String?, rules: String?, text: String,
-        skills: List<dev.gorp.app.data.story.WritingSkills.Skill> = emptyList(), guidance: String? = null,
-    ) = buildString {
-        append(RULES).append("\n\n")
-        guidance?.takeIf(String::isNotBlank)?.let { append("【本卡的评审要求】\n").append(it.trim()).append("\n\n") }
-        append("【卡设定】\n").append(context)
-        rules?.takeIf(String::isNotBlank)?.let { append("\n\n【阶段要求】\n").append(it) }
-        plan?.takeIf(String::isNotBlank)?.let { append("\n\n【本轮构思】\n").append(it) }
-        Stages.skills(skills, tools = false)?.let { append("\n\n").append(it) }
-        append("\n\n【前文】\n").append(previous)
-        append("\n\n【正文】\n").append(text)
-    }
+    fun prompt(
+        context: Stages.Context, plan: String?, rules: String?, text: String,
+        entries: List<dev.gorp.app.data.story.StagePresets.Entry> = emptyList(), guidance: String? = null,
+    ) = Stages.stage(
+        SYSTEM, entries, guidance?.takeIf(String::isNotBlank)?.let { "【本卡的评审要求】\n" + it.trim() },
+        RULES + (rules?.takeIf(String::isNotBlank)?.let { "\n\n【正文的阶段要求】\n$it" } ?: ""),
+        context.copy(stable = "【卡设定】\n" + context.stable, history = context.history?.let { "【前文】\n$it" }), null,
+        buildString {
+            plan?.takeIf(String::isNotBlank)?.let { append("【本轮构思】\n").append(it).append("\n\n") }
+            append("【正文】\n").append(text)
+        },
+    )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

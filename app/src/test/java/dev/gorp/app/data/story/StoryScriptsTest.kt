@@ -64,14 +64,12 @@ class StoryScriptsTest {
 
     @Test
     fun skillsPromptAndDistill() {
-        val skills = listOf(WritingSkills.Skill("白描", "打斗场面", "短句。"))
-        assertTrue(Stages.skills(skills, true)!!.contains("- 白描：打斗场面"))
-        assertTrue(!Stages.skills(skills, true)!!.contains("短句。"))
-        assertTrue(Stages.skills(skills, false)!!.contains("短句。"))
-        assertNull(Stages.skills(emptyList(), false))
+        val skills = listOf(StagePresets.Entry("白描", "打斗场面", "短句。"))
+        assertEquals("【白描】\n短句。", StagePresets.block(skills))
+        assertNull(StagePresets.block(emptyList()))
         val skill = Stages.distilled("""```json
 {"name":"冷峻","description":"动作戏","body":"多用动词。"}
 ```""")
-        assertEquals(WritingSkills.Skill("冷峻", "动作戏", "多用动词。"), skill)
+        assertEquals(StagePresets.Entry("冷峻", "动作戏", "多用动词。"), skill)
     }
 }

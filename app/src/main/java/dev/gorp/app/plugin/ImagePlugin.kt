@@ -98,7 +98,7 @@ class ImagePlugin(
             "已画好，插在第 ${shot.after} 段后。"
         }
         val user = settings.userName.value
-        val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user)
+        val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user).stable
         val task = Illustrator.agentTask(turn.card.name, context, paragraphs, user, config.api, style, library, null)
         agent.run(settings.resolve(setup.imageModel ?: setup.write.model), SYSTEM, task, listOf(draw), maxCalls = Illustrator.MAX_PER_FLOOR + 2) { it }
     }

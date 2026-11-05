@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
 import java.io.File
 
 /**
@@ -14,8 +14,9 @@ import java.io.File
 class CardSetups(private val root: File) {
     /**
      * 一个阶段的设置。[model] 为 null 用默认模型。
-     * [preset] 在正文阶段：null 跟随默认预设、空串不用预设；其他阶段：null 或空串都是内置提示词。
-     * [skills] 这个阶段用哪几条写作 Skill（[dev.gorp.app.data.story.WritingSkills] 的名字）；空表就是不用。
+     * [preset] 只有正文用：null 跟随默认预设、空串不用预设；其他阶段迁移后恒为 null（ST 预设只归正文）。
+     * [skills] 这个阶段打开的用户条目（[dev.gorp.app.data.story.StagePresets] 的名字），默认都关。
+     * [off] 这个阶段关掉的内置条目和「本卡要求」（[StagePresets.CARD]），默认都开。
      */
     @Serializable
     data class Stage(
@@ -23,7 +24,11 @@ class CardSetups(private val root: File) {
         val preset: String? = null,
         val enabled: Boolean = true,
         val skills: List<String> = emptyList(),
+        val off: List<String> = emptyList(),
     )
+
+    /** 正文的叙述人称；null 是没定过（初始化时按卡判断）。 */
+    enum class Person(val label: String, val word: String) { FIRST("第一人称", "我"), SECOND("第二人称", "你"), THIRD("第三人称", "他/她") }
 
     @Serializable
     data class Setup(
@@ -69,6 +74,10 @@ class CardSetups(private val root: File) {
          * 初始化时写进来，之后用户随时改。
          */
         val checks: Boolean? = null,
+        /** 兼容开关「世界书按原位置」：关着时本轮触发的条目挪到历史末尾（前缀稳定，缓存好命中）；开着照 ST 放回 worldInfoBefore/After。 */
+        val worldLegacy: Boolean = false,
+        /** 正文用第几人称；null 跟随初始化判断的默认值（[CardProfiles] 里的 tune），都没有就不提。 */
+        val person: Person? = null,
     )
 
     private val cache = mutableMapOf<String, Setup>()
@@ -104,16 +113,33 @@ class CardSetups(private val root: File) {
             val id = file.nameWithoutExtension
             val setup = get(id)
             fun Stage.pruned(stage: String) = copy(skills = skills.filter { valid(stage, it) })
+            // ST 预设只归正文：别的阶段选过的预设去掉，改用阶段自己的条目。
+            fun Stage.aside(stage: String) = pruned(stage).copy(preset = null)
             val next = setup.copy(
-                write = setup.write.pruned(WritingSkills.WRITE),
-                review = setup.review.pruned(WritingSkills.REVIEW),
-                plan = setup.plan.pruned(WritingSkills.PLAN),
-                update = setup.update.pruned(WritingSkills.UPDATE),
-                summary = setup.summary.pruned(WritingSkills.SUMMARY),
+                write = setup.write.pruned(StagePresets.WRITE),
+                review = setup.review.aside(StagePresets.REVIEW),
+                plan = setup.plan.aside(StagePresets.PLAN),
+                update = setup.update.aside(StagePresets.UPDATE),
+                summary = setup.summary.aside(StagePresets.SUMMARY),
                 skills = emptyList(),
             )
             if (next != setup) put(id, next)
         }
+    }
+
+    /** 各阶段被哪张卡开过的用户条目名（含老的卡级名单，算正文）。迁移用。 */
+    @Synchronized
+    fun skillsInUse(): Map<String, Set<String>> {
+        val out = StagePresets.STAGES.associateWith { mutableSetOf<String>() }
+        root.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
+            val setup = get(file.nameWithoutExtension)
+            out.getValue(StagePresets.WRITE) += setup.write.skills + setup.skills
+            out.getValue(StagePresets.REVIEW) += setup.review.skills
+            out.getValue(StagePresets.PLAN) += setup.plan.skills
+            out.getValue(StagePresets.UPDATE) += setup.update.skills
+            out.getValue(StagePresets.SUMMARY) += setup.summary.skills
+        }
+        return out
     }
 
     @Synchronized

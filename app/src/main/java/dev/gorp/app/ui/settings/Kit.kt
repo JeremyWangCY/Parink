@@ -353,3 +353,14 @@ internal fun NavRow(title: String, value: String? = null, first: Boolean = false
         },
     )
 }
+
+/** 分组里展开的正文、行下面的状态字的内边距，和行文字左边对齐。 */
+internal val RowTextPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+
+/** 行尾开关：行本身点开详情、开关单独管启用时用。不撑 48dp 触控区，行高和其他行一致。 */
+@Composable
+internal fun TrailingSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Switch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
+    }
+}

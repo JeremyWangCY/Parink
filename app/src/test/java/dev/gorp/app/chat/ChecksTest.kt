@@ -39,7 +39,7 @@ class ChecksTest {
     @Test
     fun fillPromptCarriesTheRulesOnlyWhenThereIsASuggestionTable() {
         fun fill(sheets: List<Sheet>, checks: Boolean) =
-            Stages.update(null, "【人物卡】合成", sheets, emptyMap(), "他推开门。", null, null, checks = checks).messages.last().text
+            Stages.update(Stages.Context("【人物卡】合成"), sheets, emptyMap(), "他推开门。", null, null, checks = checks).system
         assertTrue("其中 3 条需要检定" in fill(listOf(suggestTable()), true))
         assertTrue("6 条都不需要检定" in fill(listOf(suggestTable()), false))
         assertFalse("候选行动（" in fill(emptyList(), true))

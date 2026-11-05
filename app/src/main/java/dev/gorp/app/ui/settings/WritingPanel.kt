@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StoryScripts
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +63,7 @@ fun WritingPanel(app: GoRPApp) {
     val skills by app.skills.all.collectAsStateWithLifecycle()
     val scripts by app.scripts.names.collectAsStateWithLifecycle()
     // 正在编辑的：（阶段, Skill）。每个阶段的 Skill 在自己的目录里，同名互不相干。
-    var editing by remember { mutableStateOf<Pair<String, WritingSkills.Skill>?>(null) }
+    var editing by remember { mutableStateOf<Pair<String, StagePresets.Entry>?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -83,7 +83,7 @@ fun WritingPanel(app: GoRPApp) {
         }
     }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        WritingSkills.STAGES.forEach { stage ->
+        StagePresets.STAGES.forEach { stage ->
             val list = skills[stage].orEmpty()
             item(key = stage) {
                 Group {
@@ -97,7 +97,7 @@ fun WritingPanel(app: GoRPApp) {
                             onClick = { editing = stage to skill },
                         )
                     }
-                    AddRow("添加${WritingSkills.label(stage)} Skill", first = list.isEmpty()) { editing = stage to WritingSkills.Skill("") }
+                    AddRow("添加${StagePresets.label(stage)} 条目", first = list.isEmpty()) { editing = stage to StagePresets.Entry("") }
                 }
             }
         }

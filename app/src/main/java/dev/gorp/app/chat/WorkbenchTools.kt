@@ -82,7 +82,7 @@ class WorkbenchTools(
         mapOf("ddl" to ("string" to "CREATE TABLE …")),
         describe = { "校验建表" },
     ) { args ->
-        val schema = Schema.parse(args.string("ddl"))
+        val schema = Schema.parse(Schema.withRowId(args.string("ddl")))
         val bad = (listOf(schema.table) + schema.columns.map { it.name }).filterNot { SQL_NAME.matches(it) }
         buildString {
             append("表 ").append(schema.table)

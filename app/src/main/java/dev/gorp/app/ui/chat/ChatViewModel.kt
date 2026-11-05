@@ -301,7 +301,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     private suspend fun renderDisplay(list: List<MessageEntity>) {
         val chat = engine.chat(chatId) ?: return
         val card = engine.card(chat.cardId)
-        val scripts = CardRegex.scripts(card, engine.preset(chat.cardId))
+        val scripts = CardRegex.scripts(card, engine.writePreset(chat.cardId, engine.profile(chat.cardId)))
         val n = list.size
         val name = app.settings.userName.value
         // 每楼生效的变量快照：从头带一位算一遍就够。原来每楼都要 list.take(index + 1) 再回扫，

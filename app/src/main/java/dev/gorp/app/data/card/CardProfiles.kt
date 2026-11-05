@@ -42,6 +42,8 @@ class CardProfiles(private val root: File) {
         val beforeFloors: Map<String, String>? = null,
         /** 正文评审的本卡要求（[review] 已被验收结果占用）；旧档案没有这一项时为空。 */
         val reviewGuide: String = "",
+        /** 初始化对正文预设的优化（开关覆盖和改写，不写回预设文件）；旧档案没有就是 null，照原样用预设。 */
+        val tune: dev.gorp.app.chat.PresetTune? = null,
     ) {
         /** 撤销最近一次改造：五段要求、世界书、开场白恢复成改之前的；旧记录没存的那几段保持现在的。 */
         fun undoLast(): Profile {

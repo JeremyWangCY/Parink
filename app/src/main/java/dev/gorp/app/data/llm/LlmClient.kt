@@ -29,8 +29,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** 发给模型的一条消息；role 是 user / assistant，按预设组装时还会有夹在中间的 system。 */
-data class PromptMessage(val role: String, val text: String)
+/**
+ * 发给模型的一条消息；role 是 user / assistant，按预设组装时还会有夹在中间的 system。
+ * [cache]：这条之前（含这条）每轮都一样，Claude 在这里打缓存断点；别家靠前缀稳定自然命中，不看这个字段。
+ */
+data class PromptMessage(val role: String, val text: String, val cache: Boolean = false)
 
 /** [sampling] 来自预设，覆盖模型设置里的温度；最大输出取两者中小的。 */
 data class Prompt(val system: String, val messages: List<PromptMessage>, val sampling: Sampling? = null)
@@ -268,10 +271,12 @@ object LlmWire {
                     if (!thinking) temperature?.let { put("temperature", it) }
                     if (!thinking) sampling.topP?.let { put("top_p", it) }
                     if (!thinking) sampling.topK?.let { put("top_k", it) }
-                    if (system.isNotBlank()) put("system", system)
-                    putJsonArray("messages") {
-                        alternating(rest).forEach { message -> addJsonObject { put("role", message.role); put("content", message.text) } }
+                    val marked = rest.any { it.cache }
+                    if (system.isNotBlank()) {
+                        if (marked) putJsonArray("system") { addJsonObject { put("type", "text"); put("text", system); put("cache_control", EPHEMERAL) } }
+                        else put("system", system)
                     }
+                    put("messages", if (marked) claudeMessages(rest) else JsonArray(alternating(rest).map { message -> buildJsonObject { put("role", message.role); put("content", message.text) } }))
                 }
             }
             Provider.GEMINI -> {
@@ -299,6 +304,30 @@ object LlmWire {
             }
         }
         return builder.post(body.toString().toRequestBody(JSON_TYPE)).build()
+    }
+
+    private val EPHEMERAL = buildJsonObject { put("type", "ephemeral") }
+
+    /** Claude 最多 4 个断点：系统提示占一个，消息里留最后 [MESSAGE_BREAKPOINTS] 个。 */
+    const val MESSAGE_BREAKPOINTS = 3
+
+    /**
+     * 带缓存断点的 Claude 消息：相邻同角色合并时每条原消息保留成一个文本块，标了 [PromptMessage.cache] 的块打 cache_control
+     * （只留最后 [limit] 个）。开头是 assistant 时补一条 user。
+     */
+    fun claudeMessages(messages: List<PromptMessage>, limit: Int = MESSAGE_BREAKPOINTS): JsonArray {
+        val keep = messages.withIndex().filter { it.value.cache && it.value.text.isNotEmpty() }.takeLast(limit).map { it.index }.toSet()
+        val groups = mutableListOf<Pair<String, MutableList<JsonObject>>>()
+        messages.forEachIndexed { index, message ->
+            if (message.text.isEmpty()) return@forEachIndexed
+            val block = buildJsonObject {
+                put("type", "text"); put("text", message.text)
+                if (index in keep) put("cache_control", EPHEMERAL)
+            }
+            if (groups.lastOrNull()?.first == message.role) groups.last().second += block else groups += message.role to mutableListOf(block)
+        }
+        if (groups.firstOrNull()?.first == "assistant") groups.add(0, "user" to mutableListOf(buildJsonObject { put("type", "text"); put("text", "开始。") }))
+        return JsonArray(groups.map { (role, blocks) -> buildJsonObject { put("role", role); put("content", JsonArray(blocks)) } })
     }
 
     /** Claude 和 Gemini 要求 user / assistant 交替且以 user 开头：相邻同角色合并，开头补一条 user。 */

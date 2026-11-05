@@ -155,6 +155,8 @@ class Workbench(
         val bookDone: Boolean = false,
         val regex: JsonArray? = null,
         val regexDone: Boolean = false,
+        /** 正文预设的优化（思考块、文风、人称、互斥组），和正则同一步算出来；没有预设或没什么可优化就是 null。 */
+        val tune: PresetTune? = null,
         /** 验收结果：先是程序检查，再是模型对照契约的逐项评审。 */
         val review: List<Check>? = null,
         /** 验收不过后的回修，每轮一条。 */
@@ -170,14 +172,56 @@ class Workbench(
         val openingsDone: Boolean = false,
         val saved: Boolean = false,
         /** 每步 agent 调过的工具，按步骤名。 */
-        val log: Map<String, List<String>> = emptyMap(),) {
+        val log: Map<String, List<String>> = emptyMap(),
+        /** 每步的出错次数、重试次数和错误原文，按步骤名。 */
+        val issues: Map<String, Issues> = emptyMap(),
+        /** 改动前的快照，给界面做对比。 */
+        val before: Before? = null,) {
         /** 验收还有未过项，且还能再回修。 */
         val fixable get() = review?.any { !it.pass } == true && !fixStopped && fixes.size < FIX_ROUNDS
     }
 
     /** 一轮回修：改之前和改之后各有几项未过，[kept] 为 false 时这轮改动已撤回；[failed] 是改完后仍没过的项。 */
     @Serializable
-    data class Fix(val before: Int, val after: Int, val changes: String, val kept: Boolean, val failed: List<String> = emptyList())
+    data class Fix(
+        val before: Int,
+        val after: Int,
+        val changes: String,
+        val kept: Boolean,
+        val failed: List<String> = emptyList(),
+        /** 这轮要修的未过项（验收项原文和原因）。 */
+        val targets: List<String> = emptyList(),
+        /** 每次产出：采纳了什么、哪几项没过校验被退回（带错误原文）。第一次之后是只针对退回项的重试。 */
+        val tries: List<FixTry> = emptyList(),
+        /** 重试完仍没过校验、最后丢掉的项。 */
+        val rejected: List<Rejected> = emptyList(),
+    )
+
+    @Serializable
+    data class FixTry(val applied: List<String> = emptyList(), val rejected: List<Rejected> = emptyList())
+
+    /** 回修里一项没过校验：[part] 阶段要求 / 记录表 / 世界书 / 正则，[name] 具体哪一项（表名、条目序号和名字、正则序号和名字）。 */
+    @Serializable
+    data class Rejected(val part: String, val name: String, val error: String)
+
+    /** 一步的出错和重试：[errors] 整步没成的次数，[retries] 产出没过校验、交回去改的次数，[messages] 最近的错误原文。 */
+    @Serializable
+    data class Issues(val errors: Int = 0, val retries: Int = 0, val messages: List<String> = emptyList()) {
+        fun error(message: String) = copy(errors = errors + 1, messages = (messages + message).takeLast(ISSUE_MESSAGES))
+        fun retry(message: String) = copy(retries = retries + 1, messages = (messages + message).takeLast(ISSUE_MESSAGES))
+    }
+
+    /**
+     * 改动前的样子，给界面做改前改后对比：世界书只存被改动或关掉的原条目（序号 → 原条目 JSON），
+     * 正则是原卡的整份，记录表是模板，开场白只存改写过的那几条原文。新增的条目和正则没有「改前」。
+     */
+    @Serializable
+    data class Before(
+        val book: Map<Int, JsonObject> = emptyMap(),
+        val regex: JsonArray? = null,
+        val sheets: List<Sheet>? = null,
+        val openings: Map<String, String> = emptyMap(),
+    )
 
     enum class Step(val label: String) {
         INVENTORY("盘点"), READ("精读"), ANALYZE("结构分析"), CONTRACT("契约"), SHEETS("记录表"), GUIDE("阶段要求"), BOOK("世界书"), REGEX("正则"), VERIFY("验收"), FIX("回修"), OPENING("开场白"), SAVE("保存"),
@@ -257,6 +301,7 @@ class Workbench(
                         maxCalls = maxCalls,
                         stop = { budget != null && (meter.of(step.name)?.input ?: 0) - before >= budget },
                         onText = KEEP_STREAMING,
+                        onRetry = { reason -> run = run.copy(issues = run.issues + (step.name to (run.issues[step.name] ?: Issues()).retry(reason))) },
                         parse = parse,
                     )
                     // 每步按需读过的条目都记下，验收查「改了的条目读没读过」。
@@ -309,7 +354,7 @@ class Workbench(
                 } catch (e: Exception) {
                     val message = e.message ?: e.javaClass.simpleName
                     Log.w(TAG, "工作台：${step.label}没成：$message")
-                    run = run.copy(errors = run.errors + (step.name to message))
+                    run = run.copy(errors = run.errors + (step.name to message), issues = run.issues + (step.name to (run.issues[step.name] ?: Issues()).error(message)))
                     null
                 }
 
@@ -340,7 +385,9 @@ class Workbench(
                     step(cardId, Step.REGEX)
                     val original = card.extensions["regex_scripts"] as? JsonArray
                     val regex = if (original.isNullOrEmpty()) null else attempt(Step.REGEX) { work(Step.REGEX, regexTask(original, Tags.renames(parts.joinToString("\n")))) { reply -> regex(parseJson(reply), original) } }
-                    run = run.copy(regex = regex, regexDone = true)
+                    // 正文预设的优化顺手在这一步做：统一思考块、文风只开一个、互斥组和正则联动、定默认人称。不写回预设文件。
+                    run = run.copy(regex = regex, regexDone = true, tune = preset?.let { PresetTune.derive(it, card) })
+                    run = run.copy(before = before(card, run, template))
                     save(cardId, run)
                 }
                 suspend fun verify(): List<Check> {
@@ -360,11 +407,26 @@ class Workbench(
                 val originalRegex = card.extensions["regex_scripts"] as? JsonArray
                 while (run.fixable) {
                     val failed = run.review!!.filter { !it.pass }
+                    val targets = failed.map { it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "：$note" }.orEmpty() }
                     val best = run
+                    // 每次产出逐项校验：能用的先采纳、累加在 current 上，没过的只把那几项交回去重来（最多 FIX_ITEM_RETRIES 次），不整段丢。
+                    var current = best
+                    var regexAccepted = emptyList<JsonElement>()
+                    val applied = mutableListOf<String>()
+                    val tries = mutableListOf<FixTry>()
+                    var rejected = emptyList<Rejected>()
+                    var note: String? = null
                     var invalid: String? = null
-                    val patch = try {
+                    try {
                         work(Step.FIX, fixTask(card, contract, run, failed, entries), maxCalls = FIX_CALLS) { reply ->
-                            fix(parseJson(reply), run, entries, originalRegex)
+                            val patch = fix(parseJson(reply), current, entries, originalRegex, best.regex ?: originalRegex, regexAccepted)
+                            current = patch.run
+                            regexAccepted = patch.regexDecisions
+                            applied += patch.changes
+                            patch.note?.let { note = it }
+                            rejected = patch.rejected
+                            tries += FixTry(patch.changes, patch.rejected)
+                            if (patch.rejected.isNotEmpty() && tries.size <= FIX_ITEM_RETRIES) throw IllegalArgumentException(retryFeedback(patch.rejected))
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -372,27 +434,31 @@ class Workbench(
                         throw e
                     } catch (e: Exception) {
                         invalid = e.message ?: e.javaClass.simpleName
-                        null
                     }
-                    // 回修的产出几次都过不了校验（例如建表语句不合法）：这轮作废、不再回修，接着改写开场白和保存。
-                    if (invalid != null) {
-                        Log.w(TAG, "工作台：回修产出不合格：$invalid")
-                        run = best.copy(log = run.log, fixStopped = true, fixes = best.fixes + Fix(failed.size, failed.size, "回修产出没过校验：$invalid", kept = false, failed.map { it.item }))
+                    // 工具日志和出错记录在 run 上，后面无论采不采纳都留着。
+                    val trace = run
+                    if (applied.isEmpty()) {
+                        // 一项都没用上：整份不合格，或者模型说改不了。不再回修，接着改写开场白和保存。
+                        invalid?.let { Log.w(TAG, "工作台：回修产出不合格：$it") }
+                        val why = invalid?.let { "回修产出没过校验：$it" } ?: note?.let { "没有能改的：$it" } ?: "没有能改的"
+                        run = best.copy(log = trace.log, issues = trace.issues, fixStopped = true, fixes = best.fixes + Fix(failed.size, failed.size, why, kept = false, targets, targets, tries, rejected))
                         save(cardId, run)
                         break
                     }
-                    if (patch == null) {
-                        run = run.copy(fixStopped = true, fixes = run.fixes + Fix(failed.size, failed.size, "没有能改的", kept = false))
-                        save(cardId, run)
-                        break
-                    }
-                    val attempted = patch.first
+                    // 验收看的是改后的版本。
+                    run = current.copy(log = trace.log, issues = trace.issues)
                     val review = verify()
                     val after = review.count { !it.pass }
                     val kept = after < failed.size
-                    val record = Fix(failed.size, after, patch.second, kept, review.filter { !it.pass }.map { it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "：$note" }.orEmpty() })
-                    run = if (kept) attempted.copy(review = review, fixes = best.fixes + record)
-                    else best.copy(log = attempted.log, fixes = best.fixes + record, fixStopped = true)
+                    val changes = applied.joinToString("；") + note?.let { "\n$it" }.orEmpty() +
+                        rejected.takeIf { it.isNotEmpty() }?.let { list -> "\n丢掉：" + list.joinToString("；") { "${it.part} ${it.name}（${it.error}）" } }.orEmpty()
+                    val record = Fix(
+                        failed.size, after, changes, kept,
+                        review.filter { !it.pass }.map { it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "：$note" }.orEmpty() },
+                        targets, tries, rejected,
+                    )
+                    run = if (kept) run.copy(review = review, fixes = best.fixes + record)
+                    else best.copy(log = run.log, issues = run.issues, fixes = best.fixes + record, fixStopped = true)
                     save(cardId, run)
                 }
                 // 卡的其他部分都改完了，最后按改好的标签和格式改写开场白（剧情不动），程序检查补进验收。
@@ -402,6 +468,7 @@ class Workbench(
                         state.update { it + (cardId to Status(running = true, step = Step.OPENING, action = action)) }
                     }
                     run = run.copy(openings = openings, openingsDone = true)
+                    run = run.copy(before = before(card, run, template))
                     run = run.copy(review = run.review.orEmpty().filter { !it.item.startsWith(OPENING_CHECK) } + openingChecks(card, openings))
                     save(cardId, run)
                 }
@@ -413,7 +480,7 @@ class Workbench(
                         cardId,
                         CardProfiles.Profile(
                             run.analysis!!, guidance.plan, guidance.write, guidance.update, guidance.summary, run.sheets, run.regex, run.model, System.currentTimeMillis(),
-                            contract, run.review, run.book?.ifEmpty { null }, openings = run.openings, reviewGuide = guidance.review,
+                            contract, run.review, run.book?.ifEmpty { null }, openings = run.openings, reviewGuide = guidance.review, tune = run.tune,
                         ),
                     )
                     // 已有对话的首楼跟着换；记下最早的原文（重新初始化也不丢上一次之前的），重置时恢复。
@@ -659,6 +726,9 @@ class Workbench(
         private const val LOG_LIMIT = 60
         /** 最多回修几轮。 */
         const val FIX_ROUNDS = 2
+        /** 回修里没过校验的项交回去重试的次数；重试完还不过的只丢那几项。 */
+        const val FIX_ITEM_RETRIES = 2
+        const val ISSUE_MESSAGES = 10
         private const val EMPTY_ATTEMPTS = 3
         /**
          * 工作台的 agent 请求一律流式：中转网关（如 tokenrhythm）对一次生成太久、一直没数据的非流式请求会 504 掐断。
@@ -999,7 +1069,7 @@ ${describe(inventory)}
             }
             append(
                 """
-edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，第一列必须是 row_id INTEGER PRIMARY KEY（单行表加 CHECK(row_id = 1)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
+edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
 模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note（行动的口吻、用到的属性名），列不要动。
 模板里没有这两张时才补：候选行动表 ${Checks.COUNT} 行（CHECK(row_id BETWEEN 1 AND ${Checks.COUNT})），一列 12-60 字的展示文本（每行一条玩家能直接执行的行动）、一列骰子命令（要检定的写「检定 <角色> <属性> 难度=<难度>」，不需要检定的写「无」）；
@@ -1014,8 +1084,10 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
         private fun contractTask(card: CharacterCard, inventory: Inventory, analysis: String) = """动手改造「${card.name}」之前先定契约，后面每一步都要遵守，最后逐项验收：
 - goal：一两句话，这次改造要达成什么、明确不做什么；
 - keep：红线 3-8 条，改造中绝不能破坏的东西（核心设定、人设锚点、关键的格式标记和显示效果、作者的明确要求），写出具体名字；
-- accept：验收项 3-8 条，只针对工作台能产出的东西：五段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则（开场白和变量结构不改）；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
+- accept：验收项 3-8 条，只针对工作台能产出的东西：五段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
   聊天预设不在产出范围：预设文件（条目和预设正则）工作台不改，预设里的旧标签由 GoRP 运行时统一（显示和发给后台阶段时都认旧写法），验收项不要涉及改预设；
+  开场白剧情不改，最后一步只按统一标签改写格式，所以不要写「开场白要补一段叙事」这类验收项；已有变量不删不改名，[initvar] 条目只能补上读写处用到却缺的字段；
+  一条验收项只管一件事，点名具体对象（条目名、表名、正则名），不要把五六件事塞进一条：任何一件没做到整条就不过，回修也无从下手；
   其中固定一条：${Tags.ACCEPT}。
 只输出 JSON：{"goal":"…","keep":["…"],"accept":["…"]}
 
@@ -1028,6 +1100,8 @@ $analysis"""
         private fun reviewTask(card: CharacterCard, contract: Contract, run: Run, checks: List<Check>) = buildString {
             append("你是独立的验收人，对「${card.name}」的改造结果挑错。逐条对照契约的 ${contract.accept.size} 条验收项和 ${contract.keep.size} 条红线判断，没把握就判不通过，note 写依据或问题（一句话）。\n")
             append("产出只有阶段要求、记录表、世界书改动、卡的正则：聊天预设不归工作台改，预设里的旧标签由 GoRP 运行时统一，验收项要求改预设的判通过并在 note 注明不在范围；文字里说明性地提到旧标签（如「把 <game> 改写为 <content>」）不算残留。\n")
+            append("开场白在验收之后才按统一标签改写（剧情不动），验收项里涉及开场白格式的判通过并在 note 注明「开场白最后改写」；[mvu_update] 条目只发给后台结算变量，那里要求输出 <UpdateVariable> 是对的，不算和正文要求冲突。\n")
+            append("不通过时 note 要点名位置：世界书写「条目序号「名字」」，正则写「#序号「名字」」，记录表写「表名.列名」，阶段要求写哪一段，回修才知道改哪里。\n")
             // 显示的真实顺序，免得把引擎本来就会做的事当成缺陷。
             append(
                 "GoRP 显示一楼时的顺序：先按该楼变量快照展开变量宏（stat_data 里的顶层变量名可以直接写 {{体力}}，带说明的 [值,\"说明\"] 只取 值，嵌套的写 {{角色.艾拉.好感度}}），" +
@@ -1053,7 +1127,8 @@ $analysis"""
 
         internal fun fixTask(card: CharacterCard, contract: Contract, run: Run, failed: List<Check>, entries: List<WorldEntry>) = buildString {
             append("「${card.name}」的改造结果验收没过。针对下面的未过项回修，只改和它们有关的地方，已经通过的不要动，红线不能碰。\n")
-            append("能改的只有四样：阶段要求、记录表、世界书改动、正则。开场白、变量结构、原卡内容改不了；某项只能靠这些改的，就不管它。\n")
+            append("能改的只有四样：阶段要求、记录表、世界书改动、正则。开场白剧情和已有变量不能改；变量缺字段可以在 [initvar] 条目里补初值（只补，不删不改名）；某项只能靠别的改的，就不管它，在 note 里说明。\n")
+            append("没人读的表：要么在构思（plan）里写明什么时候读它、读来做什么，要么把它从记录表里去掉，不要只在说明里提一句。\n")
             append("改之前用测试工具核实（test_regex / render_opening 看显示，test_book 看触发，check_sheet 校验表）。\n")
             // 实测回修 24 次工具里 15 次在重读整卡：结构分析和现在的改造结果都在下面，卡只按未过项点名的地方查。
             append("不要重读整卡：下面的结构分析和改造结果已经是全文的结论；只有某个未过项点名的条目或原文要对一下时，用 read_entries 或 search_card 读那一两处。\n\n【未过项】\n")
@@ -1080,18 +1155,50 @@ $analysis"""
         }
 
         /**
-         * 回修的产出套到 [run] 上，返回改后的进度和改动说明；没有任何改动时返回 null。
-         * 世界书在已有改动上合并，正则在现在的正则上逐条决定，表按名字替换或新增。
+         * 回修的一次产出：[run] 是套上能用的改动后的进度，[changes] 采纳了什么，[rejected] 没过校验的项（只丢这几项，其他照常采纳），
+         * [regexDecisions] 到目前为止采纳的正则决定（序号都按回修前的正则算，重试时接着累加）。
          */
-        fun fix(element: JsonElement, run: Run, entries: List<WorldEntry>, originalRegex: JsonArray?): Pair<Run, String>? {
+        data class Patch(val run: Run, val changes: List<String>, val rejected: List<Rejected>, val note: String?, val regexDecisions: List<JsonElement> = emptyList())
+
+        private val GUIDE_KEYS = setOf("plan", "write", "update", "summary", "review")
+
+        private fun action(item: JsonElement) = ((item as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
+
+        private fun itemName(item: JsonElement, kind: String): String {
+            val obj = item as? JsonObject
+            val index = (obj?.get("index") as? JsonPrimitive)?.intOrNull
+            val name = ((obj?.get(if (kind == "正则") "scriptName" else "comment")) as? JsonPrimitive)?.contentOrNull
+            val head = when {
+                index != null -> if (kind == "正则") "#$index" else "条目 $index"
+                else -> "新增"
+            }
+            return head + name?.let { "「$it」" }.orEmpty()
+        }
+
+        /**
+         * 回修的产出套到 [run] 上。每一项单独校验：阶段要求按段、记录表按张、世界书按条、正则按条，没过的只丢那一项、记进 [Patch.rejected]，
+         * 其他照常采纳。整份不是 JSON 对象才算整体不合格（抛错，交回去重来）。
+         * 世界书在已有改动上合并；正则的序号按 [regexBase]（回修前的正则）算，[regexAccepted] 是之前几次已经采纳的决定。
+         */
+        fun fix(
+            element: JsonElement, run: Run, entries: List<WorldEntry>, originalRegex: JsonArray?,
+            regexBase: JsonArray? = null, regexAccepted: List<JsonElement> = emptyList(),
+        ): Patch {
             val obj = element as? JsonObject ?: throw IllegalArgumentException("应是 JSON 对象")
             val changes = mutableListOf<String>()
+            val rejected = mutableListOf<Rejected>()
             var out = run
             (obj["guidance"] as? JsonObject)?.let { patch ->
                 val old = run.guidance ?: Guidance()
-                val fields = patch.mapValues { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: throw IllegalArgumentException("guidance.$key 应是非空字符串") }
-                val unknown = fields.keys - setOf("plan", "write", "update", "summary", "review")
-                if (unknown.isNotEmpty()) throw IllegalArgumentException("guidance 只有 plan/write/update/summary/review：${unknown.joinToString()}")
+                val fields = mutableMapOf<String, String>()
+                patch.forEach { (key, value) ->
+                    val text = (value as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                    when {
+                        key !in GUIDE_KEYS -> rejected += Rejected("阶段要求", key, "guidance 只有 plan/write/update/summary/review")
+                        text == null -> rejected += Rejected("阶段要求", key, "guidance.$key 应是非空字符串")
+                        else -> fields[key] = text
+                    }
+                }
                 if (fields.isNotEmpty()) {
                     out = out.copy(
                         guidance = Guidance(
@@ -1103,38 +1210,97 @@ $analysis"""
             }
             (obj["sheets"] as? JsonArray)?.takeIf { it.isNotEmpty() }?.let { items ->
                 val sheets = (run.sheets ?: emptyList()).toMutableList()
-                items.forEach { item ->
-                    val name = ((item as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: throw IllegalArgumentException("sheets 每项要有 name")
-                    val sheet = sheet(item, name)
+                val done = mutableListOf<String>()
+                items.forEachIndexed { position, item ->
+                    val name = ((item as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                    if (name == null) { rejected += Rejected("记录表", "第 ${position + 1} 张", "每张表要有 name"); return@forEachIndexed }
+                    val sheet = try { sheet(item, name) } catch (e: Exception) { rejected += Rejected("记录表", name, e.message ?: e.javaClass.simpleName); return@forEachIndexed }
+                    if (sheets.any { it.name != name && it.schema.table == sheet.schema.table }) {
+                        rejected += Rejected("记录表", name, "表名 ${sheet.schema.table} 和别的表重复"); return@forEachIndexed
+                    }
                     val at = sheets.indexOfFirst { it.name == name }
                     if (at >= 0) sheets[at] = sheet else sheets += sheet
+                    done += name
                 }
-                val duplicate = sheets.groupingBy { it.schema.table }.eachCount().filterValues { it > 1 }.keys
-                if (duplicate.isNotEmpty()) throw IllegalArgumentException("表名 ${duplicate.joinToString()} 重复")
-                out = out.copy(sheets = sheets)
-                changes += "记录表：" + items.joinToString("、") { ((it as JsonObject)["name"] as JsonPrimitive).content }
+                if (done.isNotEmpty()) {
+                    out = out.copy(sheets = sheets)
+                    changes += "记录表：" + done.joinToString("、")
+                }
             }
-            (obj["book"] as? JsonArray)?.takeIf { items -> items.any { ((it as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull != "keep" } }?.let { items ->
-                out = out.copy(book = BookEdits.merge(run.book.orEmpty(), items, entries))
-                changes += "世界书 ${items.size} 处"
+            (obj["book"] as? JsonArray)?.filter { action(it) != "keep" }?.takeIf { it.isNotEmpty() }?.let { items ->
+                // 先整份合并；不过就逐条合并，坏的那几条丢掉。
+                val whole = runCatching { BookEdits.merge(run.book.orEmpty(), JsonArray(items), entries) }.getOrNull()
+                if (whole != null) {
+                    out = out.copy(book = whole)
+                    changes += "世界书 ${items.size} 处"
+                } else {
+                    var book = run.book.orEmpty()
+                    var count = 0
+                    items.forEach { item ->
+                        try {
+                            book = BookEdits.merge(book, JsonArray(listOf(item)), entries)
+                            count++
+                        } catch (e: Exception) {
+                            rejected += Rejected("世界书", itemName(item, "世界书"), e.message ?: e.javaClass.simpleName)
+                        }
+                    }
+                    if (count > 0) {
+                        out = out.copy(book = book)
+                        changes += "世界书 $count 处"
+                    }
+                }
             }
-            (obj["regex"] as? JsonArray)?.takeIf { items -> items.any { ((it as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull != "keep" } }?.let { items ->
-                val base = run.regex ?: originalRegex ?: JsonArray(emptyList())
-                out = out.copy(regex = regex(items, base))
-                changes += "正则 ${items.size} 处"
+            var regexDecisions = regexAccepted
+            (obj["regex"] as? JsonArray)?.filter { action(it) != "keep" }?.takeIf { it.isNotEmpty() }?.let { items ->
+                val base = regexBase ?: run.regex ?: originalRegex ?: JsonArray(emptyList())
+                val accepted = regexAccepted.toMutableList()
+                var count = 0
+                items.forEach { item ->
+                    try {
+                        regex(JsonArray(accepted + item), base)
+                        accepted += item
+                        count++
+                    } catch (e: Exception) {
+                        rejected += Rejected("正则", itemName(item, "正则"), e.message ?: e.javaClass.simpleName)
+                    }
+                }
+                if (count > 0) {
+                    out = out.copy(regex = regex(JsonArray(accepted), base))
+                    regexDecisions = accepted
+                    changes += "正则 $count 处"
+                }
             }
-            if (changes.isEmpty()) return null
             // 回修补上了之前没成的步骤，就不再算它失败。
             val patched = listOfNotNull(Step.SHEETS.name.takeIf { out.sheets !== run.sheets }, Step.BOOK.name.takeIf { out.book !== run.book }, Step.REGEX.name.takeIf { out.regex !== run.regex })
             out = out.copy(errors = out.errors - patched.toSet())
             val note = (obj["note"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
-            return out to (changes.joinToString("；") + note?.let { "\n$it" }.orEmpty())
+            return Patch(out, changes, rejected, note, regexDecisions)
+        }
+
+        /** 改动前的样子：被改或被关的原条目、原卡正则、记录表模板、改写过的开场白原文。只读原卡，不碰 [run] 里的产出。 */
+        fun before(card: CharacterCard, run: Run, template: List<Sheet>): Before {
+            val entries = card.book?.entries.orEmpty()
+            val touched = run.book.orEmpty().mapNotNull { it.index }.filter { it in entries.indices }.toSortedSet()
+            return Before(
+                book = touched.associateWith { entries[it].raw },
+                regex = (card.extensions["regex_scripts"] as? JsonArray)?.takeIf { run.regex != null },
+                sheets = template.ifEmpty { null },
+                openings = card.openings.filter { opening -> run.openings?.get(opening.id)?.let { it != opening.text } == true }.associate { it.id to it.text },
+            )
+        }
+
+        /** 回修里有项没过校验时交回给 agent 的话：只重交这几项。 */
+        fun retryFeedback(rejected: List<Rejected>) = buildString {
+            append("下面几项没过校验，已丢掉；其他改动已经采纳，不要再重复输出：\n")
+            rejected.forEach { append("- ${it.part} ${it.name}：${it.error}\n") }
+            append("只针对这几项改好后重新输出，格式同上（正则的序号仍按回修前的正则算，世界书序号按改后的书算）。改不了的就不写它。")
         }
 
         private fun bookTask(card: CharacterCard, sheets: List<Sheet>?, entries: List<WorldEntry>) = buildString {
             append("""根据结构分析和契约，检查「${card.name}」的世界书在 GoRP 流程里是否合用，只改必须改的。
 GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条目在最近几轮提到时才发；[mvu_update] 条目只给后台结算变量用，[initvar] 是变量初值。
 值得改的情况：契约要求补到某条目的规则；会变的状态写死在条目里（交给变量或记录表，条目只留不变的设定）；和记录表重复的内容；关键词太宽（单字、常用词）总被触发，或太窄从不触发；常驻条目过长而大多数轮用不上（改成关键词触发）；条目里规定输出格式时用了旧标签（改写成统一标签，其余内容不动）。
+把某个变量的内容交给记录表时，读写它的条目（EJS 里的 getvar、stat_data.xxx、Object.keys(…) 之类）要一起改成不依赖它，或者保留这个变量：不能留下读一个已经没人维护的变量的条目。条目读写到、[initvar] 里却没有的字段，在 [initvar] 条目里补上初值（只补缺的，已有的不动）。
 改之前用 read_part 读全文，用 test_book 拿样例文本看触发情况。没有要改的就输出 []。
 逐条给决定：edit 只给要改的字段（comment、content、keys、secondary_keys、constant、enabled、selective、insertion_order、position），改 content 就给完整的新内容；drop 关闭条目；add 新增（comment、content 必填，不是常驻就要给 keys）。
 只输出 JSON 数组：[{"index":3,"action":"edit","keys":["…"],"reason":"…"},{"index":5,"action":"drop","reason":"…"},{"action":"add","comment":"…","content":"…","keys":["…"],"reason":"…"}]
@@ -1233,6 +1399,7 @@ book 的格式和初始化时一样：序号按下面列出的当前世界书算
         }
 
         private fun regexTask(original: JsonArray, renames: List<Tags.Rename>) = """根据结构分析，调整这张卡的正则以适配 GoRP 流程（正文只写小说和格式标记，变量和表格由后台阶段处理）。
+每条原正则都要给决定和理由，keep 也要写出来，不能漏；处理变量块（<UpdateVariable>、<update> 之类）的正则尤其要说清在 GoRP 里还有没有用。
 逐条判断：keep 原样保留；drop 删除（例如在新流程里不会再出现的内容、对发送无用的清理）；edit 修改（只给要改的字段：findRegex、replaceString、placement、markdownOnly、promptOnly、minDepth、maxDepth）。
 替换文本很长时只在必要时改，改就给完整的 replaceString。也可以 add 新正则（给完整字段，scriptName 必填）。
 findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action":"keep","reason":"…"},{"index":1,"action":"edit","findRegex":"/…/g","reason":"…"},{"action":"add","scriptName":"…","findRegex":"…","replaceString":"…","placement":[2],"markdownOnly":true,"reason":"…"}]
@@ -1310,6 +1477,10 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
             run.errors.forEach { (step, message) ->
                 val label = Step.entries.firstOrNull { it.name == step }?.label ?: step
                 add(Check("${label}产出可用", false, "几次都没过校验，沿用原样：$message"))
+            }
+            if (preset != null) run.tune?.takeIf { it.groups.isNotEmpty() || it.styles.isNotEmpty() }?.let { tune ->
+                val problems = PresetTune.problems(tune, preset)
+                add(Check("互斥组每个选项都有对应正则，且开关一致", problems.isEmpty(), problems.joinToString("；")))
             }
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
@@ -1478,7 +1649,9 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
         /** 一张表的设计；建表语句要能解析。 */
         fun sheet(element: JsonElement, name: String): Sheet {
             val obj = element as? JsonObject ?: (element as? JsonArray)?.singleOrNull() as? JsonObject ?: throw IllegalArgumentException("应是一个 JSON 对象")
-            val sheet = runCatching { json.decodeFromJsonElement(Sheet.serializer(), obj) }.getOrElse { throw IllegalArgumentException("字段不对：${it.message}") }
+            val decoded = runCatching { json.decodeFromJsonElement(Sheet.serializer(), obj) }.getOrElse { throw IllegalArgumentException("字段不对：${it.message}") }
+            // row_id 是程序的内部列，模型漏写就补上，不算错。
+            val sheet = decoded.copy(ddl = Schema.withRowId(decoded.ddl))
             val schema = runCatching { Schema.parse(sheet.ddl) }.getOrElse { throw IllegalArgumentException("建表语句：${it.message}") }
             val names = listOf(schema.table) + schema.columns.map { it.name }
             names.firstOrNull { !SQL_NAME.matches(it) }?.let { throw IllegalArgumentException("表名和列名要用英文 snake_case：$it") }

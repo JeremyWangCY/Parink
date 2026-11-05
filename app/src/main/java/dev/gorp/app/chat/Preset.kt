@@ -35,6 +35,8 @@ data class Preset(
     val newExampleChatPrompt: String,
     val squash: Boolean,
     val regex: List<CardRegex.Script>,
+    /** 全部正则，含原本关着的（[regex] 只有开着的）；预设优化切换互斥组时用。 */
+    val scripts: List<CardRegex.Script> = regex,
 ) {
     data class Item(
         val identifier: String,
@@ -98,6 +100,7 @@ data class Preset(
                 newExampleChatPrompt = raw.str("new_example_chat_prompt").orEmpty(),
                 squash = raw.bool("squash_system_messages") == true,
                 regex = CardRegex.parse(extensions?.get("regex_scripts") as? JsonArray),
+                scripts = CardRegex.parse(extensions?.get("regex_scripts") as? JsonArray, keepDisabled = true),
             )
         }
 

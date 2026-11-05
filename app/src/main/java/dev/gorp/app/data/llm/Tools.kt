@@ -139,7 +139,9 @@ object ToolWire {
             Provider.CLAUDE -> {
                 builder.url(if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages")
                 builder.header("x-api-key", config.apiKey).header("anthropic-version", "2023-06-01")
-                val list = rest.map { buildJsonObject { put("role", it.role); put("content", it.text) } } + turns.map { turn ->
+                // 标了断点的打底消息保留成带 cache_control 的块（系统提示和末尾各占一个，这里最多两个）。
+                val list = (if (rest.any { it.cache }) LlmWire.claudeMessages(messages.drop(lead.size).map { if (it.role == "system") it.copy(role = "user") else it }, 2).map { it as JsonObject }
+                else rest.map { buildJsonObject { put("role", it.role); put("content", it.text) } }) + turns.map { turn ->
                     when (turn) {
                         is Turn.User -> buildJsonObject { put("role", "user"); put("content", turn.text) }
                         is Turn.Assistant -> buildJsonObject {

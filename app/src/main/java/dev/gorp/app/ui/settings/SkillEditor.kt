@@ -34,7 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
-import dev.gorp.app.data.story.WritingSkills
+import dev.gorp.app.data.story.StagePresets
 import dev.gorp.app.ui.theme.EaseOutStrong
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.CancellationException
@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 /**
  * 写作 Skill 的编辑页：手写，或贴一段样文让模型提炼文风后再改。
  *
- * 内置的那几条（[WritingSkills.isBuiltin]）是保底：只读，不能改名、改内容、删除，只能在各阶段里开关。
+ * 内置的那几条（[StagePresets.isBuiltin]）是保底：只读，不能改名、改内容、删除，只能在各阶段里开关。
  * 想按自己的口味改，就点「另存一份」，从副本上改——原来的那条还在，随时能切回去。副本存在同一个阶段（[stage]）里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,9 +51,9 @@ import kotlinx.coroutines.launch
 internal fun SkillEditor(
     app: GoRPApp,
     stage: String,
-    saved: WritingSkills.Skill,
+    saved: StagePresets.Entry,
     onDismiss: () -> Unit,
-    onSave: (WritingSkills.Skill) -> Unit,
+    onSave: (StagePresets.Entry) -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -142,7 +142,7 @@ internal fun SkillEditor(
                     onDismiss = onDismiss,
                     saveEnabled = name.isNotBlank() && body.isNotBlank(),
                     onDelete = onDelete?.takeIf { saved.name.isNotBlank() && !builtin }?.let { { deleting = true } },
-                    onSave = { onSave(WritingSkills.Skill(name.trim(), description.trim(), body.trim())) },
+                    onSave = { onSave(StagePresets.Entry(name.trim(), description.trim(), body.trim())) },
                 )
             }
         }

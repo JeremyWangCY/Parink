@@ -16,13 +16,18 @@ import org.junit.Test
 class StageGuideTest {
     @Test
     fun reviewTaskCarriesTheCardGuide() {
-        val task = Review.task("卡设定", "前文", null, "正文要求", "正文", guidance = "她从不叫玩家「主人」")
-        assertTrue("【本卡的评审要求】\n她从不叫玩家「主人」" in task)
-        // 固定规则在前、本卡要求紧跟其后、每轮都变的在最后：前缀不变，缓存能命中。
-        assertTrue(task.startsWith(Review.RULES))
-        assertTrue(task.indexOf("【本卡的评审要求】") < task.indexOf("【卡设定】"))
-        assertFalse("【本卡的评审要求】" in Review.task("卡设定", "前文", null, null, "正文"))
-        assertFalse("【本卡的评审要求】" in Review.task("卡设定", "前文", null, null, "正文", guidance = "  "))
+        val context = Stages.Context("卡设定", "前文")
+        val prompt = Review.prompt(context, null, "正文要求", "正文", guidance = "她从不叫玩家「主人」")
+        assertTrue("【本卡的评审要求】\n她从不叫玩家「主人」" in prompt.system)
+        // 固定的都在 system（前缀不变，缓存能命中），卡设定和前文各打一个断点，要评审的正文在最后。
+        assertTrue(prompt.system.startsWith(Review.SYSTEM))
+        assertTrue(prompt.system.indexOf("【本卡的评审要求】") < prompt.system.indexOf(Review.RULES))
+        assertTrue("【正文的阶段要求】\n正文要求" in prompt.system)
+        assertEquals("【卡设定】\n卡设定", prompt.messages[0].text)
+        assertTrue(prompt.messages[0].cache && prompt.messages[1].cache)
+        assertEquals("【正文】\n正文", prompt.messages.last().text)
+        assertFalse("【本卡的评审要求】" in Review.prompt(context, null, null, "正文").system)
+        assertFalse("【本卡的评审要求】" in Review.prompt(context, null, null, "正文", guidance = "  ").system)
     }
 
     @Test
@@ -72,12 +77,15 @@ class StageGuideTest {
         val run = Workbench.Run("m", guidance = Workbench.Guidance("a", "正文包在 <content> 里", "c", "d"))
         val checks = Workbench.checks(card, Workbench.inventory(card), run)
         assertEquals("缺：评审", checks.first { it.item == "阶段要求齐全" }.note)
-        val (fixed, changes) = Workbench.fix(Workbench.parseJson("""{"guidance":{"review":"盯住称呼"},"note":"补评审"}"""), run, emptyList(), null)!!
+        val patch = Workbench.fix(Workbench.parseJson("""{"guidance":{"review":"盯住称呼"},"note":"补评审"}"""), run, emptyList(), null)
+        val fixed = patch.run
         assertEquals("盯住称呼", fixed.guidance!!.review)
         assertEquals("c", fixed.guidance!!.update)
-        assertTrue("review" in changes)
+        assertTrue(patch.changes.any { "review" in it })
         assertTrue(Workbench.checks(card, Workbench.inventory(card), fixed).first { it.item == "阶段要求齐全" }.pass)
-        assertThrows(IllegalArgumentException::class.java) { Workbench.fix(Workbench.parseJson("""{"guidance":{"judge":"x"}}"""), run, emptyList(), null) }
+        val unknown = Workbench.fix(Workbench.parseJson("""{"guidance":{"judge":"x","plan":"新构思"}}"""), run, emptyList(), null)
+        assertEquals("judge", unknown.rejected.single().name)
+        assertEquals("认得的那段照样采纳", "新构思", unknown.run.guidance!!.plan)
     }
 
     private fun table(name: String, vararg columns: Pair<String, String>, periodic: Boolean = false) = Sheet(
