@@ -34,10 +34,54 @@ object Checks {
     /** 在 [capacity] 条里要检定的几条。 */
     fun checkedOf(total: Int, on: Boolean): Int = if (on) minOf(CHECKED, total / 2 + total % 2) else 0
 
-    /** 填表提示词里讲候选行动条数和检定分配的那段；[sheet] 是建议表。 */
+    /** 建议表 note 里候选行动规则那一段的开头；有它就说明规则已经写在表里了。 */
+    const val RULES_HEAD = "【候选行动规则】"
+    private const val RULES_TAIL = "玩家也可以不选，自己写行动。"
+    private val RULES_BLOCK = Regex(Regex.escape(RULES_HEAD) + "[\\s\\S]*?" + Regex.escape(RULES_TAIL))
+    private val ROW_RANGE = Regex("""(CHECK\s*\(\s*row_id\s+BETWEEN\s+1\s+AND\s+)(\d+)(\s*\))""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 写进建议表 note 的候选行动规则。检定开关是运行时变的，所以开、关两种都写，每轮另给一句「本轮检定：开/关」。
+     * 这样玩家在表格界面就看得到、改得了，不靠每轮临时注入一长段。
+     */
+    fun note(total: Int = COUNT): String {
+        val checked = checkedOf(total, true)
+        return RULES_HEAD + "每轮整表重写（先 DELETE 清空再 INSERT），固定 $total 条，一条一行；几条方向各不相同（行动、对话、探索、战斗、回避之类尽量分散），每条是玩家能直接执行的一句话。\n" +
+            "检定开时：其中 $checked 条要检定，骰子命令那一列写「检定 <角色> <属性> 难度=<难度>」，属性名用表里已有的；另外 ${total - checked} 条写「无」。\n" +
+            "检定关时：$total 条的骰子命令一律写「无」。本轮开没开看填表提示里的「本轮检定」。\n" +
+            "选项不是唯一出路，" + RULES_TAIL
+    }
+
+    /** 建议表的 note 里已经写着候选行动规则。 */
+    fun hasRules(sheet: Sheet): Boolean = RULES_HEAD in sheet.note
+
+    /**
+     * 初始化时整理建议表：row_id 上限不到 [COUNT] 的改成 [COUNT]，note 开头写上（或换成最新的）候选行动规则，
+     * 卡自己的口吻、属性名之类留在后面。不是检定建议表的原样返回。
+     */
+    fun prepare(sheet: Sheet): Sheet {
+        if (DiceTables.kindOf(sheet) != DiceTables.Kind.CHECK) return sheet
+        val ddl = ROW_RANGE.find(sheet.ddl)?.takeIf { it.groupValues[2].toInt() < COUNT }
+            ?.let { sheet.ddl.replaceRange(it.range, it.groupValues[1] + COUNT + it.groupValues[3]) } ?: sheet.ddl
+        val rest = sheet.note.replace(RULES_BLOCK, "").trim()
+        val upgraded = sheet.copy(ddl = ddl)
+        val rules = note(capacity(upgraded))
+        return upgraded.copy(note = if (rest.isEmpty()) rules else rules + "\n" + rest)
+    }
+
+    fun prepare(sheets: List<Sheet>): List<Sheet> = sheets.map(::prepare)
+
+    /**
+     * 填表提示词里讲候选行动的那段；[sheet] 是建议表。规则已经写在表的 note 里时只给一句本轮开关（省 token，不和 note 重复）；
+     * 表里放不下 [COUNT] 条（玩家改回 5 行）时补一句按几条写。老卡的 note 里没有规则，照旧给整段。
+     */
     fun rules(sheet: Sheet, on: Boolean): String {
         val total = capacity(sheet)
         val checked = checkedOf(total, on)
+        if (hasRules(sheet)) {
+            return "【候选行动】本轮检定：${if (on) "开" else "关"}" +
+                if (total != COUNT) "（「${sheet.name}」只放得下 $total 条：按 $total 条写，其中 $checked 条要检定）" else ""
+        }
         return buildString {
             append("【候选行动（「${sheet.name}」）】每轮整表重写，固定 $total 条，一条一行，方向各不相同。")
             if (on) {

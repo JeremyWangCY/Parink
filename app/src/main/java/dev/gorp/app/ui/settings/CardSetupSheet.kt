@@ -207,6 +207,10 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 else {
                     SwitchRow("改造版", setup.profile, first = true, leading = { Monogram("", Icons.Outlined.AutoFixHigh) }) { save(setup.copy(profile = it)) }
                     NavRow("工作台", profile.model) { bench = true }
+                    // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
+                    profile.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
+                        NavRow("更新建议表规则", "写进填表规则") { app.profiles.put(cardId, profile.copy(sheets = dev.gorp.app.chat.Checks.prepare(sheets))) }
+                    }
                 }
             }
             if (onAllSettings != null) {

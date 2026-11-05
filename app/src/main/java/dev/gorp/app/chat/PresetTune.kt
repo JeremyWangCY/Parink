@@ -3,6 +3,11 @@ package dev.gorp.app.chat
 import dev.gorp.app.data.card.CardSetups.Person
 import dev.gorp.app.data.card.CharacterCard
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * 初始化时对正文预设（用户导入的 ST 预设）做的优化。存进本卡的改造结果，作为条目的开关覆盖和改写，不写回预设文件：
@@ -12,6 +17,8 @@ import kotlinx.serialization.Serializable
  * - 文风：预设自带的文风条目里留最合适的 1～3 个，只开最合适的一个，其余关闭但保留。
  * - 人称：初始化时按卡判断默认值；预设条目里的 `{{person}}` 宏换成人称，正文的常驻部分也写一句。
  * - 互斥组（吐槽、弹幕这类几选一）：只开一个，组里每个选项对应的正则跟着开关。
+ *
+ * 初始化里由模型判断（[decide]），字面匹配（[derive]）只当提示给它，模型几次都没给出合格结果时才直接用。
  */
 @Serializable
 data class PresetTune(
@@ -28,6 +35,10 @@ data class PresetTune(
     val groups: List<Group> = emptyList(),
     /** 初始化判断的人称；卡设置里选过的优先。 */
     val person: Person? = null,
+    /** 模型另外认出来、也统一成 `<think>` 的思考标签名。 */
+    val think: List<String> = emptyList(),
+    /** 每项选择的理由：「文风」「人称」和各互斥组名 → 一句话。 */
+    val why: Map<String, String> = emptyMap(),
 ) {
     /** 互斥组：[options] 里只开 [chosen] 那一个。 */
     @Serializable
@@ -75,16 +86,16 @@ data class PresetTune(
         /** 人称宏：预设条目里写 `{{person}}`，换成「第一人称」之类。 */
         const val PERSON_MACRO = "{{person}}"
 
-        fun unifyThink(text: String): String {
+        fun unifyThink(text: String, extra: List<String> = emptyList()): String {
             var out = text
-            for (tag in THINK_TAGS) out = out.replace(Regex("""<(/?)\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE), "<$1think>")
+            for (tag in THINK_TAGS + extra) out = out.replace(Regex("""<(/?)\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE), "<$1think>")
             return out
         }
 
         /** 正则 find 里的思考标签名也换掉（只换标签名，不动正则结构）。 */
-        fun unifyThinkRegex(find: String): String {
+        fun unifyThinkRegex(find: String, extra: List<String> = emptyList()): String {
             var out = find
-            for (tag in THINK_TAGS) out = out.replace(Regex("""(<(?:\\?/)?)${Regex.escape(tag)}(?!\w)""", RegexOption.IGNORE_CASE), "$1think")
+            for (tag in THINK_TAGS + extra) out = out.replace(Regex("""(<(?:\\?/)?)${Regex.escape(tag)}(?!\w)""", RegexOption.IGNORE_CASE), "$1think")
             return out
         }
 
@@ -158,6 +169,73 @@ data class PresetTune(
             return tune.takeIf { it.rewrites.isNotEmpty() || it.regexFind.isNotEmpty() || it.styles.isNotEmpty() || it.groups.isNotEmpty() || it.person != null }
         }
 
+        /**
+         * 按模型的判断定优化结果（JSON 见 Workbench.tuneTask）。逐项校验：条目 id 要在预设里，文风 1～3 个且默认开的在其中，
+         * 每个互斥组至少两个选项、默认开的在组里，一个条目只进一组；套上之后每组恰好开一个、正则跟着开关。不合格就抛错交回模型。
+         * 选项对应的正则沿用字面匹配（[heuristic]）认出来的，新组按 [regexFor] 找。
+         */
+        fun decide(element: JsonElement, preset: Preset, heuristic: PresetTune?): PresetTune {
+            val obj = element as? JsonObject ?: throw IllegalArgumentException("应是 JSON 对象")
+            val items = preset.prompts.filter { !it.marker }.associateBy { it.identifier }
+            val errors = mutableListOf<String>()
+            fun text(key: String, from: JsonObject = obj) = (from[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            fun ids(key: String, from: JsonObject = obj) = (from[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.distinct()
+            fun known(id: String, where: String) = (id in items).also { if (!it) errors += "$where 里的「$id」不是预设条目的 id" }
+
+            val styles = ids("styles").filter { known(it, "styles") }
+            val style = text("style").ifBlank { styles.firstOrNull().orEmpty() }
+            val styleItems = preset.prompts.filter(::isStyle).map { it.identifier }
+            if (styleItems.isNotEmpty() || styles.isNotEmpty()) {
+                if (styles.size !in 1..3) errors += "styles 要 1～3 个，现在 ${styles.size} 个"
+                if (style !in styles) errors += "style「$style」要是 styles 里的一个"
+            }
+
+            val why = mutableMapOf<String, String>()
+            text("styleWhy").takeIf(String::isNotEmpty)?.let { why["文风"] = it }
+            text("personWhy").takeIf(String::isNotEmpty)?.let { why["人称"] = it }
+            val taken = mutableSetOf<String>()
+            val old = heuristic?.groups.orEmpty().flatMap { it.options }.associateBy { it.entry }
+            val groups = (obj["groups"] as? JsonArray).orEmpty().mapNotNull { raw ->
+                val group = raw as? JsonObject ?: run { errors += "groups 每项应是对象"; return@mapNotNull null }
+                val name = text("name", group).ifBlank { errors += "互斥组要有 name"; return@mapNotNull null }
+                val options = ids("options", group).filter { known(it, "「$name」的 options") }
+                val chosen = text("chosen", group)
+                if (options.size < 2) errors += "「$name」至少要两个选项"
+                if (chosen !in options) errors += "「$name」的 chosen「$chosen」要是它的选项之一"
+                options.filter { it in styles }.forEach { errors += "「${items[it]?.name}」是文风，不能同时进互斥组「$name」" }
+                options.filter { !taken.add(it) }.forEach { errors += "「${items[it]?.name}」同时在两个互斥组里" }
+                text("why", group).takeIf(String::isNotEmpty)?.let { why[name] = it }
+                Group(name, options.map { id -> old[id] ?: items.getValue(id).let { item -> label(item, name).let { Option(id, it, regexFor(item, it, preset.scripts)) } } }, chosen)
+            }
+
+            val said = text("person")
+            val person = Person.entries.firstOrNull { said == it.label || said.equals(it.name, ignoreCase = true) || (said.isNotEmpty() && it.label.startsWith(said)) }
+            if (person == null) errors += "person 要写「第一人称」「第二人称」「第三人称」之一"
+            val think = ids("think").map { it.trim('<', '>', '/', ' ') }.filter { it.isNotEmpty() && !it.equals("think", ignoreCase = true) && it !in THINK_TAGS }
+            think.filterNot { TAG_NAME.matches(it) }.forEach { errors += "think 里的「$it」不是标签名" }
+            if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
+
+            val rewrites = preset.prompts.filter { !it.marker }.mapNotNull { item ->
+                unifyThink(item.content, think).takeIf { it != item.content }?.let { item.identifier to it }
+            }.toMap()
+            val regexFind = preset.scripts.mapNotNull { script -> unifyThinkRegex(script.find, think).takeIf { it != script.find }?.let { script.name to it } }.toMap()
+            // 字面匹配认成文风、模型没选的，一并关掉：文风只开一个。
+            val entries = (styleItems + styles).distinct().associateWith { it == style }
+            val tune = PresetTune(entries, rewrites, emptyMap(), regexFind, listOf(style).filter { it in styles } + (styles - style), groups, person, think, why).linked()
+            val broken = problems(tune, preset).filterNot { it.endsWith(NO_REGEX) }
+            if (broken.isNotEmpty()) throw IllegalArgumentException("套上之后：" + broken.joinToString("；"))
+            return tune
+        }
+
+        private const val NO_REGEX = "没有对应的正则"
+        private val TAG_NAME = Regex("""[\p{L}_][\p{L}\p{N}_-]*""")
+
+        /** 套上优化之后，启用的条目里还留着的旧思考标签（含模型另认的 [extra]）。 */
+        fun thinkLeftovers(tuned: Preset, extra: List<String> = emptyList()): List<String> {
+            val text = tuned.prompts.filter { it.enabled && !it.marker }.joinToString("\n") { it.content }
+            return (THINK_TAGS + extra).filter { tag -> Regex("""</?\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE).containsMatchIn(text) }.map { "<$it>" }
+        }
+
         /** 把优化套到预设上（[person] 是卡设置选的，空就用 tune 里的）。[tune] 为 null 原样返回。 */
         fun apply(preset: Preset, tune: PresetTune?, person: Person? = null): Preset {
             val who = person ?: tune?.person
@@ -179,7 +257,7 @@ data class PresetTune(
             val regexOn = tuned.scripts.associate { it.name to it.enabled }
             tune.groups.forEach { group ->
                 group.options.forEach { option ->
-                    if (option.regex.isEmpty()) add("「${group.name}」的「${option.label}」没有对应的正则")
+                    if (option.regex.isEmpty()) add("「${group.name}」的「${option.label}」$NO_REGEX")
                     val on = entryOn[option.entry] == true
                     option.regex.filter { regexOn[it] != on }.forEach { add("「${group.name}」的「${option.label}」${if (on) "开着" else "关着"}，正则「$it」却${if (on) "关着" else "开着"}") }
                 }

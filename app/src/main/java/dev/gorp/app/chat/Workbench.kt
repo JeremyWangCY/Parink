@@ -345,7 +345,7 @@ class Workbench(
                 // 产出类的步骤（记录表、世界书、正则、评审、回修）：校验错误先交回 agent 改（Agent 内部），几次还不过就记下这步失败、
                 // 用原样（模板 / 原书 / 原正则）接着往下跑，验收里列成未过项，不让整个初始化挂掉。
                 // 网络 / 接口错误（重试过还不行）不算这步失败：照常抛出，这步不标完成，「继续」时从这步重跑。
-                suspend fun <T> attempt(step: Step, block: suspend () -> T): T? = try {
+                suspend fun <T> attempt(step: Step, key: String = step.name, block: suspend () -> T): T? = try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
@@ -354,7 +354,7 @@ class Workbench(
                 } catch (e: Exception) {
                     val message = e.message ?: e.javaClass.simpleName
                     Log.w(TAG, "工作台：${step.label}没成：$message")
-                    run = run.copy(errors = run.errors + (step.name to message), issues = run.issues + (step.name to (run.issues[step.name] ?: Issues()).error(message)))
+                    run = run.copy(errors = run.errors + (key to message), issues = run.issues + (step.name to (run.issues[step.name] ?: Issues()).error(message)))
                     null
                 }
 
@@ -370,8 +370,9 @@ class Workbench(
                 if (run.guidance == null) {
                     // 检定开关用户没选过就按卡和预设定下来写进卡设置，之后用户随时能改。
                     val checks = setups.get(cardId).checks ?: Checks.detect(card, preset).also { on -> setups.put(cardId, setups.get(cardId).copy(checks = on)) }
-                    val guidanceResult = work(Step.GUIDE, guideTask(card, preset, run.sheets ?: template, checks)) { reply -> json.decodeFromJsonElement(Guidance.serializer(), parseJson(reply)) }
-                    run = run.copy(guidance = guidanceResult)
+                    // 和别的产出步骤一样：校验不过交回去重交，几次不过记成这步失败、阶段要求留空接着跑（验收里会列出来，回修能补）。
+                    val guidanceResult = attempt(Step.GUIDE) { work(Step.GUIDE, guideTask(card, preset, run.sheets ?: template, checks)) { reply -> guidance(parseJson(reply)) } }
+                    run = run.copy(guidance = guidanceResult ?: Guidance())
                     save(cardId, run)
                 }
                 if (!run.bookDone) {
@@ -386,14 +387,19 @@ class Workbench(
                     val original = card.extensions["regex_scripts"] as? JsonArray
                     val regex = if (original.isNullOrEmpty()) null else attempt(Step.REGEX) { work(Step.REGEX, regexTask(original, Tags.renames(parts.joinToString("\n")))) { reply -> regex(parseJson(reply), original) } }
                     // 正文预设的优化顺手在这一步做：统一思考块、文风只开一个、互斥组和正则联动、定默认人称。不写回预设文件。
-                    run = run.copy(regex = regex, regexDone = true, tune = preset?.let { PresetTune.derive(it, card) })
+                    // 由模型按结构分析判断，程序的字面匹配只当提示给它；模型几次都没给出合格结果就退回字面匹配。
+                    val heuristic = preset?.let { PresetTune.derive(it, card) }
+                    val tune = preset?.let { chat ->
+                        attempt(Step.REGEX, TUNE_STEP) { work(Step.REGEX, tuneTask(chat, heuristic)) { reply -> PresetTune.decide(parseJson(reply), chat, heuristic) } } ?: heuristic
+                    }
+                    run = run.copy(regex = regex, regexDone = true, tune = tune)
                     run = run.copy(before = before(card, run, template))
                     save(cardId, run)
                 }
                 suspend fun verify(): List<Check> {
                     step(cardId, Step.VERIFY)
                     val checks = withContext(Dispatchers.Default) { checks(card, inventory, run, preset) }
-                    val review = attempt(Step.VERIFY) { work(Step.VERIFY, reviewTask(card, contract, run, checks)) { reply -> review(parseJson(reply)) } }
+                    val review = attempt(Step.VERIFY) { work(Step.VERIFY, reviewTask(card, contract, run, checks, preset)) { reply -> review(parseJson(reply)) } }
                     run = run.copy(errors = run.errors - Step.VERIFY.name)
                     return checks + (review ?: listOf(Check("模型评审", false, "评审没给出可用结果，只有程序检查")))
                 }
@@ -816,8 +822,12 @@ class Workbench(
         private val SYSTEM ="""你是 GoRP 的角色卡改造工程师。GoRP 是原生的互动小说应用，每一轮分几个阶段，各用自己的模型和预设：
 1. 构思：列出与本轮相关的前情（人物、地点、伏笔），规划本轮走向；
 2. 正文：只写小说正文，以及卡要求的格式标记（状态栏占位等，由卡的正则在显示时渲染成 HTML）；<initvar>、<UpdateVariable> 这类变量协议块 GoRP 在显示和发送时自动去掉，不用为它们写正则；
-3. 填表：用 SQL 更新记录表（TavernDB 风格：建表语句定列和约束，每张表有填表规则）；候选行动就写在承载它的那张表（检定建议 / 选项）里，界面直接把那一列显示成按钮，正文不必再写选项块；MVU 卡同时由后台按 [mvu_update] 规则结算变量；
-4. 总结：每攒够几轮写一段纪要，纪要类的表随总结一起写。
+   人称由预设里的 {{person}} 宏控制（初始化给默认值，玩家在卡设置里随时能改），阶段要求里不要写死第几人称；
+3. 评审（默认开）：正文写完先交评审，改格式、语病和 AI 味，并按本卡的评审要求盯人设、设定硬伤，改好的才落楼；
+4. 插图（开了才有）：评审之后按正文画插图，插在对应段落后，和填表同时进行；
+5. 填表：用 SQL 更新记录表（TavernDB 风格：建表语句定列和约束，每张表有填表规则）；候选行动固定 ${Checks.COUNT} 条，写在建议表（检定建议 / 选项）里，界面直接把那一列显示成按钮，正文不必再写选项块；
+   检定开关打开时其中 ${Checks.CHECKED} 条要检定，玩家点了由程序在本地掷骰，结果随玩家输入交给下一轮正文照着写；MVU 卡同时由后台按 [mvu_update] 规则结算变量；
+6. 总结：每攒够几轮写一段纪要，纪要类的表随总结一起写。
 正文请求只带最近几轮原文，更早的内容靠纪要和记录表；按行触发的表平时只给索引，提到某行主键时才给整行。
 你的工作是吃透一张为 SillyTavern 写的卡，把它改造成适合这个流程的结构。原卡不动，你的产出是附加的“改造结果”。
 原则：
@@ -957,8 +967,8 @@ $material"""
 
         private fun readIndexTask(card: CharacterCard, catalog: String, given: String) = """角色卡「${card.name}」材料太多，下面先给目录和必读的全文（基本信息、第一个开场白、常驻条目）。
 按目录挑要紧的用工具读：read_entries 按世界书序号（如 "3,5-8"）或关键词批量读条目，read_part 读开场白、正则、预设条目，search_card 搜原文。
-每轮请求都会把之前读到的全文重发一遍，读得越碎越贵：先看完目录，把要读的条目一次列全用一个 read_entries 读完（同一轮可以并排发多个工具调用），争取一两轮读完就写笔记。
-机制相关的（变量规则、状态栏、输出格式、正则涉及的）和撑起世界观、主要人物的条目要读到；标了「关闭」「重复」的可以跳过。之后要改的条目必须先读过原文。
+读全比省钱要紧：机制相关的（变量规则、状态栏、输出格式、正则涉及的）、之后要改的、撑起世界观和主要人物的条目必须读到原文，不够就接着读，不限轮数；标了「关闭」「重复」的可以跳过。
+在这个前提下再省：先看完目录，把要读的条目列全，用 read_entries 批量读（同一轮可以并排发多个工具调用），比一条一条读便宜。
 读够了写阅读笔记（不超过 4000 字），供之后整体分析：
 $READ_POINTS
 
@@ -982,10 +992,11 @@ ${describe(inventory)}
 
         internal fun guideTask(card: CharacterCard, preset: Preset?, sheets: List<Sheet>?, checks: Boolean = false) = buildString {
             val options = sheets.orEmpty().filter { isOptionSheet(it) }
-            append("为「${card.name}」写五个阶段的本卡要求，每段 80-300 字：只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
+            append("为「${card.name}」写五个阶段的本卡要求：plan、write 各 80-600 字，update、summary、review 各 80-300 字。只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
             preset?.let { append("- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条）：它已经覆盖的文风、思维链、格式规范不重复；它用的旧标签（<game>、<choice> 之类）在 write 里一句话写明以统一标签为准；\n") }
             append("- plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；\n")
-            append("- write：写正文的要求（文风、视角、篇幅、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
+            append("- write：写正文的要求（篇幅、节奏、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
+            append("人称写 ${PresetTune.PERSON_MACRO}（程序换成卡设置的人称），不要写死第几人称；文风已经由预设调整选好、开着，不用再写文风；")
             if (options.isNotEmpty()) {
                 append("候选行动整段由填表写进记录表、界面直接显示成按钮，正文不要再输出选项块；")
             } else {
@@ -998,7 +1009,7 @@ ${describe(inventory)}
                 val names = options.joinToString("、") { "「${it.name}」" }
                 append("候选行动写进 $names（${options.first().schema.columns.drop(1).joinToString("、") { it.label }} 那几列），一行一条、能直接执行，口吻跟着卡和预设的文风走，几条之间方向要不同；界面把这一列直接显示成输入框上方的按钮，不会再有别的 agent 生成选项；")
                 // 条数和检定分配跟着卡设置的检定开关走，程序每轮另给（见 Checks.rules），这里写死了开关一改就过时。
-                append("条数和哪几条要检定由程序每轮按检定开关另给，这里不写条数；")
+                append("条数和检定分配是建议表 note 开头的${Checks.RULES_HEAD}（程序写的，每轮另给开关），这里不重复；")
                 if (checks) append("本卡有检定：写清候选行动检定时可用的属性名（用表里已有的）和难度尺度；")
                 else append("本卡默认不检定（玩家可以在卡设置里打开），属性和难度点到为止；")
             }
@@ -1065,15 +1076,16 @@ ${describe(inventory)}
                 )
                 base.forEach { sheet -> append(json.encodeToString(Sheet.serializer(), sheet)).append('\n') }
             } else {
-                append("没有模板，设计 4-8 张表，全部用 new。\n")
+                append("没有模板，设计 5-8 张表，全部用 new。必须包含五张核心表：主角信息表、重要角色表、全局数据表、纪要表（periodic=true）、检定建议表（候选行动，结构见下），表名分别带「主角」「角色」「全局」「纪要」「检定建议」；其余按卡需要补。\n")
             }
             append(
                 """
 edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
-模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note（行动的口吻、用到的属性名），列不要动。
-模板里没有这两张时才补：候选行动表 ${Checks.COUNT} 行（CHECK(row_id BETWEEN 1 AND ${Checks.COUNT})），一列 12-60 字的展示文本（每行一条玩家能直接执行的行动）、一列骰子命令（要检定的写「检定 <角色> <属性> 难度=<难度>」，不需要检定的写「无」）；
-模板的候选行动表 row_id 上限不到 ${Checks.COUNT} 时，edit 只把上限改成 ${Checks.COUNT}，列和 note 原样；纪要表 periodic=true、按时间追加、一条 100-500 字。
+模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note，只补本卡的口吻和属性名，列不要动。
+候选行动的条数、方向、检定分配是程序写在检定建议表 note 开头的${Checks.RULES_HEAD}一段，行数上限也由程序改成 ${Checks.COUNT}，这些你都不用写，也不要改。
+模板里没有这两张时才补：检定建议表 ${Checks.COUNT} 行（CHECK(row_id BETWEEN 1 AND ${Checks.COUNT})），一列 12-60 字的展示文本（每行一条玩家能直接执行的行动）、一列骰子命令（要检定的写「检定 <角色> <属性> 难度=<难度>」，不需要检定的写「无」）；
+纪要表 periodic=true、按时间追加、一条 100-500 字。
 拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
 只输出 JSON 数组，每张表一项，why 一句话：
 [{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"new","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
@@ -1085,7 +1097,8 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
 - goal：一两句话，这次改造要达成什么、明确不做什么；
 - keep：红线 3-8 条，改造中绝不能破坏的东西（核心设定、人设锚点、关键的格式标记和显示效果、作者的明确要求），写出具体名字；
 - accept：验收项 3-8 条，只针对工作台能产出的东西：五段阶段要求、记录表、世界书条目（改写、关闭、新增、调关键词）、卡的正则；每条都能对着产出判断做到没有（例如“状态栏标记 <xxx> 仍由正则渲染”“人物表能记下主要角色的好感”）；
-  聊天预设不在产出范围：预设文件（条目和预设正则）工作台不改，预设里的旧标签由 GoRP 运行时统一（显示和发给后台阶段时都认旧写法），验收项不要涉及改预设；
+  聊天预设文件本身（条目原文和预设正则）不改，但初始化对它的调整属于产出：文风开哪一个、各互斥组开哪一个（正则跟着联动）、思考块统一成 <think>、默认人称，都以开关覆盖和改写存在本卡里，可以写成验收项；
+  预设里其余的旧标签由 GoRP 运行时统一（显示和发给后台阶段时都认旧写法），不要写「改预设条目原文」这类验收项；
   开场白剧情不改，最后一步只按统一标签改写格式，所以不要写「开场白要补一段叙事」这类验收项；已有变量不删不改名，[initvar] 条目只能补上读写处用到却缺的字段；
   一条验收项只管一件事，点名具体对象（条目名、表名、正则名），不要把五六件事塞进一条：任何一件没做到整条就不过，回修也无从下手；
   其中固定一条：${Tags.ACCEPT}。
@@ -1097,9 +1110,12 @@ ${describe(inventory)}
 【结构分析】
 $analysis"""
 
-        private fun reviewTask(card: CharacterCard, contract: Contract, run: Run, checks: List<Check>) = buildString {
+        private fun reviewTask(card: CharacterCard, contract: Contract, run: Run, checks: List<Check>, preset: Preset? = null) = buildString {
             append("你是独立的验收人，对「${card.name}」的改造结果挑错。逐条对照契约的 ${contract.accept.size} 条验收项和 ${contract.keep.size} 条红线判断，没把握就判不通过，note 写依据或问题（一句话）。\n")
-            append("产出只有阶段要求、记录表、世界书改动、卡的正则：聊天预设不归工作台改，预设里的旧标签由 GoRP 运行时统一，验收项要求改预设的判通过并在 note 注明不在范围；文字里说明性地提到旧标签（如「把 <game> 改写为 <content>」）不算残留。\n")
+            append("产出是阶段要求、记录表、世界书改动、卡的正则，以及对聊天预设的调整（下面【预设调整】：文风、互斥组、人称、思考块，存成本卡的开关覆盖，预设文件不改）。")
+            append("预设调整逐项核对：文风只开一个、每个互斥组恰好开一个且对应正则开关一致、人称已设置、思考块已统一成 <think>；要求改预设条目原文的验收项判通过并在 note 注明不在范围，预设里其余旧标签由 GoRP 运行时统一。")
+            append("文字里说明性地提到旧标签（如「把 <game> 改写为 <content>」）不算残留。\n")
+            append("下面的记录表填表规则、正则是截断的预览：判不通过之前先用 read_part、check_display、check_sheet 看全文，别因为截断误判。\n")
             append("开场白在验收之后才按统一标签改写（剧情不动），验收项里涉及开场白格式的判通过并在 note 注明「开场白最后改写」；[mvu_update] 条目只发给后台结算变量，那里要求输出 <UpdateVariable> 是对的，不算和正文要求冲突。\n")
             append("不通过时 note 要点名位置：世界书写「条目序号「名字」」，正则写「#序号「名字」」，记录表写「表名.列名」，阶段要求写哪一段，回修才知道改哪里。\n")
             // 显示的真实顺序，免得把引擎本来就会做的事当成缺陷。
@@ -1121,6 +1137,7 @@ $analysis"""
             } ?: append("未改\n")
             append("\n【正则】\n")
             run.regex?.forEachIndexed { index, item -> append("#$index ").append(describeRegex(item).lines().take(3).joinToString(" | ").take(400)).append('\n') } ?: append("沿用原卡\n")
+            append("\n【预设调整】\n").append(describeTune(run.tune, preset)).append('\n')
             append("\n【程序检查】\n")
             checks.forEach { append(if (it.pass) "通过：" else "未过：").append(it.item).append(it.note.takeIf(String::isNotBlank)?.let { "（$it）" }.orEmpty()).append('\n') }
         }
@@ -1214,7 +1231,7 @@ $analysis"""
                 items.forEachIndexed { position, item ->
                     val name = ((item as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
                     if (name == null) { rejected += Rejected("记录表", "第 ${position + 1} 张", "每张表要有 name"); return@forEachIndexed }
-                    val sheet = try { sheet(item, name) } catch (e: Exception) { rejected += Rejected("记录表", name, e.message ?: e.javaClass.simpleName); return@forEachIndexed }
+                    val sheet = try { Checks.prepare(sheet(item, name)) } catch (e: Exception) { rejected += Rejected("记录表", name, e.message ?: e.javaClass.simpleName); return@forEachIndexed }
                     if (sheets.any { it.name != name && it.schema.table == sheet.schema.table }) {
                         rejected += Rejected("记录表", name, "表名 ${sheet.schema.table} 和别的表重复"); return@forEachIndexed
                     }
@@ -1478,9 +1495,14 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 val label = Step.entries.firstOrNull { it.name == step }?.label ?: step
                 add(Check("${label}产出可用", false, "几次都没过校验，沿用原样：$message"))
             }
-            if (preset != null) run.tune?.takeIf { it.groups.isNotEmpty() || it.styles.isNotEmpty() }?.let { tune ->
-                val problems = PresetTune.problems(tune, preset)
-                add(Check("互斥组每个选项都有对应正则，且开关一致", problems.isEmpty(), problems.joinToString("；")))
+            if (preset != null) run.tune?.let { tune ->
+                if (tune.groups.isNotEmpty() || tune.styles.isNotEmpty()) {
+                    val problems = PresetTune.problems(tune, preset)
+                    add(Check("互斥组每个选项都有对应正则，且开关一致", problems.isEmpty(), problems.joinToString("；")))
+                }
+                add(Check("预设人称已设置", tune.person != null, "没定默认人称".takeIf { tune.person == null }.orEmpty()))
+                val left = PresetTune.thinkLeftovers(PresetTune.apply(preset, tune), tune.think)
+                add(Check("预设思考块已统一成 <think>", left.isEmpty(), left.joinToString(" ").takeIf { left.isNotEmpty() }?.let { "还有：$it" }.orEmpty()))
             }
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
@@ -1683,7 +1705,93 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 runCatching { item.name to sheet(raw, item.name) }.getOrElse { errors += "「${item.name}」${it.message}"; null }
             }.toMap()
             if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
-            return plan to assemble(plan, base, drafts)
+            val sheets = assemble(plan, base, drafts)
+            if (base.isEmpty()) {
+                val missing = CORE_SHEETS.filter { (_, test) -> sheets.none(test) }.map { it.first }
+                if (missing.isNotEmpty()) throw IllegalArgumentException("没有模板时五张核心表要建齐，缺：${missing.joinToString("、")}（表名分别带「主角」「角色」「全局」「纪要」「检定建议」）")
+            }
+            // 建议表的候选行动规则和行数上限由程序写，模型交的是什么都一样。
+            return plan to Checks.prepare(sheets)
+        }
+
+        /** 没有模板时必须有的五张表和认法。 */
+        private val CORE_SHEETS: List<Pair<String, (Sheet) -> Boolean>> = listOf(
+            "主角信息表" to { sheet -> "主角" in sheet.name },
+            "重要角色表" to { sheet -> "主角" !in sheet.name && isCharacterSheet(sheet) },
+            "全局数据表" to { sheet -> isGlobalSheet(sheet) },
+            "纪要表" to { sheet -> isSummarySheet(sheet) },
+            "检定建议表" to { sheet -> DiceTables.kindOf(sheet) == DiceTables.Kind.CHECK },
+        )
+
+        /** 预设调整那一步出错时记在 [Run.errors] 里的名字。 */
+        const val TUNE_STEP = "预设调整"
+
+        /** 阶段要求逐项校验：五段都要有；plan、write 不超过 [GUIDE_LONG] 字，其余不超过 [GUIDE_SHORT] 字（留点余量）；write 不写死人称。 */
+        fun guidance(element: JsonElement): Guidance {
+            val obj = element as? JsonObject ?: throw IllegalArgumentException("应是 JSON 对象")
+            val errors = mutableListOf<String>()
+            fun text(key: String, limit: Int): String {
+                val value = (obj[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (value.isEmpty()) errors += "缺 $key"
+                else if (value.length > limit * 3 / 2) errors += "$key ${value.length} 字，太长（上限 $limit 字）"
+                return value
+            }
+            val result = Guidance(text("plan", GUIDE_LONG), text("write", GUIDE_LONG), text("update", GUIDE_SHORT), text("summary", GUIDE_SHORT), text("review", GUIDE_SHORT))
+            if (PERSON_WORDS.containsMatchIn(result.write) && PresetTune.PERSON_MACRO !in result.write) {
+                errors += "write 写死了人称：人称写 ${PresetTune.PERSON_MACRO}，程序按卡设置换"
+            }
+            if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
+            return result
+        }
+
+        const val GUIDE_LONG = 600
+        const val GUIDE_SHORT = 300
+        private val PERSON_WORDS = Regex("第[一二三]人称")
+
+        /** 给模型的预设调整任务：条目目录（名字 + 开头）、程序的初步判断。结构分析在共享前缀里。 */
+        internal fun tuneTask(preset: Preset, heuristic: PresetTune?) = buildString {
+            append("调整这张卡要用的正文预设「${preset.name}」。只定开关和改名，预设文件不改；按结构分析里卡的题材、基调、写法判断，效果第一。\n")
+            append("1. 文风：从条目里选最适合这张卡的 1～3 个文风条目放进 styles，默认开的那一个写在 style，styleWhy 一句话；只看内容合不合这张卡，不看名字；\n")
+            append("2. 互斥组：几选一的条目（吐槽、弹幕、小剧场这类附加内容，或标明互斥的）每组列出 options（条目 id），chosen 是默认开的一个，why 一句话；没有就给空数组；\n")
+            append("3. 人称：正文默认用哪个人称（person 写「第一人称」「第二人称」「第三人称」之一），personWhy 按开场白和卡的写法说明；\n")
+            append("4. 思考块：预设里要求先思考再写的包裹标签一律统一成 <think>；常见的 ${PresetTune.THINK_TAGS.joinToString("、")} 程序已经会改，think 里只列别的还要改成 <think> 的旧标签名，没有就空数组。\n")
+            append("下面的「初步判断」是程序按字面匹配猜的，容易认错，只当参考，不对就改。拿不准的条目用 read_part 读全文。\n")
+            append("只输出 JSON：{\"styles\":[\"id\"],\"style\":\"id\",\"styleWhy\":\"…\",\"groups\":[{\"name\":\"…\",\"options\":[\"id\",\"id\"],\"chosen\":\"id\",\"why\":\"…\"}],\"person\":\"第三人称\",\"personWhy\":\"…\",\"think\":[]}\n")
+            append("\n【条目目录】（id「名字」 角色 · 开/关 · 开头）\n")
+            preset.prompts.filter { !it.marker && it.content.isNotBlank() }.forEach { item ->
+                append("${item.identifier}「${item.name}」 ${item.role} · ${if (item.enabled) "开" else "关"} · ${item.content.replace('\n', ' ').take(TUNE_PREVIEW)}\n")
+            }
+            append("\n【初步判断】\n").append(describeTune(heuristic, preset)).append('\n')
+        }
+
+        private const val TUNE_PREVIEW = 200
+
+        /** 预设调整的结果给人和验收看：文风、互斥组（含正则开关）、人称、思考块改名，和程序校验的问题。 */
+        fun describeTune(tune: PresetTune?, preset: Preset?): String {
+            if (tune == null) return if (preset == null) "这张卡没有正文预设" else "没有调整"
+            val names = preset?.prompts.orEmpty().associate { it.identifier to it.name }
+            fun name(id: String) = "「${names[id] ?: id}」"
+            return buildString {
+                if (tune.styles.isEmpty()) append("文风：没选\n") else {
+                    val on = tune.styles.firstOrNull { tune.entries[it] == true }
+                    append("文风：留 ${tune.styles.joinToString("、") { name(it) }}，开 ${on?.let(::name) ?: "（没开）"}")
+                    tune.why["文风"]?.let { append("（$it）") }
+                    append('\n')
+                }
+                tune.groups.forEach { group ->
+                    append("互斥组「${group.name}」：开 ${name(group.chosen)}，选项 ")
+                    append(group.options.joinToString("、") { option -> name(option.entry) + option.regex.takeIf { it.isNotEmpty() }?.joinToString(",", "（正则 ", "）").orEmpty() })
+                    tune.why[group.name]?.let { append("（$it）") }
+                    append('\n')
+                }
+                append("人称：${tune.person?.label ?: "没定"}")
+                tune.why["人称"]?.let { append("（$it）") }
+                append('\n')
+                append("思考块：改写 ${tune.rewrites.size} 个条目、${tune.regexFind.size} 条正则统一成 <think>")
+                if (tune.think.isNotEmpty()) append("，另外改名：${tune.think.joinToString("、")}")
+                val problems = preset?.let { PresetTune.problems(tune, it) }.orEmpty()
+                if (problems.isNotEmpty()) append("\n程序校验：${problems.joinToString("；")}")
+            }
         }
 
         /** 按逐条的 keep / drop / edit / add 改出新的 regex_scripts；查找式都要能编译。 */
