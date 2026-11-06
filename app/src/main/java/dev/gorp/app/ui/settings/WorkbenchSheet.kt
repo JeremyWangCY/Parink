@@ -81,6 +81,8 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val status = statuses[cardId] ?: Workbench.Status()
     val run = progress[cardId]
     val profile = remember(revision) { app.profiles.get(cardId) }
+    // 标题带卡名：几张卡的面板长得一样，不写卡名容易点错了卡还不知道。
+    val cardName by produceState<String?>(null, cardId) { value = withContext(Dispatchers.IO) { runCatching { app.cards.load(cardId).name }.getOrNull() } }
     val initialized = profile != null
     val customs = profile?.customs.orEmpty()
     // 初始化没跑完，或保存了但验收还有未过项。
@@ -105,7 +107,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         header = {
             if (run != null || status.running) {
                 SheetTitle(
-                    "初始化" + run?.model?.let { " · $it" }.orEmpty(),
+                    listOfNotNull("初始化", cardName?.takeIf(String::isNotBlank), run?.model).joinToString(" · "),
                     aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
                     menu = if (run == null || status.running) emptyList() else listOfNotNull(
                         MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },

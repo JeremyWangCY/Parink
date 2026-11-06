@@ -332,7 +332,7 @@ class Workbench(
                 state.update { it + (cardId to Status(step = it[cardId]?.step, error = e.message ?: e.javaClass.simpleName)) }
             } finally {
                 meter.onChange = null
-                logSpent(meter.round())
+                logLast(meter)
                 // 中断或出错时，上次落盘之后跑掉的用量（没跑完的那步）也记进进度文件，「继续」接着累加。
                 // 整段收尾都在 NonCancellable 里：被「停止」取消时，切回原调度器那一下会抛 CancellationException，
                 // 之后的删标记就跳过了，覆盖安装后又被自动续跑（P8）。
@@ -431,7 +431,7 @@ class Workbench(
                 Log.w(TAG, "改造：${e.message}")
                 state.update { it + (cardId to Status(step = Step.CUSTOM, error = e.message ?: e.javaClass.simpleName)) }
             } finally {
-                logSpent(meter.round())
+                logLast(meter)
                 mark(cardId, null)
             }
         }
@@ -483,7 +483,11 @@ class Workbench(
     }
 
     private suspend fun step(cardId: String, step: Step) {
-        currentCoroutineContext()[Meter]?.stage = step.name
+        currentCoroutineContext()[Meter]?.let { meter ->
+            // 换步骤就把上一步的用量记一笔（同一步再进来时记的是累计值），不等整轮结束：中途被杀也留得下各步的数。
+            meter.stage.takeIf { it != step.name }?.let(meter::of)?.let { logSpent(listOf(it)) }
+            meter.stage = step.name
+        }
         state.update { it + (cardId to Status(running = true, step = step)) }
     }
 
@@ -514,7 +518,10 @@ class Workbench(
     /** 每次开跑前已经记下的用量，落盘时把这次的计量加上去。 */
     private val spentBase = mutableMapOf<String, Map<String, Spent>>()
 
-    private fun logSpent(round: Meter.Round) = round.stages.forEach { stage ->
+    /** 当前这一步的用量（前面各步换步骤时已经记过）。 */
+    private fun logLast(meter: Meter) = meter.of(meter.stage)?.let { logSpent(listOf(it)) }
+
+    private fun logSpent(stages: List<Meter.Stage>) = stages.forEach { stage ->
         val budget = Step.entries.firstOrNull { it.name == stage.name }?.let { STEP_BUDGET[it] }
         val hit = if (stage.input > 0) stage.cached * 100 / stage.input else 0
         Log.i(TAG, "工作台 用量 step=${stage.name} req=${stage.requests} in=${stage.input} cached=${stage.cached} hit=$hit% out=${stage.output} ms=${stage.millis} tools=${stage.tools}" + budget?.let { " budget=$it" }.orEmpty())
@@ -1255,7 +1262,7 @@ book 的格式和初始化时一样：序号按下面列出的当前世界书算
         internal fun regexTask(original: JsonArray, renames: List<Tags.Rename>) = """根据结构分析，调整这张卡的正则以适配 GoRP 流程（正文只写小说和格式标记，变量和表格由后台阶段处理）。
 每条原正则都要给决定和理由，keep 也要写出来，不能漏；处理变量块（<UpdateVariable>、<update> 之类）的正则尤其要说清在 GoRP 里还有没有用。
 逐条判断：keep 原样保留；drop 删除（例如在新流程里不会再出现的内容、对发送无用的清理）；edit 修改（只给要改的字段：findRegex、replaceString、placement、markdownOnly、promptOnly、minDepth、maxDepth）。
-替换文本很长时只在必要时改，改就给完整的 replaceString。也可以 add 新正则（给完整字段，scriptName 必填）。
+替换文本很长时只在必要时改，改就给完整的 replaceString。也可以 add 新正则（给完整字段，scriptName 写个好认的名字，不写程序会按 reason 起名）。
 findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action":"keep","reason":"…"},{"index":1,"action":"edit","findRegex":"/…/g","reason":"…"},{"action":"add","scriptName":"…","findRegex":"…","replaceString":"…","placement":[2],"markdownOnly":true,"reason":"…"}]
 关于显示：GoRP 显示一楼时先展开变量宏，再套显示侧正则。替换串里写 {{变量名}} 能直接拿到 stat_data 里的值（带说明的 [值,"说明"] 只给 值，嵌套写 {{角色.艾拉.好感度}}），不需要靠卡里的脚本现算；卡原本用脚本读变量的地方，改成这种写法更稳。用 check_display 看实际显示结果和有没有漏渲染的标记、没展开的宏。
 必做（标签改名）：这张卡要统一的旧标签是 ${renames.joinToString(" ").ifEmpty { "（无）" }}。
@@ -1409,6 +1416,34 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
             }
             addAll(openingChecks(card, run.openings))
         }
+
+        /**
+         * 模型评审和程序检查说的是同一件事时只算一次：没过的模型项点名的对象（「名字」里的词）出现在某条没过的程序检查说明里，
+         * 而且话题也对得上（程序检查项名里的两字词在模型项里出现），就把模型项降成建议，注明和哪条程序检查重复。
+         */
+        fun dedupe(program: List<Check>, model: List<Check>): List<Check> {
+            val failed = program.filter { !it.pass && !it.advice }
+            if (failed.isEmpty()) return model
+            return model.map { check ->
+                if (check.pass || check.advice) return@map check
+                val text = check.item + " " + check.note
+                val same = failed.firstOrNull { p ->
+                    val objects = QUOTED.findAll(p.note).flatMap { words(it.groupValues[1]) }.toSet()
+                    val topics = p.item.windowed(2).filter { pair -> pair.all { it.code > 0x2E80 && it.isLetter() } }.toSet() - DEDUPE_STOP
+                    objects.any { it in text } && topics.any { it in text }
+                } ?: return@map check
+                check.copy(advice = true, note = check.note + "（和程序检查「${same.item}」是同一个问题，不重复计）")
+            }
+        }
+
+        private val QUOTED = Regex("「([^」]+)」")
+        private val DEDUPE_STOP = setOf("每个", "都有", "对应", "一致", "已经", "没有", "所有")
+
+        /** 名字里能拿来对照的词：拉丁词 3 个字母以上、汉字连续 2 个以上。 */
+        private fun words(name: String): Sequence<String> =
+            Regex("[A-Za-z][A-Za-z0-9_]{2,}|[\u4E00-\u9FFF]{2,}").findAll(name).map { it.value }.filter { it !in DEDUPE_STOP }
+
+        private const val NAME_FROM_REASON = 16
 
         /** 合并的步骤里出错按哪一块记：记录表、正则各自一块，阶段要求、开场白、预设调整用自己的名字。 */
         private val ERROR_LABELS = mapOf(Step.SHEETS.name to "记录表", Step.REGEX.name to "正则", Step.VERIFY.name to "验收")
@@ -1658,9 +1693,13 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                     else -> out += item
                 }
             }
-            decisions.filter { (it["action"] as? JsonPrimitive)?.contentOrNull == "add" }.forEach { add ->
-                if ((add["scriptName"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) errors += "新增的正则缺 scriptName"
-                out += JsonObject(add.filterKeys { it in fields || it == "scriptName" } + ("id" to JsonPrimitive(java.util.UUID.randomUUID().toString())))
+            decisions.filter { (it["action"] as? JsonPrimitive)?.contentOrNull == "add" }.forEachIndexed { at, add ->
+                // 没给名字就程序起一个：名字只用来显示和点名，缺了不值得整条退回。
+                val name = (add["scriptName"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+                    ?: (add["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+                    ?: (add["reason"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(NAME_FROM_REASON)?.takeIf(String::isNotEmpty)?.let { "GoRP：$it" }
+                    ?: "GoRP 新增 ${at + 1}"
+                out += JsonObject(add.filterKeys { it in fields } + ("scriptName" to JsonPrimitive(name)) + ("id" to JsonPrimitive(java.util.UUID.randomUUID().toString())))
             }
             out.forEachIndexed { index, item ->
                 val find = ((item as? JsonObject)?.get("findRegex") as? JsonPrimitive)?.contentOrNull

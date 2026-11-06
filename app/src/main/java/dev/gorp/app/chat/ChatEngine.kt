@@ -1123,8 +1123,10 @@ class ChatEngine(
         var feedback: String? = null
         var reply = ""
         val checks = chats.get(chatId)?.cardId?.let { checksOn(it, card) } ?: false
+        // 第几轮：到这一楼为止玩家发过几次话（开场白不算）。
+        val round = history.take(index + 1).count { it.role == "user" }
         for (attempt in 1..SETTLE_ATTEMPTS) {
-            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks)
+            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round)
             reply = ask(config, prompt)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
