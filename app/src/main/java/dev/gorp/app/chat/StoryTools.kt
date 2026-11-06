@@ -90,7 +90,7 @@ class StoryTools(
             tool(
                 "read_variables", "查当前的变量（MVU 的 stat_data，上一轮结算后的值，只读）。不给 path 列出顶层；path 用点分隔逐层展开，如 角色.艾拉.好感度。",
                 mapOf("path" to ("string" to "变量路径，默认顶层"), "offset" to ("integer" to "结果太长时的起始字数，默认 0")), required = emptyList(),
-                describe = { "查变量：${it.optString("path") ?: "顶层"}" },
+                describe = { "查变量：${it.optString("path") ?: "顶层"}" }, local = true,
             ) { args -> variables(args.optString("path").orEmpty(), args.int("offset") ?: 0) },
         )
         if (floors.isNotEmpty()) add(
@@ -98,7 +98,7 @@ class StoryTools(
                 "recall_history", "查已经发生过的剧情（提示词里只有最近几轮和纪要）。query 可以写几个词（空格隔开），按命中多少排出相关的纪要和楼层；给 floor 读那一楼全文。",
                 mapOf("query" to ("string" to "要找的人名、地名、物品、事件，空格隔开"), "floor" to ("integer" to "楼层号"), "offset" to ("integer" to "读楼层时的起始字数")),
                 required = emptyList(),
-                describe = { args -> args.int("floor")?.let { "读第 $it 楼" } ?: "搜剧情：${args.optString("query")}" },
+                describe = { args -> args.int("floor")?.let { "读第 $it 楼" } ?: "搜剧情：${args.optString("query")}" }, local = true,
             ) { args -> recall(args.optString("query"), args.int("floor"), args.int("offset") ?: 0) },
         )
         threads?.let(::addAll)

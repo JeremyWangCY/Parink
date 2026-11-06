@@ -45,6 +45,13 @@ class StoryToolsTest {
     }
 
     @Test
+    fun localLookupToolsAreMarkedLocalWebIsNot() {
+        val local = tools.all.filter { it.local }.map { it.spec.name }.toSet()
+        assertEquals(setOf("list_book", "read_entries", "search_book", "read_variables", "recall_history"), local)
+        assertTrue(WebTools.of(dev.gorp.app.data.web.Web()).none { it.local })
+    }
+
+    @Test
     fun readsBookVariablesTablesAndHistory() {
         assertEquals(listOf("list_book", "read_entries", "search_book", "read_variables", "recall_history"), tools.all.map { it.spec.name })
         assertTrue(tools.all.filter { it.spec.name.endsWith("_book") || it.spec.name == "read_entries" }.all { it.book })

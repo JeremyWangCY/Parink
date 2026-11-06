@@ -29,7 +29,8 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
     /** 一个工具：[describe] 是给界面看的一行（“搜索：龙族”），[run] 的返回交给模型，出错就把错误当结果。 */
     /** [cached]：只读、同样参数结果不变的工具；同一次运行里重复调用直接给上次的结果（插件工具可能有副作用，不缓存）。 */
     /** [book]：查世界书的工具（list_book / read_entries），不占 maxCalls，单独记进 [dev.gorp.app.data.llm.Meter] 的 bookReads；只防失控，最多 [BOOK_CALLS] 次。 */
-    class Tool(val spec: ToolSpec, val describe: (JsonObject) -> String, val cached: Boolean = false, val book: Boolean = false, val run: suspend (JsonObject) -> String)
+    /** [local]：查本地资料的工具（世界书、记录表、变量、历史），传了 localCalls 时合计不超过那个数；联网和插件工具不算。查书工具默认就是本地的。 */
+    class Tool(val spec: ToolSpec, val describe: (JsonObject) -> String, val cached: Boolean = false, val book: Boolean = false, val local: Boolean = book, val run: suspend (JsonObject) -> String)
 
     suspend fun <T> run(
         config: ModelConfig,
@@ -39,11 +40,12 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         onCall: (String) -> Unit = {},
         maxCalls: Int = MAX_CALLS,
         stop: () -> Boolean = { false },
+        localCalls: Int? = null,
         /** 不为 null 就走流式；工作台传空回调，只为让中转网关一直有数据、不因长时间没响应掐断（504）。 */
         onText: ((String) -> Unit)? = null,
         onRetry: (String) -> Unit = {},
         parse: (String) -> T,
-    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, onRetry, parse)
+    ): T = run(config, Prompt(system, listOf(PromptMessage("user", task))), tools, onCall, onText, maxCalls, stop, localCalls, onRetry, parse)
 
     /** [onText] 收到的是这一轮到目前为止的全文；这一轮转去调工具时收到空串。[stop] 为真（例如用量到了预算）时同工具次数用完：不再给工具。 */
     suspend fun <T> run(
@@ -54,6 +56,8 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         onText: ((String) -> Unit)? = null,
         maxCalls: Int = MAX_CALLS,
         stop: () -> Boolean = { false },
+        /** 本地查资料工具（[Tool.local]）这次运行合计最多调几次；null 不单独限（只受 [maxCalls] / [BOOK_CALLS] 管）。用完不算失败，只是不再给本地工具。 */
+        localCalls: Int? = null,
         /** 产出没过 [parse] 或空着、要交回去重来时，带着原因调一次（工作台记重试次数）。 */
         onRetry: (String) -> Unit = {},
         parse: (String) -> T,
@@ -62,18 +66,16 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         val turns = mutableListOf<Turn>()
         var calls = 0
         var reads = 0
+        var locals = 0
         var failures = 0
         // 借鉴 ElecKoi 的“同一轮不要重复相同搜索”：重复调用不再执行，也不再把整段结果塞进上下文。
         val seen = mutableSetOf<String>()
         var feedback: String? = null
         while (true) {
-            // 一般工具次数用完后只留查书的工具；查书的也到了上限就都不给。
-            val offer = when {
-                stop() -> emptyList()
-                calls < maxCalls -> tools.filter { !it.book || reads < BOOK_CALLS }.map { it.spec }
-                reads < BOOK_CALLS -> tools.filter { it.book }.map { it.spec }
-                else -> emptyList()
-            }
+            // 一般工具次数用完后只留查书的工具；查书的也到了上限就都不给；本地查询次数用完就只留联网和插件这类工具。
+            val localLeft = localCalls == null || locals < localCalls
+            fun open(tool: Tool) = (if (tool.book) reads < BOOK_CALLS else calls < maxCalls) && (!tool.local || localCalls == null || locals < localCalls)
+            val offer = if (stop()) emptyList() else tools.filter(::open).map { it.spec }
             val shown = StringBuilder()
             val stream = onText?.let { show -> { delta: String -> shown.append(delta); show(shown.toString()) } }
             val reply = try {
@@ -95,13 +97,20 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
                 val results = reply.calls.map { call ->
                     val tool = byName[call.name]
                     val key = call.name + call.arguments.toString()
+                    // 同一批里一次叫了好几个本地工具，也只执行到上限为止，多出来的不执行。
+                    if (tool?.local == true && localCalls != null && locals >= localCalls) return@map call to LOCAL_SPENT
+                    if (tool?.book == true) reads++ else calls++
+                    if (tool?.local == true) locals++
                     call to if (tool?.cached == true && key in seen) "（同样的参数前面已经查过，结果见上文，不再重复）"
                     else execute(tool, call, onCall).also { seen += key }
                 }
-                val booked = reply.calls.count { byName[it.name]?.book == true }
-                reads += booked
-                calls += reply.calls.size - booked
-                turns += Turn.Results(results, if ((calls >= maxCalls && reads >= BOOK_CALLS) || stop()) "工具次数用完了，根据已有的资料直接给出最终结果。" else if (calls >= maxCalls) "其他工具次数用完了，还可以查世界书；查完直接给出最终结果。" else null)
+                val note = when {
+                    stop() || tools.none(::open) -> "工具次数用完了，根据已有的资料直接给出最终结果。"
+                    localLeft && localCalls != null && locals >= localCalls -> LOCAL_SPENT
+                    calls >= maxCalls -> "其他工具次数用完了，还可以查世界书；查完直接给出最终结果。"
+                    else -> null
+                }
+                turns += Turn.Results(results, note)
                 continue
             }
             if (reply.text.isBlank()) {
@@ -154,8 +163,12 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         const val RESULT_LIMIT = 8000
         /** 查书工具的安全阀：只防模型死循环，正常用不满（用户要求不限查询次数）。 */
         const val BOOK_CALLS = 64
-        /** 构思、正文这类不该限查询次数的阶段用的安全阀，同样只防死循环。 */
+        /** 构思、正文里联网、插件这类不计入 [LOCAL_CALLS] 的工具的安全阀，只防死循环。 */
         const val SAFETY_CALLS = 64
+        /** 构思、正文每轮各自查本地资料（世界书、记录表、变量、历史）的上限。 */
+        const val LOCAL_CALLS = 20
+        /** 本地查询次数用完时给模型的话（也作为多出来的调用的结果）。 */
+        const val LOCAL_SPENT = "本地查询次数已用完，直接用已有资料继续。"
 
         /** 拼一个工具；[params] 是 名字 → (类型, 说明)，[required] 是必填的名字。 */
         fun tool(
@@ -167,6 +180,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
             /** 有副作用的工具（例如出图）传 false。 */
             cached: Boolean = true,
             book: Boolean = false,
+            local: Boolean = book,
             run: suspend (JsonObject) -> String,
         ) = Tool(
             ToolSpec(
@@ -179,7 +193,7 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
                     putJsonArray("required") { required.forEach { add(JsonPrimitive(it)) } }
                 },
             ),
-            describe, cached = cached, book = book, run = run,
+            describe, cached = cached, book = book, local = local, run = run,
         )
 
         fun JsonObject.string(key: String): String =
