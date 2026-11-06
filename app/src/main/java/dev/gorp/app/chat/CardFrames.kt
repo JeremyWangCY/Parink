@@ -65,8 +65,11 @@ object CardFrames {
     /** 某一楼的页面数据：共享数据加上当前楼层号。 */
     fun forMessage(data: JsonObject, messageId: Int): String = JsonObject(data + ("messageId" to JsonPrimitive(messageId))).toString()
 
-    /** [layer] 不为空时是酒馆助手脚本层（assets/frame/scripts.js），[helpers] 是卡里的脚本，装好层之后依次跑。 */
-    fun document(html: String, data: String, scripts: List<String>, helpers: List<ScriptLayer.Script> = emptyList(), layer: String = ""): String {
+    /**
+     * [layer] 不为空时是酒馆助手脚本层（assets/frame/scripts.js），[helpers] 是卡里的脚本，装好层之后依次跑。
+     * [zod] 是打包进 assets 的 frame/zod.js（跑完 window.z 就是 zod），卡里的脚本用到 zod 才放进页面；运行时不从网上拉代码。
+     */
+    fun document(html: String, data: String, scripts: List<String>, helpers: List<ScriptLayer.Script> = emptyList(), layer: String = "", zod: String = ""): String {
         val head = buildString {
             append("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
             // 酒馆页面全局带 Font Awesome，卡片的面板直接写 fa- 图标类名；异步加载，网络不通时不挡渲染。
@@ -79,7 +82,7 @@ object CardFrames {
         if (layer.isNotEmpty()) {
             val body = buildString {
                 append("<script>").append(scriptSafe(layer)).append("</script>")
-                if (helpers.any { ScriptLayer.ZOD.containsMatchIn(it.code) }) append("<script>__gorpZod()</script>")
+                if (zod.isNotEmpty() && helpers.any { ScriptLayer.ZOD.containsMatchIn(it.code) }) append("<script>").append(scriptSafe(zod)).append("</script>")
                 helpers.forEach { script ->
                     // 先告诉脚本层接下来是哪个脚本、带哪些按钮（replaceScriptButtons 之类按「当前脚本」算）。
                     val buttons = JsonArray(script.buttons.map(::JsonPrimitive))

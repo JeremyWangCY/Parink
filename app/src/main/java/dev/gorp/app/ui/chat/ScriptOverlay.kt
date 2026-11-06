@@ -42,7 +42,7 @@ fun ScriptOverlay(model: ChatViewModel, initial: String, visible: Boolean = true
             frame { action -> if (action is FrameAction.Hit) rects = action.rects else model.frameAction(action) }
             loadDataWithBaseURL(
                 CardFrames.ORIGIN + "/",
-                CardFrames.document("", initial, FrameScripts.load(context), model.scripts, FrameScripts.layer(context)),
+                CardFrames.document("", initial, FrameScripts.load(context), model.scripts, FrameScripts.layer(context), FrameScripts.zod(context)),
                 "text/html", "utf-8", null,
             )
             tag = initial
