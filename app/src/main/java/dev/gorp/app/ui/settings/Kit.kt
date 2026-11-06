@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -17,8 +19,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextAlign
+import dev.gorp.app.ui.theme.ScrollTabs
 import dev.gorp.app.ui.theme.tabular
+import dev.gorp.app.ui.theme.tracked
+import dev.gorp.app.ui.theme.serif
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -68,7 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.Radius
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -90,19 +99,39 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.FoldIn
+import dev.gorp.app.ui.theme.FoldOut
+import dev.gorp.app.ui.theme.Motion
 import dev.gorp.app.ui.theme.pressScale
 
-// 设置页和各个底部面板共用的 DeepSeek 式零件：灰底圆角分组、无下划线的填充输入框、胶囊按钮条。
+// 设置页和各个底部面板共用的零件。版式只有两种：清单（上下发丝线夹着一列行）和面板（标题 + 内容 + 按钮条）。
 
-/** 分组：浅灰圆角块，里面的 [GroupRow] 之间用发丝线隔开。 */
+/**
+ * 分组：不再是灰底圆角盒子，而是上下各一条发丝线夹住的一列行。
+ *
+ * 灰盒子是「卡片式设置页」的默认做法，十几组叠在一屏上会变成一堆肥皂块；改成通栏 + 分隔线之后，
+ * 整页读起来是一张连续的清单，也才有地方把行高压到 52。
+ */
 @Composable
 internal fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(Radius.lg).background(LocalTones.current.raised),
-        content = content,
-    )
+        // 上下各 7：两组之间自动隔出 14dp，调用方不用再手动插空。层与层靠间距分开，层内靠线分开。
+        modifier.padding(horizontal = 20.dp, vertical = 7.dp).fillMaxWidth(),
+    ) {
+        Rule()
+        Column(content = content)
+        Rule()
+    }
+}
+
+/** 组内的发丝线。 */
+@Composable
+private fun Rule() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalTones.current.rule))
 }
 
 /** 分组里的一行。[first] 为假时顶上画一条发丝线。 */
@@ -118,37 +147,38 @@ internal fun GroupRow(
     onClick: (() -> Unit)? = null,
 ) {
     val tones = LocalTones.current
-    if (!first) Box(Modifier.fillMaxWidth().padding(start = if (leading != null) 64.dp else 16.dp).height(1.dp).background(tones.rule))
+    if (!first) Box(Modifier.fillMaxWidth().padding(start = if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
     Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 16.dp, end = if (trailing != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 54.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(start = 0.dp, end = if (trailing != null) 2.dp else 0.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {
             leading()
-            Spacer(Modifier.size(12.dp))
+            Spacer(Modifier.size(14.dp))
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 badge?.invoke()
             }
-            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 副标题两行：写作页每条 Skill 的说明是一句话，一行装不下就全变成「…」，占着位置又读不出信息。
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
         }
         trailing?.invoke(this)
     }
 }
 
-/** 圆形首字标：服务商、插件、Skill 的前导。 */
+/** 首字标：服务商、插件、Skill 的前导。不用色块，就是一枚墨蓝线稿或一个衬线首字。 */
 @Composable
 internal fun Monogram(text: String, icon: ImageVector? = null) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(LocalTones.current.tint), contentAlignment = Alignment.Center) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        else Text(text.take(1).uppercase(), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+        else Text(text.take(1).uppercase(), style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.primary)
     }
 }
 
-/** 默认项的勾：实心蓝勾是默认，空心圈点一下设为默认。 */
+/** 默认项的勾：实心勾是默认，空心圈点一下设为默认。 */
 @Composable
 internal fun DefaultMark(selected: Boolean, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
@@ -157,28 +187,175 @@ internal fun DefaultMark(selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 小胶囊标记：内置、未填 Key 之类。 */
+/** 小方标：内置、未填 Key 之类。方角是为了和胶囊按钮区分开，一眼看出它不是可点的。 */
 @Composable
 internal fun Tag(text: String, warn: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     Text(
         text,
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelSmall.tracked(0.06f),
         color = if (warn) scheme.onErrorContainer else scheme.primary,
         maxLines = 1,
-        modifier = Modifier.clip(CircleShape).background(if (warn) scheme.errorContainer else LocalTones.current.tint).padding(horizontal = 7.dp, vertical = 1.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(2.dp))
+            .background(if (warn) scheme.errorContainer else LocalTones.current.tint)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
 
-/** 分组末尾的蓝色加号行。 */
+/**
+ * 行内分段控件：几个互斥选项压成一小条，塞在某一行的右端。
+ *
+ * 三个并排的大卡片要 76dp，还要自己一块底色；同样的事用一条 26dp 的控件就能表达，
+ * 而且和左边的标题在同一行，读起来是「这个设置现在是哪个值」，不是「这里有三张卡」。
+ */
+@Composable
+internal fun <T> InlineSegments(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fill: Boolean = false,
+) {
+    val tones = LocalTones.current
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier.clip(RoundedCornerShape(5.dp)).background(tones.rule.copy(alpha = 0.4f)).padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEach { (value, label) ->
+            val on = value == selected
+            // 选中块淡进去而不是「啪」地换位置：两个值之间来回点时能看出墨迹是从哪一块挪到哪一块的。
+            val block by animateColorAsState(if (on) scheme.surface else Color.Transparent, tween(Motion.Small, easing = EaseOutStrong), label = "segment-block")
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                    !enabled -> tones.faint.copy(alpha = 0.6f)
+                    on -> scheme.primary
+                    else -> tones.faint
+                },
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .then(if (fill) Modifier.weight(1f) else Modifier)
+                    .clip(RoundedCornerShape(4.dp))
+                    // 选中块在禁用时也留着：整条变灰已经说明改不了，再抹掉底块就看不出当前是哪个值。
+                    .background(block)
+                    .clickable(enabled = enabled) { onSelect(value) }
+                    // 均分整行时分段只分到四分之一宽，内边距跟着收窄，否则四字标签会被裁掉末尾。
+                    .padding(horizontal = if (fill) 6.dp else 9.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 分段行：互斥、选项少、标签短的值。
+ *
+ * 这类值原来是下拉菜单——点一下打开、再点一下选，换一次要两次点击，而且看不到「还有别的什么」。
+ * 2–3 项能塞进行右端就塞进去，一次点到、当前值有底块标出来；塞不下（4 项以上或标签长）
+ * 就把分段换到标题下方占满整行，免得把标题挤成省略号。调用方只写一次，形状由控件自己定。
+ */
+@Composable
+internal fun <T> SegmentRow(
+    title: String,
+    selected: T,
+    options: List<Pair<T, String>>,
+    first: Boolean = false,
+    enabled: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
+    // 12sp 中文按 12dp 一字估宽，再加每项 18dp 内边距；超过行右端能给的 168dp 就换行。
+    val inline = options.size <= 3 && options.sumOf { it.second.length * 12 + 18 } <= 168
+    if (inline) {
+        GroupRow(
+            title, first = first,
+            trailing = {
+                InlineSegments(options, selected, onSelect, enabled = enabled, modifier = Modifier.padding(end = 12.dp))
+            },
+        )
+    } else {
+        Column {
+            GroupRow(title, first = first, onClick = null)
+            InlineSegments(
+                options, selected, onSelect, enabled = enabled, fill = true,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 全 App 的开关。
+ *
+ * M3 默认「关」状态的轨道是 surfaceContainerHighest，在纸色页面上几乎和背景同色，
+ * 一列关着的开关看起来像几块空白。这里改成发丝线色加一圈淡边，关着也看得出是个开关。
+ */
+@Composable
+internal fun GorpSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val tones = LocalTones.current
+    // 关态：深色下轨道 (rule) 比滑块 (raised) 亮，滑块陷进轨道里，看着像没画出来。
+    // 深色时滑块换成次要文字色（浅灰），轨道保持发丝线的灰。
+    val dark = tones.isDark
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        colors = androidx.compose.material3.SwitchDefaults.colors(
+            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+            checkedTrackColor = MaterialTheme.colorScheme.primary,
+            uncheckedThumbColor = if (dark) tones.faint else tones.raised,
+            uncheckedTrackColor = tones.rule,
+            uncheckedBorderColor = tones.faint.copy(alpha = 0.55f),
+            disabledUncheckedTrackColor = tones.rule.copy(alpha = 0.6f),
+        ),
+        modifier = modifier,
+    )
+}
+
+/**
+ * 展开行：点一下在下方露出只读原文或一段可选输入。
+ *
+ * 这种「可开可关、但关着不代表某个值为假」的入口原来用 FilterChip 表示，
+ * 在表单里会被读成筛选项。改用一行标题加箭头：箭头朝下是收起，朝上是展开。
+ */
+@Composable
+internal fun RevealRow(
+    title: String,
+    open: Boolean,
+    first: Boolean = false,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    val tones = LocalTones.current
+    GroupRow(
+        title, first = first,
+        leading = icon?.let { { Monogram("", it) } },
+        trailing = {
+            Icon(
+                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null, tint = tones.faint,
+                modifier = Modifier.padding(end = 12.dp).size(20.dp),
+            )
+        },
+        onClick = onClick,
+    )
+}
+
+/** 分组末尾的加号行。 */
 @Composable
 internal fun AddRow(label: String, icon: ImageVector = Icons.Filled.Add, enabled: Boolean = true, first: Boolean = false, onClick: () -> Unit) {
     val tones = LocalTones.current
     val color = if (enabled) MaterialTheme.colorScheme.primary else tones.faint
-    if (!first) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(tones.rule))
-    Row(Modifier.fillMaxWidth().clickable(enabled, onClick = onClick).padding(16.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = color, modifier = Modifier.padding(start = 10.dp))
+    if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(tones.rule))
+    Row(Modifier.fillMaxWidth().clickable(enabled, onClick = onClick).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 图标装在 28dp 的格子里，和上面 GroupRow 的 Monogram 同宽——不然加号比上面那列的图标偏左 10dp。
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = color, modifier = Modifier.padding(start = 14.dp))
     }
 }
 
@@ -274,7 +451,8 @@ internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, 
 }
 
 /** 面板内容的标准内边距。 */
-internal val SheetPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)
+// 顶部留 10dp：面板第一个控件若是色块分段（模型类型、激活方式），贴着 sheet 圆角会被裁掉上沿。
+internal val SheetPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp)
 
 /** 灰色小字，不带说明性文案，只用于数值和状态。 */
 @Composable
@@ -320,7 +498,7 @@ internal fun <T> ValueRow(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = if (enabled) tones.faint else tones.rule, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
             },
         )
-        Box(Modifier.align(Alignment.TopEnd).padding(end = 16.dp)) {
+        Box(Modifier.align(Alignment.TopEnd).padding(end = 6.dp)) {
             DropdownMenu(open, { open = false }) {
                 options.forEach { (key, text) ->
                     DropdownMenuItem(
@@ -343,7 +521,7 @@ internal fun SwitchRow(title: String, checked: Boolean, first: Boolean = false, 
         // 整行都能点，开关本身不用再撑 48dp 触控区，行高和其他行一致。
         trailing = {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                Switch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
+                GorpSwitch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
             }
         },
     )
@@ -356,7 +534,7 @@ internal fun StepperRow(title: String, value: String, canMinus: Boolean, canPlus
     GroupRow(
         title, first = first,
         trailing = {
-            Row(Modifier.clip(CircleShape).background(tones.page), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(6.dp)).background(tones.rule.copy(alpha = 0.45f)), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Remove, contentDescription = "减少", modifier = Modifier.size(18.dp)) }
                 Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.widthIn(min = 52.dp), textAlign = TextAlign.Center)
                 IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Add, contentDescription = "增加", modifier = Modifier.size(18.dp)) }
@@ -486,7 +664,7 @@ internal fun CappedSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val max = rememberSheetCap()
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = max),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page,
     ) {
@@ -585,14 +763,15 @@ internal fun <T> OutputSheet(
     content: @Composable ColumnScope.(T) -> Unit,
 ) {
     val tones = LocalTones.current
-    val chips = rememberLazyListState()
-    LaunchedEffect(selected) { tabs.indexOf(selected).takeIf { it >= 0 }?.let { chips.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
     CappedSheet(
         onDismiss,
         header = {
-            LazyRow(Modifier.fillMaxWidth(), state = chips, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(tabs) { tab -> FilterChip(selected = tab == selected, onClick = { onSelect(tab) }, label = { Text(label(tab)) }, enabled = tabsEnabled || tab == selected, colors = onChip()) }
-            }
+            ScrollTabs(
+                items = tabs.map(label),
+                selected = tabs.indexOf(selected).coerceAtLeast(0),
+                // 生成中只允许看当前阶段，和原来 chip 的 enabled 规则一致。
+                onSelect = { index -> tabs.getOrNull(index)?.takeIf { tabsEnabled || it == selected }?.let(onSelect) },
+            )
             summary?.takeIf(String::isNotEmpty)?.let {
                 Text(it, style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.primary, maxLines = 2, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
             }
@@ -734,7 +913,7 @@ internal val RowTextPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
 @Composable
 internal fun TrailingSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Switch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
+        GorpSwitch(checked, onChange, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
     }
 }
 
@@ -790,7 +969,7 @@ internal fun Collapsible(
             header()
             if (available) TextButton(onClick = { open = !open }) { Text(if (open) "收起" else label) }
         }
-        if (available && open) {
+        AnimatedVisibility(available && open, enter = FoldIn, exit = FoldOut) {
             Column(
                 Modifier
                     .padding(top = 8.dp)
@@ -807,8 +986,20 @@ internal fun Collapsible(
 }
 
 
-/** 世界书条目的灯：[blue] 为真是蓝灯（常驻），否则绿灯（关键词触发）。条目行和表格条目共用。 */
+/** 世界书条目的灯：[blue] 为真是蓝灯（常驻），否则绿灯（关键词触发），[enabled] 为假时是空心圈（关闭）。
+ *  条目行和表格条目共用。颜色之外补一条读屏语义（P0：不能只靠颜色表达状态），可见文字由列表副标题承担。 */
 @Composable
-internal fun Lamp(blue: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.size(8.dp).clip(CircleShape).background(if (blue) MaterialTheme.colorScheme.primary else LocalTones.current.good))
+internal fun Lamp(blue: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val tones = LocalTones.current
+    val label = when {
+        !enabled -> "已关闭"
+        blue -> "蓝灯，常驻条目"
+        else -> "绿灯，关键词触发"
+    }
+    val fill = when {
+        !enabled -> Modifier.border(1.dp, tones.faint, CircleShape)
+        blue -> Modifier.background(MaterialTheme.colorScheme.primary)
+        else -> Modifier.background(tones.good)
+    }
+    Box(modifier.size(8.dp).clip(CircleShape).then(fill).semantics { contentDescription = label })
 }

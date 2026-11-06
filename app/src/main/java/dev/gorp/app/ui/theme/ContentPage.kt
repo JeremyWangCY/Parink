@@ -1,0 +1,133 @@
+package dev.gorp.app.ui.theme
+
+import android.view.ViewParent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowInsetsControllerCompat
+
+/**
+ * 全 App 共用的「内容型整页」：提示词检查器、正文检索、评审对照、变量与表格、用量明细等
+ * 需要读很多行 / 滚很久的面板统一走这里，不再各自开一个带拖动小横条的底部弹层。
+ *
+ * 与底部弹层的分工（设计门禁 P0：内容不被误关、返回路径唯一）：
+ * - 内容型（长列表、长文本、要编辑）→ [ContentPage]，全屏、有标题栏和返回箭头、没有下滑关闭手势。
+ * - 轻量操作型（确认、四格工具箱、单条详情、短表单）→ ModalBottomSheet，保留。
+ *
+ * [content] 交给调用方自己决定滚动方式：里面可以是 verticalScroll 的 Column，也可以是 LazyColumn，
+ * 壳层不额外套一层滚动，避免嵌套滚动冲突。
+ */
+@Composable
+fun ContentPage(
+    title: String,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tones = LocalTones.current
+    val page = tones.page
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        // Compose Dialog 用独立 window，系统状态栏默认是一条深灰，浅色主题下和页面底色断开。
+        // 向上遍历 parent 链找 DialogWindowProvider（它通常不在第一层），把状态栏染成页面底色，
+        // 图标明暗跟着底色走，关闭时把原值还回去。
+        val view = LocalView.current
+        DisposableEffect(page) {
+            var parent: ViewParent? = view.parent
+            while (parent != null && parent !is DialogWindowProvider) parent = parent.parent
+            val window = (parent as? DialogWindowProvider)?.window
+            // 控制器必须挂在 decorView 上：挂内容 view 改不到状态栏图标，白底上会变成「白图标看不见」。
+            val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+            val oldColor = window?.statusBarColor
+            val oldDim = window?.attributes?.dimAmount
+            val oldLight = controller?.isAppearanceLightStatusBars
+            // Dialog 默认给整屏盖一层 dim，状态栏也被压成深灰，单独改 statusBarColor 没用
+            //（实测设完读回仍是 transparent）。去掉遮罩，页面自己铺到状态栏下，图标明暗跟着底色走。
+            // Dialog 的 window 默认按 insets 缩进（实测 frame 从状态栏下方 128px 才开始），
+            // 状态栏那一条其实还是底层 Activity 的内容，图标明暗按哪一层都说不清。
+            // 让它铺满整屏、自己画到状态栏下面，图标明暗才和页面底色一致。
+            window?.let { w ->
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                w.setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            window?.setDimAmount(0f)
+            window?.statusBarColor = android.graphics.Color.TRANSPARENT
+            controller?.isAppearanceLightStatusBars = page.luminance() > 0.5f
+            onDispose {
+                if (window != null && oldColor != null) window.statusBarColor = oldColor
+                if (window != null && oldDim != null) window.setDimAmount(oldDim)
+                if (controller != null && oldLight != null) controller.isAppearanceLightStatusBars = oldLight
+            }
+        }
+        Surface(color = page, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "返回" }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    }
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                    actions()
+                }
+                HorizontalDivider(color = tones.rule)
+                Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+            }
+        }
+    }
+}
+
+/** 统一的空状态：居中、有说明、不靠一行灰色小字凑数。 */
+@Composable
+fun EmptyState(text: String, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.Box(
+        modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

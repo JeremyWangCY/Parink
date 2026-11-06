@@ -1,0 +1,356 @@
+package dev.gorp.app.ui.theme
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * 页眉的起首标记：一小段墨蓝横线，压在标题左上。
+ *
+ * 全 App 只有这一个纯装饰元素，作用是给每页一个「这是新的一章」的落点。宽度固定 18dp，
+ * 不跟着标题走——它是一条印记，不是一个下划线。
+ */
+@Composable
+fun ChapterMark(modifier: Modifier = Modifier, width: Dp = 18.dp, color: Color = MaterialTheme.colorScheme.primary) {
+    Box(modifier.width(width).height(2.dp).background(color))
+}
+
+/**
+ * 页面顶栏：起首标记 + 衬线大标题 + 可选的一行小字，右侧放当前页的操作。
+ *
+ * 和 Material 默认顶栏的区别：标题靠左、用衬线、字号到 24（顶栏不是标签栏，它承担整页的语气）；
+ * 上方压一条 2dp 的墨蓝短线；返回只有一颗箭头，全 App 同一个样子。
+ * 高度不写死，靠 heightIn(min = 64) 兜底——有副标题时自然高一点，没有时也不塌。
+ */
+@Composable
+fun PageHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val tones = LocalTones.current
+    val inset = if (leading != null || onBack != null) 4.dp else 20.dp
+    Column(
+        modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = inset, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                leading != null -> leading()
+                onBack != null -> IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = LocalContentColor.current)
+                }
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = if (leading != null || onBack != null) 6.dp else 0.dp, end = 8.dp),
+            ) {
+                ChapterMark()
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall.tight(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall.tracked(0.10f),
+                        color = tones.faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            actions()
+        }
+    }
+}
+
+/**
+ * 分节标签：一行疏排小字 + 一条拖到右缘的发丝引线。
+ *
+ * 引线是参照书籍目录做的：标签不是「标题」，是给下面那一组内容挂的书眉，靠线把视线带过去，
+ * 不靠字号或色块压。数字跟在后面，用等宽数字对齐。
+ */
+@Composable
+fun SectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    indent: Dp = 20.dp,
+    rule: Boolean = true,
+) {
+    val tones = LocalTones.current
+    Row(
+        modifier.fillMaxWidth().padding(start = indent, end = 20.dp, top = 22.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall.tracked(0.14f), color = tones.faint)
+        if (count != null) {
+            Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint.copy(alpha = 0.75f))
+        }
+        if (rule) {
+            Box(Modifier.weight(1f).height(1.dp).background(tones.rule))
+        }
+    }
+}
+
+/** 一条发丝分隔线。列表里代替卡片之间的空隙，靠线分栏是版面而不是留白。 */
+@Composable
+fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
+    Box(modifier.fillMaxWidth().padding(start = start).height(1.dp).background(LocalTones.current.rule))
+}
+
+/**
+ * 横向滚动的标签条：切换同一层的内容（记录表、产出阶段）。
+ *
+ * 这类切换以前一律用 FilterChip。但 chip 的语气是「从一堆里筛出一些」，而这些标签不改变任何值，
+ * 只表示「现在看的是哪一页」。这里按书页边的标签做：字变色、底下压一小段墨蓝短线，
+ * 选中项不铺底块，横排时不会被读成一排按钮。
+ */
+@Composable
+fun ScrollTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val tones = LocalTones.current
+    val state = rememberLazyListState()
+    // 选中项自动滚进来：从别处切过来时（例如回看某一阶段产出）不用自己横向找。
+    LaunchedEffect(selected) {
+        if (selected in items.indices) state.animateScrollToItem((selected - 1).coerceAtLeast(0))
+    }
+    Column(modifier.fillMaxWidth()) {
+        LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(items) { index, label ->
+                val on = index == selected
+                Column(
+                    Modifier.clip(Radius.sm).clickable { onSelect(index) }.padding(horizontal = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (on) MaterialTheme.colorScheme.primary else tones.faint,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
+                    )
+                    Box(
+                        Modifier.width(16.dp).height(2.dp)
+                            .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent),
+                    )
+                }
+            }
+        }
+        Hairline()
+    }
+}
+
+/**
+ * 空状态：一条起首线、一句标题、可选一行补充、一个出口。
+ *
+ * 原来各处都是屏幕正中一行灰字（「还没有对话」），读得懂但没法往下走——空状态的重点不是解释为什么空，
+ * 是给出第一步。标题沿用页眉的衬线，出口用轮廓胶囊：它是这一页唯一的动作，但不该抢主按钮的语气。
+ */
+@Composable
+fun Blank(
+    title: String,
+    modifier: Modifier = Modifier,
+    note: String? = null,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val tones = LocalTones.current
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ChapterMark()
+        Spacer(Modifier.height(10.dp))
+        Text(title, style = MaterialTheme.typography.bodyLarge.serif().copy(fontSize = 18.sp, lineHeight = 26.sp), textAlign = TextAlign.Center)
+        if (!note.isNullOrBlank()) {
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = tones.faint,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        if (action != null && onAction != null) {
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = onAction,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) { Text(action, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
+
+/**
+ * 页内常驻提示：竖线起头的一行字，右边一个动作。
+ *
+ * 和 Snackbar 分工：一次性的「已复制」走 Snackbar，一两秒后消失；这里放「不解决就没法用」的状态，
+ * 例如模型还没配好——它不该闪一下就没了，得一直待在那儿，直到用户点了右边的出口。
+ */
+@Composable
+fun Notice(
+    text: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    warn: Boolean = false,
+) {
+    val tones = LocalTones.current
+    val tint = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Row(
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(2.dp).height(14.dp).background(tint))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 10.dp),
+        )
+        if (action != null && onAction != null) {
+            Text(
+                action,
+                style = MaterialTheme.typography.labelLarge,
+                color = tint,
+                maxLines = 1,
+                modifier = Modifier.clip(Radius.sm).clickable(onClick = onAction).padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+    }
+    Hairline()
+}
+
+/**
+ * 数字角标：贴在图标或按钮的角上，表示「离开期间又多了几条」。
+ *
+ * 只做数字，不做小红点：这一页是可数的楼，给出条数比只给存在感有用。
+ */
+@Composable
+fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    Text(
+        if (count > 99) "99+" else count.toString(),
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+        color = MaterialTheme.colorScheme.onPrimary,
+        maxLines = 1,
+        modifier = modifier
+            .heightIn(min = 16.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
+}
+
+/** 底栏的一项。 */
+data class NavItem(val label: String, val icon: ImageVector)
+
+/**
+ * 底栏：整页最下面一条固定导航，做成书页下缘的书签。
+ *
+ * 不用 M3 的 NavigationBar：它 80dp 高、选中态是一块胶囊，跟这套纸墨版面接不上。这里 60dp，
+ * 选中项的标记是压在项上方的一小段墨蓝短线（像贴在页边的书签），图标和字跟着变色，没有色块。
+ */
+@Composable
+fun NavBar(
+    items: List<NavItem>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tones = LocalTones.current
+    Column(modifier.fillMaxWidth().background(tones.page)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(tones.rule))
+        Row(
+            Modifier.fillMaxWidth().height(60.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, item ->
+                val on = index == selected
+                val tint = if (on) MaterialTheme.colorScheme.primary else tones.faint
+                val press = remember { MutableInteractionSource() }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(Radius.sm)
+                        .pressScale(press)
+                        .clickable(interactionSource = press, indication = null) { onSelect(index) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.width(20.dp).height(2.dp).background(if (on) tint else Color.Transparent))
+                    Spacer(Modifier.height(7.dp))
+                    Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = tint,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
