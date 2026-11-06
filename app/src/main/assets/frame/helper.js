@@ -304,8 +304,9 @@
     return call('replaceWorldbook', { name: name, entries: plain(next || []) })
   }
   window.createWorldbook = async function (name, entries) {
+    // 宿主不让脚本新建全局世界书（回 false），没建成就不记进名单。
     var created = await call('createWorldbook', { name: name, entries: plain(entries || []) })
-    remember(name)
+    if (created) remember(name)
     return created
   }
   window.createOrReplaceWorldbook = async function (name, entries) {
@@ -315,7 +316,7 @@
   }
   window.deleteWorldbook = async function (name) {
     var deleted = await call('deleteWorldbook', { name: name })
-    books.names = books.names.filter(function (item) { return item !== name })
+    if (deleted) books.names = books.names.filter(function (item) { return item !== name })
     return deleted
   }
   window.createWorldbookEntries = async function (name, entries) {

@@ -14,7 +14,7 @@ import java.io.File
  * 记录表、纪要、选项、剧本进度按楼层 id 记，伏笔 / 评审按对话 id 分文件，插图按对话 id 分目录。
  * 复制一局对话时楼层 id 会整体重排，光把文件拷过去会对不上，所以统一按「旧楼 id → 新楼 id」
  * 重写。这里把 id 重映射、序列化抽成不依赖数据库和 Android 的纯函数，放进 JVM 单测直接验；
- * 文件读写集中在文件末尾，路径与 MemoryStore / Review.Log / Threads / Illustrations / Branches 保持一致。
+ * 文件读写集中在文件末尾，路径与 MemoryStore / Review.Log / Threads / Illustrations / Branches / ChatBooks 保持一致。
  * Branches.fork 与 ChatEngine 的 export/import 都复用本对象，避免两处各写一套。
  *
  * 插图不进 jsonl：Transcript 是 SillyTavern 的纯文本格式，mes 里从来不带图；往私有段塞索引却不带
@@ -34,6 +34,8 @@ object StateBundle {
         /** 分支树 branches.json 的原始数组（可扩展位）。单聊导入无法重建跨对话父子关系，
          *  所以只随私有段导出、不在 restore 时写回，见结果报告的「未做项与取舍」。 */
         val branches: JsonArray = JsonArray(emptyList()),
+        /** 对话世界书（chats/<id>/book/）里改过、新增、删掉的条目，条目号 → 整条；记录表生成的条目不落盘，不在这里。 */
+        val book: Map<Int, JsonObject> = emptyMap(),
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -89,6 +91,8 @@ object StateBundle {
     private fun reviewsFile(files: File, chatId: String) = File(files, "notes/reviews/$chatId.json")
     private fun illustrationsDir(files: File, chatId: String) = File(files, "illustrations/$chatId")
     private fun branchesFile(files: File) = File(files, "branches.json")
+    /** 与 ChatEngine 的对话世界书同一个目录：<files>/chats/<对话 id>/book/。 */
+    private fun chatBooks(files: File) = ChatBooks(File(files, "chats"))
 
     private fun write(file: File, text: String) {
         file.parentFile?.mkdirs()
@@ -121,6 +125,7 @@ object StateBundle {
         threads = readThreads(threadsFile(files, chatId)),
         reviews = readReviews(reviewsFile(files, chatId)),
         branches = readArray(branchesFile(files)),
+        book = chatBooks(files).overrides(chatId),
     )
 
     /** 导入：按新楼 id 重映射后写回各 Store 的数据文件。
@@ -130,6 +135,10 @@ object StateBundle {
         write(memoryFile(files, chatId), json.encodeToString(remapMemory(state.memory, idMap)))
         write(threadsFile(files, chatId), json.encodeToString(state.threads))
         write(reviewsFile(files, chatId), json.encodeToString(remapReviews(state.reviews, idMap)))
+        // 对话世界书：先清掉再按条目号写回（目录 index.json 下次打开对话世界书页时重建）。
+        val books = chatBooks(files)
+        books.delete(chatId)
+        state.book.forEach { (uid, raw) -> books.put(chatId, uid, raw) }
     }
 
     /** 分支：复制 memory / 评审 / 伏笔（各自按楼 id 或楼层序号重写），插图整目录原样复制。
@@ -138,6 +147,7 @@ object StateBundle {
         write(memoryFile(files, newChatId), json.encodeToString(remapMemory(readMemory(memoryFile(files, oldChatId)), idMap)))
         write(reviewsFile(files, newChatId), json.encodeToString(remapReviews(readReviews(reviewsFile(files, oldChatId)), idMap)))
         write(threadsFile(files, newChatId), json.encodeToString(rewindThreads(readThreads(threadsFile(files, oldChatId)), floor)))
+        chatBooks(files).copy(oldChatId, newChatId)
         val src = illustrationsDir(files, oldChatId)
         if (src.exists()) {
             val dst = illustrationsDir(files, newChatId)

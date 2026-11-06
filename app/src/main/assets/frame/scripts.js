@@ -97,14 +97,10 @@
   }
 
   // ---- 依赖 ----
-  // 酒馆助手页面全局带 zod（z），卡的脚本和它 import 的模块直接用。用到才拉（宿主判断后调 __gorpZod），每个脚本主体先等 __gorpDeps。
+  // 酒馆助手页面全局带 zod（z），卡的脚本和它 import 的模块直接用。宿主看卡的脚本用到 zod 时，在本层之后放入打包进
+  // assets 的 frame/zod.js（同步执行，跑完 window.z 就是整个模块：z.object 和 z.z 都能用），不从网上拉。
+  // 每个脚本主体先等 __gorpDeps，留着给以后要异步准备的依赖。
   window.__gorpDeps = Promise.resolve()
-  window.__gorpZod = function () {
-    if (window.z) return
-    window.__gorpDeps = import('https://testingcf.jsdelivr.net/npm/zod@4.1.12/+esm')
-      .then(function (module) { window.z = module }) // 酒馆里的 z 是整个模块命名空间（z.object 和 z.z 都能用）
-      .catch(function (error) { console.warn('zod 加载失败', error) })
-  }
 
   // ---- 事件转发 ----
   // 宿主在生成开始、回复落楼时发事件过来，脚本的 eventOn 监听才会触发。

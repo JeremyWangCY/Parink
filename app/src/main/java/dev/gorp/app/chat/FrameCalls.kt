@@ -52,7 +52,8 @@ class DiceBridge(private val dice: DiceService, private val enabled: () -> Boole
 
 /**
  * 卡片页面向宿主发起的异步调用（TavernHelper 的 generate / generateRaw、变量和世界书读写），对照 JS-Slash-Runner。
- * 生成只返回文本，不落楼层；世界书写入立即生效，下一轮提示词就用新的条目。
+ * 生成只返回文本，不落楼层；世界书写入只落在当前对话的世界书（写时复制，[FrameBooks]），下一轮提示词就用新的条目，
+ * 全局世界书只能由用户手动编辑，脚本新建、删除全局世界书一律回 false。
  * `AcuDice` 前缀的是骰子家的接口（`assets/frame/acu-dice.js` 转发过来）：参数和结果都在这里换成宿主的样子，
  * 掷骰规则全在 [Dice]，页面里不掷骰；插件关着时由 [DiceBridge] 拒绝，见 [diceEnabled]。
  */
@@ -85,18 +86,18 @@ class FrameCalls(
                 engine.setVariables(chatId, args.text("type") ?: "chat", (args["message_id"] as? JsonPrimitive)?.intOrNull, value)
                 JsonNull
             }
-            "getWorldbook" -> HelperEntries.toHelper(entries(cardId, args.name()) ?: error("世界书「${args.name()}」不存在"))
+            "getWorldbook" -> HelperEntries.toHelper(entries(chatId, cardId, args.name()) ?: error("世界书「${args.name()}」不存在"))
+            // 写世界书只写进这个对话的世界书（写时复制）；全局世界书只能由用户在世界书页手动编辑。
             "replaceWorldbook" -> {
                 val name = args.name()
-                val previous = entries(cardId, name) ?: error("世界书「$name」不存在")
-                write(name, HelperEntries.fromHelper(args["entries"] as? JsonArray ?: JsonArray(emptyList()), previous))
+                val helper = args["entries"] as? JsonArray ?: JsonArray(emptyList())
+                val written = engine.writeFrameBook(chatId, cardId, name, helper)
+                    ?: if (entries(chatId, cardId, name) == null) error("世界书「$name」不存在") else error("「$name」没绑在这张卡上，是全局世界书，只能在世界书页手动编辑")
+                HelperEntries.toHelper(written)
             }
-            "createWorldbook" -> {
-                val name = args.name()
-                if (entries(cardId, name) != null) JsonPrimitive(false)
-                else { write(name, HelperEntries.fromHelper(args["entries"] as? JsonArray ?: JsonArray(emptyList()), JsonArray(emptyList()))); JsonPrimitive(true) }
-            }
-            "deleteWorldbook" -> JsonPrimitive(withContext(Dispatchers.IO) { books.delete(args.name()) }.also { engine.forgetCards() })
+            // 新建、删除全局世界书都不让脚本做：回 false（没建 / 没删）。
+            "createWorldbook" -> JsonPrimitive(false)
+            "deleteWorldbook" -> JsonPrimitive(false)
             "rebindCharWorldbooks" -> {
                 val primary = (args["primary"] as? JsonPrimitive)?.contentOrNull?.ifBlank { null }
                 val additional = (args["additional"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.ifBlank { null } }
@@ -113,7 +114,7 @@ class FrameCalls(
                 ((helper as? JsonObject)?.get("scripts") as? JsonArray) ?: JsonArray(emptyList())
             }
             "loadWorldInfo" -> {
-                val list = entries(cardId, args.name()) ?: return JsonNull
+                val list = entries(chatId, cardId, args.name()) ?: return JsonNull
                 JsonObject(mapOf("entries" to JsonObject(list.mapIndexed { index, entry -> ((entry as? JsonObject)?.get("uid")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: index.toString()) to entry }.toMap())))
             }
             else -> error("不支持的接口：$method")
@@ -137,13 +138,9 @@ class FrameCalls(
         FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
     }.getOrNull()
 
-    private suspend fun entries(cardId: String, name: String) = engine.bookEntries(cardId, engine.rawCard(cardId), name)
-
-    private suspend fun write(name: String, entries: JsonArray): JsonElement {
-        withContext(Dispatchers.IO) { books.write(name, entries) }
-        engine.forgetCards()
-        return HelperEntries.toHelper(entries)
-    }
+    /** 卡绑定的书读对话里的样子，别的书读全局（只读）。 */
+    private suspend fun entries(chatId: String, cardId: String, name: String) =
+        engine.frameBook(chatId, cardId, name) ?: engine.bookEntries(cardId, engine.rawCard(cardId), name)
 
     /**
      * generate 走正文的组装（人物卡、世界书、历史楼层、EJS），本轮输入是 user_input；

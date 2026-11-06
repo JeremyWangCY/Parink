@@ -6,3 +6,8 @@ jquery.min.js
 helper.js
   GoRP 自写。接口形状对照 JS-Slash-Runner（TavernHelper）与 MagVarUpdate 的 Mvu 对象，行为对照 dsh-tavern 的 tavern-helper 实现。
   页面同时加载 assets/template/lodash.min.js（MIT）。
+
+zod.js
+  zod 4.1.12，MIT License，Copyright (c) 2025 Colin McDonnell，许可证全文见 zod.LICENSE.txt。
+  来源 https://registry.npmjs.org/zod/-/zod-4.1.12.tgz（sha256 2ef9d7a7d822b059c9bd21f87caa4fdc48220d437353678984df942fb67b43fa，
+  与 npm registry 公布的 sha512 integrity 一致）。由 tools/bundle-zod.py 把包里的 CommonJS 构建原样拼成一个普通脚本，未改动 zod 代码。

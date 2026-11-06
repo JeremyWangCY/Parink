@@ -161,9 +161,13 @@ internal fun WebView.frame(onResize: (Int) -> Unit = {}, action: (FrameAction) -
 internal object FrameScripts {
     private var scripts: List<String>? = null
     private var layer: String? = null
+    private var zod: String? = null
 
     /** 酒馆助手脚本层（assets/frame/scripts.js）。 */
     fun layer(context: Context): String = layer ?: context.assets.open("frame/scripts.js").bufferedReader().use { it.readText() }.also { layer = it }
+
+    /** 打包进 assets 的 zod（frame/zod.js，MIT，见 frame/zod.LICENSE.txt），卡的脚本用到 zod 时放进脚本层页面。 */
+    fun zod(context: Context): String = zod ?: context.assets.open("frame/zod.js").bufferedReader().use { it.readText() }.also { zod = it }
 
     /** 卡片页面的运行时：lodash、jQuery、宿主桥，最后是骰子对卡片脚本的 `AcuDice`（只转发，规则在宿主）。 */
     fun load(context: Context): List<String> = scripts ?: listOf("template/lodash.min.js", "frame/jquery.min.js", "frame/helper.js", "frame/acu-dice.js")

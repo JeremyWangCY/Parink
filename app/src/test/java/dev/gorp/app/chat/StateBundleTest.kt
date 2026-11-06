@@ -247,4 +247,42 @@ class StateBundleTest {
         // 关键：导入绝不写 illustrations/<chatId>/index.json，避免「有 Record 没 PNG」的幽灵图。
         assertTrue(!java.io.File(files, "illustrations/new/index.json").exists())
     }
+
+    // —— 对话世界书：chats/<id>/book/ 的改动随状态导出导入、随分支复制；记录表生成的条目不落盘也不打包 ——
+
+    private fun entry(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+
+    @Test fun chatBook_roundTripsThroughExportImport() {
+        val files = folder.newFolder("files")
+        val store = ChatBooks(java.io.File(files, "chats"))
+        store.put("old", 1, entry("""{"id":1,"comment":"改过的学院","content":"合成改动"}"""))
+        store.put("old", 7, entry("""{"id":7,"comment":"新线索","content":"合成新增","extensions":{"group":"线索"}}"""))
+        store.writeIndex("old", listOf(ChatBook.Item("表格/甲", "表格/甲", "甲", null, "表格·常驻", 3, ChatBook.Source.TABLE)))
+
+        val state = StateBundle.collect(files, "old", listOf(10L))
+        assertEquals(setOf(1, 7), state.book.keys)
+        // 经 jsonl 私有段走一圈。
+        val decoded = StateBundle.decode(StateBundle.encode(state))!!
+        assertEquals(state.book, decoded.book)
+        // 记录表生成的只读条目不在包里。
+        assertTrue(decoded.book.values.none { it.toString().contains("表格") })
+
+        StateBundle.restore(files, "new", decoded, mapOf(10L to 11L))
+        val restored = store.overrides("new")
+        assertEquals(setOf(1, 7), restored.keys)
+        assertEquals(store.overrides("old"), restored)
+    }
+
+    @Test fun chatBook_legacyStateWithoutBookStillDecodes() {
+        val legacy = entry("""{"floorIds":[1]}""")
+        assertEquals(emptyMap<Int, Any>(), StateBundle.decode(legacy)!!.book)
+    }
+
+    @Test fun chatBook_followsFork() {
+        val files = folder.newFolder("fork")
+        val store = ChatBooks(java.io.File(files, "chats"))
+        store.put("old", 3, entry("""{"id":3,"comment":"合成","content":"x"}"""))
+        StateBundle.forkState(files, "old", "new", emptyMap(), 0)
+        assertEquals(store.overrides("old"), store.overrides("new"))
+    }
 }
