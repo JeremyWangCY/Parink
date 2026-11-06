@@ -292,8 +292,6 @@ private fun subtitleOf(item: ChatBook.Item) = if (!item.enabled) {
 private const val FROM_TABLES = "记录表"
 private const val NEW_DRAFT = "__new__"
 
-@Composable
-
 /** 只读的全文（记录表）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
