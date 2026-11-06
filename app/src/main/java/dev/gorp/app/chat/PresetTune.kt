@@ -109,7 +109,7 @@ data class PresetTune(
             val text = (card.firstMes.ifBlank { card.description })
                 .replace(Regex("""「[^」]*」|“[^”]*”|"[^"]*"|『[^』]*』"""), "")
             val me = text.count { it == '我' }
-            val you = text.count { it == '你' } + Regex("""\{\{user}}""").findAll(text).count() / 3
+            val you = text.count { it == '你' } + Regex("""\{\{user\}\}""").findAll(text).count() / 3
             return when {
                 you >= 3 && you >= me * 2 -> Person.SECOND
                 me >= 3 && me >= you * 2 -> Person.FIRST

@@ -149,6 +149,6 @@ object WorldCond {
     private val AND = Regex("\\s*(?:且|&&|\\band\\b)\\s*", RegexOption.IGNORE_CASE)
     private val CLAUSE = Regex("""([^≥≤≠=<>!]+?)\s*(>=|<=|!==|!=|===|==|≥|≤|≠|=|>|<)\s*(.+)""")
     private val PREFIX = Regex("""^〔([^〕]+)〕(.*)$""", RegexOption.DOT_MATCHES_ALL)
-    private val WRAPPED = Regex("""<%[-_]?\s*if\s*\((.+?)\)\s*\{\s*[-_]?%>([\s\S]*)<%[-_]?\s*}\s*[-_]?%>""")
+    private val WRAPPED = Regex("""<%[-_]?\s*if\s*\((.+?)\)\s*\{\s*[-_]?%>([\s\S]*)<%[-_]?\s*\}\s*[-_]?%>""")
     private val EJS_CLAUSE = Regex("""(?:getvar\(\s*['"]([^'"]+)['"]\s*\)|(stat_data\.[\p{L}\p{N}_.]+))\s*(>=|<=|!==|!=|===|==|>|<)\s*(['"][^'"]*['"]|-?\d+(?:\.\d+)?|true|false)""")
 }

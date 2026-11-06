@@ -45,7 +45,7 @@ object EjsAuxiliary {
     private val TAG = Regex("<%[\\s\\S]*?%>")
     private const val OPEN = "<%"
     /** 控制流：花括号或 JS 的流程关键字。这类标签去掉后剩下的静态文字会把各个分支拼在一起，前后矛盾。 */
-    private val FLOW = Regex("[{}]|\\b(if|else|for|while|do|switch|case|try|catch|finally|function|return)\\b|=>")
+    private val FLOW = Regex("[\\{\\}]|\\b(if|else|for|while|do|switch|case|try|catch|finally|function|return)\\b|=>")
 
     private val OUTPUT = setOf('=', '-', '#')
 

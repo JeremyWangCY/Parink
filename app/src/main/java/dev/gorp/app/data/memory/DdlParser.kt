@@ -11,10 +11,10 @@ package dev.gorp.app.data.memory
  */
 internal object DdlParser {
     private val HEAD = Regex(
-        """CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+]|[^\s(]+)\s*\(""",
+        """CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[^\s(]+)\s*\(""",
         RegexOption.IGNORE_CASE,
     )
-    private val NAME = Regex("""^("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+]|[^\s(),]+)""")
+    private val NAME = Regex("""^("(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[^\s(),]+)""")
     private val CONSTRAINT_WORD = Regex("""\b(CONSTRAINT|PRIMARY|NOT|NULL|UNIQUE|CHECK|DEFAULT|COLLATE|REFERENCES|GENERATED|AS)\b""", RegexOption.IGNORE_CASE)
     private val NOT_NULL = Regex("""\bNOT\s+NULL\b""", RegexOption.IGNORE_CASE)
     private val UNIQUE = Regex("""\bUNIQUE\b""", RegexOption.IGNORE_CASE)

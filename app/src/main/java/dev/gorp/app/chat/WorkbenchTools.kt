@@ -213,7 +213,7 @@ class WorkbenchTools(
         const val PREVIEW = 4000
         private val SQL_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
         /** 显示后还留着的宏；{{// 注释}} 和 {{trim}} 一类不是变量，不算。花括号在 ICU 上必须转义。 */
-        internal val MACRO = Regex("\\{\\{[^}]*\\}\\}")
+        internal val MACRO = Regex("\\{\\{[^\\}]*\\}\\}")
         internal val MARKER = Regex("<([A-Za-z][A-Za-z0-9_-]*)")
         val HTML_TAGS = setOf(
             "html", "head", "body", "div", "span", "p", "br", "hr", "b", "i", "u", "s", "em", "strong", "small", "font", "a", "img", "pre", "code",
