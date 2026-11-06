@@ -68,8 +68,18 @@ import androidx.compose.ui.graphics.Color
 import dev.gorp.app.ui.settings.CardSetupSheet
 import dev.gorp.app.chat.Mvu
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.Blank
+import dev.gorp.app.ui.theme.Hairline
+import dev.gorp.app.ui.theme.NavBar
+import dev.gorp.app.ui.theme.NavItem
+import dev.gorp.app.ui.theme.PageHeader
+import dev.gorp.app.ui.theme.SectionLabel
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.page
+import dev.gorp.app.ui.theme.serif
+import dev.gorp.app.ui.theme.tracked
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -115,6 +125,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,15 +207,17 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
 
     ModalNavigationDrawer(
         drawerState = drawer,
+        // 默认的 scrim 几乎看不见，抽屉打开时后面的卡片墙还是清清楚楚，看着像两栏错位。
+        scrimColor = Color.Black.copy(alpha = 0.38f),
         drawerContent = { SettingsDrawer(onPick = { tab -> scope.launch { drawer.close() }; onSettings(tab) }) },
     ) {
     Scaffold(
         containerColor = Color.Transparent,
         modifier = Modifier.page(),
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(HOME[home].first, style = MaterialTheme.typography.titleMedium.tight()) },
-                navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "设置") } },
+            PageHeader(
+                title = HOME[home].first,
+                leading = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "设置") } },
                 // ⋮ 只放当前页的操作：角色卡页导入卡，世界书页导入世界书；其余页没有就不显示。
                 actions = {
                     if (home == HOME_CARDS || home == HOME_BOOKS) Box {
@@ -215,31 +228,26 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = LocalTones.current.raised, tonalElevation = 0.dp) {
-                HOME.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = home == index,
-                        onClick = { home = index },
-                        icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(label) },
-                    )
-                }
-            }
+            NavBar(
+                items = HOME.map { (label, icon) -> NavItem(label, icon) },
+                selected = home,
+                onSelect = { home = it },
+                modifier = Modifier.navigationBarsPadding(),
+            )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (home) {
-                HOME_CHATS -> RecentList(recent, onOpenChat)
-                HOME_BENCH -> if (loaded != null) BenchList(cards, model) { bench = it }
+                HOME_CHATS -> RecentList(recent, model, onOpenChat, onStart = { home = HOME_CARDS })
+                HOME_BENCH -> if (loaded != null) BenchList(cards, model, onImport = pick) { bench = it }
                 HOME_BOOKS -> BookList(cards, recent, model, onImport = pickBooks)
                 else -> if (loaded != null && cards.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = pick) { Text("导入角色卡") }
+                        Blank("还没有角色卡", action = "导入角色卡", onAction = pick)
                     }
                 } else Column {
                     SearchPill(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -249,12 +257,20 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                             items(tags) { item -> FilterChip(selected = tag == item, onClick = { tag = if (tag == item) null else item }, label = { Text(item) }, shape = CircleShape, colors = onChip()) }
                         }
                     }
-                    if (loaded == null) CardSkeleton() else LazyVerticalGrid(
+                    if (loaded == null) CardSkeleton()
+                    else if (shown.isEmpty()) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        // 搜了个词什么都没有时，别留一片空白：给回退动作，清掉条件就回到全部。
+                        Blank(
+                            "没有匹配的角色卡",
+                            action = "清除条件",
+                            onAction = { query = ""; tag = null },
+                        )
+                    } else LazyVerticalGrid(
                         columns = GridCells.Adaptive(150.dp),
                         state = grid,
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp),
                     ) {
                         items(shown, key = { it.id }) { card -> CardTile(card, model) { model.open(card.id) } }
                     }
@@ -290,25 +306,28 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
 }
 
-/** 胶囊搜索框：浅灰底、无描边。 */
+/** 索引式搜索行：没有底、没有圆角，只有一条下划线。像书末的索引，不像搜索框。 */
 @Composable
 private fun SearchPill(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val tones = LocalTones.current
-    Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(tones.raised).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
-        Box(Modifier.weight(1f).padding(start = 10.dp)) {
-            if (value.isEmpty()) Text("搜索角色卡", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
-            BasicTextField(
-                value, onChange, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth(),
-            )
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
+            Box(Modifier.weight(1f).padding(start = 10.dp)) {
+                if (value.isEmpty()) Text("搜索角色卡", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
+                BasicTextField(
+                    value, onChange, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (value.isNotEmpty()) Icon(Icons.Outlined.Close, contentDescription = "清空", tint = tones.faint, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") })
         }
-        if (value.isNotEmpty()) Icon(Icons.Outlined.Close, contentDescription = "清空", tint = tones.faint, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") })
+        Hairline()
     }
 }
 
@@ -331,30 +350,50 @@ private const val SETTINGS_GALLERY = 8
 @Composable
 private fun SettingsDrawer(onPick: (Int) -> Unit) {
     val tones = LocalTones.current
-    val pages = listOf(
-        Triple("模型", Icons.Outlined.SmartToy, 0), Triple("预设", Icons.Outlined.Description, 1), Triple("用户", Icons.Outlined.Person, 6),
-        Triple("插图", Icons.Outlined.Image, 3), Triple("图库", Icons.Outlined.PhotoLibrary, SETTINGS_GALLERY), Triple("表格", Icons.Outlined.TableChart, 2), Triple("写作", Icons.Outlined.EditNote, 4),
-        Triple("插件", Icons.Outlined.Extension, 5), Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
+    // 分两层：上面是「写故事用的东西」（预设、表格、写作、素材、角色），下面是「接哪家、装什么」。
+    // 九项平铺成一列时，找「插件」要在九个一样重的项目里扫一遍。
+    val sections = listOf(
+        "内容" to listOf(
+            Triple("预设", Icons.Outlined.Description, 1),
+            Triple("表格", Icons.Outlined.TableChart, 2),
+            Triple("写作", Icons.Outlined.EditNote, 4),
+            Triple("插图", Icons.Outlined.Image, 3),
+            Triple("图库", Icons.Outlined.PhotoLibrary, SETTINGS_GALLERY),
+            Triple("用户", Icons.Outlined.Person, 6),
+        ),
+        "系统" to listOf(
+            Triple("模型", Icons.Outlined.SmartToy, 0),
+            Triple("插件", Icons.Outlined.Extension, 5),
+            Triple("通用", Icons.Outlined.Settings, SETTINGS_GENERAL),
+        ),
     )
-    ModalDrawerSheet(drawerContainerColor = tones.raised, drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), modifier = Modifier.widthIn(max = 300.dp)) {
-        Text("GoRP", style = MaterialTheme.typography.titleLarge.tight(), modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 12.dp))
-        Column(Modifier.padding(horizontal = 12.dp)) {
-            pages.forEach { (label, icon, tab) ->
-                NavigationDrawerItem(
-                    icon = { Icon(icon, contentDescription = null) },
-                    label = { Text(label) },
-                    selected = false,
-                    onClick = { onPick(tab) },
-                    shape = Radius.md,
-                )
+    ModalDrawerSheet(drawerContainerColor = tones.raised, drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), modifier = Modifier.widthIn(max = 288.dp)) {
+        Text("GoRP", style = MaterialTheme.typography.titleLarge.serif().tracked(0.02f), modifier = Modifier.padding(start = 20.dp, top = 22.dp, bottom = 2.dp))
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+            sections.forEach { (title, pages) ->
+                SectionLabel(title, indent = 12.dp, rule = false)
+                pages.forEach { (label, icon, tab) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onPick(tab) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(icon, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
+                        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), modifier = Modifier.padding(start = 14.dp))
+                    }
+                }
             }
         }
     }
 }
 
-/** 对话页：所有卡的最近对话，按时间分组。 */
+/** 对话页：所有卡的最近对话，按时间分组。每组是一份目录：编号、竖版封面、书名、时间。 */
 @Composable
-private fun RecentList(recent: List<RecentChat>, onOpen: (String) -> Unit) {
+private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, onOpen: (String) -> Unit, onStart: () -> Unit) {
     val tones = LocalTones.current
     val context = LocalContext.current
     val groups = remember(recent) {
@@ -374,60 +413,115 @@ private fun RecentList(recent: List<RecentChat>, onOpen: (String) -> Unit) {
         }.toList()
     }
     if (recent.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有对话", color = tones.faint) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Blank("还没有对话", action = "挑一张角色卡", onAction = onStart)
+        }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
         groups.forEach { (label, chats) ->
-            item(key = "h:$label") { Text(label, style = MaterialTheme.typography.labelMedium, color = tones.faint, modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp)) }
-            items(chats, key = { it.id }) { chat ->
-                Row(
-                    Modifier.fillMaxWidth().clip(Radius.md).clickable { onOpen(chat.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(chat.cardName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                        chat.title.takeIf { it != chat.cardName }?.let {
-                            Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = tones.faint)
+            item(key = "h:$label") { SectionLabel(label, count = chats.size, indent = 0.dp) }
+            itemsIndexed(chats, key = { _, chat -> chat.id }) { index, chat ->
+                val press = remember { MutableInteractionSource() }
+                Column(Modifier.pressScale(press).clickable(interactionSource = press, indication = LocalIndication.current) { onOpen(chat.id) }) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 78.dp).padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 序号是「目录」的锚：一眼知道这一组有几条、现在看到第几条。
+                        Text(
+                            "%02d".format(index + 1),
+                            style = MaterialTheme.typography.labelSmall.tabular().serif(),
+                            color = tones.faint.copy(alpha = 0.7f),
+                            modifier = Modifier.width(26.dp),
+                        )
+                        ChatAvatar(chat, model)
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(
+                                chat.cardName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
+                            )
+                            chat.title.takeIf { it != chat.cardName }?.let {
+                                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = tones.faint, modifier = Modifier.padding(top = 1.dp))
+                            }
                         }
+                        Text(whenText(context, chat.updatedAt), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, modifier = Modifier.padding(start = 10.dp))
                     }
-                    Text(whenText(context, chat.updatedAt), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, modifier = Modifier.padding(start = 12.dp))
+                    Hairline(start = 26.dp + 44.dp + 14.dp)
                 }
             }
         }
     }
 }
 
+/** 对话列表左侧的封面：有图就用卡的封面裁成 3:4 竖版，没有就退回首字块。 */
+@Composable
+private fun ChatAvatar(chat: RecentChat, model: CardLibraryViewModel) {
+    val file = remember(chat.cardId) { model.coverFile(chat.cardId).takeIf { it.exists() } }
+    val shape = RoundedCornerShape(4.dp)
+    val box = Modifier.width(44.dp).height(58.dp)
+    if (file != null) {
+        AsyncImage(model = file, contentDescription = null, contentScale = ContentScale.Crop, modifier = box.clip(shape))
+    } else {
+        Box(box.clip(shape).background(LocalTones.current.raised).border(1.dp, LocalTones.current.rule, shape), contentAlignment = Alignment.Center) {
+            Text(chat.cardName.take(1), style = MaterialTheme.typography.titleMedium.serif(), color = LocalTones.current.faint)
+        }
+    }
+}
+
 /** 工作台页：每张卡一行，带状态，点开工作台。 */
 @Composable
-private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onOpen: (String) -> Unit) {
+private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onImport: () -> Unit, onOpen: (String) -> Unit) {
     val tones = LocalTones.current
     val app = LocalContext.current.applicationContext as dev.gorp.app.GoRPApp
     val status by app.workbench.status.collectAsStateWithLifecycle()
     val revision by app.profiles.revision.collectAsStateWithLifecycle()
     val initialized = remember(cards, revision) { cards.filter { app.profiles.get(it.id) != null }.map { it.id }.toSet() }
     if (cards.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有角色卡", color = tones.faint) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Blank("还没有角色卡", action = "导入角色卡", onAction = onImport)
+        }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        item(key = "h:bench") { SectionLabel("角色卡", count = cards.size, indent = 0.dp) }
         items(cards, key = { it.id }) { card ->
             val press = remember { MutableInteractionSource() }
             Row(
-                Modifier.fillMaxWidth().pressScale(press).clip(Radius.md)
-                    .clickable(interactionSource = press, indication = LocalIndication.current) { onOpen(card.id) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().pressScale(press).clickable(interactionSource = press, indication = LocalIndication.current) { onOpen(card.id) }
+                    .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Cover(card, model, Modifier.size(40.dp, 56.dp))
-                Text(card.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(horizontal = 14.dp))
+                Text(
+                    card.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
+                    modifier = Modifier.weight(1f).padding(start = 14.dp),
+                )
+                // 三种状态都要有字：原来没初始化的一行右边全空着，看着像少了点什么。
                 val state = status[card.id]
-                when {
-                    state?.running == true -> Text(state.step?.label ?: "运行中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    state?.error != null -> Text("出错", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                    card.id in initialized -> Text("已初始化", style = MaterialTheme.typography.labelMedium, color = tones.faint)
+                val label = when {
+                    state?.running == true -> state.step?.label ?: "运行中"
+                    state?.error != null -> "出错"
+                    card.id in initialized -> "已初始化"
+                    else -> "未初始化"
                 }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        state?.running == true -> MaterialTheme.colorScheme.primary
+                        state?.error != null -> MaterialTheme.colorScheme.error
+                        card.id in initialized -> tones.faint
+                        else -> tones.faint.copy(alpha = 0.7f)
+                    },
+                )
             }
+            Hairline(start = 54.dp)
         }
     }
 }
@@ -444,33 +538,64 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
     var deleting by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var chatTitle by remember { mutableStateOf("") }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        item(key = "h:chat") { SectionLabel("对话", indent = 0.dp) }
         // 每个对话自己的一本：原书加对话里的改动和记录表。
         item(key = "chat-book") {
-            Row(
-                Modifier.fillMaxWidth().clip(Radius.md).clickable { picking = true }.padding(horizontal = 12.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("对话世界书", style = MaterialTheme.typography.bodyLarge)
-                    Text("每个对话自己的一本，改动只落在那个对话里", style = MaterialTheme.typography.bodySmall, color = tones.faint)
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("对话世界书", style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp))
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint)
+                Hairline()
             }
         }
-        if (books.isEmpty()) item(key = "import") {
-            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { TextButton(onClick = onImport) { Text("导入世界书") } }
+        item(key = "h:books") { SectionLabel("独立世界书", count = books.size, indent = 0.dp) }
+        if (books.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    "没有独立世界书",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tones.faint,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
+            }
+            item(key = "import") {
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onImport).padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("导入世界书", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
         }
         items(books, key = { it.first }) { (name, count) ->
             val press = remember { MutableInteractionSource() }
-            Row(
-                Modifier.fillMaxWidth().pressScale(press).clip(Radius.md)
-                    .combinedClickable(interactionSource = press, indication = LocalIndication.current, onLongClick = { deleting = name }) { open = name; model.loadBookCards(name) }
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.pressScale(press)
+                    .combinedClickable(interactionSource = press, indication = LocalIndication.current, onLongClick = { deleting = name }) { open = name; model.loadBookCards(name) },
             ) {
-                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text("$count 条", style = MaterialTheme.typography.labelMedium.tabular(), color = tones.faint)
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("$count 条", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
+                }
+                Hairline()
             }
         }
     }
@@ -485,7 +610,7 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
         )
     }
     open?.let { name ->
-        ModalBottomSheet(onDismissRequest = { open = null }, containerColor = tones.page) {
+        ModalBottomSheet(dragHandle = null, onDismissRequest = { open = null }, containerColor = tones.page) {
             Text(name, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             LazyColumn(Modifier.heightIn(max = 480.dp), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 24.dp)) {
                 items(cards, key = { it.id }) { card ->
@@ -519,16 +644,16 @@ private fun CardSkeleton() {
     val block = MaterialTheme.colorScheme.surfaceContainerHigh
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
-        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
         userScrollEnabled = false,
         modifier = Modifier.graphicsLayer { this.alpha = alpha.value }.clearAndSetSemantics { },
     ) {
         items(4) {
             Column {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Radius.md).background(block))
-                Box(Modifier.padding(start = 2.dp, top = 12.dp, bottom = 4.dp).fillMaxWidth(0.6f).height(14.dp).clip(CircleShape).background(block))
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(3.dp)).background(block))
+                Box(Modifier.padding(top = 12.dp).fillMaxWidth(0.6f).height(12.dp).clip(CircleShape).background(block))
             }
         }
     }
@@ -537,26 +662,43 @@ private fun CardSkeleton() {
 @Composable
 private fun CardTile(card: CardEntity, model: CardLibraryViewModel, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    Column(Modifier.pressScale(press).clip(Radius.md).clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)) {
+    val tones = LocalTones.current
+    Column(Modifier.pressScale(press).clip(Radius.xs).clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)) {
         Cover(card, model, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
         Text(
             card.name,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 15.sp, lineHeight = 22.sp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = 10.dp),
         )
+        // 一行小字当副标题：有作者写作者，没有就写第一个标签。目录条目总要有个第二行才立得住。
+        val sub = card.creator.ifBlank { card.tags.split(',').firstOrNull { it.isNotBlank() }?.trim().orEmpty() }
+        if (sub.isNotBlank()) {
+            Text(
+                sub,
+                style = MaterialTheme.typography.labelSmall,
+                color = tones.faint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
     }
 }
 
+/** 封面一律 3dp 切角：封面是贴上去的一张图，不需要圆角去「软化」它。没图时是一张贴纸——白底、细框、衬线首字。 */
 @Composable
 private fun Cover(card: CardEntity, model: CardLibraryViewModel, modifier: Modifier) {
-    val shaped = modifier.clip(Radius.md).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    val tones = LocalTones.current
+    val shape = RoundedCornerShape(3.dp)
     if (card.hasCover) {
-        AsyncImage(model = model.coverFile(card.id), contentDescription = null, contentScale = ContentScale.Crop, modifier = shaped)
+        AsyncImage(model = model.coverFile(card.id), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier.clip(shape))
     } else {
-        Box(shaped, contentAlignment = Alignment.Center) {
-            Text(card.name.take(1), style = MaterialTheme.typography.headlineMedium, color = LocalTones.current.faint)
+        // 没有封面：原来铺的是 raised（近白）+ 发丝线，和纸底几乎同色，看着像图没加载出来。
+        // 换成蓝的淡底 + 墨蓝首字，和其他地方的「无图」标记一致，也不会被误认成占位失败。
+        Box(modifier.clip(shape).background(tones.tint).border(1.dp, tones.rule, shape), contentAlignment = Alignment.Center) {
+            Text(card.name.take(1), style = MaterialTheme.typography.headlineMedium.serif(), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
         }
     }
 }
@@ -580,7 +722,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     val tones = LocalTones.current
     val scheme = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))) {
+        Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))) {
             if (entity.hasCover) {
                 AsyncImage(model = model.coverFile(entity.id), contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
             } else {
@@ -651,8 +793,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.primary else tones.faint, modifier = Modifier.weight(1f))
-                            Text("点开看全文", style = MaterialTheme.typography.labelSmall, color = tones.faint)
-                            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
                         }
                         Text(
                             preview.text,
@@ -748,7 +889,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("删除「${entity.name}」？", style = MaterialTheme.typography.titleMedium) },
-            text = { Text("这张卡的所有对话也会删除。") },
+            text = { Text("连同所有对话一并删除") },
             confirmButton = { TextButton(onClick = onDelete) { Text("删除", color = scheme.error) } },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
         )

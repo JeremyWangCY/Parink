@@ -107,7 +107,7 @@ fun OpeningPreviewSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (segments.isEmpty()) {
-                        Text("（这段开场白没有可显示的正文）", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
+                        Text("无正文", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
                     } else segments.forEach { segment ->
                         when (segment) {
                             is CardRegex.Segment.Text -> RichText(segment.text)

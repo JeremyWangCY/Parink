@@ -70,10 +70,17 @@ fun GalleryGrid(
                 }
                 labelFor?.let { label ->
                     val text = label(chatId, record)
+                    // 原来是整幅宽的黑色横条，压在缩略图底部吃掉五分之一画面。
+                    // 改成左下角一枚小牌：字还是那行字，图不再被切一块。
                     if (text.isNotEmpty()) Text(
                         text, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).padding(4.dp, 2.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.gorp.app.ui.chat.IllustrationDetail
+import dev.gorp.app.ui.theme.Blank
 
 /**
  * 全局图库（方案 A：设置页第 9 个分页内容，外层 SettingsScreen 提供标题栏与返回）。
@@ -67,7 +68,7 @@ fun GalleryScreen(
         }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                Text("还没有插图", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Blank("还没有插图", note = "在对话里配图")
             }
         } else GalleryGrid(
             items = items,
