@@ -102,6 +102,12 @@
   // 每个脚本主体先等 __gorpDeps，留着给以后要异步准备的依赖。
   window.__gorpDeps = Promise.resolve()
 
+  // 卡的变量结构脚本常 import { registerMvuSchema } from '…/mvu_zod.js'。变量由 GoRP 原生结算，这里只收下 schema
+  // （window.__gorpMvuSchema），不从网上拉那个模块，也不用它改变量。
+  window.__gorpMvuZod = {
+    registerMvuSchema: function (schema) { window.__gorpMvuSchema = typeof schema === 'function' ? schema() : schema },
+  }
+
   // ---- 事件转发 ----
   // 宿主在生成开始、回复落楼时发事件过来，脚本的 eventOn 监听才会触发。
   window.__gorpScriptEvent = function () { emit.apply(null, arguments) }

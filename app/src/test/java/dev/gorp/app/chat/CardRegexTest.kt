@@ -195,4 +195,29 @@ class CardRegexTest {
             out.trim(),
         )
     }
+
+    /**
+     * 状态栏正则把占位换成 ```html 包着的整页（合成的同款结构，CRLF、深缩进）。模型把占位和别的字写在同一行时，
+     * 围栏不在行首，整页 HTML 曾被当成正文：截图里显示出 `<span>下次事件</span> 计算中...`。
+     */
+    @Test fun fencedPanelOnTheSameLineAsTextStillRendersAsHtml() {
+        val panel = listOf(
+            "```html", "<!DOCTYPE html>", "<html lang=\"zh-CN\">", "<head>", "  <style>", "    body { margin: 0; }", "  </style>", "</head>", "<body>",
+            "  <div class=\"shell\">", "      <div class=\"drawer\">", "          <div class=\"cal-event-header\">",
+            "                  <span>下次事件</span>", "                  <div id=\"cal-event-badge\">计算中...</div>",
+            "          </div>", "      </div>", "  </div>", "</body>", "</html>", "```",
+        ).joinToString("\r\n")
+        val script = CardRegex.Script("状态栏", "<StatusPlaceHolderImpl/>", panel, emptyList(), setOf(2), markdownOnly = true, promptOnly = false, minDepth = null, maxDepth = null)
+        for (reply in listOf("她把糖推过来。<StatusPlaceHolderImpl/>", "<StatusPlaceHolderImpl/>（后记）", "前文\n<StatusPlaceHolderImpl/>\n后文")) {
+            val shown = CardRegex.apply(reply, listOf(script), user = false, depth = 0, display = true)
+            val segments = CardRegex.segments(shown)
+            val html = segments.filterIsInstance<Segment.Html>()
+            assertEquals(reply, 1, html.size)
+            assertTrue(reply, "<span>下次事件</span>" in html.single().html)
+            val text = segments.filterIsInstance<Segment.Text>().joinToString("\n") { it.text }
+            assertTrue("$reply → $text", "<span>" !in text && "计算中" !in text && "```" !in text)
+        }
+        // 发给模型的不动：补换行只为显示。
+        assertEquals("a<StatusPlaceHolderImpl/>b", CardRegex.apply("a<StatusPlaceHolderImpl/>b", listOf(script.copy(markdownOnly = false)), user = false, depth = 0, display = false).replace(panel, "<StatusPlaceHolderImpl/>"))
+    }
 }

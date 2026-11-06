@@ -67,6 +67,8 @@ object ScriptLayer {
         val match = IMPORT.find(line) ?: return line
         val clause = match.groupValues[1].trim()
         val target = match.groupValues[2]
+        // MVU 的 zod 工具（registerMvuSchema）由脚本层本地提供，不从网上拉。
+        if (MVU_ZOD.containsMatchIn(target)) return "var " + clause.replace(" as ", ": ") + " = window.__gorpMvuZod;"
         return when {
             // 纯副作用：await 一下就行，不取返回值。
             clause.isEmpty() -> "await import($target);"
@@ -85,7 +87,10 @@ object ScriptLayer {
     private val SIDE_EFFECT = Regex("""^import\s*(['"][^'"]+['"])\s*;?\s*$""")
     /** 脚本用到全局 zod。 */
     val ZOD = Regex("""\bz\.(?:object|string|number|boolean|array|enum|union|literal|record|coerce|preprocess)\b|registerMvuSchema""")
-    private val MVU_BUNDLE = Regex("""MagVarUpdate@[^/'"]*/artifact/bundle\.js""")
+    /** MVU 本体：jsdelivr 的写法带不带 @版本 都有（MagVarUpdate@beta/… 和 MagVarUpdate/…）。 */
+    private val MVU_BUNDLE = Regex("""MagVarUpdate(?:@[^/'"]*)?/artifact/bundle\.js""")
+    /** StageDog 的 mvu_zod 工具模块，只导出 registerMvuSchema。 */
+    private val MVU_ZOD = Regex("""/mvu_zod\.js['"]$""")
     /** 只有一两行 import 的才算 MVU 加载脚本，混了别的逻辑的照常跑。 */
     private const val MVU_LOADER = 400
     private val EXPORT = Regex("""^export\s+(?:default\s+)?""")

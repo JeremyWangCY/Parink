@@ -215,13 +215,18 @@ class ChatEngine(
     /** 一个阶段开着的预设条目（内置没关的 + 用户勾了的），只从这个阶段自己的目录里找（[key] 是 [StagePresets.STAGES] 里的名字）。 */
     private fun stageSkills(key: String, stage: CardSetups.Stage): List<StagePresets.Entry> = skillStore.enabled(key, stage)
 
-    /** 本卡要求：卡设置里这一阶段关了就不注入。 */
-    private fun guide(stage: CardSetups.Stage, text: String?): String? = text?.takeIf { it.isNotBlank() && StagePresets.cardOn(stage) }
+    /** 本卡要求：卡设置里这一阶段关了就不注入。初始化写的要求里有 `{{person}}`，换成这张卡的人称。 */
+    private fun guide(stage: CardSetups.Stage, text: String?, who: CardSetups.Person?): String? =
+        text?.takeIf { it.isNotBlank() && StagePresets.cardOn(stage) }?.let { PresetTune.withPerson(it, who) }
+
+    /** 这张卡的人称：卡设置选的，其次初始化时定的，都没有就按开场白判断。 */
+    private fun personOf(setup: CardSetups.Setup, profile: CardProfiles.Profile?, card: CharacterCard): CardSetups.Person =
+        setup.person ?: profile?.tune?.person ?: PresetTune.detectPerson(card)
 
     /** 正文的常驻部分：开着的条目、本卡要求、人称。放在提示词最前面（没预设时进 system，有预设时作为 system 打头）。 */
-    private fun writeLead(setup: CardSetups.Setup, profile: CardProfiles.Profile?): String? = listOfNotNull(
+    private fun writeLead(setup: CardSetups.Setup, profile: CardProfiles.Profile?, card: CharacterCard): String? = listOfNotNull(
         StagePresets.block(stageSkills(StagePresets.WRITE, setup.write)),
-        guide(setup.write, profile?.write)?.let { "【本卡要求】\n" + it.trim() },
+        guide(setup.write, profile?.write, personOf(setup, profile, card))?.let { "【本卡要求】\n" + it.trim() },
         PresetTune.personNote(setup.person ?: profile?.tune?.person),
     ).joinToString("\n\n").ifBlank { null }
 
@@ -400,7 +405,7 @@ class ChatEngine(
         val world = worldOf(setups.get(chat.cardId), all)
         return withContext(Dispatchers.Default) {
             val activation = PromptBuilder.activation(card, history, world)
-            PromptRecord(PromptBuilder.build(card, settings.userName.value, history, writePreset(chat.cardId, profile(chat.cardId)), settings.persona.value, writeLead(setups.get(chat.cardId), profile(chat.cardId)), setups.get(chat.cardId).worldLegacy, world), activation.all.map { it.raw }.toSet(), 0L)
+            PromptRecord(PromptBuilder.build(card, settings.userName.value, history, writePreset(chat.cardId, profile(chat.cardId)), settings.persona.value, writeLead(setups.get(chat.cardId), profile(chat.cardId), card), setups.get(chat.cardId).worldLegacy, world), activation.all.map { it.raw }.toSet(), 0L)
         }
     }
 
@@ -802,7 +807,7 @@ class ChatEngine(
                     stage(chatId, "插件")
                 } else null
                 val pluginTools = if (tools != null && plugins != null && pluginTurn != null) plugins.tools(pluginTurn) else emptyList()
-                val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, history, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = lights.any { it.row != null }) else null
+                val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, history, recall, guide(setup.plan, profile?.plan, personOf(setup, profile, card)), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = lights.any { it.row != null }) else null
                 val plan = planned?.text
                 // 构思召回的行和本轮扫到的绿灯合并：召回的另起一段（既定事实），表格那段跳过它们，同一行只给一次。
                 val recalled = Recall.of(planned?.recall, lights)
@@ -826,7 +831,7 @@ class ChatEngine(
                 val built = withContext(Dispatchers.Default) {
                     PromptBuilder.compose(card, settings.userName.value, turns, templates, TemplateVariables(globals.load(), base.local, base.message), chatId, notes, writePreset(chat.cardId, profile), settings.persona.value,
                         // 世界书目录整局不变，跟着正文的常驻部分放在最前面。
-                        lead = listOfNotNull(writeLead(setup, profile), writeTools?.catalog()).joinToString("\n\n").ifBlank { null }, legacyWorld = setup.worldLegacy, world = world,
+                        lead = listOfNotNull(writeLead(setup, profile, card), writeTools?.catalog()).joinToString("\n\n").ifBlank { null }, legacyWorld = setup.worldLegacy, world = world,
                     )
                 }
                 built.errors.forEach { Log.w(TAG, "模板：$it") }
@@ -852,7 +857,7 @@ class ChatEngine(
                     }
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
-                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write), guide(setup.review, profile?.reviewGuide), text, retag = profile != null, world = world,
+                val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write, personOf(setup, profile, card)), guide(setup.review, profile?.reviewGuide, personOf(setup, profile, card)), text, retag = profile != null, world = world,
                     variables = built.variables ?: TemplateVariables(globals.load(), base.local, base.message),
                 ) else null
                 reviewed?.let { text = it.text }
@@ -1175,7 +1180,7 @@ class ChatEngine(
             val prompt = Stages.summary(
                 context(chatId, card, staged(card, turns, worldOf(setup, history)), turns, emptyList(), history),
                 remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
-                Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary),
+                Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary, personOf(setup, profile(chat.cardId), card)),
                 stageSkills(StagePresets.SUMMARY, setup.summary),
             )
             val reply = ask(model(setup, setup.summary), prompt)
@@ -1206,7 +1211,7 @@ class ChatEngine(
         val data = remembered.latestTables
         val prompt = Stages.summary(
             context(chatId, card, staged(card, turns, worldOf(setup, history.take(index + 1))), turns, emptyList(), history.take(index + 1)), remembered.summaries.lastOrNull()?.text,
-            Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance), stageSkills(StagePresets.SUMMARY, setup.summary),
+            Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance, setup.person ?: PresetTune.detectPerson(card)), stageSkills(StagePresets.SUMMARY, setup.summary),
         )
         val reply = ask(model(setup, setup.summary), prompt)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
