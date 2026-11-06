@@ -110,6 +110,19 @@ object ChatBook {
         return base.copy(entries = entries + added)
     }
 
+    /**
+     * 对话里删掉原书的一条（卡片脚本整本替换时少了它）：存一份关掉的副本，标上 extensions.gorp_removed。
+     * 提示词不用关掉的条目；对话世界书页里还看得到、能撤销，脚本那边（[FrameBooks.view]）当它不存在。
+     */
+    fun removed(raw: JsonObject): JsonObject {
+        val ext = raw["extensions"] as? JsonObject ?: JsonObject(emptyMap())
+        return JsonObject(raw + ("enabled" to JsonPrimitive(false)) + ("extensions" to JsonObject(ext + (REMOVED to JsonPrimitive(true)))))
+    }
+
+    fun isRemoved(raw: JsonObject): Boolean = ((raw["extensions"] as? JsonObject)?.get(REMOVED) as? JsonPrimitive)?.contentOrNull == "true"
+
+    private const val REMOVED = "gorp_removed"
+
     /** 新增条目用的号：比书里（含对话里已新增的）都大。 */
     fun nextUid(book: CharacterBook?, overrides: Map<Int, JsonObject>): Int =
         ((book?.entries.orEmpty().mapIndexed { index, entry -> entry.id ?: index }) + overrides.keys).maxOrNull()?.plus(1) ?: 0

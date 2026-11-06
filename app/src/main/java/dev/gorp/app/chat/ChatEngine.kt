@@ -289,6 +289,39 @@ class ChatEngine(
         return id
     }
 
+    /**
+     * 卡片脚本 getWorldbook 看到的书：卡绑定的书在这个对话里的样子（套上对话改动）；不是这张卡绑定的书返回 null，
+     * 由调用方去读全局世界书（只读）。
+     */
+    suspend fun frameBook(chatId: String, cardId: String, name: String): JsonArray? {
+        val mine = frameBookOwner(cardId, name) ?: return null
+        return FrameBooks.view(chatCard(chatId, cardId).book, mine)
+    }
+
+    /** 卡片脚本 replaceWorldbook：只写进这个对话的世界书（写时复制），全局世界书不动。不是这张卡绑定的书返回 null。 */
+    suspend fun writeFrameBook(chatId: String, cardId: String, name: String, helper: JsonArray): JsonArray? {
+        val mine = frameBookOwner(cardId, name) ?: return null
+        val store = chatBooks ?: error("存不了对话世界书")
+        val base = card(cardId).book
+        return withContext(Dispatchers.IO) { FrameBooks.write(store, chatId, base, mine, helper) }
+    }
+
+    /** 合成书里哪些条目号属于 [name] 这本：按 [bookSpans] 的顺序切；对话里新增、哪本都不属于的算主世界书的。 */
+    private suspend fun frameBookOwner(cardId: String, name: String): ((Int) -> Boolean)? {
+        val names = charBooks(cardId)
+        if (name !in names) return null
+        val spans = bookSpans(cardId)
+        if (spans.isEmpty()) return { true }
+        val book = baseCard(cardId).book ?: return { name == names.first() }
+        val owners = mutableMapOf<Int, String>()
+        var start = 0
+        spans.forEach { (owner, count) ->
+            book.entries.drop(start).take(count).forEach { owners.putIfAbsent(WorldBook.uid(book, it), owner) }
+            start += count
+        }
+        return { uid -> owners[uid]?.let { it == name } ?: (name == names.first()) }
+    }
+
     /** 撤销对话里的改动，回到原书（新增的就是删掉）。 */
     suspend fun revertChatEntry(chatId: String, uid: Int) = withContext(Dispatchers.IO) { chatBooks?.revert(chatId, uid) ?: false }
 
