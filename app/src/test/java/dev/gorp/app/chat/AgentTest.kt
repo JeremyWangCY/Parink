@@ -57,22 +57,77 @@ class AgentTest {
         assertEquals(0, offered)
     }
 
+    private val lookup = Agent.tool("lookup", "查本地", mapOf("text" to ("string" to "文本")), describe = { "查：${it.string("text")}" }, local = true) { "查到 ${it.string("text")}" }
+    private val web = Agent.tool("web_search", "联网", mapOf("text" to ("string" to "文本")), describe = { "搜：${it.string("text")}" }) { "网上 ${it.string("text")}" }
+
     @Test
-    fun storyStagesOnlyHaveARunawaySafetyValve() = runBlocking {
-        // 构思和正文不限查询次数：上限只是防死循环的安全阀，远超实际用量；模型自己不调工具就停。
+    fun storyStagesCapLocalLookupsAtTwenty() {
+        assertEquals(20, Agent.LOCAL_CALLS)
+        assertEquals(Agent.LOCAL_CALLS, ChatEngine.PLAN_LOCAL_CALLS)
+        assertEquals(Agent.LOCAL_CALLS, ChatEngine.WRITE_LOCAL_CALLS)
+        // 防死循环的安全阀还在，单独管联网和插件这类不计入 20 次的工具。
         assertEquals(Agent.SAFETY_CALLS, ChatEngine.PLAN_CALLS)
         assertEquals(Agent.SAFETY_CALLS, ChatEngine.WRITE_CALLS)
         assertTrue(Agent.SAFETY_CALLS >= 64 && Agent.BOOK_CALLS >= 64)
+    }
+
+    @Test
+    fun localLookupsStopAtLimitButWebAndAnswerContinue() = runBlocking {
+        val seen = mutableListOf<List<String>>()
+        var last: List<Turn> = emptyList()
+        var ran = 0
+        val counted = Agent.tool("lookup", "查本地", mapOf("text" to ("string" to "文本")), describe = { "" }, cached = false, local = true) { ran++; "查到" }
+        val agent = Agent { _, _, turns, tools, _ ->
+            val names = tools.map { it.name }
+            seen += names
+            last = turns.toList()
+            when {
+                "lookup" in names -> ToolReply("", listOf(ToolCall("c${seen.size}", "lookup", JsonObject(mapOf("text" to JsonPrimitive("${seen.size}"))))), null, "tool_calls")
+                "web_search" in names && seen.count { "lookup" !in it } == 1 -> ToolReply("", listOf(ToolCall("w", "web_search", JsonObject(mapOf("text" to JsonPrimitive("龙"))))), null, "tool_calls")
+                else -> ToolReply("写完了", emptyList(), null, "stop")
+            }
+        }
+        val answer = agent.run(config, "", "t", listOf(counted, web), maxCalls = ChatEngine.WRITE_CALLS, localCalls = ChatEngine.WRITE_LOCAL_CALLS) { it }
+        assertEquals("写完了", answer)
+        assertEquals(20, ran)
+        assertEquals(20, seen.count { "lookup" in it })
+        // 本地用完后联网照样给。
+        assertEquals(listOf("web_search"), seen[20])
+        val notes = last.filterIsInstance<Turn.Results>().mapNotNull { it.note }
+        assertTrue(notes.any { it.contains("本地查询次数已用完，直接用已有资料继续") })
+    }
+
+    @Test
+    fun oneBatchCannotOverrunLocalLimit() = runBlocking {
+        var ran = 0
+        val counted = Agent.tool("lookup", "查本地", mapOf("text" to ("string" to "文本")), describe = { "" }, cached = false, local = true) { ran++; "查到" }
+        var asked = 0
+        var results: Turn.Results? = null
+        val agent = Agent { _, _, turns, tools, _ ->
+            asked++
+            if (asked == 2) results = turns.last() as Turn.Results
+            if (tools.isEmpty()) ToolReply("好", emptyList(), null, "stop")
+            else ToolReply("", (1..5).map { ToolCall("c$it", "lookup", JsonObject(mapOf("text" to JsonPrimitive("$it")))) }, null, "tool_calls")
+        }
+        assertEquals("好", agent.run(config, "", "t", listOf(counted), localCalls = 3) { it })
+        assertEquals(3, ran)
+        assertEquals(listOf("查到", "查到", "查到"), results!!.results.take(3).map { it.second })
+        assertTrue(results!!.results.drop(3).all { it.second.contains("本地查询次数已用完") })
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun withoutLocalLimitLookupsOnlyHitSafetyValve() = runBlocking {
         var asked = 0
         val agent = Agent { _, _, _, tools, _ ->
             asked++
             if (asked > 30) ToolReply("好", emptyList(), null, "stop")
             else {
                 assertTrue(tools.isNotEmpty())
-                ToolReply("", listOf(ToolCall("c$asked", "echo", JsonObject(mapOf("text" to JsonPrimitive("$asked"))))), null, "tool_calls")
+                ToolReply("", listOf(ToolCall("c$asked", "lookup", JsonObject(mapOf("text" to JsonPrimitive("$asked"))))), null, "tool_calls")
             }
         }
-        assertEquals("好", agent.run(config, "", "t", listOf(echo), maxCalls = ChatEngine.PLAN_CALLS) { it })
+        assertEquals("好", agent.run(config, "", "t", listOf(lookup), maxCalls = Agent.SAFETY_CALLS) { it })
         assertEquals(31, asked)
     }
 

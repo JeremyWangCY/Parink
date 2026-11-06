@@ -831,6 +831,7 @@ class ChatEngine(
                         onCall = { label -> state.update { it + (chatId to Generation(phase = "查资料 · $label")) } },
                         onText = { delta -> text = delta; state.update { it + (chatId to Generation.writing(delta, hidden)) } },
                         maxCalls = WRITE_CALLS,
+                        localCalls = WRITE_LOCAL_CALLS,
                     ) { it }
                 } else {
                     client.stream(config, built.prompt).collect { delta ->
@@ -932,7 +933,7 @@ class ChatEngine(
                 )
             }
             if (tools == null) return Stages.planned(ask(config, prompt))
-            agent.run(config, prompt, tools.all + extra, onCall = { label -> state.update { it + (chatId to Generation(phase = "构思 · $label")) } }, maxCalls = PLAN_CALLS) {
+            agent.run(config, prompt, tools.all + extra, onCall = { label -> state.update { it + (chatId to Generation(phase = "构思 · $label")) } }, maxCalls = PLAN_CALLS, localCalls = PLAN_LOCAL_CALLS) {
                 Stages.planned(it) ?: throw IllegalStateException("构思是空的")
             }
         } catch (e: CancellationException) {
@@ -1584,9 +1585,11 @@ class ChatEngine(
         private const val DEFAULT_SCAN = 2
         private const val PLUGIN_FLOORS = 10
         private const val PLUGIN_TEXT = 6000
-        /** 构思和正文不限查询次数（P04）：只留防死循环的安全阀，模型自己不调工具就停。 */
+        /** 构思和正文各自每轮查本地资料最多 [Agent.LOCAL_CALLS] 次；联网和插件工具不计入，只受防死循环的安全阀管。 */
         internal const val PLAN_CALLS = Agent.SAFETY_CALLS
         internal const val WRITE_CALLS = Agent.SAFETY_CALLS
+        internal const val PLAN_LOCAL_CALLS = Agent.LOCAL_CALLS
+        internal const val WRITE_LOCAL_CALLS = Agent.LOCAL_CALLS
         /** 一楼最多照块画几张（对照 z插图 这类写法的 1–4 张）。 */
         /** 文风提炼最多读这么多字样文。 */
         private const val DISTILL_LIMIT = 20_000
