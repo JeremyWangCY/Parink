@@ -18,7 +18,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,7 +56,6 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
             add("入 ${tokens(round.input)}" + if (round.cached > 0) "（命中 ${percent(round.cached, round.input)}）" else "")
             add("出 ${tokens(round.output)}")
         }
-        round.cost?.takeIf { round.counted }?.let { add(money(it)) }
         add(seconds(round.millis))
     }
     Row(
@@ -77,17 +75,12 @@ internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyL
     val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
     val total = round.stages.sumOf { weight(it).toDouble() }.toFloat().coerceAtLeast(1f)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tones.page,
-    ) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = tones.page) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Figure(round.requests.toString(), "请求", Modifier.weight(1f))
                 Figure(if (round.counted) tokens(round.input) else "—", "输入", Modifier.weight(1f))
                 Figure(if (round.counted && round.input > 0) percent(round.cached, round.input) else "—", "缓存命中", Modifier.weight(1f))
-                Figure(round.cost?.takeIf { round.counted }?.let(::money) ?: "—", "费用", Modifier.weight(1f))
                 Figure(seconds(round.millis), "总耗时", Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(tones.raised)) {
@@ -123,7 +116,6 @@ internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyL
                     HorizontalDivider(color = tones.rule)
                 }
             }
-            if (!round.counted) Text("模型服务没有返回用量，只记了次数和时间。", style = MaterialTheme.typography.labelSmall, color = tones.faint)
             if (recalled.isNotEmpty()) RecallList(recalled)
         }
     }
@@ -140,7 +132,10 @@ private fun RecallList(recalled: List<Recall.Item>) {
             recalled.forEachIndexed { index, item ->
                 GroupRow(
                     "${item.entry.sheet} · ${item.entry.title}",
-                    subtitle = item.why.ifBlank { null },
+                    subtitle = listOfNotNull(
+                        if (item.entry.light == dev.gorp.app.chat.TableLights.Light.BLUE) "蓝灯·常驻" else "绿灯·触发",
+                        item.why.takeIf(String::isNotBlank),
+                    ).joinToString(" · ").ifBlank { null },
                     first = index == 0,
                     leading = { Lamp(item.entry.light == dev.gorp.app.chat.TableLights.Light.BLUE) },
                     onClick = { open = item },
@@ -149,7 +144,7 @@ private fun RecallList(recalled: List<Recall.Item>) {
         }
     }
     open?.let { item ->
-        ModalBottomSheet(onDismissRequest = { open = null }, containerColor = LocalTones.current.page) {
+        ModalBottomSheet(dragHandle = null, onDismissRequest = { open = null }, containerColor = LocalTones.current.page) {
             Text(item.entry.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             item.why.takeIf(String::isNotBlank)?.let { Faint("召回理由：$it", Modifier.padding(start = 24.dp, bottom = 8.dp)) }
             Group(Modifier.padding(bottom = 24.dp)) {
@@ -174,8 +169,5 @@ private fun Figure(value: String, label: String, modifier: Modifier) {
 private fun tokens(count: Int): String = if (count >= 1000) String.format(Locale.US, "%.1fk", count / 1000f) else count.toString()
 
 private fun percent(part: Int, whole: Int): String = if (whole <= 0) "0%" else "${(part * 100f / whole).toInt()}%"
-
-/** 约多少美分 / 美元。 */
-private fun money(usd: Double): String = if (usd < 0.01) String.format(Locale.US, "约 %.2f¢", usd * 100) else String.format(Locale.US, "约 $%.3f", usd)
 
 private fun seconds(millis: Long): String = if (millis < 10_000) String.format(Locale.US, "%.1f 秒", millis / 1000f) else "${millis / 1000} 秒"

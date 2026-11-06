@@ -198,7 +198,7 @@ class AgentTest {
         val spent = dev.gorp.app.data.card.CardProfiles.Spent.merge(emptyMap(), meter.round())["ANALYZE"]!!
         assertEquals(800, spent.cached)
         assertEquals(80, spent.hitRate)
-        assertTrue("命中 80%" in spent.brief())
+        assertTrue("缓存命中 80%" in spent.brief())
     }
 
     @Test

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.plugin.PanelNode
 import dev.gorp.app.plugin.PluginManifest
+import dev.gorp.app.ui.settings.GorpSwitch
+import dev.gorp.app.ui.settings.InlineSegments
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -101,7 +103,7 @@ fun PluginSheet(app: GoRPApp, chatId: String, plugins: List<PluginManifest>, onD
             }
             is PanelNode.Toggle -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(node.label, modifier = Modifier.weight(1f))
-                Switch((values[node.id] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: node.value, { values[node.id] = JsonPrimitive(it) })
+                GorpSwitch((values[node.id] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: node.value, { values[node.id] = JsonPrimitive(it) })
             }
             is PanelNode.Select -> {
                 var open by remember { mutableStateOf(false) }
@@ -122,12 +124,17 @@ fun PluginSheet(app: GoRPApp, chatId: String, plugins: List<PluginManifest>, onD
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            // 多个插件之间选一个来看：互斥切换，不是筛选，也不用 chip。
             if (plugins.size > 1) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    plugins.forEach { plugin -> FilterChip(selected = plugin.id == current.id, onClick = { current = plugin }, label = { Text(plugin.name) }) }
-                }
+                InlineSegments(
+                    options = plugins.map { it.id to it.name },
+                    selected = current.id,
+                    onSelect = { id -> plugins.firstOrNull { it.id == id }?.let { current = it } },
+                    fill = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                )
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
             Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

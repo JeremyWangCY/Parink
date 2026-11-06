@@ -1,7 +1,9 @@
 package dev.gorp.app.ui.chat
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,13 +35,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.gorp.app.data.image.Record
 import java.io.File
+
+/** 顶栏里的提示词：两行起，点开看全，长按复制。展开后最多八行，再长就滚动，不让它把图挤没。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PromptText(prompt: String, full: Boolean, onToggle: () -> Unit, onCopy: () -> Unit) {
+    Text(
+        prompt,
+        color = Color.White,
+        maxLines = if (full) 8 else 2,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onToggle, onLongClick = onCopy)
+            .padding(vertical = 2.dp),
+    )
+}
 
 /**
  * 共用插图详情弹层：单对话图库（[ChatGallerySheet]）与全局图库（[dev.gorp.app.ui.gallery.GalleryScreen]）都用这一个。
@@ -79,6 +100,9 @@ fun IllustrationDetail(
     val n = versions.size
     val isSelected = current.selected
     var confirmDelete by remember(current.id) { mutableStateOf(false) }
+    // 提示词默认两行；点一下铺开，长按整条复制（英文提示词经常比两行长，看不全也就没法照着改）。
+    var fullPrompt by remember(current.id) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     var confirmSlot by remember(current.id) { mutableStateOf(false) }
     val context = LocalContext.current
     // 操作行按钮统一内边距：横向 4dp、纵向 12dp，四格等宽，不额外撑高行。
@@ -98,7 +122,15 @@ fun IllustrationDetail(
                         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.Top) {
                             IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
                             Column(Modifier.weight(1f)) {
-                                Text(current.prompt, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                PromptText(
+                                    current.prompt,
+                                    full = fullPrompt,
+                                    onToggle = { fullPrompt = !fullPrompt },
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(current.prompt))
+                                        android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                )
                                 dev.gorp.app.data.image.versionBadge(n, isSelected)?.let {
                                     Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                                 }
@@ -173,7 +205,7 @@ fun IllustrationDetail(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(if (n > 1) "删除这一版？" else "删除这张插图？") },
-            text = { Text(if (n > 1) "该槽位共 $n 版。删除后不可恢复，且会自动切换到其它版本。" else "删除后不可恢复，且会从对话正文与导出中移除。") },
+            text = { Text("删除后不可恢复") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete(current) }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
@@ -182,7 +214,7 @@ fun IllustrationDetail(
         AlertDialog(
             onDismissRequest = { confirmSlot = false },
             title = { Text("删除整个槽位共 $n 版？") },
-            text = { Text("这会删除该槽位的全部 $n 个版本，不可恢复，且会从对话正文与导出中移除。") },
+            text = { Text("不可恢复") },
             confirmButton = { TextButton(onClick = { confirmSlot = false; onDeleteSlot(current) }) { Text("全部删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSlot = false }) { Text("取消") } },
         )

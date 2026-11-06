@@ -39,7 +39,7 @@ fun ChatGallerySheet(
     val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     val items = records.sortedByDescending { it.createdAt }.map { chatId to it }
 
-    ModalBottomSheet(onDismissRequest = { model.closeDetail(); onDismiss() }) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = { model.closeDetail(); onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Text("本对话插图库 · ${items.size} 张", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             if (items.isEmpty()) {

@@ -103,6 +103,16 @@ class CardRegexTest {
             CardRegex.segments("前文\n<div class=\"log\">\n<div>\n\n内容\n</div>\n</div>\n\n<style>\n.log{}\n</style>\n后文 <b>粗</b>"),
         )
         assertEquals(listOf(Segment.Html("<html><body>x</body></html>")), CardRegex.segments("<html><body>x</body></html>"))
+        // 正则把 <details> 的开头吃掉后，会剩一行孤零零的 </details>；它是块级闭合标签，不该显示成字面量。
+        assertEquals(
+            listOf(Segment.Text("正文一\n\n正文二")),
+            CardRegex.segments("正文一\n</details>\n\n正文二"),
+        )
+        // 卡多以 CRLF 存：每行末尾带 \r，一样要认成落单的闭合标签。
+        assertEquals(
+            listOf(Segment.Text("正文一\n\n正文二")),
+            CardRegex.segments("正文一\r\n</details>\r\n\r\n正文二\r\n"),
+        )
         // 同一行先闭合 <style> 再开 <div><details>，要一直收到两层都闭合。
         assertEquals(
             listOf(Segment.Html("<style>.w{}</style><div class=\"w\"><details>\n吐槽\n\n第二段\n</details></div>\n"), Segment.Text("尾")),

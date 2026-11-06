@@ -34,7 +34,7 @@ import dev.gorp.app.chat.CardFrames
  * 宿主的命令（按钮点击、生成事件）走 [ChatViewModel.scriptCommands]，执行前先把最新的页面数据推过去。
  */
 @Composable
-fun ScriptOverlay(model: ChatViewModel, initial: String, visible: Boolean = true) {
+fun ScriptOverlay(model: ChatViewModel, initial: String, visible: Boolean = true, composerHeight: Int = 0) {
     val context = LocalContext.current
     val host = LocalView.current
     val layer = remember(model.scripts) {
@@ -48,10 +48,13 @@ fun ScriptOverlay(model: ChatViewModel, initial: String, visible: Boolean = true
             tag = initial
         }
     }
-    // 脚本层从顶栏下沿铺到导航栏上沿（酒馆的 #sheld 也在顶栏之下），挡不到返回和卡设置。
+    // 脚本层从顶栏下沿铺到输入区上沿（酒馆的 #sheld 也不含 #send_form）。
+    // 只让开导航栏的话，脚本挂在底部的状态条会正好压在输入框上，占位提示被挡得看不见。
     val density = LocalDensity.current
     val top = WindowInsets.statusBars.getTop(density) + with(density) { TOP_BAR.roundToPx() }
-    val bottom = WindowInsets.navigationBars.getBottom(density)
+    // 优先用对话页量出来的输入区高度（含导航栏内边距）；量不到时退回估算值。
+    val bottom = composerHeight.takeIf { it > 0 }
+        ?: (WindowInsets.navigationBars.getBottom(density) + with(density) { COMPOSER.roundToPx() })
     // 横向跟着对话这一栏：平板三栏时不盖到左右两栏上。
     var column by remember { mutableStateOf(0 to ViewGroup.LayoutParams.MATCH_PARENT) }
     androidx.compose.foundation.layout.Spacer(
@@ -92,6 +95,9 @@ fun ScriptOverlay(model: ChatViewModel, initial: String, visible: Boolean = true
 
 /** Material 顶栏的高度。 */
 private val TOP_BAR = 64.dp
+
+/** 输入区（输入框 + 工具行 + 内外边距）的近似高度。多行输入时略高，脚本层会让不出的那几像素落在正文上。 */
+private val COMPOSER = 124.dp
 
 /** 只接脚本界面区域里的触摸；[rects] 是页面坐标（CSS 像素）。 */
 @SuppressLint("ViewConstructor")

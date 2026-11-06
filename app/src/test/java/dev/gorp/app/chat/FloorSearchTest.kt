@@ -44,6 +44,23 @@ class FloorSearchTest {
         assertTrue(cut.endsWith("…"))
     }
 
+    @Test fun hiddenBlocksAreNotSearchable() {
+        // 思维链整段是隐藏的：搜「世界観」不该命中，否则片段一开头就是 <think>。
+        val text = "<think>✿ 世界観チェック</think>\n她把伞收起来。"
+        val shown = FloorSearch.visible(text)
+        assertFalse(shown.contains("世界観"))
+        assertTrue(shown.contains("把伞收起来"))
+        assertFalse(shown.contains("<"))
+    }
+
+    @Test fun panelMarkupIsNotSearchable() {
+        // 面板是 HTML：标签本身不该成为可搜的正文，也不该进片段。
+        val text = "<div class=\"panel\"><b>雨</b>停了</div>"
+        val shown = FloorSearch.visible(text)
+        assertFalse(shown.contains("div"))
+        assertTrue(shown.contains("雨"))
+    }
+
     @Test fun sizeIsRespectedForExactPreview() {
         val cut = FloorSearch.snippet("a".repeat(300), "a", size = 60)
         assertEquals(61, cut.length)

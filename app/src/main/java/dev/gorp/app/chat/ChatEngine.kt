@@ -171,11 +171,23 @@ class ChatEngine(
     /**
      * 正文检索：只回命中楼的 id、楼号和一小段预览，点进去再按需把那一楼读进来。
      * 全表扫，所以由调用方防抖；空关键词直接返回，别拿整局去换一次全量匹配。
+     *
+     * SQL 只能在原文上匹配，而原文里有思维链、有面板标签——那样搜出来的片段一开头就是 `<think>`。
+     * 所以先把候选楼读出来收敛成屏幕上那段文字（[FloorSearch.visible]），命中才算数，片段也从这段文字里切。
+     * 隐藏内容多的对话会筛掉一部分候选，多要一倍再截到 [limit]。
      */
     suspend fun searchFloors(chatId: String, query: String, limit: Int = FloorSearch.LIMIT): List<dev.gorp.app.data.db.FloorHit> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        return withContext(Dispatchers.IO) { messages.search(chatId, q, FloorSearch.escape(q), limit) }
+        return withContext(Dispatchers.IO) {
+            messages.search(chatId, q, FloorSearch.escape(q), limit * 2).mapNotNull { hit ->
+                val content = messages.get(hit.id)?.content ?: return@mapNotNull null
+                val text = FloorSearch.visible(content)
+                val at = text.indexOf(q, ignoreCase = true)
+                if (at < 0) return@mapNotNull null
+                hit.copy(preview = text.substring((at - 24).coerceAtLeast(0), (at + 136).coerceAtMost(text.length)))
+            }.take(limit)
+        }
     }
 
     /** 这一局最后一楼的 seq；显示层的 depth 要按它算，不能按窗口长度算。 */

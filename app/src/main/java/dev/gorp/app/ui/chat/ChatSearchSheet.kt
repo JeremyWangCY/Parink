@@ -24,8 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +49,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.chat.FloorSearch
 import dev.gorp.app.data.db.FloorHit
+import dev.gorp.app.ui.theme.ContentPage
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.coroutines.delay
@@ -86,11 +85,7 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
         searching = false
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
+    ContentPage(title = "搜索正文", onClose = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Row(
                 Modifier
@@ -132,7 +127,7 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
                     horizontalArrangement = Arrangement.Center,
                 ) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
                 list == null -> Text(
-                    "输入关键词，搜的是整局正文（不只是已经加载的楼层）。",
+                    "无内容",
                     style = MaterialTheme.typography.bodySmall,
                     color = tones.faint,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),

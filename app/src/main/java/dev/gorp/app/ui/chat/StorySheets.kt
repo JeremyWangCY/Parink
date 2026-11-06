@@ -22,11 +22,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +46,7 @@ import dev.gorp.app.chat.Debugger
 import dev.gorp.app.chat.Review
 import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.data.story.StoryScripts
+import dev.gorp.app.ui.theme.ContentPage
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.coroutines.CancellationException
@@ -67,7 +66,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     var report by remember { mutableStateOf<Debugger.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var applied by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = { job?.cancel(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
+    ContentPage(title = "诊断", onClose = { job?.cancel(); onDismiss() }) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -75,7 +74,6 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
             OutlinedTextField(
                 problem, { problem = it },
                 label = { Text("哪里不对") },
-                placeholder = { Text("状态栏没显示、标签露出来了、变量没变……") },
                 minLines = 2, maxLines = 5, enabled = job == null,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -188,7 +186,7 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
         reviewed = app.chats.reviewed(chatId, messageId)
         loaded = true
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
+    ContentPage(title = "评审对照", onClose = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -206,7 +204,7 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                             scope.launch {
                                 try {
                                     val ok = app.chats.restoreReview(chatId, messageId)
-                                    android.widget.Toast.makeText(app, if (ok) "已恢复原文并清掉评审记录" else "没有评审记录", android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(app, if (ok) "已恢复" else "无记录", android.widget.Toast.LENGTH_SHORT).show()
                                     onDismiss()
                                 } finally {
                                     busy = false
@@ -234,13 +232,13 @@ fun ScriptSheet(chatId: String, onDismiss: () -> Unit) {
     var loaded by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(chatId) { state = app.chats.scriptState(chatId); loaded = true }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = tones.page) {
+    ContentPage(title = "剧本", onClose = onDismiss) {
         val current = state
         if (current == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!loaded) CircularProgressIndicator() else Text("没有绑定剧本", color = tones.faint)
             }
-            return@ModalBottomSheet
+            return@ContentPage
         }
         val starts = remember(current.text, current.step) { StoryScripts.chunks(current.text, current.step) }
         val here = starts.indexOfLast { it <= current.offset }.coerceAtLeast(0)

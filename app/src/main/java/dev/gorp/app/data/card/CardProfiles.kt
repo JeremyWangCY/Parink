@@ -91,11 +91,21 @@ class CardProfiles(private val root: File) {
         /** 输入里缓存命中的比例（0–100）；没拿到输入用量时 null。 */
         val hitRate: Int? get() = if (input > 0) cached * 100 / input else null
 
-        /** 「12.3k/1.2k · 命中 80% · 45s」；拿不到 token 时只给次数和时间。 */
+        /** 耗时，单独拿出来：标题右边只放得下这一项，其余数字留给详情。 */
+        fun time(): String = if (millis >= 60_000) "${millis / 60_000}m${millis / 1000 % 60}s" else "${millis / 1000}s"
+
+        /**
+         * 「输入 12.3k tok · 输出 1.2k tok · 缓存命中 80% · 用时 45s」。
+         * 原来写作「12.3k/1.2k · 命中 80% · 45s」——数字没有主语也没有单位，读的人只能猜哪个是输入。
+         */
         fun brief(): String {
-            fun k(n: Int) = if (n >= 1000) "%.1fk".format(n / 1000.0) else "$n"
-            val time = if (millis >= 60_000) "${millis / 60_000}m${millis / 1000 % 60}s" else "${millis / 1000}s"
-            return (if (input + output > 0) "${k(input)}/${k(output)} · 命中 $hitRate%" else "$requests 次") + " · " + time
+            fun k(n: Int) = when {
+                n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+                n >= 1000 -> "%.1fk".format(n / 1000.0)
+                else -> "$n"
+            }
+            val usage = if (input + output > 0) "输入 ${k(input)} tok · 输出 ${k(output)} tok · 缓存命中 $hitRate%" else "$requests 次请求"
+            return "$usage · 用时 ${time()}"
         }
 
         companion object {

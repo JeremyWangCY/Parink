@@ -26,7 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
@@ -34,7 +33,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +49,8 @@ import dev.gorp.app.chat.WorldBook
 import dev.gorp.app.data.card.HelperEntries
 import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.llm.Prompt
+import dev.gorp.app.ui.theme.ContentPage
+import dev.gorp.app.ui.settings.GorpSwitch
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.serialization.json.JsonArray
@@ -134,11 +134,7 @@ fun PromptInspector(
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var editing by remember { mutableStateOf<Entry?>(null) }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    ContentPage(title = "提示词与世界书", onClose = onDismiss) {
         Column(Modifier.fillMaxHeight(0.92f)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat("玩家", "${state.user.chars.grouped()} 字 · ${state.user.messages} 条")
@@ -248,7 +244,7 @@ private fun BookTab(state: Inspector, onToggle: (Entry, Boolean) -> Unit, onOpen
                     )
                     Text(meta.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint)
                 }
-                Switch(entry.enabled, onCheckedChange = { onToggle(entry, it) })
+                GorpSwitch(entry.enabled, onChange = { onToggle(entry, it) })
             }
             HorizontalDivider(color = LocalTones.current.rule, modifier = Modifier.padding(start = 20.dp))
         }
@@ -300,9 +296,9 @@ private fun EntryEditor(entry: Entry, onDismiss: () -> Unit, onSave: (JsonObject
                 OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, shape = Radius.md, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("常驻", Modifier.weight(1f))
-                    Switch(constant, onCheckedChange = { constant = it })
+                    GorpSwitch(constant, onChange = { constant = it })
                 }
-                if (!constant) OutlinedTextField(keys, { keys = it }, label = { Text("关键词（逗号分隔）") }, shape = Radius.md, modifier = Modifier.fillMaxWidth())
+                if (!constant) OutlinedTextField(keys, { keys = it }, label = { Text("关键词") }, shape = Radius.md, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(content, { content = it }, label = { Text("内容 · ${visible(content).grouped()}字") }, shape = Radius.md, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 320.dp))
                 Picker("位置", POSITIONS, type) { type = it }
                 if (type == "at_depth") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

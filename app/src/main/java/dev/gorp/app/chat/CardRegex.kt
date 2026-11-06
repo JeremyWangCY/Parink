@@ -316,7 +316,12 @@ object CardRegex {
         val inline = StringBuilder()
         var merged = -1
         fun flush() {
-            if (plain.isNotBlank()) segments += Segment.Text(plain.toString().trim('\n'))
+            // 正文段里不该再有块级标签：配平的 HTML 块已经整段进了 Segment.Html，剩下的开/闭标签都是被正则吃掉一半的残渣
+            // （例如面板收尾的 </details>），留着就会被当成字读出来。
+            if (plain.isNotBlank()) {
+                val text = BLANK_RUNS.replace(BLOCK_LEFTOVER.replace(plain.toString(), ""), "\n\n").trim('\n')
+                if (text.isNotBlank()) segments += Segment.Text(text)
+            }
             plain.clear()
         }
         fun emitInline() {
@@ -332,7 +337,9 @@ object CardRegex {
             block = null
         }
         // 酒馆里 HTML 注释不显示，卡常拿它藏页脚（<!-- Technical Footer … -->）。
-        val source = text.replace(COMMENT, "")
+        // CRLF 先归一成 LF：卡多是在 Windows 上写的，按 '\n' 切开后每行末尾留个 \r，
+        // 行首行尾的判定（落单闭合标签、代码围栏）都会差一个字符。
+        val source = text.replace(COMMENT, "").replace("\r\n", "\n")
         // 整段就是一个 HTML 文档（正则直接替换出来的面板）。
         if (DOCUMENT.containsMatchIn(source)) return listOf(Segment.Html(source.trim()))
         for (line in source.split('\n')) {
@@ -350,6 +357,8 @@ object CardRegex {
             }
             val open = fence
             if (open == null) {
+                // 单独一行的块级闭合标签：这一块的开头被正则替换吃掉了，剩下这个会原样显示给玩家。
+                if (ORPHAN_CLOSE.matches(line)) continue
                 val start = HTML_BLOCK.find(line)
                 if (start != null) {
                     val name = start.groupValues[1].lowercase()
@@ -413,6 +422,16 @@ object CardRegex {
     }
 
     private val HTML_BLOCK = Regex("^[ \\t]{0,3}<(div|details|section|article|aside|table|style|script|center|figure|svg|img|link|hr)(?=[\\s>/])", RegexOption.IGNORE_CASE)
+    /** 落单的块级闭合标签。成对的 HTML 块在 [segments] 里按配平整段收走，走不到正文这条路。 */
+    private val ORPHAN_CLOSE = Regex(
+        // 行尾的 \r 要算进去：卡是 CRLF 存的，按 '\n' 切开后每行都带着它，少认一个字符就会漏。
+        "^[ \\t]{0,3}</(?:div|details|summary|section|article|aside|table|style|script|center|figure|svg|ul|ol|li|h[1-6])\\s*>[ \\t\\r]*$",
+        RegexOption.IGNORE_CASE,
+    )
+    /** 正文段里剩下的块级标签：成对的已经整段走 Html，走到这里的都是残渣。 */
+    private val BLOCK_LEFTOVER = Regex("</?(?:div|details|summary|section|article|aside|table|ul|ol|li|h[1-6])\\s*>", RegexOption.IGNORE_CASE)
+    private val BLANK_RUNS = Regex("\\n{3,}")
+
     private val VOID_TAGS = setOf("img", "link", "hr")
     private val SCRIPT_CLOSE = Regex("</script\\s*>", RegexOption.IGNORE_CASE)
     private val COMMENT = Regex("<!--[\\s\\S]*?-->")

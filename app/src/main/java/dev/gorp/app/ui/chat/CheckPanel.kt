@@ -12,6 +12,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -60,8 +61,17 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
     var who by remember(roster) { mutableStateOf(roster.firstOrNull() ?: "主角") }
     val attributes = remember(book, who) { book?.attributes(who).orEmpty() }
     var attribute by remember { mutableStateOf("") }
+    // 属性只有一个入口：表里有就用下拉，选了「手填」才原地变成输入框。
+    // 原来是下拉和输入框并排、都叫「属性」、绑同一个值，看不出哪个是从表里选。
+    var manual by remember { mutableStateOf(false) }
+    LaunchedEffect(attributes) {
+        when {
+            attributes.isEmpty() -> { manual = true; attribute = "" }
+            attributes.keys.none { it == attribute } -> { manual = false; attribute = attributes.keys.first() }
+        }
+    }
     var difficulty by remember { mutableStateOf("") }
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
@@ -69,14 +79,16 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
         Column(Modifier.imePadding().padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pick(who, roster.map { it to it }, Modifier.weight(1f)) { who = it }
-                if (attributes.isNotEmpty()) Pick(
-                    attribute.takeIf { it in attributes },
-                    listOf<Pair<String?, String>>(null to "属性") + attributes.map { (k, v) -> k to "$k $v" },
+                if (attributes.isNotEmpty()) Pick<String?>(
+                    attribute.takeIf { !manual }?.takeIf { key -> key in attributes },
+                    listOf<Pair<String?, String>>(null to "手填…") + attributes.map { (k, v) -> k to "$k $v" },
                     Modifier.weight(1f),
-                ) { attribute = it.orEmpty() }
+                ) { picked ->
+                    if (picked == null) manual = true else { manual = false; attribute = picked }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledField(attribute, { attribute = it }, Modifier.weight(1f), label = { Text("属性") }, singleLine = true)
+                if (manual) FilledField(attribute, { attribute = it }, Modifier.weight(1f), label = { Text("属性") }, singleLine = true)
                 FilledField(
                     difficulty, { difficulty = it }, Modifier.weight(1f), label = { Text("难度") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

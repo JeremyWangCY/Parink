@@ -479,8 +479,8 @@ class WorkbenchTest {
         meter.request(null, 500, null)
         val merged = CardProfiles.Spent.merge(mapOf("READ" to CardProfiles.Spent(1, 0, 500, 100, 1000)), meter.round())
         assertEquals(CardProfiles.Spent(2, 0, 1500, 300, 2500), merged["READ"])
-        assertEquals("1 次 · 0s", merged["JUDGE"]!!.brief())
-        assertEquals("1.5k/300 · 命中 0% · 2s", merged["READ"]!!.brief().replace(',', '.'))
+        assertEquals("1 次请求 · 用时 0s", merged["JUDGE"]!!.brief())
+        assertEquals("输入 1.5k tok · 输出 300 tok · 缓存命中 0% · 用时 2s", merged["READ"]!!.brief().replace(',', '.'))
     }
 
     @Test

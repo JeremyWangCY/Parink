@@ -508,13 +508,13 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         clearExportTemps()
         // jsonl 是纯文本叙事格式，只写对话正文，不带插图文件，也不含任何图片数据。
         val (name, text) = engine.exportChat(chatId) {
-            android.widget.Toast.makeText(app, "状态段写入失败，本次 jsonl 不含记录表/纪要等状态；插图一律不进 jsonl，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(app, "状态段写入失败", android.widget.Toast.LENGTH_SHORT).show()
         }
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
         val packed = runCatching { withContext(Dispatchers.IO) { file.writeText(text) } }
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录，检查存储空间"), android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录"), android.widget.Toast.LENGTH_SHORT).show()
             return@launch
         }
         pendingExport = file
@@ -526,7 +526,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         clearExportTemps()
         // EPUB 只带每楼选中的那一版插图；记录表、纪要、其它抽卡版本都不在里面。
-        android.widget.Toast.makeText(app, "导出的 EPUB 不含记录表/纪要，插图只带每楼当前选中的那一版；想连全部抽卡版本一起留，请用设置里的「备份全部数据」整库 zip 备份。", android.widget.Toast.LENGTH_LONG).show()
+        android.widget.Toast.makeText(app, "EPUB 只含正文", android.widget.Toast.LENGTH_SHORT).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         // 导出要整本小说，不能只导界面窗口里那几十楼。
@@ -550,7 +550,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         packing.cancel()
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录，检查存储空间"), android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录"), android.widget.Toast.LENGTH_SHORT).show()
             return@launch
         }
         pendingExport = file
