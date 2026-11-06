@@ -802,6 +802,79 @@
 - **证据**：`stage/chat/WorldBook.kt`（202 行，activation 含 conditional）、`stage/data/card/Worldbooks.kt`（245 行，全局世界书 + 卡绑定）、`PromptBuilder.kt:192,257–263`（按 position 0..6 放位）
 - **缺口**：无
 
+#### 补记（2026-11-06）：SillyTavern World Info 特性的「导入保留 / 不开放编辑」范围决策
+
+**口径澄清**：E07 的「已实现 / 缺口：无」只对 N:37 自定范围（常驻、关键词、深度、位置、预算）成立，**不等于 SillyTavern World Info 全特性覆盖**。下表字段**不是功能被砍掉**，而是「随卡导入时原样保留、本版本不提供编辑入口」的 UI 范围决策。
+
+**结论（2026-11-06 用户确认）**：这些字段是卡作者在 SillyTavern 侧配置好的元数据，**「导入之前有就好了」**——自己玩卡时基本不会修改，所以不必在 GoRP 的条目编辑器里暴露。判断依据是完整保真链：`WorldEntry.raw`（`CharacterCard.kt:101,115`）存导入时整条 JSON → `edited()` 用 `base + 覆盖 6 字段`（`ChatBookSheet.kt:202-216`）、`WorldCond.withCond` 用 `raw + extensions`（`WorldCond.kt:55-57`），均不重建对象 → 导出 `CardExport.json` 用 `book.entries.map { it.raw }`（`:22-23`）原样回灌 ST。**导入、对话内编辑、导出三段都不丢字段。**
+
+**与运行时语义的关系**：GoRP 引擎确实不执行概率、时效、组竞争等逻辑；但本批卡这些字段恒为 ST 模板默认值（`probability=100` 等价于每次插入、`sticky/cooldown/delay=0` 等价于无状态、`triggers=[]` 官方语义即全部生成类型），**执行与不执行行为等价**，因此不计为缺口，也不应表述为「有意不支持」。仅当未来导入偏离默认值的卡时，「保留值但不执行」才会产生行为差异；届时才需要导入侧的**条件性提示**（见实现策略 3）。
+
+**实测样本**：从设备 `files/cards/*/card.json` 导出 6 张带 `character_book` 的卡，共 **1291 条条目**（另有「路人甲」无世界书）。每条条目的 `extensions` 都完整保留了 ST 字段，可逐项核验。
+
+| 卡 | 条目 | 禁用 | 常驻 | 含 EJS/STscript |
+|---|---:|---:|---:|---:|
+| 创世回廊6.0 | 739 | 562 | 109 | 124 |
+| 龙族remake：世界的重启 | 478 | 136 | 21 | 2 |
+| 学园偶像大师 | 46 | 1 | 10 | 16 |
+| 怪谈社 | 26 | 2 | 21 | 18 |
+| 艾拉 / 合成测试卡 | 1 / 1 | — | — | — |
+
+**依据**：ST 官方 `docs.sillytavern.app/usage/core-concepts/worldinfo/` 与 release 分支 `public/scripts/world-info.js` 的 `newWorldInfoEntryTemplate` / `addMissingWorldInfoFields()`。这批字段是**新建条目时按模板回填的默认对象**，作者从未修改也会写进文件；本批 1291 条的值与模板默认值逐项一致、零例外，即「不是关掉了，是从没配置过」。
+
+**下表「处理」列统一含义**：按导入值原样保留、导出无损，**不开放编辑**；引擎不执行其运行时语义，但因卡内恒为默认值，行为等价。
+
+| ST 设置（截图口径） | 字段 | ST 官方语义 → 卡内恒为默认 | 处理 |
+|---|---|---|---|
+| 包含组 / 组评分 / 组权重 / 确定优先级 / 「只有一个带有」 | `group`、`group_weight`、`group_override`、`use_group_scoring` | `group=''`、`weight=100`、两个开关 false；**没有任何组存在**，全部无作用对象 | 不开放编辑；GoRP 预算竞争由 `insertion_order` 降序裁决（`WorldBook.kt:154`） |
+| 自动化 ID | `automation_id` | 全 `''`；用于联动 Quick Replies / STscript | 不开放编辑；GoRP 无该扩展模型 |
+| 绑定角色或标签 / 排除 / RE 角色列表 | `character_filter`、附加匹配源 `match_*`、正则 actor 前缀 | 卡内**根本没有 `character_filter` 字段**；六个 `match_*` 全 false（默认只扫当前对话） | 不开放编辑；GoRP 是「卡↔书」绑定（`Worldbooks.Binding`），无 swipe/regenerate 模型 |
+| 筛选生成触发器（正常／继续／AI 答辩／滑动） | `triggers` | 全 `[]`；官方语义为「未选 = 所有生成类型都可激活」 | 不开放编辑；GoRP 单一生成路径，天然等价 |
+| 触发 % 100 | `probability` / `useProbability` | 全 `100`；官方语义为「每次激活都插入」 | 不开放编辑；不实现随机即等价，且随机会破坏评审/填表可复现性 |
+| 黏性／冷却／延迟 | `sticky` / `cooldown` / `delay` | 全 `0` 或 `null`，官方语义为「无时效、无状态」 | 不开放编辑；跨轮状态由对话世界书、recall、记录表蓝绿灯承担 |
+| 延迟到递归 | `delay_until_recursion` | 全 `false` | 不开放编辑；见下方递归例外 |
+| 向量召回 | `vectorized` | 全 `false` | 不开放编辑；`NOTES-components.md:282` 已明确「ElecKoi 没有向量召回，GoRP 也不做」 |
+| 无视回复限额 / outlet / 扫描深度 | `ignore_budget`、`outlet_name`、`scan_depth` | `ignore_budget=false`、`outlet_name=''`；`scan_depth` 仅怪谈社 4 条写 2（GoRP 默认即 2） | 前两项 GoRP 已实现/透传，卡内未用；`scan_depth` 已实现 |
+
+**实现策略（确定）**：
+
+1. **编辑范围收敛**：上表字段做进「导入元数据」只读区、不给编辑入口；运行时也不引入概率随机、跨轮时效、组竞争、脚本联动（这些是「单流 prompt 拼装」时代的旋钮，与 GoRP 五段 agent 流水线 + 稳定前缀缓存语义冲突）。对本批卡，两者行为等价。
+2. **守住保真**：`WorldEntry.raw` 整条保留（`CharacterCard.kt:101,115`）、`CardExport.kt:22-23` 导出回灌 ST 无损；对话里编辑时 `edited()`（`ChatBookSheet.kt:202-216`）用 `base + …` 只覆盖 6 个可编辑字段，`WorldCond.withCond`（`WorldCond.kt:55-57`）也只叠加 `extensions`，均不重建对象，其余字段不丢。
+3. **导入侧只做条件性提示**（待实现，口径已按用户 2026-11-06 反馈修正）：**仅当**某字段值偏离 ST 模板默认值时，才在导入报告提示「按导入值原样保留，本版本不提供编辑或运行语义」；全为默认值时不提示、不列清单。理由：本批 1291 条逐项全默认，无条件罗列「不支持」只是噪音，也会把保真设计误写成功能缺失。
+4. **递归例外**：`exclude_recursion=true` 有 1142 条、`prevent_recursion=true` 有 1164 条，看似启用；但 `CharacterCard.kt:94` 的 `recursive = book.bool("recursive_scanning") ?: false`，本批卡均无该字段 → 书级递归为 false，`WorldBook.activate()` 首轮即 `break`。故这些标记是死值，**当前不需要补入向过滤**；仅当未来导入 `recursive_scanning=true` 的卡时才需要补。出向 `prevent_recursion` GoRP 已实现。
+5. **边界（对话内新建条目）**：`EntrySheet(raw = null)` 经 `edited(null, …)` 与 `BookEdits.added()`（`BookEdits.kt:141-147`）只写 6 个默认字段，不带 `extensions` 模板。这不是丢字段——本就没有导入值，且 ST 导入时会由 `addMissingWorldInfoFields()` 回填默认模板。仅当未来要支持「在 GoRP 里新建带高级配置的条目」时才需补模板，当前不需要。
+
+**真正的兼容风险（不是这些旋钮）**：
+
+- **EJS / STscript 内容 160 条**（`<%_ getvar('stat_data') _%>`、`_.get()`、`{{user}}` 等）：怪谈社 18/26、创世回廊 124/739。初始化盘点原文即写「正文和显示会执行；后台阶段只取渲染文本，不回写变量」。这是实打实的语义缺口，优先级高于任何旋钮。
+- **25 条「空 keys 且非常驻」**（创世回廊 24、怪谈社 1）：ST 里靠脚本 `activewi` 注入；GoRP 有 `forced` 机制但只在模板运行时生效，否则永不触发。用户 2026-11-06 反馈截图里那条「主要关键字为空」即属此类（怪谈社另有 21 条空 keys 是 `constant=true`，可正常常驻）。
+- **`use_regex` 全 1289 条 true 也是模板值**：GoRP 不读该字段，改按 `/…/` 显式语法识别（`WorldBook.kt:187-194`）。8 条含元字符的 key 中仅 2 条是真正则，能正确处理；其余 `{白}`、`[InitVar]` 按纯文本匹配反而更安全。记为语义差异即可。
+- **`@D` 深度注入 1236 条 `depth=4`、23 条 `role=1`**：GoRP 已实现（`WorldBook.depth()` / `role()`、`PromptBuilder` placement 4），需实测确认角色插入位置。
+
+**前端改造（2026-11-06 用户反馈，已实施）**：
+
+- **「容易退出去」**：`ChatBookSheet.kt:83` 与 `EntrySheet:175` 是两层叠放的 `ModalBottomSheet`（`:114-126` 顺序调用），默认 dragHandle + `skipPartiallyExpanded`，点遮罩／返回键／下滑手势即 dismiss；`SheetActions` 的「取消」直接 `onDismiss`（`ui/settings/Kit.kt:193`），**无草稿保存、无未保存确认**；`EntrySheet:176` 外层 `verticalScroll` 内嵌多行 TextField，与 sheet 滑动手势冲突。本批卡最长条目 6234 字，编辑长文本时极易误关丢稿。全项目这些 sheet 均未使用 `BackHandler` 或 `confirmValueChange` 拦截。
+- **「功能缺失」需拆成两类（2026-11-06 口径修正）**：
+  - **A. 该给没给（真缺口）**：`EntrySheet` 只暴露 6 个字段（标题／内容／关键词／常驻／启用／条件前缀），`edited()` 也只回写这 6 个；而用户玩卡时**确实会改**的次要关键词 + 四档次要逻辑、`insertion_order`、`position`、`@D depth/role`、`scan_depth`、`ignore_budget`、递归三项均不可见。这部分应补进编辑器。
+  - **B. 不开放编辑（非缺口）**：上表那批 ST 元数据按导入值保留即可，用户明确表示「导入之前有就好了，自己玩卡一般不改」。不暴露是范围决策，不列为功能缺失；只需一个默认折叠的只读区说明「随卡保留／导出无损／本版本不提供编辑」。
+  - 另：`subtitleOf`（`:131-133`）只有触发方式／字数／已关闭，26 条尚可，739 条无搜索、无筛选、无排序。
+- **建议改法**：① 条目编辑改全屏页面，或加 `BackHandler` + 草稿保留 + 未保存确认，去掉 dragHandle／用 `confirmValueChange` 拦截下滑；② 编辑器主区补齐 A 类高频字段，把 B 类收进「导入元数据」只读折叠区（承接条件性提示；全默认值时甚至不必展开）；③ 补搜索、按来源/状态筛选、按 `insertion_order` 排序；④ 长内容用独立全屏编辑器，消除嵌套滚动。
+**实施记录（2026-11-06）**：只改 `app/src/main/java/dev/gorp/app/ui/cards/ChatBookSheet.kt` 一个文件，未提交、未切分支。
+
+- **退出保护**：`EntrySheet`（两层叠放的 `ModalBottomSheet`）改为 `EntryPage` —— 全屏 `Dialog`（`usePlatformDefaultWidth=false` + `decorFitsSystemWindows=false`），没有下滑手势与遮罩误触；`onDismissRequest` 在 `draft != origin` 时弹「放弃未保存改动」确认；草稿按条目 id 存在 `ChatBookSheet` 层，误退后重开仍在，保存/撤销时清除。操作按钮全部放顶栏，沿用 `OpeningPreviewSheet` 记录的「Dialog 窗口底部约 128px 被裁」实测结论。
+- **A 类字段已补进编辑器**：次要关键词 `secondary_keys`、`selective`、`selectiveLogic` 四档、区分大小写、完整单词、插入顺序 `insertion_order`、位置 0..6、@D `depth`/`role`、扫描深度 `scan_depth`、不计入预算 `ignore_budget`、内容不参与递归 `prevent_recursion`。取值全部对齐 `WorldBook.activate()` / `matches()` / `keyMatch()` / `placement()` 的实际读法。
+- **一处口径微调**：`exclude_recursion` / `delay_until_recursion` 归 B 类只读区，不给编辑入口 —— 本批卡书级递归关闭，这两项当前不产生行为差异，做成开关会误导。上文 A 类清单里的「递归三项」按此收窄为出向 `prevent_recursion` 一项。
+- **B 类只读区**：「导入元数据」默认折叠，自动列出 `extensions` 中所有非 `EDITABLE_EXT`、非 `gorp_` 前缀的键及值，副标题写明「随卡保留 · 导出无损 · 本版本不提供编辑」。新增 ST 字段无需改代码即可显示。
+- **长内容**：主编辑器内的正文框 +「全屏编辑正文」切换到同窗口的纯 `TextField` 视图（`weight(1f)`、无外层 `verticalScroll`），消除嵌套滚动抢手势；不是叠第三层弹窗。
+- **列表检索**：`SearchBox`（标题／条件／触发方式）、6 个筛选 chip（全部／生效中／已关闭／改动／新增／表格）、4 种排序（按来源／插入顺序降序／标题／字数）；展平视图用 `LazyColumn.items` 逐条渲染，739 条不会一次性组合。
+- **保真**：`edited()` 改成「只写真正改过的字段」，逐项与 `EntryDraft.of(raw)` 的初始值比较，未改的顶层字段与 `extensions` 一律不碰；新增条目无 raw 才写全套。改位置时同时写顶层 `position`（`before_char`/`after_char`/`at_depth`）与 `extensions.position`，避免 `WorldBook.placement()` 的字符串分支短路数字 placement。
+- **编译验证**：`./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --console=plain` 退出码 0、`BUILD SUCCESSFUL`（编译 1m25s、含单测 1m04s）；仅有 `Icons.Outlined.Sort` / `MenuBook` 弃用与既有测试里 `Json` 重复创建等无关警告，无新增错误。
+- **真机 UI 实测（2026-11-06 15:10–15:13）**：`./gradlew :app:assembleDebug` 产出 `app-debug.apk`，用本机 `Android Debug` 证书确认与设备已装的 `gorp-a851a35-local.apk` 签名 SHA-256 完全一致（`de52f5a3…94397`），`adb install -r` 覆盖成功且卡数据（6 张卡、run/profile）完好。实测结果：
+  - 列表页：搜索框、6 个筛选 chip、「共 26 条 · 26 条总计」计数、来源分组与蓝/绿灯标记正常；排序 chip 位于横向 `LazyRow` 末尾，需横滑才可见（**可发现性偏弱，待优化**）。
+  - 编辑器：确为全屏 `Dialog`，无遮罩、无 dragHandle；顶栏「关闭 / 编辑条目 / 保存」；次要关键词、四档逻辑、区分大小写、完整单词、插入顺序（130）、扫描深度（2）、位置等 A 类字段均正确读出该条目的导入值；底部无按钮裁切，内容可正常滚动。
+  - 退出保护：在标题后追加 `ZZTEST` 后按返回键，弹出「有没保存的改动，先放弃？（草稿会留着，下次打开还在）」+「取消 / 放弃」；点「放弃」后重开同一条目，标题仍为 `[白物语]改写判定ZZTEST`，**草稿保留生效**。测试输入未保存，重启应用后即消失，卡数据未被改动。
+- **仍未做**：实现策略 3 的「导入报告条件性提示」（需改导入流程代码）；列表页排序 chip 的可发现性；739 条大列表的实际滚动性能（本次只验了 26 条的怪谈社）。
+
 ### E08 全局世界书（跨卡）与卡内世界书并存
 
 - **来源**：N:37
@@ -1148,3 +1221,425 @@
 - 385 条进入候选池；其中 146 条是 artifact 摘要 / 图片占位 / 跨会话消息 / side-sessions-event，**95 条是用户本人写的**。
 - 这 95 条里，有 41 条是「继续 / 请再试一次 / 这张可以吗」之类推进语，**54 条含实质需求或明确决策**。
 - 本清单的 C/W/B/T/U/E/P 共 121 条需求，主要来自这 54 条 + memory 18 条 + 三份 handoff + NOTES-components.md。
+
+---
+
+## 附录 D：UI/UX 设计系统与交付门禁（2026-11-06 补记）
+
+用本地 UI/UX 设计引擎（`ui-ux-pro-max`）对 GoRP 做了一轮整体规范推导，结论与落地如下。引擎是离线方法论推导、非审美终审；`audit` 是 HTML 启发式，对 Compose 的「缺 `<th>` / `onclick` 键盘等价」判定属误报，不作为缺陷计入。
+
+### D.1 推导结果与设计决策
+
+| 项 | 引擎输出 | 本项目决策 |
+|---|---|---|
+| 产品类型 | Mobile App (Consumer)，置信 6.695；长文本阅读又接近 Blog / Publishing | 按「阅读型移动 App」对待：信息密度高、以正文与表格为主 |
+| 技术栈 | Jetpack Compose：Composable 拆分、Material 3 主题、状态上提、Window size classes | 沿用；平板右栏已有 `SIDEBAR`，表格页再加屏宽自适应 |
+| 风格 / 配色 | Apple HIG / Material You / Editorial；ink + paper + 单 accent | **不换配色、不换字体**：现有 `LocalTones`（page / ink / faint / rule）本来就是 ink + paper 关系，算法调色板只是色彩关系，不是本项目的品牌资产 |
+| 反模式 | 忽略平台规范、触控目标过小、无深色模式 | 已有深浅双主题；补触控目标与正文对比度 |
+
+### D.2 三条产品级规则
+
+1. **内容型面板走整页，轻量操作才用底部弹层。** 要看很多行的内容（摘要、变量与表格、提示词、评审对照）用全屏页：有标题栏、有明确返回、没有小横条、不会下滑误退。底部弹层只留给瞬时、少量内容的操作（工具箱、用量明细、确认框）。用户 2026-11-06 明确反馈「这种弹层一个两个地方用得了，已经太滥用了」；引擎 UX-016 虽把 bottom sheet 列为移动端主路径的 P2 建议，但**实际用户反馈优先于通用建议**，且 UX-050（持久可发现的主导航）、UX-070（跨屏行为一致）、UX-084（总有返回路径）都支持整页。
+2. **记录表必须是表格，不是 `key：value` 文本流。** 顶部一行切换表，下面表头 + 一格一格的数据行；列名取卡里 `Sheet.schema.columns[].label`（中文表头），卡里没定义的列按实际数据键兜底 —— 这样卡内脚本 / 骰子系统自定义的表也能显示，不写死列名。行可点开手改。
+3. **数据展示不靠单一颜色、不显示金额。** 蓝灯 / 绿灯要配文字；用量只报请求数、token、命中率、耗时，按用户 2026-11-06 15:38 的指示不显示、不记录金额。
+
+### D.3 P0 门禁 → Compose 落地对照
+
+| 门禁 | 落地方式 |
+|---|---|
+| UX-001 可交互元素有可访问名称 | 表格行 `clickable(role = Role.Button)`，行名由单元格文字合并；tab 用 `FilterChip` 自带 label |
+| UX-002 正文对比度 ≥ 4.5:1 | 单元格从 `tones.faint` 改为 `onSurfaceVariant`，表头 `onSurface` |
+| UX-003 不靠颜色单独表意 | 见规则 3（蓝绿灯文字待迁移） |
+| UX-013 / UX-024 触控目标 ≥ 48dp、不重叠 | 表格行 `heightIn(min = 48.dp)`；列多时整表横向滚动并给出「← 左右滑动查看全部 N 列 →」提示，提示条件是**表格总宽 > 屏宽**而非列数（两列也可能超屏） |
+| UX-033 移动端正文 ≥ 16px | 单元格 `bodyLarge`(16sp)，表头 `labelLarge` 加粗 |
+| UX-041 破坏性操作确认 | 纪要删除保留二次确认；世界书退出保留「放弃未保存改动」确认 |
+| UX-042 空状态要设计过 | 表格空行、整局无变量/表格均有明确空状态文案 |
+| UX-050 / UX-084 导航与返回 | 全屏页标题栏 + 返回按钮，`Dialog.onDismissRequest` 接系统返回键 |
+| UX-070 跨屏一致 | 「摘要」与「变量与表格」共用同一个整页容器与标题栏 |
+
+### D.4 本轮已落地（均已编译 + 单测通过，真机截图见 `docs/e2e/g5-11` ~ `g5-13`）
+
+- `app/src/main/java/dev/gorp/app/ui/chat/StatePanel.kt`：分组文本流 → `PanelTab`（`Text` / `Grid`）页签模型；`GridTable` 真表格；列取 `sheetDefs` 中文表头 + 数据键兜底；行编辑沿用 `ChatEngine.editTables` 校验写回。
+- `app/src/main/java/dev/gorp/app/ui/chat/ChatScreen.kt`：`peeking` 从 `ModalBottomSheet` 换成全屏 `Dialog` 整页，带返回按钮和标题栏。
+- `app/src/main/java/dev/gorp/app/ui/chat/RoundStats.kt`：删除用量胶囊与用量明细的金额展示（`money()` 一并删除）；`Pricing` / `Meter` 的底层计算保留，只是不展示。
+- 真机验证：全屏页无小横条；顶部一行中文表名（变量 / 全局数据表 / 世界地图点 / 地图元素表 / 主角信息 / 重要角色表 / 检定建议表）；`检定建议表` 显示 6 行、其中 3 行带检定；界面无 `$` / 费用字样。
+
+### D.5 待迁移（给续跑会话）
+
+1. 按 D.2 规则 1 把 ⋮ 里其余内容型面板（提示词、评审对照、日志）也改成整页；`Toolbox`、`RoundSheet` 保持弹层。
+2. 按 D.2 规则 3 给蓝灯 / 绿灯补文字标签，不只靠颜色（`ui/settings/Kit.kt` 的 `Lamp`、`chat/ChatBook.kt`）。
+3. 全屏 `Dialog` 在浅色主题下仍有一条系统深灰状态栏，与页底色断开。试过用 `DialogWindowProvider` 染 `statusBarColor` 未生效（已撤回，不留无效代码）；需要配合 window flags / insets 再查。
+4. 739 条世界书大列表滚动性能、排序 chip 可发现性、导入时「字段偏离 ST 默认值」的条件性提示仍未做。
+5. 引擎 `audit` 提到的 `UX-004` 键盘等价：Compose 的 `clickable` 已带语义与键盘支持，无需按 HTML 结论改。
+
+> D.5 的第 1、2 项已在附录 E 落地；第 3 项（状态栏）已修复：Dialog 窗口补 `FLAG_LAYOUT_NO_LIMITS` + 满屏 layout，真机复查图标可见，证据见 E.5；第 4、5 项仍有效。
+
+## 附录 E：全 App 整体优化与骰子系统表格显示调研（2026-11-06 16:21–16:45）
+
+### E.1 调研对象与来源
+
+用户要求「查查骰子表格的表格是怎么显示的，他是一部分卡片模式，多调研」。对象是他此前贴的卡内脚本实际加载的 SillyTavern 骰子系统：
+
+```js
+const version = await getLatestVersion();   // GET api.github.com/repos/jerryzmtz/my-tavern-scripts/tags
+import(`https://testingcf.jsdelivr.net/gh/jerryzmtz/my-tavern-scripts@${version}/dist/骰子系统/stable.js`);
+```
+
+- 仓库 `jerryzmtz/my-tavern-scripts`：公开，`default_branch=main`，最新 tag `v6.32`（2026-11-06 查）。
+- 实读文件：`dist/骰子系统/stable.js`（2.4 MB 打包产物）、`src/骰子系统/styles.ts`（672 KB）、`database-ui-override.ts`、`table-template-requirements.ts`、`docs/UIUX评审基线.md`（66 KB）、`docs/表格模板兼容说明.md`、`docs/table-template-requirement-preset-agent-prompt.md`。快照在 `scratchpad/dice/`，不入库。
+
+### E.2 「一部分卡片模式」到底是什么
+
+教程文案（`stable.js` 内 `tutorial` 的 `table` 域）原文：
+
+> 通用表格会以单独标签页呈现，每一行都会整理成一张卡片。单击卡片可以添加、编辑、删除或收藏条目；新增行和发生变化的单元格会默认高亮。
+
+所以它不是行列网格，而是三层结构：
+
+| 层 | DOM / 类名 | 呈现 |
+|---|---|---|
+| 顶层 · 表切换 | `#acu-data-area` tab + `.acu-header-actions` | 每张表一个标签页；右上角集中放教程 / 表格专用入口 / 排序 / **切换视图** / 搜索 / 面板高度 / 关闭 |
+| 中层 · 一行一卡片 | `.acu-data-card` = `.acu-card-header` + `.acu-card-body` + `.acu-card-actions` | 卡片标题是 `#序号` + 名称列（模板建议第 1 列 `row_id`、第 2 列名称/标题）；底部按表名 / 列名 / 内容关键字生成互动按钮（前往、探索、交谈），无匹配规则则不显示；有分页 |
+| 内层 · 字段行 | `.acu-card-row` = `.acu-card-label` + `.acu-card-value` | 每字段一条：label 左浮动灰色小字，value 主文本色且 `white-space: pre-wrap`；整行可点编辑；变化单元格高亮 `acu-highlight-diff` / `acu-highlight-manual` |
+
+两种视图（`styles.ts:1737` 起）：
+
+- `view-list`（默认）：字段行单列、行间细分隔线、label 与 value 同一行。
+- `view-grid`：`display:grid; grid-template-columns:1fr 1fr`，每个字段变成带边框圆角的小卡，label 在上、value 在下；长文本 / 指定字段加 `acu-grid-span-full` → `grid-column:1/-1` 占满整行。
+- 统一件：`.acu-empty-state`（居中 160px 空状态）、34×34 图标按钮、收藏 / 锁定 / 标签过滤 / 单元格右键菜单 / 分页条。
+
+`docs/表格模板兼容说明.md` 说明表结构由卡与模板自定义，脚本按表名关键词和列名识别功能，因此列名不能写死：
+
+> 可视化表格编辑｜任意表都能显示。建议第 1 列为 `row_id`，第 2 列为名称/标题，方便卡片标题、跳转、锁定和差异对比。
+> 检定建议表｜表名包含 `检定建议`。需要 `展示文本` 列和 `骰子命令` 列；找不到时默认用第 2、3 列。
+
+`docs/table-template-requirement-preset-agent-prompt.md` 还明确：「表名和列名只是检验要求，**不是运行时展示布局**」——布局是 UI 层独立决定的。
+
+### E.3 与 GoRP 的对照与取舍
+
+| 骰子系统 | GoRP 本轮之前 | 本轮落地 |
+|---|---|---|
+| 每张表一个标签页 | 已做（顶部 `FilterChip` 行） | 保留 |
+| 一行一卡片、字段名→值 | 只有行列网格，长文本被 200dp 列截断 | 新增「卡片」视图 `CardTable`：一行一卡、字段纵向、长文本整行换行 |
+| `view-list` / `view-grid` 可切换 | 无 | 顶部「表格 / 卡片」切换，`modeOverride` 记住选择；默认 **卡片**（用户指定） |
+| 卡片标题取名称列 | 无 | `cardTitle()` 取含「名称/姓名/标题/文本/地点…」的列，退化到第一个非空值 |
+| 卡片内每字段可点编辑 | 编辑只靠点整行 | **每个单元格/字段单独点击、精准编辑**：只弹该列一个输入框，写回只覆盖该格，其余列与 `ROW_ID` 原样保留 |
+| 空状态 / 分页 | 空状态一句小字 | 统一 `EmptyState`；分页用 `LazyColumn` 惰性加载替代 |
+| 互动按钮（前往/探索/交谈） | 对话页候选行动已承担 | 不复制，避免两套行动入口 |
+
+明确不做：不执行卡内远程脚本、不实现收藏 / 锁定 / 标签过滤 / 右键菜单。GoRP 的记录表是「落楼后的状态快照」，不是通用数据库编辑器。
+
+### E.4 全 App 整体优化清单（本轮实际改动）
+
+1. `ui/theme/ContentPage.kt`（新）：统一整页壳。标题栏 + 返回按钮 + 分隔线 + 可选 actions；内容区交调用方决定滚动，壳层不额外套 `verticalScroll`（避免与 `LazyColumn` 冲突）；另有统一 `EmptyState`。
+2. 内容型面板批量迁移 6 处：`StatePanel`（变量与表格 / 摘要）、`PromptInspector`（提示词与世界书）、`ChatSearchSheet`（搜索正文）、`StorySheets`（诊断 / 评审对照 / 剧本）、`RoundStats.RoundSheet`（本轮用量）。保留轻量操作型弹层：工具箱、单条召回详情、确认框、设置页短表单。`RoundSheet` 后按「非内容类一屏显示完」改回紧凑 `ModalBottomSheet(dragHandle = null)`。
+3. 给剩余 23 处 `ModalBottomSheet` 统一加 `dragHandle = null`，消除「下滑误退」的暗示；返回键 / 点外部关闭仍可用。
+4. `StatePanel`：卡片视图 + 视图切换 + 行列数提示 + 表格双向滚动；文本页 `bodySmall` → `bodyMedium`。
+5. 蓝绿灯不只靠颜色（UX-003）：`Kit.Lamp` 加读屏 `contentDescription`；`ChatBookSheet.subtitleOf()` 与召回列表副标题加「蓝灯·常驻 / 绿灯·触发」可见文字。
+6. 状态栏：`ContentPage` 向上遍历 parent 找到 `DialogWindowProvider`（实测 `provider=DialogLayout`、`window=true`），定位到深灰来自 **Dialog 的 dim 遮罩**而非 statusBarColor（设完读回仍是 transparent）。改为 `setDimAmount(0f)` + 透明状态栏 + `WindowInsetsControllerCompat(window, window.decorView)` 控制图标明暗，深灰断点消除。二轮排查发现 Dialog 窗口 frame 是 `[0,128][1079,2337]`，根本没铺到状态栏，那一条其实还是底层 Activity 的内容；补 `FLAG_LAYOUT_NO_LIMITS` + `setLayout(MATCH_PARENT, MATCH_PARENT)` 让整页真正铺满，图标明暗才和页面底色一致。
+7. 金额：按用户 15:38 指示，报告与界面都不显示；本轮真机 UI dump 再次确认无 `$` / 费用字样。
+8. 表格默认视图改为卡片（`modeOverride ?: TableMode.CARD`）；「表格」仍是行列网格，双向滚动，只在用户主动切换时出现。
+9. 变量编辑修复：`message.stat_data` 实际是嵌套对象，旧代码只把顶层 `JsonPrimitive` 做成可编辑行，所以真机上一行都点不动。改为 `PanelLine.Variable(path: List<String>)` + `variableLines()` 展开全部叶子 + `setAtPath()` 精确替换；`typedValue()` 保留数字、布尔与 MVU `[值, 说明]` 格式。真机实测 `角色状态 › 白川绮罗香 › 好感度` 由 `1` 改 `2` 再改回 `1`，类型始终为整型。
+10. 精准单元格编辑：`PanelLine.Editable` 增 `column` / `label`，`GridTable` / `CardTable` 的 `onCell(rowIndex, colIndex)` 只带目标列；编辑框只显示该列一个输入框，写回时 `row.toMutableMap()` 复制原行、只覆盖该格。真机点「当前详细地点」保存后，6 列全部保留、弹框正常关闭。
+11. 去 AI 味文案（用户写入长期记忆的准则）：全 App 删除「点击修改」「点按编辑这一行」「← 左右滑动查看全部 N 列 →」、字段括号解释、教学式 Toast / 确认框 / 空状态；`ChatBookSheet` 的 `FROM_TABLES` 副标题压成「记录表」；`SkillEditor`、`ServiceList`、`ReadingSheet`、`IllustrationDetail`、`ChatViewModel` 的长说明压成短语或删除。
+12. 设置页巡检（18:10 后）：世界书页没有独立世界书时，原来是一个悬在页面中间的蓝色「导入世界书」TextButton，看着像坏了；改为一行灰字「没有独立世界书」+ 一条带图标的「导入世界书」行，和其它列表行对齐。
+13. 相对时间中文化：`ui/theme/Motion.kt` 的 `whenText()` 原来用 `DateUtils.getRelativeTimeSpanString`，跟系统语言走——设备是英文环境时，整屏中文里会冒出「34 minutes ago」「3 days ago」。改为自己算：刚刚 / N 分钟前 / N 小时前 / N 天前，超过一周仍交给 `formatDateTime` 写日期。
+14. 通用页「阅读排版」的尾值 `18 sp · 标准` 顶到卡片右边缘（其它行的开关有 10dp 内边距），补 `padding(end = 10.dp)` + 单行省略，和上下行对齐。
+
+### E.5 验证
+
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` → `GRADLE_EXIT=0`，BUILD SUCCESSFUL。
+- 真机 `emulator-5554` 覆盖安装（`install -r`，保留卡与对话数据），截图 `docs/e2e/g5-14` ~ `g5-18`：
+  - `g5-14` 卡片视图默认（全局数据表 1 行 6 列，字段纵向、整卡可点编辑）
+  - `g5-17` 点「表格」后切回行列网格 + 横滑提示
+  - `g5-18` 提示词与世界书整页（UI dump 含「返回 / 提示词与世界书」）
+  - `g5-15` / `g5-16` 状态栏修复前后
+- UI dump 关键词：无 `$`、无「费用」；「表格」「卡片」chip 与「1 行 · 6 列」提示存在。
+
+第二轮（17:40 后，含状态栏与文案收尾）安装同包复查：
+
+- 整页窗口 `frame=[0,0][1080,2400]`（此前是 `[0,128][1079,2337]`），状态栏图标（时间 / 3G / 电量）可见、无深灰断点，页面底色与状态栏一致 → `docs/e2e/g5-31-contentpage-statusbar.png`。
+- 全局数据表进入即卡片视图：字段名→值纵向排列、长值换行，无「左右滑动查看全部 N 列」提示。
+- 点「当前详细地点」只出现 1 个输入框，标题就是该列名，取消后回到卡片。
+- 三轮生成（`seq=10 / 12 / 14 / 16`）的构思都没有输出 `<recall>`，用量弹层因此不显示召回段（按设计：无召回不占位），`g5-30-usage-detail.png` 是这一形态。召回解析与注入由 `TableLightsTest` 的 `parsesRecallWithEitherPunctuation`、`resolvesAliasesAndDropsUnknown`、`recalledRowsAreInjectedOnceAndEmptyRecallAddsNothing` 覆盖，`testDebugUnitTest` 全绿。
+
+第三轮（18:10 后，全 App 巡检）：
+
+- 深色主题下重看整页：`g5-32-dark-contentpage.png`，状态栏图标可见、页面底色与状态栏一致；字段名灰字对浮起面的对比度算得 4.7:1（AA 通过）。
+- 对话列表时间由英文改为中文：`g5-33-chat-list-zh-time.png`（`35 分钟前` / `2 小时前` / `3 天前`）。
+- 世界书空状态：`g5-34-book-empty.png`。
+- 通用页尾值对齐：`g5-35-general-aligned.png`。
+
+### E.6 已知限制（不硬修，留给续跑）
+
+1. ~~整页壳状态栏图标不可见~~ 已修：给 Dialog window 补 `FLAG_LAYOUT_NO_LIMITS` + `setLayout(MATCH_PARENT, MATCH_PARENT)`，窗口真正铺满（`frame=[0,0][1080,2400]`），图标明暗按页面底色走。真机复查见 E.5 第二轮。
+2. 设置页 15 个文件里的短表单仍是底部弹层（已统一去掉小横条）；按 D.2 规则 1 属「轻量操作型」，暂不迁移。
+3. 骰子系统的收藏 / 锁定 / 标签过滤 / 互动按钮 / 单元格右键菜单未移植（见 E.3 取舍）。
+4. 739 条世界书大列表滚动性能、排序 chip 可发现性、导入时「字段偏离 ST 默认值」的条件性提示仍未做。
+5. 记忆召回段依赖构思主动输出 `<recall>`；`tokenrhythm · deepseek-v4.1-flash-1017` 本组四轮构思都没输出，所以只验证了「无召回时不显示」这条分支，有召回时的列表样式要等一个会写 `<recall>` 的模型或换预设再看。
+
+---
+
+## 附录 F：版面与分层（用户 19:32 纠正后重做）
+
+用户原话：**「有设计的设计不是指这种风格，而是说逻辑，各个层的功能，熟练使用各种工具，排版，争取所有非介绍文字内容都在一个屏幕显示完整这种」**。
+即：前一轮做的是 token 层（颜色、字体、圆角），属于「风格」；这一轮改的是**版面层**——谁属于哪一层、用什么控件、一屏放不放得下。
+
+### F.1 分层原则（本轮据此逐页改）
+
+| 层 | 职责 | 不该放的东西 |
+| --- | --- | --- |
+| 顶栏 | 页面身份 + 页面级操作（返回、⋮） | 楼级操作、输入 |
+| 正文 | 内容本身（消息、条目、清单） | 固定工具条 |
+| 正文末尾 | **对这一轮/这一条的命令**（候选行动、脚本按钮、继续、配图） | 常驻功能 |
+| 底栏 | 只放输入区（输入框 + 发送 + 工具） | 会随内容变高的面板 |
+
+三条判据：**作用于内容的控件跟着内容走；作用于页面的控件待在页头；高度会变的不要钉在底栏**。
+
+### F.2 改动
+
+1. **对话页底栏拆层**（`ui/chat/ChatScreen.kt`）：候选行动、脚本按钮、快捷条原本叠在 `bottomBar` 里，最高时把正文压到半屏。改为 `LazyColumn` 的 `item(key = "tail")`，跟在最后一楼之后随正文滚动；`bottomBar` 只剩 `Composer`（+ 检定面板）。生成中（`generation != null` / `running`）整个 tail 不出现，正文拿到满屏。
+2. **命令行合并**（同文件）：`ScriptButtons` 增加 `extra: List<Pair<String, () -> Unit>>`，把「继续 / 配图」并进脚本按钮那一行；删掉 `QuickBar` 组件（其中的「重写」与楼内动作条的「重新生成」重复）。
+3. **候选行动去卡片化**（同文件）：四条带边框的卡片 → 编号清单（`01`–`04` 衬线等宽 + 发丝线分隔），行高从 44+6 收到 22+11；去掉每行尾部的 `›`（整行可点，箭头是假承诺）。高度约减半。
+4. **脚本层让开输入区**（`ui/chat/ScriptOverlay.kt`）：`bottomMargin` 由「导航栏」改为「导航栏 + `COMPOSER`(124dp)」。酒馆的 `#sheld` 本来就不含 `#send_form`；此前脚本挂在底部的状态条正好压住输入框占位提示。
+5. **抽屉分组**（`ui/cards/CardLibraryScreen.kt`）：九项平铺（每项 56dp + 12dp 内边距）→ 两组「内容 6 / 系统 3」，行高 46dp，组标题用 `SectionLabel(rule = false)`；`scrimColor` 由默认 32% 提到 38%。
+6. **通用页三改**（`ui/settings/GeneralPanel.kt` + `ServiceList.kt`）：
+   - 外观：三张 76dp 的图标卡 → 行内三段控件 `InlineSegments`（26dp），和「壁纸取色」「阅读排版」同级同高；
+   - 默认模型：生图 / 向量 / 重排 / 语音四行的默认值都没配时是四行「—」（216dp 空白），改为**只在配过服务时出现**；
+   - 组间改为由 `Group` 自己提供 14dp（见下），删掉调用方手写的 `Spacer`。
+7. **Group 从盒子改清单**（`ui/settings/Kit.kt`）：灰底圆角块 → 上下各一条发丝线夹住的一列行；行高 56→54，`Monogram` 36dp 圆形浅蓝底 → 28dp 无底色墨蓝线稿/衬线首字；`AddRow` 的图标装进 28dp 格子，和上面的图标列对齐（原来偏左 10dp）。
+8. **写作页改阶段切换**（`ui/settings/WritingPanel.kt`）：五个阶段（正文 / 评审 / 构思 / 填表 / 总结）加剧本组，原本十九行铺一列，最后一个阶段必须滚动才看得见；改为顶部一排阶段标签（选中压 2dp 墨蓝短线），下方只渲染当前阶段 → 一屏 4 行。
+9. **开关统一**（`Kit.GorpSwitch`）：M3 默认关态轨道是 `surfaceContainerHighest`，在纸色页面上几乎同色，一列关着的开关像几块空白。改为发丝线轨道 + 淡边 + 白圆点。替换 6 处调用（Kit×2、通用、插件、插件面板、提示词检查器×2）。
+10. **模型页**（`ServiceList.kt`）：当前默认模型加 `Tag("默认")`；行内 `Monogram` 与 `AddRow` 对齐。
+
+### F.3 验证
+
+- `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` → `EXIT=0`，单测全绿（含 `TableLightsTest`、`ScriptLayerTest`、`CardRegex` 系列）。
+- 真机覆盖安装（保留数据）逐页看：
+  - `e6-chat4.png` 对话页：正文 → 动作条 → 候选清单 → 命令行 → 输入框，底栏只剩输入框；
+  - `e8-general3.png` 通用页：三组、组间 14dp、外观为行内三段，一屏；
+  - `e10-writing2.png` 写作页：六个阶段标签 + 当前阶段条目，一屏；
+  - `e13-plugins2.png` 插件页：关态开关可见；
+  - `e14-dark-chat.png` 深色：纸近黑、正文米白、气泡深蓝灰，层级与浅色一致。
+- 一屏核对：通用 / 写作 / 插件 / 预设 / 表格 / 插图 / 模型 / 图库均为单屏无滚动；世界书条目、对话楼层、消息列表属内容类，允许滚动。
+
+### F.4 遗留
+
+1. 抽屉的 scrim 在真机上仍然偏淡（默认值与 38% 都试过，右侧卡片墙亮度变化不明显），疑与 M3 版本有关，暂以「抽屉不透明 + 圆角 + 分组」区分，未再追。
+2. 插图页副标题是完整英文提示词，单行截断为 `masterpiece, best quality, …`；属于内容，未改。
+3. 脚本挂在底部的浮层按脚本自己的定位走，抬高 `#sheld` 后它落在输入框上沿；要彻底隔离需要让脚本层知道自己被嵌入进一个更小的视口，属于脚本侧改动。
+
+---
+
+## 附录 G：控件选型（用户 20:08「要安排最合适的控件给不同的功能」）
+
+附录 F 解决的是「东西放哪一层」，这一层解决「这一项该用什么控件」。同一个值用错控件，
+用户要多点一次、要猜、或看不到还有别的选择——这是版面之外的另一半设计工作。
+
+### G.1 选型表
+
+按「这个值是什么」定控件，不按「哪里有空」定。
+
+| 值的性质 | 判据 | 控件 | 反例（本轮改掉的） |
+| --- | --- | --- | --- |
+| 布尔 | 只有开 / 关，且关不是一个「值」 | 整行开关 `SwitchRow` | chip 当开关用（读起来像筛选） |
+| 互斥枚举，2–3 项且标签短 | 一眼能看全 | 行内分段 `SegmentRow`（右端） | 下拉菜单：点开再点选，两次点击，看不到其他选项 |
+| 互斥枚举，4 项以上或标签长 | 塞不进一行 | 分段换行占满（`SegmentRow` 自动）／7 项以上用 `ValueRow` 下拉 | 4 项硬塞进右端 → 标题被挤成省略号 |
+| 有序小整数 | 连续、档位 ≤10 | 步进 `StepperRow` | 输入框：要弹键盘、要校验 |
+| 连续数值 | 范围宽 | 滑块 + 右端数值 | 输入框：无法感知相对位置 |
+| 数值 + 常用档 | 既要能填任意值，也有几个常用值 | 输入框 + 快捷胶囊（上下文长度） | 只有胶囊：填不了别的 |
+| 多选 | 可同时成立 | 胶囊（带勾） | 开关列表：占三倍高度 |
+| 从一组内容里筛出子集 | 不改变任何值 | 胶囊条（`FilterChip`） | —— 这是 chip 唯一该出现的地方 |
+| 展开 / 收起一段只读或可选内容 | 开合不代表值为真假 | 带箭头的行 `RevealRow` | chip：会被读成「这一项被选中了」 |
+| 进入下一层 | 有子页 | 可点行 + `›`（`NavRow`） | 弹层里再套弹层 |
+| 执行动作 | 不保存状态 | 按钮 / 行尾图标 | 开关 |
+
+### G.2 本轮改动
+
+1. **新增 `SegmentRow`**（`ui/settings/Kit.kt`）：按选项数自动选形状——≤3 项且标签总宽 ≤168dp 塞进行右端；
+   否则标题占一行、分段在下方均分。调用方只写一次，不判断形状。
+2. **`InlineSegments` 补 `enabled` 与 `fill`**：均分模式下内边距收窄（9→6dp），四字标签不再被裁；
+   禁用时保留选中块（否则看不出当前值）。
+3. **世界书条目「次要关键词逻辑」**（`ui/cards/ChatBookSheet.kt`）：4 项下拉 → 分段；
+   标签统一四字（`任一命中 / 未全命中 / 全未命中 / 全部命中`），五字在窄屏必被截。
+4. **世界书条目「@D 插入角色」**（同文件）：3 项下拉 → 分段（system / user / assistant 一眼看全）。
+5. **阅读排版「行距」**（`ui/settings/ReadingSheet.kt`）：三个胶囊 → 行内分段，和上方「字号」步进同一列对齐。
+6. **两处 chip 展开**（`SkillEditor` 样文提炼、`GuideEditor` 基础提示词）→ `RevealRow`：展开型控件不该长得像筛选项。
+7. **世界书条目副行去重**：`蓝灯·常驻 · 常驻 · 1840 字` → `常驻 · 1840 字`；绿灯才是 `触发 · 关键词：…`。
+8. **选对话面板补区分信息**：同名卡（如四个「艾拉」）原来四行完全一样，右端补上标题与相对时间。
+9. **删掉阅读排版的说明副标题**（「只影响显示，发给模型的内容不变」），按去 AI 味规则。
+
+### G.3 明确保留的 chip
+
+`FilterChip` 只在三类地方出现，其余位置一律换成上表里的控件：
+
+- 内容筛选：世界书条目的「全部 / 生效中 / 已关闭 / 改动 / 新增 / 表格」，预设页的「全部 / 基础 / 角色 …」；
+- 多维取值的快捷档：上下文长度（32k / 64k / 128k …）、图片尺寸；
+- 工具条里的开关态：工作台的「联网」——工具条不是表单，胶囊表示「当前开着」不会误读成筛选。
+
+### G.4 验证
+
+- `:app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` 全绿。
+- 真机：`f11-entry.png`（世界书编辑页，四段逻辑与三段角色均完整显示）、`f12-entry2.png`（滚动后的位置区）、
+  `f13-reading.png`（字号步进 + 行距分段 + 宋体开关，一屏）。
+- 通用 / 写作 / 插件 / 表格 / 插图 / 模型页控件未变，仍为单屏。
+
+---
+
+## 附录 H：世界书条目的三态（用户 22:20「蓝和绿灯和禁用应该是做成一个选择器」）
+
+### H.1 为什么该合
+
+酒馆把激活方式存成 `enabled` + `constant` 两个布尔。四组取值里有一组没有意义：
+
+| constant | enabled | 实际含义 | 旧界面 |
+| --- | --- | --- | --- |
+| 真 | 真 | 蓝灯，常驻 | 「常驻」开 + 「启用」开 |
+| 假 | 真 | 绿灯，关键词触发 | 「常驻」关 + 「启用」开 |
+| 假 | 假 | 关闭 | 「常驻」关 + 「启用」关 |
+| 真 | 假 | 关掉的常驻条目 | 「常驻」开 + 「启用」关 ← 没有意义的格子，但允许存在 |
+
+灯色是状态的结果，不是第四个开关。两个布尔摆在一起，用户要在两个控件之间推演「现在到底是什么灯」，而且能摆出第四格。
+
+### H.2 改成一个选择器
+
+**激活：常驻 / 触发 / 关闭**（`SegmentRow`，行右端三段，一次点到）。
+
+写回时拆回两个字段（`ChatBookSheet.withMode`）：
+
+- 常驻 → `enabled = true, constant = true`
+- 触发 → `enabled = true, constant = false`
+- 关闭 → `enabled = false`，**`constant` 不动**：原来常驻的条目重新打开还是常驻，不会自己变成关键词触发。
+
+JSON 仍然写两个字段，`edited()` / `diff` 未改，导入导出无损。
+
+### H.3 字段随状态出现
+
+「启用次要关键词逻辑」与「次要关键词逻辑」只在**触发**时出现；常驻和关闭下不显示。
+值留在 draft 里，不写回也不丢——切回触发时还是原样。
+
+选了触发但主要关键词为空，行下出现一行灰字「没有关键词」。这是状态本身不成立，不是说明文案。
+
+### H.4 灯补第三态
+
+`Lamp(blue, enabled)`：关闭时画成空心圈（发丝线描边），与实心蓝、实心绿并列。
+列表副行在关闭时只说「已关闭 · 279 字」，不再像以前那样写成「常驻 · 279 字 · 已关闭」自相矛盾。
+
+### H.5 验证
+
+- `:app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` 全绿。
+- 真机：`g1-books.png`（入口）、`g2-entry.png`（常驻选中，三段完整无裁切）、
+  `g3-trigger.png`（切触发，次要关键词两行出现）、`g4-off.png`（切关闭，两行消失）、
+  `g5-list.png`（列表三态灯：蓝实心 / 绿实心 / 空心圈）。
+
+---
+
+## 附录 I：通用控件清单对照（用户 22:49 给出的一览表）
+
+清单是移动端通用控件目录，不是待办列表。逐条对着现有页面走一遍，结论分三类：已经有对口的件、这个产品用不上、确实缺。
+
+### I.1 已经有，且已经是「对口的那个」
+
+| 清单项 | 本 App 的落地 |
+| --- | --- |
+| 底部导航栏 | `Chrome.NavBar`（60dp，选中项压一条短线，不做胶囊） |
+| 顶部应用栏 | `Chrome.PageHeader`（起首线 + 衬线标题 + 返回 + 页面级操作） |
+| 导航抽屉 | 主页 `ModalNavigationDrawer` + `SettingsDrawer` |
+| 标签栏 Tabs | `Chrome.ScrollTabs`（记录表分节、产出的四个阶段） |
+| 主 / 次 / 文本 / 图标按钮 | `PrimaryAction`、`SecondaryAction`、`OutlinedButton`、`IconButton`、`AddRow` |
+| 分段按钮 | `InlineSegments` / `SegmentRow`（2–3 项在行右端，4 项以上换行铺满） |
+| 浮动按钮 | 对话页 `ExtendedFloatingActionButton`（回到最新）、`SmallFloatingActionButton`（回到底部） |
+| 开关 | `GorpSwitch` / `SwitchRow` / `TrailingSwitch` |
+| 单选组 | `InlineSegments`、世界书激活三态 |
+| 复选框 | 世界书批量选择、工作台勾选 |
+| 滑块 | 温度自定义档、插图强度 |
+| 步进器 | `StepperRow`（扫描深度、@D 深度、字号） |
+| 下拉菜单 | `ValueRow`、`SheetTitle` 的 ⋮ |
+| Chip | `FilterChip`（仅筛选语义）、`Tag`（不可点的小方标） |
+| 搜索框 | `SearchBox`（胶囊，带清空） |
+| 列表项 / 卡片 | `GroupRow`（发丝线清单）、`CardTile`（3dp 切角封面） |
+| 分隔线 | `Chrome.Hairline`、`Group` 的上下线 |
+| 折叠面板 | `RevealRow`、`Collapsible` |
+| 骨架屏 | `CardSkeleton` |
+| 进度条 | `SegmentBar`（多步任务）、`CircularProgressIndicator`、`Working` |
+| 底部弹窗 | `CappedSheet`（最高 2/3 屏）、`ModalBottomSheet` |
+| 确认弹窗 | `Confirm` |
+| Snackbar / Toast | 主页 `SnackbarHost`、复制后 Toast |
+| 模态全屏 | `ContentPage` |
+| 侧滑抽屉 | 同上 |
+| 滑动操作 | 主页对话列表 `SwipeToDismiss` |
+| 长按菜单 | 楼层长按菜单（复制 / 选择文字 / 编辑 / 重写 / 配图 / 评审 / 分支 / 删除，按组划线） |
+
+### I.2 这个产品用不上
+
+- **轮播图 / 分页指示器**：没有 banner 位，首页是目录不是信息流。
+- **评分控件**：没有评价场景。
+- **密码 / 验证码输入框**：不登录；API Key 是本地存的配置项，用普通输入框加显隐就够，分格验证码没有对应流程。
+- **滚轮 Picker / 多级联动**：没有日期、时间、省市区这类层级取值。唯一的数值型边界（上下文长度、最大输出）用输入框 + 常用档胶囊更直接。
+- **头像 / 头像组**：身份由角色卡封面承担，没有多人协作。
+- **工具提示**：移动端 tooltip 要长按触发，而长按在本 App 里已经分配给楼层菜单；同一手势两种语义会打架。
+- **下拉刷新**：对话、角色卡、插图全部落在本地库，没有可拉取的远端分页。生图任务是本地队列推进，刷新不会让它更快。
+- **导航侧栏 Rail**：一级入口只有三个，平板横屏用底栏也不挤；加 rail 属于为形态而形态。
+- **拖拽排序**：世界书条目的现有排序是「字数 / 名称 / 触发词」的查看排序，数据层没有可调整的注入序号，做拖拽等于凭空造一个字段。
+
+### I.3 这次补上的三个
+
+三处都是「功能在、但缺一个对口的件」，不是新功能。
+
+1. **`Chrome.Blank` 空状态**：原来五处空态都是屏幕正中一行灰字，读得懂但走不出去。改成起首线 + 衬线标题 + 轮廓胶囊出口。
+   已接：对话（→ 挑一张角色卡）、角色卡（→ 导入角色卡）、工作台（→ 导入角色卡）、图库（→ 在对话里配图）。
+2. **`Chrome.Notice` 页内常驻提示**：和 Snackbar 分工——一次性的「已复制」照旧一闪而过；「模型未配置」这种不解决就没法用的状态常驻在顶栏下方，右侧直接给出口。
+3. **`Chrome.CountBadge` 数字角标**：挂在「回到底部」的小钮上。上翻看旧楼时新落了几楼，钮上直接标出来。
+
+### I.4 验证
+
+- `:app:compileDebugKotlin :app:assembleDebug` 通过。
+- 空状态与角标需构造数据（清库或删卡）才能看到，本轮只做代码级验证；Notice 的显示条件是 `settings.config.ready == false`。
+
+### I.5 复验这一轮（23:05 之后）
+
+- **模型编辑面板**：类型五段完整，顶部（圆角 + 10dp）不再裁上沿。截图 `docs/ui-verify/j2-model-edit.png`。
+  面板内容一屏放下（五段 / 连接 / 地址 / Key / 协议 / 模型 / 上下文 + 最大输出 / 常用档 / 思考 / 温度 / 检测 / 动作），没有滚动条。
+- **顶栏 ⋮ 菜单**：十三项原来一列排到底，靠图标分不出类。按「看内容 / 读法 / 排查 / 带走 / 结构」压了四条发丝线分五段，
+  顺序也按段重排（插图库从末尾提到内容段，导出两项并到一起）。截图 `j4-menu.png`。
+- **插图提示词**：详情页顶部提示词原来固定两行、溢出省略号，英文提示词看不全也没法复制。
+  改成点一下铺开到八行、再点收起，长按整条复制（Toast「已复制」）。点击不会穿透到「点图关闭」。截图 `j6-detail.png`。
+- **搜索无结果的空状态**：角色卡页搜不到时原来是一片空白。改为 `Blank("没有匹配的角色卡", action = "清除条件")`，
+  一次点击清掉关键词和标签、回到全部。截图 `j9-blank.png`（空态）、`j11-cleared.png`（恢复后）。
+- 编译 / 单测 / 打包全绿。
+
+## 附录 J：全页走查的 A/B/C 三类问题与处置（2026-11-06 23:00–次日 00:40）
+
+走查报告在 `docs/ui-verify/walkthrough-2026-11-06.md`（逐页截图 + 每条问题的现象与建议），
+处置清单在同一文件第七节。这里只记与需求/规范相关的判断，便于下次审计接续。
+
+### J.1 两处「看起来是正则，实际是渲染」的 bug
+
+- `</details>` 漏进正文的正则在 `chat/CardRegex.kt` 里改好了，真机却照样显示。原因是 `ChatScreen` 有一条兜底路径
+  把整段 Mvu 内容塞进单个 `Segment.Text`，完全不经过切分函数。**结论：改清洗函数时必须把所有渲染入口都数一遍**，
+  这个 App 里正文有两个入口（正常块渲染 + 兜底渲染），只改一个等于没改。
+- 卡里的换行是 CRLF。`split('\n')` 之后每行带 `\r`，任何以 `$` 收尾的行级判定都会失效。
+  `CardRegex.segments()` 现在入口处统一归一。**结论：凡是对卡文本做行级判断的地方，先归一 CRLF。**
+
+### J.2 搜索应按「屏幕上能读到的字」建索引
+
+隐藏块（`think` / `plan` / 面板标签）原来能被搜到，搜出来点进去又看不到那行字。
+`chat/FloorSearch.kt` 的 `visible()` 现在走 `Tags.display()` 再收空白，`ChatEngine.searchFloors`
+多取一倍候选、逐楼转可见文本后判定与切片。这条同时满足「搜索结果里不应出现用户读不到的内容」。
+
+### J.3 一条报告判断有误，未改代码
+
+B7 说画风列表没有选中标记。核实后：画风不是全局单选，设置页是模板库（点行进编辑器），
+每个对话用哪个画风在「卡片设置 → 画风」里定。加选中态会造出一层不存在的语义，因此不改。
+**引申为规则：报告里「少了某个标记」的判断，先确认那个「当前值」在数据层是否真的存在。**
+
+### J.4 计数与单位（用户反复提过的两类）
+
+- 三位以上数字要给单位与主语（`输入 1.5k tok · 输出 300 tok · 缓存命中 80%`），不能只写 `377k 20k 3m3s`。
+- 两个数并排时必须能看出谁是分子分母（`已开 58 / 180`、`筛出 12 / 35 条`），否则就是一行看不懂的裸数字。
+
+### J.5 一屏与长页面
+
+本轮又确认一次：非内容类页面（设置九页、工具箱、检定、工作台抽屉）都要一屏放下，
+格子里的文字要压到不截断为止（工作台用量从三组数字压成 `377k → 20k tok · 3m3s`）。
+内容类（正文、世界书条目、表格记录）才允许滚动。

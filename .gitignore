@@ -41,6 +41,13 @@ google-services.json
 # 参考资料、测试数据等本地缓存（含示例卡、dsh/TavernDB 资料）
 .cache/
 
+# 走查截图、录屏、uiautomator dump（本地验证产物，只留 md 报告）
+docs/**/*.png
+docs/**/*.mp4
+docs/**/u.xml
+docs/e2e/*.txt
+docs/ui-verify/measure_panel.py
+
 # 用户的私有素材：预设、角色卡、TavernDB 模板、插图配置
 /*.png
 /*.json
