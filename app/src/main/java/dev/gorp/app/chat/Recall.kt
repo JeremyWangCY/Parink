@@ -65,6 +65,18 @@ object Recall {
         return Result(items, unknown)
     }
 
+    /**
+     * 召回的日志一行：构思没写 `<recall>`、写了空的、认出几条（和认不出的）。[on] 为 false（没有按行的表格，
+     * 提示词里也没要求写）时 null。
+     */
+    fun report(on: Boolean, raw: String?, result: Result): String? = when {
+        !on -> null
+        raw == null -> "构思没写 <recall>"
+        result.items.isEmpty() && result.unknown.isEmpty() -> "构思召回为空"
+        else -> "构思召回 ${result.items.size} 条：" + result.items.joinToString("、") { it.key }.ifEmpty { "（无）" } +
+            result.unknown.takeIf { it.isNotEmpty() }?.joinToString("、", "；认不出：").orEmpty()
+    }
+
     fun of(reply: String?, entries: List<TableLights.Entry>): Result = resolve(parse(reply?.let(::tag)), entries)
 
     /** 给正文的一段：构思挑出来的记忆全文，按表合并。没有就是 null。 */
