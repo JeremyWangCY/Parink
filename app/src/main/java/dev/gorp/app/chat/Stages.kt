@@ -109,10 +109,13 @@ object Stages {
         },
     )
 
-    /** [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。 */
+    /**
+     * [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。
+     * [round] 是开场白之后的第几轮（0 表示不知道）：表规则里「首轮」「开局」这类按轮次的要求靠它才知道这一轮该不该照做。
+     */
     fun update(
         context: Context, sheets: List<Sheet>, data: TableData, story: String, guide: String?, feedback: String?,
-        entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false,
+        entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false, round: Int = 0,
     ): Prompt = stage(
         UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
@@ -122,11 +125,20 @@ object Stages {
         },
         context, null,
         buildString {
-            append("【任务：根据新正文更新记录表】\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
+            append("【任务：根据新正文更新记录表】\n")
+            roundNote(round)?.let { append(it).append('\n') }
+            append("\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
         },
     )
+
+    /** 填表时告诉模型这是第几轮；第一轮额外点明表规则里写给首轮 / 开局的要求这一轮要照做。 */
+    fun roundNote(round: Int): String? = when {
+        round <= 0 -> null
+        round == 1 -> "【本轮】开场白之后的第 1 轮（首轮）：表格规则里写给「首轮」「开局」「第一轮」的要求，这一轮要照做。"
+        else -> "【本轮】开场白之后的第 $round 轮。"
+    }
 
     fun summary(
         context: Context,
