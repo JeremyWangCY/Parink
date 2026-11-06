@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.BookEdits
+import dev.gorp.app.chat.InitFlow
 import dev.gorp.app.chat.Workbench
 import dev.gorp.app.chat.Workbench.Step
 import dev.gorp.app.data.card.CardProfiles
@@ -210,21 +211,35 @@ private fun StepTile(run: Workbench.Run, status: Workbench.Status, step: Step, e
     // 用量小字跟在步骤下面；展开的一步再写正在做的事或错在哪。
     val spent = listOfNotNull(run.spent[step.name]?.let(::short), run.issues[step.name]?.let(::tally)).joinToString(" · ").ifEmpty { null }
     val note = if (!expanded) spent
-    else listOfNotNull(spent, if (current && status.running) status.action else run.errors[step.name] ?: status.error?.takeIf { current }).joinToString(" · ").ifEmpty { null }
+    else listOfNotNull(spent, if (current && status.running) status.action else errorOf(run, step) ?: status.error?.takeIf { current }).joinToString(" · ").ifEmpty { null }
     StatusTile(step.label, state(run, status, step), detail(run, step), note, expanded, enabled = done(run, step) && step != Step.SAVE, modifier = modifier, onClick = onView)
 }
 
 /** 产出弹层要对照的原卡和原模板。 */
 private class Origin(val card: CharacterCard?, val template: List<Sheet>)
 
-/** 各步改了什么：世界书、正则、记录表、开场白逐条对照原卡；没有可对照的返回 null。 */
-private fun changes(run: Workbench.Run, origin: Origin, step: Step): List<StepChanges.Change>? = when (step) {
-    Step.BOOK -> run.book?.ifEmpty { null }?.let { StepChanges.book(origin.card?.book?.entries.orEmpty(), it, run.before?.book.orEmpty()) }
-    Step.REGEX -> run.regex?.let { StepChanges.regex(run.before?.regex ?: origin.card?.extensions?.get("regex_scripts") as? JsonArray, it) }
-    Step.SHEETS -> run.sheetPlan?.takeIf { run.sheets != null }?.let { StepChanges.sheets(it, run.before?.sheets ?: origin.template, run.sheets) }
-    Step.OPENING -> run.openings?.let { StepChanges.openings(origin.card?.openings.orEmpty(), it, run.before?.openings.orEmpty()) }
-    else -> null
-}
+/** 世界书、正则、记录表、开场白各自改了什么，逐条对照原卡；没有可对照的那块不出现。 */
+private fun parts(run: Workbench.Run, origin: Origin): Map<String, List<StepChanges.Change>> = listOfNotNull(
+    run.book?.ifEmpty { null }?.let { "世界书" to StepChanges.book(origin.card?.book?.entries.orEmpty(), it, run.before?.book.orEmpty()) },
+    run.regex?.let { "正则" to StepChanges.regex(run.before?.regex ?: origin.card?.extensions?.get("regex_scripts") as? JsonArray, it) },
+    run.sheetPlan?.takeIf { run.sheets != null }?.let { "表" to StepChanges.sheets(it, run.before?.sheets ?: origin.template, run.sheets) },
+    run.openings?.let { "开场白" to StepChanges.openings(origin.card?.openings.orEmpty(), it, run.before?.openings.orEmpty()) },
+).toMap()
+
+/** 一步合了哪几块：正则一步连开场白一起改。 */
+private val STEP_PARTS = mapOf(Step.BOOK to listOf("世界书"), Step.REGEX to listOf("正则", "开场白"), Step.SHEETS to listOf("表"))
+
+/** 一步的改动；这一步没有可对照的块返回 null。 */
+private fun changes(parts: Map<String, List<StepChanges.Change>>, step: Step): List<StepChanges.Change>? =
+    STEP_PARTS[step]?.mapNotNull { parts[it] }?.ifEmpty { null }?.flatten()
+
+/** 一步合并了几块，各块单独记的错误键。 */
+private val ERROR_PARTS = mapOf(Step.SHEETS to listOf(InitFlow.GUIDE_PART), Step.REGEX to listOf(InitFlow.TUNE_STEP, InitFlow.OPENING_PART))
+
+/** 一步和它各块的错误，合成一行；都没有是 null。 */
+private fun errorOf(run: Workbench.Run, step: Step): String? =
+    (listOf(step.name) + ERROR_PARTS[step].orEmpty()).mapNotNull { key -> run.errors[key]?.let { if (key == step.name) it else "$key：$it" } }
+        .joinToString("；").ifEmpty { null }
 
 /** 一步的产出：顶上切换步骤和改动汇总，中间可滚动，底下复制、编辑（阶段要求和结构分析）、关闭。 */
 @Composable
@@ -245,10 +260,11 @@ private fun StepOutput(
             )
         }
     }
-    val all = remember(run, origin) { STEPS.associateWith { changes(run, origin, it) } }
-    val summary = StepChanges.summary(listOf("世界书" to Step.BOOK, "正则" to Step.REGEX, "表" to Step.SHEETS, "开场白" to Step.OPENING).map { (name, s) -> name to all[s].orEmpty() })
+    val split = remember(run, origin) { parts(run, origin) }
+    val all = remember(split) { STEPS.associateWith { changes(split, it) } }
+    val summary = StepChanges.summary(listOf("世界书", "正则", "表", "开场白").map { it to split[it].orEmpty() })
     val fields = profile?.let { fields(it, step) }
-    val copy = all[step]?.let { problems(run, step) + StepChanges.describe(it) + log(run, step) } ?: view(run, profile, step)
+    val copy = all[step]?.let { problems(run, step) + StepChanges.describe(it) + extra(run, profile, step) + log(run, step) } ?: view(run, profile, step)
     OutputSheet(
         steps, step, label = { it.label }, onSelect = { step = it }, tabsEnabled = draft == null,
         summary = summary, footnote = run.spent[step.name]?.brief().orEmpty(), onDismiss = onDismiss,
@@ -269,7 +285,7 @@ private fun StepOutput(
         val counted = issues?.let(::tally)
         if (issues != null && counted != null) Block(counted, MaterialTheme.colorScheme.error) {
             issues.messages.asReversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        } else run.errors[shown.name]?.let { ErrorLine(it, maxLines = Int.MAX_VALUE) }
+        } else errorOf(run, shown)?.let { ErrorLine(it, maxLines = Int.MAX_VALUE) }
         val changes = all[shown]
         when {
             values != null && fields != null && shown == step -> fields.forEachIndexed { index, (name, _) ->
@@ -278,18 +294,21 @@ private fun StepOutput(
                     label = { Text(name) }, minLines = 3, textStyle = MaterialTheme.typography.bodySmall,
                 )
             }
-            changes != null -> {
-                if (changes.isEmpty()) Faint("没有改动")
-                // 改了的排前面，保留的放最后。
-                changes.sortedBy { it.mark == StepChanges.Mark.KEEP }.forEach { ChangeItem(it) }
-            }
-            shown == Step.SHEETS && run.sheets != null -> run.sheets.forEach { SheetCard(it) }
-            // 验收含回修：先是现在的验收结果，再按轮列回修。
+            // 验收含回修：先是现在的验收结果（没证据的不过项是灰色建议），再按轮列回修。
             shown == Step.VERIFY && run.review != null -> {
-                run.review.sortedBy { it.pass }.forEach { CheckItem(it.pass, it.item, it.note) }
+                run.review.sortedBy { if (!it.pass) 0 else if (it.advice) 1 else 2 }.forEach { CheckItem(it.pass, it.item, it.note, it.advice) }
                 if (run.fixes.isNotEmpty()) Rounds(run.fixes)
             }
-            else -> BodyText(body(run, profile, shown))
+            else -> {
+                if (changes != null) {
+                    if (changes.isEmpty()) Faint("没有改动")
+                    // 改了的排前面，保留的放最后。
+                    changes.sortedBy { it.mark == StepChanges.Mark.KEEP }.forEach { ChangeItem(it) }
+                } else if (shown == Step.SHEETS && run.sheets != null) run.sheets.forEach { SheetCard(it) }
+                // 有改动对照时正文只放这一步另外产出的那块（阶段要求）；没对照就整段正文。
+                if (changes == null && shown != Step.SHEETS) BodyText(body(run, profile, shown))
+                else extra(run, profile, shown).trim().takeIf(String::isNotEmpty)?.let { Block(if (shown == Step.SHEETS) "阶段要求" else null) { BodyText(it) } }
+            }
         }
         run.log[shown.name]?.takeIf { it.isNotEmpty() }?.let { lines -> Block("过程") { lines.forEach { Faint("· $it") } } }
     }
@@ -318,26 +337,44 @@ private fun Rounds(fixes: List<Workbench.Fix>) {
     }
 }
 
-/** 能改的产出：阶段要求四段、结构分析，改的是存下的改造结果。 */
+/** 能改的产出：阶段要求四段（在记录表一步）、结构分析（在读卡分析一步），改的是存下的改造结果。 */
 private fun fields(profile: CardProfiles.Profile, step: Step): List<Pair<String, String>>? = when (step) {
-    Step.GUIDE -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "总结" to profile.summary, "评审" to profile.reviewGuide)
-    Step.ANALYZE -> listOf("结构分析" to profile.analysis)
+    Step.SHEETS -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "总结" to profile.summary, "评审" to profile.reviewGuide)
+    Step.READ -> listOf("结构分析" to profile.analysis)
     else -> null
 }
 
 private fun apply(profile: CardProfiles.Profile, step: Step, values: List<String>): CardProfiles.Profile = when (step) {
-    Step.GUIDE -> profile.copy(plan = values[0], write = values[1], update = values[2], summary = values[3], reviewGuide = values[4])
-    Step.ANALYZE -> profile.copy(analysis = values[0])
+    Step.SHEETS -> profile.copy(plan = values[0], write = values[1], update = values[2], summary = values[3], reviewGuide = values[4])
+    Step.READ -> profile.copy(analysis = values[0])
     else -> profile
 }
 
-/** 正文：存过的阶段要求、结构分析以改造结果为准（可能手改过）。 */
-private fun body(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String = when {
-    profile != null && step == Step.GUIDE -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}" + profile.reviewGuide.takeIf(String::isNotBlank)?.let { "\n\n【评审】\n$it" }.orEmpty()
-    profile != null && step == Step.ANALYZE -> profile.analysis
-    step == Step.SHEETS -> run.sheets?.joinToString("\n\n") { sheet ->
-        sheet.name + "\n" + sheet.schema.columns.filter { it.name != "row_id" }.joinToString("、") { it.label } + sheet.note.trim().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
-    } ?: output(run, step)
+/** 阶段要求全文：存过的以改造结果为准（可能手改过）。 */
+private fun guideText(run: Workbench.Run, profile: CardProfiles.Profile?): String = when {
+    profile != null && profile.write.isNotBlank() -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}" + profile.reviewGuide.takeIf(String::isNotBlank)?.let { "\n\n【评审】\n$it" }.orEmpty()
+    else -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
+}
+
+/** 有改动对照时另外要列的正文：记录表一步的阶段要求；别的步没有。 */
+private fun extra(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String = when (step) {
+    Step.SHEETS -> guideText(run, profile).takeIf(String::isNotBlank)?.let { "\n\n【阶段要求】\n$it" }.orEmpty()
+    else -> ""
+}
+
+/** 正文：结构分析以改造结果为准（可能手改过），后面跟验收清单和被拦下的额外项。 */
+private fun body(run: Workbench.Run, profile: CardProfiles.Profile?, step: Step): String = when (step) {
+    Step.READ -> listOfNotNull(
+        (profile?.analysis?.takeIf(String::isNotBlank) ?: run.analysis)?.takeIf(String::isNotBlank),
+        run.contract?.let { "【验收清单】\n" + Workbench.describe(it) },
+        run.dropped.takeIf { it.isNotEmpty() }?.joinToString("\n", "【没采纳的额外项】\n") { "· ${it.item}（${it.why}）" },
+    ).joinToString("\n\n").ifEmpty { output(run, step) }
+    Step.SHEETS -> listOfNotNull(
+        run.sheets?.joinToString("\n\n") { sheet ->
+            sheet.name + "\n" + sheet.schema.columns.filter { it.name != "row_id" }.joinToString("、") { it.label } + sheet.note.trim().takeIf(String::isNotEmpty)?.let { "\n$it" }.orEmpty()
+        },
+        guideText(run, profile).takeIf(String::isNotBlank)?.let { "【阶段要求】\n$it" },
+    ).joinToString("\n\n").ifEmpty { output(run, step) }
     else -> output(run, step)
 }
 
@@ -352,7 +389,7 @@ private fun problems(run: Workbench.Run, step: Step): String {
     val issues = run.issues[step.name]
     val counted = issues?.let(::tally)
     if (issues != null && counted != null) return counted + issues.messages.joinToString("") { "\n✗ $it" } + "\n\n"
-    return run.errors[step.name]?.let { "✗ $it\n\n" }.orEmpty()
+    return errorOf(run, step)?.let { "✗ $it\n\n" }.orEmpty()
 }
 
 /** 「出错 2 次 · 重试 1 次」；都没有时为 null。 */
@@ -371,58 +408,60 @@ private fun short(spent: Spent): String {
 }
 
 /** 跳过的步骤，或验收还有未过项。 */
-private fun bad(run: Workbench.Run, step: Step) = step.name in run.errors || (step == Step.VERIFY && run.review?.any { !it.pass } == true)
+private fun bad(run: Workbench.Run, step: Step) = errorOf(run, step) != null || (step == Step.VERIFY && run.review?.any { !it.pass } == true)
 
 private val STEPS = Step.entries.filter { it != Step.CUSTOM }
 
 private fun done(run: Workbench.Run, step: Step) = when (step) {
     Step.INVENTORY -> run.inventory != null
-    Step.CONTRACT -> run.contract != null
     Step.VERIFY -> run.review != null
-    Step.READ -> run.total > 0 && run.notes.size >= run.total
-    Step.ANALYZE -> run.analysis != null
-    Step.GUIDE -> run.guidance != null
-    Step.SHEETS -> run.sheetsDone
+    Step.READ -> run.analysis != null && run.contract != null
+    Step.SHEETS -> run.sheetsDone && run.guidance != null
     Step.BOOK -> run.bookDone
-    Step.REGEX -> run.regexDone
-    Step.OPENING -> run.openingsDone
+    Step.REGEX -> run.regexDone && run.openingsDone
     Step.SAVE -> run.saved
     Step.CUSTOM -> false
 }
 
 private fun detail(run: Workbench.Run, step: Step): String? = when (step) {
     Step.INVENTORY -> run.inventory?.type
-    Step.READ -> when (run.readMode) {
-        Workbench.READ_WHOLE -> "全文"
-        Workbench.READ_INDEX -> "目录 · 读 ${run.readEntries.size} 条"
-        else -> if (run.total > 0) "${run.notes.size}/${run.total}" else null
+    Step.READ -> listOfNotNull(
+        when (run.readMode) {
+            Workbench.READ_WHOLE -> "全文"
+            Workbench.READ_INDEX -> "目录 · 读 ${run.readEntries.size} 条"
+            else -> null
+        },
+        run.contract?.let { "${it.accept.size} 项验收" },
+    ).joinToString(" · ").ifEmpty { null }
+    Step.VERIFY -> run.review?.let { review ->
+        val left = review.count { !it.pass }
+        val advice = review.count { it.advice }
+        (if (left == 0) "全部通过" else "$left 项未过") + advice.takeIf { it > 0 }?.let { " · $it 条建议" }.orEmpty() +
+            run.fixes.size.takeIf { n -> n > 0 }?.let { n -> " · 回修 $n 轮" }.orEmpty()
     }
-    Step.CONTRACT -> run.contract?.let { "${it.accept.size} 项验收" }
-    Step.VERIFY -> run.review?.count { !it.pass }?.let { (if (it == 0) "全部通过" else "$it 项未过") + run.fixes.size.takeIf { n -> n > 0 }?.let { n -> " · 回修 $n 轮" }.orEmpty() }
     Step.SHEETS -> "没成，沿用模板".takeIf { Step.SHEETS.name in run.errors } ?: run.sheets?.let { "${it.size} 张" } ?: "不填表".takeIf { run.sheetsDone }
         ?: run.sheetPlan?.count { it.action == "edit" || it.action == "new" }?.let { "${run.sheetDraft.size}/$it" }
     Step.BOOK -> "没成，不改".takeIf { Step.BOOK.name in run.errors } ?: run.book?.ifEmpty { null }?.let { "改 ${it.size} 处" } ?: "不改".takeIf { run.bookDone }
-    Step.REGEX -> "没成，沿用".takeIf { Step.REGEX.name in run.errors } ?: run.regex?.let { "${it.size} 条" } ?: "沿用".takeIf { run.regexDone }
-    Step.OPENING -> run.openings?.let { "改 ${it.size} 个" } ?: "不用改".takeIf { run.openingsDone }
+    Step.REGEX -> listOfNotNull(
+        "正则没成，沿用".takeIf { Step.REGEX.name in run.errors } ?: run.regex?.let { "${it.size} 条" } ?: "沿用".takeIf { run.regexDone },
+        run.openings?.let { "开场白 ${it.size} 个" },
+    ).joinToString(" · ").ifEmpty { null }
     Step.SAVE -> run.model.takeIf { run.saved }
     else -> null
 }
 
 private fun output(run: Workbench.Run, step: Step): String = when (step) {
     Step.INVENTORY -> run.inventory?.let { Workbench.describe(it) }.orEmpty()
-    Step.CONTRACT -> run.contract?.let { Workbench.describe(it) }.orEmpty()
-    Step.VERIFY -> run.review?.sortedBy { it.pass }?.joinToString("\n") { (if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty() +
+    Step.VERIFY -> run.review?.sortedBy { if (!it.pass) 0 else if (it.advice) 1 else 2 }?.joinToString("\n") { (if (it.advice) "· 建议：" else if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty() +
         rounds(run.fixes).takeIf(String::isNotEmpty)?.let { "\n\n【回修】\n$it" }.orEmpty()
+    // 旧的分批读卡留下的笔记，老运行还能看。
     Step.READ -> run.notes.mapIndexed { index, note -> "【${index + 1}】\n$note" }.joinToString("\n\n")
-    Step.ANALYZE -> run.analysis.orEmpty()
-    Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
     Step.BOOK -> run.book?.ifEmpty { null }?.let(BookEdits::describe) ?: "不改"
     Step.REGEX -> run.regex?.joinToString("\n") { item ->
         val obj = item as? JsonObject
         fun str(key: String) = (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
         "· ${str("scriptName")}  ${str("findRegex").take(80)}"
-    } ?: "卡没有正则"
-    Step.OPENING -> run.openings?.entries?.joinToString("\n\n") { "【${it.key}】\n${it.value}" } ?: "开场白不用改"
+    }.let { regex -> listOfNotNull(regex ?: "卡没有正则", run.openings?.entries?.joinToString("\n\n", "【开场白】\n") { "【${it.key}】\n${it.value}" }).joinToString("\n\n") }
     else -> ""
 }
 
