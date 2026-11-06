@@ -398,10 +398,10 @@ class InitFlow(
             val kept = mutableListOf<String>()
             val dropped = mutableListOf<Dropped>()
             items.map(String::trim).filter(String::isNotEmpty).distinct().forEach { item ->
-                val why = OUT_OF_SCOPE.firstOrNull { it.second(item) }?.first
+                val why = "固定验收项里已经有了".takeIf { item in fixed }
+                    ?: OUT_OF_SCOPE.firstOrNull { it.second(item) }?.first
                     ?: "一条只管一件事".takeIf { Regex("[；;]").containsMatchIn(item) }
                     ?: "要点名具体对象（条目「名字」或 #序号、表名、正则「名字」）".takeIf { !NAMED.containsMatchIn(item) }
-                    ?: "固定验收项里已经有了".takeIf { item in fixed }
                     ?: "最多追加 $EXTRA_LIMIT 条".takeIf { kept.size >= EXTRA_LIMIT }
                 if (why == null) kept += item else dropped += Dropped(item, why)
             }
@@ -531,7 +531,7 @@ class InitFlow(
         private val VARIABLE_READ = listOf(
             { name: String -> Regex("getvar\\(\\s*['\"](?:stat_data\\.)?${Regex.escape(name)}(?:['\".\\[])") },
             { name: String -> Regex("stat_data\\s*(?:\\.\\s*${Regex.escape(name)}\\b|\\[\\s*['\"]${Regex.escape(name)}['\"])") },
-            { name: String -> Regex("\\{\\{\\s*(?:getvar::)?${Regex.escape(name)}(?:[.}\\s])") },
+            { name: String -> Regex("\\{\\{\\s*(?:getvar::)?${Regex.escape(name)}(?:[.\\}\\s])") },
         )
 
         /** 条目内容读不读这个顶层变量（getvar、stat_data.xxx、{{xxx}}）。 */
