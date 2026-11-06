@@ -13,7 +13,8 @@ import dev.gorp.app.data.story.StagePresets
 /**
  * 正文前后的辅助阶段：构思、评审、填表、总结。每个阶段可以单独选模型，提示词都按同一个顺序拼（前缀稳定，缓存好命中）：
  * system = 基础提示词 → 阶段预设里开着的条目 → 本卡要求 → 这一阶段固定的规则；
- * 消息 = 人物卡和常驻世界书（构思再加世界书目录）【断点】→ 最近的正文【断点】→ 本轮触发的条目和任务。
+ * 消息 = 人物卡和不含 EJS 的常驻世界书（构思再加世界书目录）【断点】→ 最近的正文【断点】→ 含 EJS 的常驻条目、本轮触发的条目和任务。
+ * 原则：稳定的在前，每轮可能变的放在历史之后。
  * ST 预设只归正文，这里不用。
  */
 object Stages {
@@ -28,14 +29,15 @@ object Stages {
 保留事件因果、人物关系和状态的变化、悬而未决的伏笔，以及关键对白的要义；不评价，不推测后续。"""
 
     /**
-     * 阶段的上下文，按稳定程度分三段：[stable] 人物卡和常驻世界书，整局不变；[history] 最近的正文，只往后长；
-     * [triggered] 本轮关键词触发的世界书（只有构思带），每轮都变，放在最后。
+     * 阶段的上下文，按稳定程度分段：[stable] 人物卡和不含 EJS 的常驻世界书，整局不变；[history] 最近的正文，只往后长；
+     * [dynamic] 含 EJS 的常驻条目（渲染结果随变量每轮可能变，进稳定前缀会让缓存失效）；
+     * [triggered] 本轮关键词触发（只有构思带）和模板 activewi 只读拉进来的世界书。后两段放在历史之后。
      */
-    data class Context(val stable: String, val history: String? = null, val triggered: String? = null, val conditional: String? = null)
+    data class Context(val stable: String, val history: String? = null, val triggered: String? = null, val conditional: String? = null, val dynamic: String? = null)
 
     /**
      * [entryTexts] 是已经渲染好的条目文本（见 [EjsAuxiliary]），[cardText] 是渲染好的人物卡字段；
-     * 没给的部分按宏展开后取静态文字，条目里残留的 EJS 一律去掉，不把源码交给模型。
+     * 没给的部分按宏展开后按 [EjsAuxiliary.plain] 降级（带控制流的整条跳过），不把源码交给模型。
      */
     fun context(
         card: CharacterCard, macros: Macros, constant: List<WorldEntry>, turns: List<Turn>, userName: String, triggered: List<WorldEntry> = emptyList(),
@@ -47,7 +49,10 @@ object Stages {
         } else {
             EjsAuxiliary.plain(macros.render(WorldBook.content(entry))).takeIf(String::isNotBlank)
         }
-        val constantTexts = constant.mapNotNull(::entryText)
+        // 按原文（宏展开后）有没有 EJS 分：没有的整局不变，进稳定前缀；有的挪到历史之后。
+        val (dynamicEntries, staticEntries) = constant.partition { EjsAuxiliary.hasEjs(macros.render(WorldBook.content(it))) }
+        val constantTexts = staticEntries.mapNotNull(::entryText)
+        val dynamicTexts = dynamicEntries.mapNotNull(::entryText)
         val triggeredTexts = triggered.mapNotNull(::entryText)
         val conditionalTexts = conditional.mapNotNull(::entryText)
         val cardBody = cardText ?: EjsAuxiliary.plain(macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n")))
@@ -59,6 +64,7 @@ object Stages {
             turns.takeIf { it.isNotEmpty() }?.let { "【最近的正文】\n" + transcript(it, card.name, userName) },
             triggeredTexts.takeIf { it.isNotEmpty() }?.let { "【本轮世界书】\n" + it.joinToString("\n\n") },
             conditionalTexts.takeIf { it.isNotEmpty() }?.let { "【当前状态相关设定】\n" + it.joinToString("\n\n") },
+            dynamicTexts.takeIf { it.isNotEmpty() }?.let { "【常驻世界书（随状态变化）】\n" + it.joinToString("\n\n") },
         )
     }
 
@@ -203,7 +209,7 @@ object Stages {
 
     /**
      * 拼阶段提示词：system = [system] + 开着的条目 + [guide]（本卡要求）+ [rules]（这一阶段每轮一样的规则）；
-     * 消息依次是稳定部分（加 [catalog]）、历史、本轮触发的条目和任务。前两条打缓存断点。
+     * 消息依次是稳定部分（加 [catalog]）、历史、含 EJS 的常驻条目、本轮触发的条目和任务。前两条打缓存断点。
      */
     fun stage(system: String, entries: List<StagePresets.Entry>, guide: String?, rules: String?, context: Context, catalog: String?, task: String): Prompt = Prompt(
         listOfNotNull(system, StagePresets.block(entries), guide?.takeIf(String::isNotBlank), rules?.takeIf(String::isNotBlank)).joinToString("\n\n"),
@@ -212,7 +218,7 @@ object Stages {
             // 条件条目变量变了才变：在稳定部分之后、历史之前。
             context.conditional?.let { PromptMessage("user", it) },
             context.history?.let { PromptMessage("user", it, cache = true) },
-            PromptMessage("user", listOfNotNull(context.triggered, task).joinToString("\n\n")),
+            PromptMessage("user", listOfNotNull(context.dynamic, context.triggered, task).joinToString("\n\n")),
         ),
     )
 

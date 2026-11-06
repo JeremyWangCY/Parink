@@ -53,14 +53,17 @@ EJS 只在三处被渲染：正文组装（`PromptBuilder.compose`）、楼层�
 ## 四、测试
 
 - `EjsAuxiliaryTest`：成功渲染且只持有变量快照、丢弃 variables/activated；沙箱异常降级；条目回显源码时降级；无 EJS 不调用沙箱；无沙箱时整条只剩模板给占位；Stages 兜底不泄漏；未闭合 EJS 截断。
-- `StoryToolsEjsTest`：`read_entries` 返回渲染文本；无渲染器不漏源码；`search_book` 只匹配渲染文本；同一条目只渲染一次。
+- `StoryToolsEjsTest`：`read_entries` 返回渲染文本；无渲染器不漏源码（控制流条目给占位）；`search_book` 只匹配渲染文本；同一条目只渲染一次；N 条 EJS 条目只调用一次渲染器（`search_book` 之后 `read_entries` 复用缓存）；模板本来就渲染成空的不给占位。
+- 2026-11-06 复审补的：`EjsAuxiliaryTest` 的 `plainDropsWholeEntryWithControlFlow` / `plainKeepsStaticTextAroundOutputTagsOnly` / `stageContextSkipsControlFlowEntryInFallback` / `constantEntriesWithEjsGoAfterHistoryToKeepTheCachePrefixStable` / `activatedEntriesAreAppendedReadOnly`；`AgentTest.storyStagesOnlyHaveARunawaySafetyValve`。
 - `WorkbenchTest.initializationTellsTheModelHowToTreatEjs`：四段初始化提示词都带 EJS 边界说明。
 
 ## 五、已知限制（如实记录）
 
-1. **activewi 不生效**：辅助阶段丢弃激活结果，靠 `activewi` 把新条目拉进上下文的 EJS 在这些阶段会缺内容（正文不受影响）。
+1. ~~**activewi 不生效**~~ **已改为只读可见（2026-11-06）**：辅助阶段（构思/评审/填表/总结）拿到 `result.activated` 时，把被激活、且不在本阶段条目里的条目再渲染一次，追加进「本轮世界书」段；不改正文的激活状态、不回写变量。仍有的限制：**只追一层**（被拉进来的条目自己再 `activewi` 的不再拉）；查书工具不看 `activewi`。没有激活时不多跑沙箱。
 2. **setvar 不跨阶段累积**：每个辅助阶段都从同一份楼层快照起算，依赖上一阶段 `setvar` 的模板看到的是旧值。
 3. **`initial_variables` 每次渲染都会在沙箱里跑一遍**（不落盘），有额外耗时。
-4. **降级可能丢内容**：渲染失败只保留静态文字；条目如果故意展示 EJS 源码，会被误判为失败并降级——为「绝不泄漏源码」接受的取舍。
-5. **成本**：有 EJS 的卡每轮最多多 4 次沙箱调用（构思/评审/填表/总结），查书按条目渲染；填表与总结并发时由沙箱 Mutex 串行。
+4. **降级可能丢内容**（2026-11-06 收紧）：渲染失败时，只有输出标签（`<%= %>` / `<%- %>`）和注释的条目去掉标签保留静态文字；**带控制流**（脚本标签里有花括号、`if`/`for` 等）或有未闭合标签的条目**整条不注入**（辅助阶段跳过，查书工具返回占位「（模板渲染失败，这段内容暂时无法读取）」）。以前 `<% if (a) { %>甲<% } else { %>乙<% } %>` 会降级成「甲乙」，前后矛盾，已修。条目如果故意展示 EJS 源码，仍会被误判为失败——为「绝不泄漏源码」接受的取舍。
+5. **成本**：有 EJS 的卡每轮最多多 4 次沙箱调用（构思/评审/填表/总结），有 `activewi` 时该阶段再多 1 次；~~查书按条目渲染~~ **查书改为批量（2026-11-06）**：一个工具实例第一次需要时把所有含 EJS 的条目放进一个沙箱任务，之后 `search_book` / `read_entries` 都命中缓存。填表与总结并发时由沙箱 Mutex 串行。
 6. **插图上下文**（`ImagePlugin`）仍只做 plain 兜底，不渲染 EJS——不泄漏但可能丢内容，未纳入本次范围。
+7. **缓存前缀（2026-11-06 已修）**：含 EJS 的常驻条目渲染结果随变量变，以前放在 `Stages.Context.stable` 里会打破阶段提示词的缓存前缀；现在不含 EJS 的常驻条目留在稳定前缀，含 EJS 的挪到历史之后（`Context.dynamic`，标题「常驻世界书（随状态变化）」，和本轮触发条目、任务放在最后一条消息里，不打断点）。条件条目的位置没动（仍在稳定部分与历史之间）。
+8. **工具次数（2026-11-06 已改，对应审计 P04）**：构思 10 次 / 正文 6 次的硬上限去掉，改成防死循环的安全阀 `Agent.SAFETY_CALLS = 64`；查书工具的安全阀 `Agent.BOOK_CALLS` 从 40 提到 64。模型自己不再调工具就停。工作台（`Workbench`）的上限不在本次范围。

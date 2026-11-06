@@ -152,7 +152,10 @@ class Agent(private val complete: suspend (ModelConfig, Prompt, List<Turn>, List
         const val MAX_CALLS = 24
         private const val ATTEMPTS = 3
         const val RESULT_LIMIT = 8000
-        const val BOOK_CALLS = 40
+        /** 查书工具的安全阀：只防模型死循环，正常用不满（用户要求不限查询次数）。 */
+        const val BOOK_CALLS = 64
+        /** 构思、正文这类不该限查询次数的阶段用的安全阀，同样只防死循环。 */
+        const val SAFETY_CALLS = 64
 
         /** 拼一个工具；[params] 是 名字 → (类型, 说明)，[required] 是必填的名字。 */
         fun tool(
