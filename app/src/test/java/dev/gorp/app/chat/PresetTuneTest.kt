@@ -108,6 +108,24 @@ class PresetTuneTest {
         assertNotNull(PresetTune.personNote(Person.SECOND))
     }
 
+    /**
+     * 初始化写的阶段要求（「人称按 {{person}}」）运行时要换掉：宏原文漏进提示词，模型会照抄进正文。
+     * 不知道人称时也不能留宏原文。
+     */
+    @Test
+    fun personMacroNeverLeaksIntoThePrompt() {
+        val guide = "正文包在 <content> 里，人称按 {{person}}，{{person}}叙述时别跳视角。"
+        assertEquals("正文包在 <content> 里，人称按 第二人称，第二人称叙述时别跳视角。", PresetTune.withPerson(guide, Person.SECOND))
+        val unknown = PresetTune.withPerson(guide, null)
+        assertFalse(unknown, PresetTune.PERSON_MACRO in unknown)
+        assertTrue(unknown, PresetTune.PERSON_UNKNOWN in unknown)
+        // 没调整、也没人称时，预设里的宏同样换掉；没宏的预设原样返回。
+        val preset = preset()
+        assertFalse(PresetTune.PERSON_MACRO in PresetTune.apply(preset, null).prompts.first { it.identifier == "main" }.content)
+        val plain = preset.copy(prompts = preset.prompts.filter { PresetTune.PERSON_MACRO !in it.content })
+        assertTrue(plain === PresetTune.apply(plain, null))
+    }
+
     @Test
     fun oldProfilesAreUntouched() {
         val preset = preset()

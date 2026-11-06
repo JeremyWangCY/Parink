@@ -86,6 +86,12 @@ data class PresetTune(
         /** 人称宏：预设条目里写 `{{person}}`，换成「第一人称」之类。 */
         const val PERSON_MACRO = "{{person}}"
 
+        /** 不知道人称时 `{{person}}` 换成这个：宏原文不能留在提示词里，模型会把它照抄进正文。 */
+        const val PERSON_UNKNOWN = "开场白所用的人称"
+
+        /** 文本里的 `{{person}}` 换成人称（「第一人称」之类）。 */
+        fun withPerson(text: String, who: Person?): String = text.replace(PERSON_MACRO, who?.label ?: PERSON_UNKNOWN)
+
         fun unifyThink(text: String, extra: List<String> = emptyList()): String {
             var out = text
             for (tag in THINK_TAGS + extra) out = out.replace(Regex("""<(/?)\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE), "<$1think>")
@@ -323,9 +329,9 @@ data class PresetTune(
         /** 把优化套到预设上（[person] 是卡设置选的，空就用 tune 里的）。[tune] 为 null 原样返回。 */
         fun apply(preset: Preset, tune: PresetTune?, person: Person? = null): Preset {
             val who = person ?: tune?.person
-            if (tune == null && who == null) return preset
+            if (tune == null && who == null && preset.prompts.none { PERSON_MACRO in it.content }) return preset
             val prompts = preset.prompts.map { item ->
-                val content = (tune?.rewrites?.get(item.identifier) ?: item.content).let { text -> who?.let { text.replace(PERSON_MACRO, it.label) } ?: text }
+                val content = withPerson(tune?.rewrites?.get(item.identifier) ?: item.content, who)
                 item.copy(content = content, enabled = tune?.entries?.get(item.identifier) ?: item.enabled)
             }
             val scripts = preset.scripts.map { script ->
