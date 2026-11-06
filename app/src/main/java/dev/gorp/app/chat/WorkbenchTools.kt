@@ -25,6 +25,8 @@ class WorkbenchTools(
     private val draft: () -> JsonArray?,
     private val bookDraft: () -> List<BookEdits.Edit>? = { null },
     alreadyRead: Set<Int> = emptySet(),
+    /** 改写过的开场白（id → 全文），预览和查显示优先用它；没改写时为 null。 */
+    private val openingDraft: () -> Map<String, String>? = { null },
 ) {
     /** 世界书条目序号 → 它在 [parts] 里的部分编号。 */
     private val entryParts: Map<Int, Int> = parts.withIndex().mapNotNull { (at, part) -> ENTRY.find(part)?.groupValues?.get(1)?.toIntOrNull()?.let { it to at } }.toMap()
@@ -97,16 +99,17 @@ class WorkbenchTools(
     }
 
     val renderOpening = tool(
-        "render_opening", "看第 index 个开场白（从 0 起）在显示时的样子：去掉变量块，套上当前的正则（已改过就用改过的）。" +
+        "render_opening", "看第 index 个开场白（从 0 起）在显示时的样子：去掉变量块，套上当前的正则（开场白和正则已改过就用改过的）。" +
             "变量宏（如 {{体力}}）按开场白里的变量初值展开，和 GoRP 实际显示一致。",
         mapOf("index" to ("integer" to "开场白编号，默认 0")),
         required = emptyList(),
         describe = { "预览开场白 ${it.int("index") ?: 0}" },
     ) { args ->
         val opening = card.openings.getOrNull(args.int("index") ?: 0) ?: throw IllegalArgumentException("共 ${card.openings.size} 个开场白")
+        val text = openingDraft()?.get(opening.id) ?: opening.text
         val scripts = draft()?.let(CardRegex::parse) ?: CardRegex.scripts(card)
-        val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(bookCard(), opening.text)))
-        Tags.display(CardRegex.apply(Mvu.strip(opening.text), scripts, user = false, depth = 0, display = true, macros)).take(PREVIEW)
+        val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(bookCard(), text)))
+        Tags.display(CardRegex.apply(Mvu.strip(text), scripts, user = false, depth = 0, display = true, macros)).take(PREVIEW)
     }
 
     /** 套上世界书改动之后的卡（初值条目可能被改过）。 */
@@ -119,7 +122,8 @@ class WorkbenchTools(
         required = emptyList(),
         describe = { "查显示" },
     ) { args ->
-        val raw = args.optString("sample")?.takeIf(String::isNotBlank) ?: card.openings.firstOrNull()?.text ?: throw IllegalArgumentException("卡里没有开场白，请给 sample")
+        val raw = args.optString("sample")?.takeIf(String::isNotBlank)
+            ?: card.openings.firstOrNull()?.let { openingDraft()?.get(it.id) ?: it.text } ?: throw IllegalArgumentException("卡里没有开场白，请给 sample")
         val scripts = draft()?.let(CardRegex::parse) ?: CardRegex.scripts(card)
         val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(bookCard(), raw)))
         // 卡正则之后 GoRP 还会按统一标签表拆包或隐藏，和实际显示一致。

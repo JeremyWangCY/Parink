@@ -283,8 +283,60 @@ class WorkbenchTest {
 
     @Test
     fun everyAgentStepHasBudget() {
-        val agentSteps = listOf(Workbench.Step.ANALYZE, Workbench.Step.CONTRACT, Workbench.Step.GUIDE, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY, Workbench.Step.FIX)
+        val agentSteps = listOf(Workbench.Step.ANALYZE, Workbench.Step.CONTRACT, Workbench.Step.GUIDE, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY)
         assertTrue(agentSteps.all { (Workbench.STEP_BUDGET[it] ?: 0) > 0 })
+        assertTrue(Workbench.FIX_BUDGET > 0)
+    }
+
+    @Test
+    fun openingComesBeforeVerifyWhichIncludesFixing() {
+        val steps = Workbench.Step.entries.filter { it != Workbench.Step.CUSTOM }.map { it.label }
+        assertEquals(listOf("盘点", "精读", "结构分析", "契约", "记录表", "阶段要求", "世界书", "正则", "开场白", "验收", "保存"), steps)
+    }
+
+    @Test
+    fun oldRunWithSeparateFixStepStillLoads() {
+        // 旧进度：回修单列一步，用量、过程、出错按 "FIX" 存。
+        val old = """{"model":"m","review":[{"item":"x","pass":false}],"fixes":[{"before":1,"after":1,"changes":"改了","kept":false}],
+            "spent":{"VERIFY":{"requests":1,"input":100},"FIX":{"requests":2,"input":50}},
+            "log":{"VERIFY":["查卡"],"FIX":["读条目"]},"issues":{"FIX":{"retries":1,"messages":["坏"]}},"openingsDone":false}"""
+        val run = Workbench.migrate(Json { ignoreUnknownKeys = true }.decodeFromString(Workbench.Run.serializer(), old))
+        assertEquals(setOf("VERIFY"), run.spent.keys)
+        assertEquals(3, run.spent["VERIFY"]!!.requests)
+        assertEquals(150, run.spent["VERIFY"]!!.input)
+        assertEquals(listOf("查卡", "读条目"), run.log["VERIFY"])
+        assertEquals(1, run.issues["VERIFY"]!!.retries)
+        assertEquals(1, run.fixes.size)
+        // 没有旧键的原样返回。
+        val fresh = Workbench.Run("m", spent = mapOf("VERIFY" to Spent(requests = 1)))
+        assertTrue(Workbench.migrate(fresh) === fresh)
+    }
+
+    @Test
+    fun fixCanReformatOpeningsButNotTheStory() {
+        val originals = mapOf("primary" to "夜深了。<choice>走</choice>", "alternate:1" to "清晨。")
+        val run = Workbench.Run("m", openings = mapOf("primary" to "<content>夜深了。</content>"))
+        val patch = Workbench.fix(
+            Workbench.parseJson("""{"openings":{"alternate:1":"<content>清晨。</content>","primary":"<content>天亮了。</content>","nope":"<content>x</content>"}}"""),
+            run, emptyList(), null, originalOpenings = originals,
+        )
+        assertEquals("<content>清晨。</content>", patch.run.openings!!["alternate:1"])
+        // 改了剧情的退回，之前改写好的留着。
+        assertEquals("<content>夜深了。</content>", patch.run.openings!!["primary"])
+        assertEquals(setOf("primary", "nope"), patch.rejected.filter { it.part == "开场白" }.map { it.name }.toSet())
+        val stale = Workbench.fix(Workbench.parseJson("""{"openings":{"alternate:1":"<game>清晨。</game>"}}"""), run, emptyList(), null, originalOpenings = originals)
+        assertTrue(stale.changes.isEmpty())
+        assertTrue(stale.rejected.single().error.startsWith("还有旧标签"))
+    }
+
+    @Test
+    fun fixTaskShowsRewrittenOpenings() {
+        val contract = CardProfiles.Contract("目标", listOf("红线"), listOf("开场白统一成 <content>"))
+        val run = Workbench.Run("m", guidance = Workbench.Guidance(write = "写"), openings = mapOf("primary" to "<content>夜深了。</content>"))
+        val task = Workbench.fixTask(card, contract, run, listOf(CardProfiles.Check("开场白统一成 <content>", false, "开场白 1 还有 <game>")), emptyList())
+        assertTrue("\"openings\"" in task)
+        assertTrue("<content>夜深了。</content>" in task)
+        assertTrue("【开场白】" in task)
     }
 
     private val card = CharacterCard.from(

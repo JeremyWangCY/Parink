@@ -195,9 +195,10 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
 
 private fun state(run: Workbench.Run, status: Workbench.Status, step: Step): Progress {
     val current = status.step == step
+    // 跑着的一步先算在跑：验收里回修时未过项还在，不该先标红。
     return when {
-        bad(run, step) || (current && status.error != null) -> Progress.FAILED
         current && status.running -> Progress.ACTIVE
+        bad(run, step) || (current && status.error != null) -> Progress.FAILED
         done(run, step) -> Progress.DONE
         else -> Progress.IDLE
     }
@@ -283,8 +284,11 @@ private fun StepOutput(
                 changes.sortedBy { it.mark == StepChanges.Mark.KEEP }.forEach { ChangeItem(it) }
             }
             shown == Step.SHEETS && run.sheets != null -> run.sheets.forEach { SheetCard(it) }
-            shown == Step.VERIFY && run.review != null -> run.review.sortedBy { it.pass }.forEach { CheckItem(it.pass, it.item, it.note) }
-            shown == Step.FIX -> Rounds(run.fixes)
+            // 验收含回修：先是现在的验收结果，再按轮列回修。
+            shown == Step.VERIFY && run.review != null -> {
+                run.review.sortedBy { it.pass }.forEach { CheckItem(it.pass, it.item, it.note) }
+                if (run.fixes.isNotEmpty()) Rounds(run.fixes)
+            }
             else -> BodyText(body(run, profile, shown))
         }
         run.log[shown.name]?.takeIf { it.isNotEmpty() }?.let { lines -> Block("过程") { lines.forEach { Faint("· $it") } } }
@@ -381,7 +385,6 @@ private fun done(run: Workbench.Run, step: Step) = when (step) {
     Step.SHEETS -> run.sheetsDone
     Step.BOOK -> run.bookDone
     Step.REGEX -> run.regexDone
-    Step.FIX -> run.review != null && (run.fixes.isNotEmpty() || run.review.all { it.pass })
     Step.OPENING -> run.openingsDone
     Step.SAVE -> run.saved
     Step.CUSTOM -> false
@@ -395,12 +398,11 @@ private fun detail(run: Workbench.Run, step: Step): String? = when (step) {
         else -> if (run.total > 0) "${run.notes.size}/${run.total}" else null
     }
     Step.CONTRACT -> run.contract?.let { "${it.accept.size} 项验收" }
-    Step.VERIFY -> run.review?.count { !it.pass }?.let { if (it == 0) "全部通过" else "$it 项未过" }
+    Step.VERIFY -> run.review?.count { !it.pass }?.let { (if (it == 0) "全部通过" else "$it 项未过") + run.fixes.size.takeIf { n -> n > 0 }?.let { n -> " · 回修 $n 轮" }.orEmpty() }
     Step.SHEETS -> "没成，沿用模板".takeIf { Step.SHEETS.name in run.errors } ?: run.sheets?.let { "${it.size} 张" } ?: "不填表".takeIf { run.sheetsDone }
         ?: run.sheetPlan?.count { it.action == "edit" || it.action == "new" }?.let { "${run.sheetDraft.size}/$it" }
     Step.BOOK -> "没成，不改".takeIf { Step.BOOK.name in run.errors } ?: run.book?.ifEmpty { null }?.let { "改 ${it.size} 处" } ?: "不改".takeIf { run.bookDone }
     Step.REGEX -> "没成，沿用".takeIf { Step.REGEX.name in run.errors } ?: run.regex?.let { "${it.size} 条" } ?: "沿用".takeIf { run.regexDone }
-    Step.FIX -> if (run.fixes.isEmpty()) "不用".takeIf { done(run, step) } else "${run.fixes.size} 轮 · 剩 ${run.review?.count { !it.pass }} 项"
     Step.OPENING -> run.openings?.let { "改 ${it.size} 个" } ?: "不用改".takeIf { run.openingsDone }
     Step.SAVE -> run.model.takeIf { run.saved }
     else -> null
@@ -409,7 +411,8 @@ private fun detail(run: Workbench.Run, step: Step): String? = when (step) {
 private fun output(run: Workbench.Run, step: Step): String = when (step) {
     Step.INVENTORY -> run.inventory?.let { Workbench.describe(it) }.orEmpty()
     Step.CONTRACT -> run.contract?.let { Workbench.describe(it) }.orEmpty()
-    Step.VERIFY -> run.review?.sortedBy { it.pass }?.joinToString("\n") { (if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty()
+    Step.VERIFY -> run.review?.sortedBy { it.pass }?.joinToString("\n") { (if (it.pass) "✓ " else "✗ ") + it.item + it.note.takeIf(String::isNotBlank)?.let { note -> "\n   $note" }.orEmpty() }.orEmpty() +
+        rounds(run.fixes).takeIf(String::isNotEmpty)?.let { "\n\n【回修】\n$it" }.orEmpty()
     Step.READ -> run.notes.mapIndexed { index, note -> "【${index + 1}】\n$note" }.joinToString("\n\n")
     Step.ANALYZE -> run.analysis.orEmpty()
     Step.GUIDE -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
@@ -419,17 +422,19 @@ private fun output(run: Workbench.Run, step: Step): String = when (step) {
         fun str(key: String) = (obj?.get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
         "· ${str("scriptName")}  ${str("findRegex").take(80)}"
     } ?: "卡没有正则"
-    Step.FIX -> StepChanges.rounds(run.fixes).joinToString("\n\n") { round ->
-        "第 ${round.number} 轮：${round.before} → ${round.after} 项未过" +
-            (round.discarded?.let { "\n回修被丢弃：$it" } ?: ((if (round.reverted) "\n没减少未过项，已撤回" else "") + "\n" + round.changes)) +
-            round.tried?.let { "\n试修：" + it.joinToString("、") }.orEmpty() +
-            round.fixed.takeIf { it.isNotEmpty() }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
-            round.tries.withIndex().joinToString("") { (index, t) -> "\n" + (if (index == 0) "产出" else "重试 $index") + "：采纳 " + t.first.joinToString("、").ifEmpty { "无" } + t.second.joinToString("") { "\n  退回 $it" } } +
-            round.dropped.joinToString("") { "\n丢掉 $it" } +
-            round.left.joinToString("") { "\n✗ $it" }
-    }.ifEmpty { "验收全部通过，不用回修" }
     Step.OPENING -> run.openings?.entries?.joinToString("\n\n") { "【${it.key}】\n${it.value}" } ?: "开场白不用改"
     else -> ""
+}
+
+/** 回修各轮的文字版，复制用；没回修过是空串。 */
+private fun rounds(fixes: List<Workbench.Fix>): String = StepChanges.rounds(fixes).joinToString("\n\n") { round ->
+    "第 ${round.number} 轮：${round.before} → ${round.after} 项未过" +
+        (round.discarded?.let { "\n回修被丢弃：$it" } ?: ((if (round.reverted) "\n没减少未过项，已撤回" else "") + "\n" + round.changes)) +
+        round.tried?.let { "\n试修：" + it.joinToString("、") }.orEmpty() +
+        round.fixed.takeIf { it.isNotEmpty() }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
+        round.tries.withIndex().joinToString("") { (index, t) -> "\n" + (if (index == 0) "产出" else "重试 $index") + "：采纳 " + t.first.joinToString("、").ifEmpty { "无" } + t.second.joinToString("") { "\n  退回 $it" } } +
+        round.dropped.joinToString("") { "\n丢掉 $it" } +
+        round.left.joinToString("") { "\n✗ $it" }
 }
 
 /** 工作台预设：接在内置要求后面的一段话，告诉 AI 改完要符合什么格式；可以自己新建、修改。 */
