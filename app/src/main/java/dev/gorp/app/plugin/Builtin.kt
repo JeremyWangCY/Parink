@@ -66,8 +66,10 @@ object Builtins {
         setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.UI, Permission.SEND,
     )
 
+    val WEB = manifest("web", "联网搜索", "构思和正文可以联网搜索、读网页；每局在输入框旁开关", emptySet(), Permission.TOOLS, Permission.NET)
+
     /** 插件页上的顺序，也是钩子的执行顺序；外部插件排在这些后面。 */
-    val ALL = listOf(SCRIPT, IMAGE, DICE)
+    val ALL = listOf(SCRIPT, IMAGE, DICE, WEB)
     val IDS = ALL.map { it.id }.toSet()
 
     /**
@@ -78,8 +80,9 @@ object Builtins {
      * 玩家掷过骰子还会往下一轮提示词里加注记——没用骰子的卡不该被塞进去。
      * 所以骰子要玩家在插件页手动打开：开着的 id 记在 enabled.json（和外部插件同一个文件），
      * 不写进 disabled.json。见 [PluginStore]。
+     * 联网同理：会把卡外的网页内容带进对话、还要花流量，玩家在插件页打开才有。
      */
-    val DEFAULT_OFF = setOf(DICE.id)
+    val DEFAULT_OFF = setOf(DICE.id, WEB.id)
 }
 
 /** 剧本：正文前给当前进度的片段，落楼后推进一段；重试结算时同一楼不重复推。 */

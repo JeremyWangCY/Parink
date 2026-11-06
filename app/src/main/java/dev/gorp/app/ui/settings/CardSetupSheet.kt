@@ -105,6 +105,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val app = LocalContext.current.applicationContext as GoRPApp
     val scope = rememberCoroutineScope()
     val revision by app.setups.revision.collectAsStateWithLifecycle()
+    val installed by app.plugins.store.all.collectAsStateWithLifecycle()
+    val webPlugin = installed.any { it.manifest.id == dev.gorp.app.plugin.Builtins.WEB.id && it.enabled }
     val profileRevision by app.profiles.revision.collectAsStateWithLifecycle()
     val setup = remember(cardId, revision) { app.setups.get(cardId) }
     val profile = remember(cardId, profileRevision) { app.profiles.get(cardId) }
@@ -153,8 +155,9 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             }
 
             Group {
-                SwitchRow("查资料", setup.tools, first = true) { save(setup.copy(tools = it, web = setup.web && it)) }
-                SwitchRow("联网", setup.web) { save(setup.copy(web = it, tools = it || setup.tools)) }
+                SwitchRow("查资料", setup.tools, first = true) { save(setup.copy(tools = it, web = if (webPlugin) setup.web && it else setup.web)) }
+                // 联网插件关着时不显示：卡上原来的值留着，插件打开后照旧生效。
+                if (webPlugin) SwitchRow("联网", setup.web) { save(setup.copy(web = it, tools = it || setup.tools)) }
                 SwitchRow("检定", checks) { save(setup.copy(checks = it)) }
                 SwitchRow("世界书按原位置", setup.worldLegacy) { save(setup.copy(worldLegacy = it)) }
                 SwitchRow("世界书按变量条件激活", setup.worldConditions) { save(setup.copy(worldConditions = it)) }

@@ -52,12 +52,16 @@ class GoRPApp : Application() {
     /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */
     val dice by lazy { dev.gorp.app.chat.DiceService() }
 
+    /** 联网搜索插件：每局的开关记在 plugins/web-chats.json，没拨过的局沿用卡设置的「联网」。 */
+    val webSearch by lazy { dev.gorp.app.plugin.WebPlugin(web, File(filesDir, "plugins/web-chats.json")) }
+
     val plugins: dev.gorp.app.plugin.PluginHost by lazy {
         val host = dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings)
         // 骰子的属性从这一局的记录表读（和正文填表同一份），读不到才退回 MVU 变量；
         // 表驱动的行动选项走宿主已有的 Input 效果，和外部插件同一个通道。
         host.bind(
             dev.gorp.app.plugin.ScriptPlugin(scripts, memory),
+            webSearch,
             dev.gorp.app.plugin.DicePlugin(
                 dice,
                 sheets = { chatId -> chats.sheetList(chatId) },

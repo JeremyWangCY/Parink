@@ -177,7 +177,8 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - 注册：清单是常量（`Builtins.ALL`，插件页一打开就有），实现由 `GoRPApp` 启动时 `PluginHost.bind`。
 - 已插件化：剧本（`ScriptPlugin`，注记 + 推进整段搬出 ChatEngine；进度面板 `scriptState/seekScript` 还在引擎里）。候选选项那个插件 2026-11-05 撤了：填表那一趟顺带写 `<options>`，见「一轮的五段」。
 - 插图（`plugin/ImagePlugin.kt`）：落楼后有出图块就照块画，否则跑插图 agent（卡设置的分镜模型，没选用正文模型）调 `draw_image`，按锚点插在段落后；图只存在 `Illustrations`，不进楼层原文、不发给文字模型；交给插图 agent 的正文先过 `Tags.content`。玩家手动「配图」「重画」经 `ChatEngine.illustrateFloor/redraw` 调同一个插件；这两条路本来绕过 `PluginHost` 总开关，现在也先查 `plugins.store.isEnabled("image")`，插件页关掉总开关时手动入口直接提示「先打开插件」，不再偷偷生图烧额度（G20）。
-- 范围：只有附加功能做成插件（剧本、插图 / 生图、TTS）；构思、正文、联网搜索、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里（联网仍由 `storyTools` 按卡设置的 web 开关给工具）。
+- 范围：只有附加功能做成插件（剧本、插图 / 生图、TTS）；构思、正文、填表、MVU 变量结算、总结、正文评审、写作 Skill 是 agent 的基础功能，留在引擎里。
+- 联网搜索（`plugin/WebPlugin.kt`，id `web`）：内置插件、默认关（`Builtins.DEFAULT_OFF`）。开着且卡开了查资料时，输入框左下有联网开关，按局记在 `plugins/web-chats.json`；没拨过的局沿用卡设置的 `setup.web`（老卡升级不丢）。关着时：输入框无开关、卡设置不显示「联网」、任何阶段都没有 web 工具（`storyTools` 不再传 web）。工作台的联网是自己的开关，不受影响。
 - 还没插件化：TTS（不接进聊天）。
 - 内置插件的细项在卡设置里；骰子是例外，它有自己的面板（`DicePlugin.panel`），见下一节。其余内置插件 `panel` 仍返回空。
 
