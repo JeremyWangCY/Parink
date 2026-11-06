@@ -52,8 +52,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -129,11 +127,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val modelChoices = models.map { it.id to it.label }
     val presetChoices = presetNames.map { it to it }
 
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
@@ -241,11 +235,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 @Composable
 private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     val rows = remember { saved.entries.map { it.key to it.value }.toMutableStateList() }
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -292,11 +282,7 @@ private fun StagesSheet(
     // 没初始化过的卡也能直接写：保存时新建一份只有阶段要求的改造结果。
     val base = profile ?: CardProfiles.Profile(model = "手写")
     fun guide(change: (CardProfiles.Profile) -> CardProfiles.Profile) = onGuide(change(base).let { if (profile == null) it.copy(createdAt = System.currentTimeMillis()) else it })
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             StageRow("正文", StagePresets.WRITE, setup.write, null, write, skills, app, Guide(base.write, null) { text -> guide { it.copy(write = text) } }) { save(setup.copy(write = it)) }
             StageRow("评审", StagePresets.REVIEW, setup.review, setup.review.enabled, other, skills, app, Guide(base.reviewGuide, Review.SYSTEM + "\n\n" + Review.RULES) { text -> guide { it.copy(reviewGuide = text) } }) {
@@ -357,7 +343,7 @@ private fun residentTokens(on: List<StagePresets.Entry>, guide: Guide, stage: Ca
 private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(guide.text) }
     var showBase by remember { mutableStateOf(false) }
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -395,11 +381,7 @@ private fun StagePresetSheet(
     var guiding by remember { mutableStateOf(false) }
     var showBase by remember { mutableStateOf(false) }
     val chosen = stage.skills
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Group {
                 guide.base?.let { base ->

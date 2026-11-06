@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.cards
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -28,11 +29,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +85,7 @@ import kotlinx.serialization.json.intOrNull
 @Composable
 internal fun ChatPickSheet(recent: List<RecentChat>, onPick: (RecentChat) -> Unit, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = tones.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Text("选一个对话", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
         if (recent.isEmpty()) Faint("无对话", Modifier.padding(24.dp))
         else LazyColumn(Modifier.heightIn(max = rememberSheetBodyCap()).padding(bottom = 24.dp)) {
@@ -152,16 +151,15 @@ internal fun ChatBookSheet(
             BookSort.SIZE -> items.sortedByDescending { it.chars }
         }
     }
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = tones.page, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        // 键盘弹出时面板会涨到整屏，标题就顶进状态栏、和时钟叠在一起。标题自己让开这一条。
+    BottomSheet(onDismiss = onDismiss) {
         Text(
             title,
             style = MaterialTheme.typography.titleMedium.tight(),
-            modifier = Modifier.statusBarsPadding().padding(start = 24.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 24.dp, bottom = 8.dp),
         )
         if (view == null) {
             Faint("读取中…", Modifier.padding(24.dp))
-            return@ModalBottomSheet
+            return@BottomSheet
         }
         SearchBox(query, { query = it }, "搜标题 / 条件 / 触发方式", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         // 七个胶囊横着放不进一屏，最后一个被裁在屏幕外，也没有「还能滑」的暗示。
@@ -296,7 +294,7 @@ private const val NEW_DRAFT = "__new__"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TextSheet(title: String, text: String, note: String? = null, onDismiss: () -> Unit) {
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Text(title, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
         note?.let { Faint(it, Modifier.padding(start = 24.dp, bottom = 8.dp)) }
         Group(Modifier.padding(bottom = 24.dp)) {

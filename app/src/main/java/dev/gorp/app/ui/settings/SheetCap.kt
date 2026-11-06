@@ -48,7 +48,7 @@ internal fun rememberSheetCap(): Dp {
 }
 
 /**
- * 普通 ModalBottomSheet（标题 + 一块滚动正文，导航栏内边距由 sheet 自己加）里正文的上限：
+ * 普通 [BottomSheet]（标题 + 一块滚动正文）里正文的上限：
  * 面板上限减去标题、说明、底部留白 [chrome] 和导航栏。
  */
 @Composable

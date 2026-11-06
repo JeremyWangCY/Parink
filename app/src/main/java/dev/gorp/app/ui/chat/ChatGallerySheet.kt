@@ -1,5 +1,7 @@
 package dev.gorp.app.ui.chat
 
+import androidx.compose.material3.BottomSheetDefaults
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,7 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,7 +40,7 @@ fun ChatGallerySheet(
     val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
     val items = records.sortedByDescending { it.createdAt }.map { chatId to it }
 
-    ModalBottomSheet(dragHandle = null, onDismissRequest = { model.closeDetail(); onDismiss() }) {
+    BottomSheet(onDismiss = { model.closeDetail(); onDismiss() }, containerColor = BottomSheetDefaults.ContainerColor) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Text("本对话插图库 · ${items.size} 张", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             if (items.isEmpty()) {

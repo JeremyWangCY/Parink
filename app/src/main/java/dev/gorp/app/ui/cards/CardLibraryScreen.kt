@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.cards
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
@@ -93,7 +94,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -287,7 +287,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
     opened?.let { (id, card) ->
         val entity = cards.firstOrNull { it.id == id } ?: return@let
-        ModalBottomSheet(onDismissRequest = model::close, containerColor = LocalTones.current.page, dragHandle = null) {
+        BottomSheet(onDismiss = model::close) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CardDetail(
                     entity, card, chats.size, model,
@@ -610,7 +610,7 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
         )
     }
     open?.let { name ->
-        ModalBottomSheet(dragHandle = null, onDismissRequest = { open = null }, containerColor = tones.page) {
+        BottomSheet(onDismiss = { open = null }) {
             Text(name, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             LazyColumn(Modifier.heightIn(max = 480.dp), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 24.dp)) {
                 items(cards, key = { it.id }) { card ->

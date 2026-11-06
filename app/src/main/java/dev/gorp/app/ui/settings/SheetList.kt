@@ -25,9 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,8 +113,8 @@ fun SheetList(store: SheetStore) {
 @Composable
 internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
-        LazyColumn(Modifier.fillMaxHeight(0.92f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    BottomSheet(onDismiss = onDismiss) {
+        LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(sheets, key = { it.name }) { sheet -> SheetCard(sheet) }
         }
     }

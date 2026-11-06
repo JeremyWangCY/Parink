@@ -1,5 +1,7 @@
 package dev.gorp.app.ui.chat
 
+import androidx.compose.material3.BottomSheetDefaults
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,7 +124,7 @@ fun PluginSheet(app: GoRPApp, chatId: String, plugins: List<PluginManifest>, onD
         }
     }
 
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    BottomSheet(onDismiss = onDismiss, containerColor = BottomSheetDefaults.ContainerColor) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             // 多个插件之间选一个来看：互斥切换，不是筛选，也不用 chip。
             if (plugins.size > 1) {

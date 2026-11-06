@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -75,7 +75,7 @@ internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyL
     val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
     val total = round.stages.sumOf { weight(it).toDouble() }.toFloat().coerceAtLeast(1f)
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = tones.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Figure(round.requests.toString(), "请求", Modifier.weight(1f))
@@ -144,7 +144,7 @@ private fun RecallList(recalled: List<Recall.Item>) {
         }
     }
     open?.let { item ->
-        ModalBottomSheet(dragHandle = null, onDismissRequest = { open = null }, containerColor = LocalTones.current.page) {
+        BottomSheet(onDismiss = { open = null }) {
             Text(item.entry.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             item.why.takeIf(String::isNotBlank)?.let { Faint("召回理由：$it", Modifier.padding(start = 24.dp, bottom = 8.dp)) }
             Group(Modifier.padding(bottom = 24.dp)) {

@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.runtime.snapshotFlow
@@ -875,7 +875,7 @@ private fun Composer(
 @Composable
 private fun Toolbox(tools: List<Tool>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    BottomSheet(onDismiss = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
             columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),

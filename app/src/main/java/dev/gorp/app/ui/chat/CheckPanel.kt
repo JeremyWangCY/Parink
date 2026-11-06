@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,9 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,11 +70,7 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
         }
     }
     var difficulty by remember { mutableStateOf("") }
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LocalTones.current.page,
-    ) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding().padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pick(who, roster.map { it to it }, Modifier.weight(1f)) { who = it }
