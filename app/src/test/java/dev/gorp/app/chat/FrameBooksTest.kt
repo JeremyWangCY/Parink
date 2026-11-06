@@ -45,7 +45,7 @@ class FrameBooksTest {
         assertEquals(before, global.read("合成书").toString())
         val chat = ChatBook.apply(book, store.overrides("对话甲"))!!
         assertEquals(listOf("常驻", "学院", "新线索"), chat.entries.map { it.comment })
-        assertEquals(listOf("常驻", "学院", "新线索"), names(result))
+        assertEquals(listOf("常驻", "学院", "新线索"), names(HelperEntries.toHelper(result)))
         // 别的对话看不到。
         assertEquals(listOf("常驻", "学院"), ChatBook.apply(book, store.overrides("对话乙"))!!.entries.map { it.comment })
         // 没改的条目不复制。

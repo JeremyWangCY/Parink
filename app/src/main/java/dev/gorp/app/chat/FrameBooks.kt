@@ -46,10 +46,11 @@ object FrameBooks {
             else JsonObject(entry + ("id" to JsonPrimitive(next))).also { taken += next; next++ }
         }
         val kept = after.map { it.uid() }.toSet()
-        // 按页面看到的样子比：写回时会补上默认字段，原样传回的条目不算改，不复制。
+        // 写回会补默认字段，所以拿旧条目原样走一遍「转给页面再写回」再比：页面原样传回的条目不算改，不复制。
         after.forEach { entry ->
             val old = before[entry.uid()] as? JsonObject
-            if (old == null || HelperEntries.toHelper(old, 0) != HelperEntries.toHelper(entry, 0)) store.put(chatId, entry.uid(), entry)
+            val same = old != null && HelperEntries.fromHelper(JsonArray(listOf(HelperEntries.toHelper(old, 0))), JsonArray(listOf(old))).singleOrNull() == entry
+            if (!same) store.put(chatId, entry.uid(), entry)
         }
         before.forEach { (uid, entry) ->
             if (uid in kept) return@forEach
