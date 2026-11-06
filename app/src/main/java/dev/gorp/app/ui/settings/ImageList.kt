@@ -3,6 +3,7 @@ package dev.gorp.app.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,7 @@ import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageConfig
 import dev.gorp.app.data.image.ImageSettings
+import dev.gorp.app.data.image.PromptFamily
 import dev.gorp.app.ui.theme.LocalTones
 
 /** 插图：画风模板。生图模型在「模型」里随服务一起配，默认用哪个也在那里选。 */
@@ -52,7 +54,7 @@ fun ImageList(settings: ImageSettings) {
                     GroupRow(
                         style.name,
                         first = index == 0,
-                        subtitle = style.positive,
+                        subtitle = style.variant(PromptFamily.TAGS).positive,
                         leading = { Monogram("", if (own) Icons.Outlined.Brush else Icons.Outlined.Palette) },
                         badge = if (own) null else ({ Tag("内置") }),
                         onClick = { styling = style },
@@ -73,13 +75,18 @@ fun ImageList(settings: ImageSettings) {
     }
 }
 
-/** 画风模板：正向里的 {{characters}} {{action}} {{setting}} {{lighting}} {{camera}} {{scene}} 会被画面要点替换。改内置的会另存一份同名的。 */
+/**
+ * 画风模板：SD 标签、NovelAI、自然语言三类后端各一套正向和负面，出图时按所用后端取。
+ * 正向里的 {{characters}} {{action}} {{setting}} {{lighting}} {{camera}} {{scene}} 会被画面要点替换。改内置的会另存一份同名的。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StyleEditor(saved: Illustrator.Style, onDismiss: () -> Unit, onSave: (Illustrator.Style) -> Unit, onDelete: (() -> Unit)?) {
     var name by remember { mutableStateOf(saved.name) }
-    var positive by remember { mutableStateOf(saved.positive) }
-    var negative by remember { mutableStateOf(saved.negative) }
+    var family by remember { mutableStateOf(PromptFamily.TAGS) }
+    // 三类各自的草稿；没单独写过的类先填推出来的写法，玩家改了才存。
+    val drafts = remember { PromptFamily.entries.associateWith { mutableStateOf(saved.variant(it)) } }
+    val draft = drafts.getValue(family)
     var deleting by remember { mutableStateOf(false) }
     ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(
@@ -87,18 +94,22 @@ private fun StyleEditor(saved: Illustrator.Style, onDismiss: () -> Unit, onSave:
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Field("名称", name, { name = it })
+            InlineSegments(PromptFamily.entries.map { it to it.label }, family, { family = it }, Modifier.fillMaxWidth(), fill = true)
             FilledField(
-                positive, { positive = it },
+                draft.value.positive, { draft.value = draft.value.copy(positive = it) },
                 label = { Text("正向") },
-                placeholder = { Text("{{characters}} {{action}} {{setting}} {{lighting}} {{camera}}") },
+                placeholder = { Text(if (family == PromptFamily.NATURAL) "{{scene}} {{characters}}" else "{{characters}} {{action}} {{setting}} {{lighting}} {{camera}}") },
                 minLines = 3, maxLines = 8, textStyle = MaterialTheme.typography.bodySmall,
             )
-            FilledField(negative, { negative = it }, label = { Text("负向") }, minLines = 2, maxLines = 6, textStyle = MaterialTheme.typography.bodySmall)
+            FilledField(draft.value.negative, { draft.value = draft.value.copy(negative = it) }, label = { Text("负向") }, minLines = 2, maxLines = 6, textStyle = MaterialTheme.typography.bodySmall)
             SheetActions(
                 onDismiss = onDismiss,
-                saveEnabled = name.isNotBlank() && positive.isNotBlank(),
+                saveEnabled = name.isNotBlank() && drafts.getValue(PromptFamily.TAGS).value.positive.isNotBlank(),
                 onDelete = onDelete?.let { { deleting = true } },
-                onSave = { onSave(Illustrator.Style(name, positive, negative)) },
+                onSave = {
+                    val base = Illustrator.Style(name, saved.positive, saved.negative, saved.variants)
+                    onSave(PromptFamily.entries.fold(base) { style, each -> style.withVariant(each, drafts.getValue(each).value) })
+                },
             )
         }
     }

@@ -1,0 +1,54 @@
+# 插图：按生图后端分开做深
+
+参考 st-chatu8（智绘姬）3.1.8 的**思路和参数结构**（作者声明禁止抄袭：没有复制代码，也没有复制它的 LLM 预设或提示词原文；GoRP 的规则、示例、负面词表都是自己写的）。
+
+## 分类
+
+`ImageApi.family` 把后端分成三类，画风模板、写法规则（`Illustrator.guide`）、权重语法（`PromptSyntax`）都按这三类分：
+
+| 类 | 后端 | 写法 |
+|---|---|---|
+| `TAGS` | SD WebUI、ComfyUI | danbooru 标签，`(tag:1.2)`，`<lora:名:权重>` |
+| `NOVELAI` | NovelAI | danbooru 标签，`{tag}` `[tag]` `1.2::tag::`，分角色栏 + 中心点 |
+| `NATURAL` | OpenAI（gpt-image / DALL·E）、Gemini | 英文句子，没有权重和负面参数 |
+
+## 差距表
+
+| 后端 | 项目 | st-chatu8 怎么做 | GoRP 之前 | 本次 |
+|---|---|---|---|---|
+| 全部 | 画风模板 | 每个后端各自一套固定正负面 | 所有后端共用一套标签模板 | **做**：`Style.variants` 按三类各存一套；没写的从标签底子推（NAI 去质量词，自然语言转成风格句）；内置 5 套各写了 NAI 和自然语言版本 |
+| 全部 | 写法规则 | 按后端切换不同的 LLM 预设 | `guide()` 每个后端一句话 | **做**：每类一份完整规则 + 示例（人物栏、位置、权重、LoRA、内容尺度），ComfyUI / OpenAI / Gemini 再补各自的注意事项 |
+| 全部 | 权重/LoRA 换算 | 各后端各写一套，ComfyUI 改写成自家节点语法 | 不换算，模型写什么发什么 | **做**：`PromptSyntax.forApi` 在发出前统一换算，模型写哪种都能落到目标后端认的写法 |
+| 自然语言 | 用上画风 | 自然语言后端有自己的风格描述 | `compose()` 直接丢掉画风 | **做**：风格句 + 画面 + 人物拼成一段；负面写成一句 `Avoid: …` |
+| NovelAI | 质量词 | 按模型版本在客户端拼到正向末尾 | 质量词写死在模板开头，不分版本 | **做**：`naiQuality` 按 V3 / V4 full / 4.5·V5 分；模型设置里有「质量词」开关 |
+| NovelAI | 负面预设 | Heavy / Light / Human / Furry / None，客户端拼接 | 无 | **做**：重 / 轻 / 人物 / 无四档（词表自己写的），Furry 不做（不是这个应用的主要场景） |
+| NovelAI | 版本参数 | V5 用 params_version 4，其余 3；karras；cfg_rescale | 部分固定值 | **做**：params_version、noise_schedule（V5 不发）、cfg_rescale、ucPreset、qualityToggle、宽高按 64 取整 |
+| NovelAI | 分角色 + 中心点 | v4_prompt / characterPrompts + centers | 已有 | 保持；规则里补了 source# / target# / mutual# 和中心点档位 |
+| NovelAI | variety / SMEA | 有开关 | 无 | **不做**：V4 以后作用有限，设置页保持一屏 |
+| NovelAI | vibe transfer、角色/导演参考 | 支持上传参考图 | 无 | **后续**：要做参考图管理和上传，量大 |
+| SD WebUI | 步数 / CFG / 采样器 | 可配 | 写死 28 / 7.0 | **做**：模型设置里三个字段，留空用默认 |
+| SD WebUI | LoRA | `<lora:名:权重>` 直传 | 能写但规则里没说 | **做**：规则里写明用法，只用玩家给过的文件名 |
+| SD WebUI | hires fix、ADetailer、clip skip | 可配 | 无 | **后续**：依赖玩家装的扩展，先不进设置页 |
+| ComfyUI | 工作流占位符 | %prompt% %seed% %steps% %cfg_scale% %sampler_name% 等 | %prompt% %negative% %width% %height% %seed% %model% | **做**：加 %steps% %cfg% %sampler%，内置流程也改用它们 |
+| ComfyUI | LoRA | 靠第三方提示词节点认 LoRA 写法 | 内置流程里 LoRA 写法会被当成普通文字 | **做**：内置流程把 `<lora:…>` 拆成 LoraLoader 链；自己的工作流收原文，用认这种写法的节点即可 |
+| OpenAI | 尺寸 | 固定几档 | 任意尺寸原样发，官方模型会 400 | **做**：gpt-image / dall-e-3 / dall-e-2 按宽高比就近取档，第三方模型原样发；设置页尺寸档按模型变 |
+| OpenAI | response_format | — | 一律发 b64_json | **做**：gpt-image 不发（它不收这个参数） |
+| Gemini | 宽高比 | aspectRatio / imageSize | 不发，总是方图 | **做**：`imageConfig.aspectRatio` 按尺寸就近取 |
+| Gemini | Imagen 接口 | 支持 | 无 | **后续**：另一套接口和计费，等有人要再做 |
+| OpenAI / Gemini | 内容被拒 | 靠越狱式提示词绕过 | 直接报错 | **做**：识别拒绝（OpenAI 的审核错误码、Gemini 的 blockReason / 安全类 finishReason），让文字模型改成含蓄版本重画一次，再拒就照常报错；改写只影响这次请求，记录里的提示词不变。**不做**越狱式绕过（原则上不做） |
+| 全部 | img2img / inpaint | 支持 | 无 | **后续**：需要图片编辑界面 |
+| 全部 | 标签数据库 / 补全 | 内置标签库 | 无 | **后续**：体积大，和插图 agent 的写法规则重复 |
+| 全部 | 视频 | 部分后端支持 | 无 | **不做**：超出插图范围 |
+
+## 设置页
+
+模型设置的插图部分按后端只显示有用的控件，一屏放完：
+
+- 尺寸档：按后端和模型变（OpenAI 只给官方几档）；
+- NovelAI：「质量词」开关、「负面预设」分段；
+- NovelAI / SD WebUI / ComfyUI：步数、CFG 一行，采样器一行，留空用默认；
+- 画风编辑：顶上分段切 SD 标签 / NovelAI / 自然语言，各自一套正负面。
+
+## 测试
+
+全部用合成数据：`PromptSyntaxTest`（换算）、`ImageFormatsTest`（尺寸、宽高比、拒绝识别、NAI 请求体、ComfyUI LoRA 链）、`IllustratorTest`（画风变体、自然语言拼接、各类规则）、`ImageClientAdaptTest`（自然语言的 Avoid）。

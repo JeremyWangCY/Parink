@@ -221,6 +221,13 @@ class ModelSettings(context: Context) {
                                     put("size", model.size)
                                     put("style", model.style)
                                     put("workflow", model.workflow)
+                                    if (model.kind == ModelKind.IMAGE) {
+                                        put("steps", model.tuning.steps)
+                                        put("cfg", model.tuning.cfg)
+                                        put("sampler", model.tuning.sampler)
+                                        put("quality", model.tuning.quality)
+                                        put("uc", model.tuning.uc.name)
+                                    }
                                     model.reasoning?.let { put("reasoning", it.name) }
                                     put("contextSize", model.contextSize)
                                     put("voice", model.voice)
@@ -262,6 +269,13 @@ class ModelSettings(context: Context) {
                         reasoning = Reasoning.entries.firstOrNull { it.name == model.text("reasoning") },
                         contextSize = (model["contextSize"] as? JsonPrimitive)?.intOrNull ?: 0,
                         voice = model.text("voice").orEmpty(),
+                        tuning = dev.gorp.app.data.image.ImageTuning(
+                            steps = (model["steps"] as? JsonPrimitive)?.intOrNull ?: 0,
+                            cfg = (model["cfg"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
+                            sampler = model.text("sampler").orEmpty(),
+                            quality = (model["quality"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                            uc = dev.gorp.app.data.image.NaiUc.of(model.text("uc")),
+                        ),
                     )
                 },
             )

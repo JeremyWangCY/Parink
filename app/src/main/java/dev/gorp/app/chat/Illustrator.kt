@@ -5,6 +5,7 @@ import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageClient
 import dev.gorp.app.data.image.ImageConfig
 import dev.gorp.app.data.image.Illustrations
+import dev.gorp.app.data.image.PromptFamily
 import dev.gorp.app.data.image.Record
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,36 +20,102 @@ import kotlinx.serialization.json.jsonObject
  * 按所用生图模型的写法写提示词，调 draw_image 出图，图按锚点插回正文显示。纯函数都在这里，方便单测。
  */
 object Illustrator {
-    /** 画风模板：正负向描述都按顺序拼，占位符是 {{scene}} 一类。 */
+    /** 画风模板在某一类后端下的正向和负面。 */
+    @kotlinx.serialization.Serializable
+    data class Variant(val positive: String = "", val negative: String = "")
+
+    /**
+     * 画风模板：[positive] / [negative] 是 SD 标签写法（也是没单独写变体时的底子），
+     * [variants] 按 [PromptFamily] 的名字存 NovelAI、自然语言各自的写法。占位符是 {{scene}} {{characters}} 一类。
+     */
     @kotlinx.serialization.Serializable
     data class Style(
         val name: String = "默认",
         val positive: String = POSITIVE,
         val negative: String = NEGATIVE,
+        val variants: Map<String, Variant> = emptyMap(),
     ) {
+        /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
+        fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {
+            PromptFamily.TAGS -> Variant(positive, negative)
+            // NovelAI 的质量词由出图时按模型版本自动加（插图设置里的「质量词」），这里去掉免得重复。
+            PromptFamily.NOVELAI -> Variant(withoutQuality(positive), negative)
+            PromptFamily.NATURAL -> Variant(naturalFrom(positive), NATURAL_NEGATIVE)
+        }
+
+        fun withVariant(family: PromptFamily, variant: Variant): Style = when (family) {
+            PromptFamily.TAGS -> copy(positive = variant.positive, negative = variant.negative)
+            else -> copy(variants = variants + (family.name to variant))
+        }
+
         companion object {
-            /** 通用二次元插画风格（st-chatu8 的写法：先质量词，再镜头和构图，避免具体画师名）。 */
+            /** 通用二次元插画风格：先质量词，再人物、动作、场景、光线、镜头，不写具体画师名。 */
             const val POSITIVE = "masterpiece, best quality, very aesthetic, absurdres, illustration, {{characters}}, {{action}}, " +
                 "{{setting}}, {{lighting}}, detailed background, cinematic lighting, depth of field, {{camera}}"
             const val NEGATIVE = "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, " +
                 "cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, " +
                 "nsfw, nude, child, loli"
+            /** 自然语言模型的负面：没有负面参数，出图时写成一句 Avoid；只放画面瑕疵，不写会触发审核的词。 */
+            const val NATURAL_NEGATIVE = "text, captions, watermark, signature, extra fingers, distorted hands, blurry"
+            val DEFAULT_VARIANTS = mapOf(
+                PromptFamily.NOVELAI.name to Variant(
+                    "illustration, {{characters}}, {{action}}, {{setting}}, {{lighting}}, detailed background, cinematic lighting, depth of field, {{camera}}",
+                    "bad anatomy, bad hands, text, signature, watermark, username, blurry, cropped, nsfw, nude, child, loli",
+                ),
+                PromptFamily.NATURAL.name to Variant(
+                    "A polished anime-style illustration with clean line art, soft cel shading and a detailed background. {{scene}} {{characters}} " +
+                        "Cinematic lighting with gentle depth of field, composed like a key frame from an animated film.",
+                    NATURAL_NEGATIVE,
+                ),
+            )
+            private val QUALITY = Regex("""(?i)\b(masterpiece|best quality|amazing quality|high quality|very aesthetic|absurdres|highres|ultra-detailed)\b\s*,?\s*""")
+            private val PLACEHOLDER = Regex("""\{\{\w+\}\}""")
+
+            fun withoutQuality(tags: String) = QUALITY.replace(tags, "").trim().trim(',').trim()
+
+            /** 只有标签底子的画风推一份自然语言写法：标签当风格描述，画面接在后面。 */
+            fun naturalFrom(tags: String): String {
+                val words = withoutQuality(PLACEHOLDER.replace(tags, "")).split(',').map(String::trim).filter(String::isNotEmpty)
+                return if (words.isEmpty()) "{{scene}} {{characters}}" else "An image in this style: ${words.joinToString(", ")}. {{scene}} {{characters}}"
+            }
         }
     }
 
     /** 可选的画风模板：内置几套，玩家在插图设置里另存的排在后面，同名时玩家的优先。 */
     object Styles {
         val builtIn: List<Style> = listOf(
-            Style(),
+            Style(variants = Style.DEFAULT_VARIANTS),
             Style(
                 "厚涂",
                 "masterpiece, best quality, painterly, thick impasto, semi-realistic, {{characters}}, {{action}}, {{setting}}, " +
                     "{{lighting}}, dramatic lighting, rich colors, textured brushstrokes, {{camera}}",
+                variants = mapOf(
+                    PromptFamily.NOVELAI.name to Variant(
+                        "painterly, impasto, semi-realistic, {{characters}}, {{action}}, {{setting}}, {{lighting}}, dramatic lighting, rich colors, {{camera}}",
+                        "flat color, lineart, sketch, text, signature, watermark, blurry, nsfw, nude, child, loli",
+                    ),
+                    PromptFamily.NATURAL.name to Variant(
+                        "A semi-realistic digital painting with thick, visible impasto brushstrokes and rich saturated colors. {{scene}} {{characters}} " +
+                            "Dramatic lighting carves out the forms; the brushwork stays loose in the background.",
+                        Style.NATURAL_NEGATIVE,
+                    ),
+                ),
             ),
             Style(
                 "水彩",
                 "masterpiece, best quality, watercolor, traditional media, soft edges, pastel colors, {{characters}}, {{action}}, " +
                     "{{setting}}, {{lighting}}, paper texture, {{camera}}",
+                variants = mapOf(
+                    PromptFamily.NOVELAI.name to Variant(
+                        "watercolor (medium), traditional media, soft edges, pastel colors, {{characters}}, {{action}}, {{setting}}, {{lighting}}, paper texture, {{camera}}",
+                        "3d, photorealistic, harsh lineart, text, signature, watermark, nsfw, nude, child, loli",
+                    ),
+                    PromptFamily.NATURAL.name to Variant(
+                        "A delicate watercolor painting on textured paper, with soft bleeding edges and a pastel palette. {{scene}} {{characters}} " +
+                            "Light washes of color, white paper showing through the highlights.",
+                        Style.NATURAL_NEGATIVE,
+                    ),
+                ),
             ),
             Style(
                 "写实",
@@ -56,17 +123,38 @@ object Illustrator {
                     "natural lighting, sharp focus, {{camera}}",
                 "cartoon, anime, illustration, painting, lowres, bad anatomy, bad hands, deformed, text, watermark, signature, " +
                     "blurry, worst quality, low quality, nsfw, nude, child",
+                variants = mapOf(
+                    PromptFamily.NOVELAI.name to Variant(
+                        "realistic, photorealistic, {{characters}}, {{action}}, {{setting}}, {{lighting}}, natural lighting, sharp focus, {{camera}}",
+                        "anime, cartoon, flat color, lineart, text, signature, watermark, nsfw, nude, child, loli",
+                    ),
+                    PromptFamily.NATURAL.name to Variant(
+                        "A photorealistic cinematic still, shot on a full-frame camera with a 50mm lens and natural light. {{scene}} {{characters}} " +
+                            "Realistic skin and fabric texture, sharp focus on the subject, shallow depth of field.",
+                        "cartoon, illustration, text, watermark, extra fingers, distorted hands, blurry",
+                    ),
+                ),
             ),
             Style(
                 "像素",
                 "pixel art, 16-bit, retro game style, limited palette, {{characters}}, {{action}}, {{setting}}, {{lighting}}, {{camera}}",
                 "blurry, smooth shading, photorealistic, text, watermark, signature, worst quality, low quality, nsfw, nude, child",
+                variants = mapOf(
+                    PromptFamily.NOVELAI.name to Variant(
+                        "pixel art, retro artstyle, limited palette, {{characters}}, {{action}}, {{setting}}, {{lighting}}, {{camera}}",
+                        "blurry, gradient, photorealistic, 3d, text, signature, watermark, nsfw, nude, child, loli",
+                    ),
+                    PromptFamily.NATURAL.name to Variant(
+                        "A 16-bit pixel art scene in the style of a retro console RPG, with a limited color palette and crisp hard-edged pixels. {{scene}} {{characters}}",
+                        "smooth gradients, photorealism, anti-aliasing, text, watermark",
+                    ),
+                ),
             ),
         )
 
         fun all(custom: List<Style>): List<Style> = custom + builtIn.filter { style -> custom.none { it.name == style.name } }
 
-        fun resolve(name: String?, custom: List<Style> = emptyList()): Style = all(custom).firstOrNull { it.name == name } ?: Style()
+        fun resolve(name: String?, custom: List<Style> = emptyList()): Style = all(custom).firstOrNull { it.name == name } ?: builtIn.first()
     }
 
     /** 旧版本让正文模型写的 <image>…</image> 标记：现在不再要求，出现了就从正文里去掉。 */
@@ -115,15 +203,72 @@ object Illustrator {
     /** 段落的锚点：显示时找这段话，图插在它所在那一段后面。 */
     fun anchor(paragraph: String): String = paragraph.trim().takeLast(ANCHOR)
 
-    private fun isNatural(api: ImageApi) = api == ImageApi.OPENAI || api == ImageApi.GEMINI
-
-    /** 不同生图模型的提示词写法（对照 st-chatu8 的各模型适配）。 */
-    fun guide(api: ImageApi): String = when (api) {
-        ImageApi.NOVELAI -> "NovelAI V4 以上：英文 danbooru 标签。scene 写人数（2girls / 1girl 1boy）、构图、景别、场景、光照、氛围；" +
-            "人物分开写，每人只写自己的外貌、服装、表情、动作（用 girl / boy，不写 1girl），可以给画面中心 0~1。"
-        ImageApi.SD_WEBUI, ImageApi.COMFYUI -> "Stable Diffusion：英文 danbooru 标签，逗号分隔，重要的放前面。scene 写人数、构图、景别、场景、光照；人物写外貌、服装、表情、动作。"
-        ImageApi.OPENAI, ImageApi.GEMINI -> "自然语言模型：用一段英文完整描述画面（人物外貌、动作、场景、光线、镜头、画风），不要堆标签。人物也写成句子。"
+    /** 不同生图后端的提示词写法：每类一份完整的规则和示例，按 [PromptFamily] 选。 */
+    fun guide(api: ImageApi): String = when (api.family) {
+        PromptFamily.NOVELAI -> GUIDE_NAI
+        PromptFamily.TAGS -> if (api == ImageApi.COMFYUI) GUIDE_SD + GUIDE_COMFY else GUIDE_SD
+        PromptFamily.NATURAL -> if (api == ImageApi.GEMINI) GUIDE_NATURAL + GUIDE_GEMINI else GUIDE_NATURAL + GUIDE_OPENAI
     }
+
+    private val GUIDE_NAI = """
+        |后端是 NovelAI（V4 / V4.5 / V5，按 danbooru 标签训练）。
+        |- 全用英文 danbooru 标签，小写、逗号分隔，标签里的空格保留（long hair，不写 long_hair）。不写句子。
+        |- scene 只写画面整体：人数（1girl / 2girls / 1girl, 1boy / no humans）放最前，再写构图和景别（cowboy shot, from above, close-up）、场景、时间、光照、氛围。
+        |- 人物分开写在 characters 里，一行一个：每人只写自己——发型发色、眼睛、服装、表情、动作、朝向；用 girl / boy，不写 1girl。
+        |  人物之间的动作用 source# / target# / mutual# 前缀标明谁对谁，例如甲 source#hug、乙 target#hug。
+        |- 位置：中心x,y 取 0.1 / 0.3 / 0.5 / 0.7 / 0.9 这几档（x 左到右，y 上到下）；两个人一般 0.3,0.5 和 0.7,0.5。都不确定就留空，让 NovelAI 自己排。
+        |- 强调用花括号，每层约 ×1.05：{smile}、{{red eyes}}；减弱用方括号：[background]。需要精确时写 1.3::glowing eyes:: 或 0.7::crowd::，别超过 1.5。
+        |- 不写质量词（masterpiece 之类），出图时会按模型版本自动加；负面也有预设，negative 只写这张图特有的要避免的东西。
+        |- 不支持 LoRA，不要写 <lora:…>。
+        |示例：
+        |scene: 2girls, cowboy shot, rooftop, night, city lights, wind, cinematic lighting
+        |characters:
+        |白鸟|girl, silver hair, long hair, red eyes, school uniform, smile, looking at viewer, source#holding hands|crying|0.3,0.5
+        |新人|girl, blonde hair, twintails, maid, blush, target#holding hands||0.7,0.5
+        """.trimMargin()
+
+    private val GUIDE_SD = """
+        |后端是 Stable Diffusion（SD WebUI / ComfyUI，SDXL、Illustrious、Pony 一类按标签训练的模型）。
+        |- 英文 danbooru 标签，逗号分隔，越靠前权重越高：人数和主体 → 外貌服装 → 动作表情 → 场景 → 光照 → 镜头。
+        |- 人物没有单独的栏：characters 里每人一行照写，会按顺序拼进正向；两人以上时每人的特征写全，避免串色。
+        |- 强调写 (tag:1.2)，减弱写 (tag:0.8)，范围 0.5~1.5；(tag) 等于 ×1.1。花括号对 SD 无效，不要用。
+        |- 想用 LoRA 就写 <lora:文件名:权重>，例如 <lora:detail_tweaker:0.6>，权重 0.3~1.0；只写玩家在卡设定或外貌库里给过的 LoRA，不要编文件名。
+        |- 画风模板里已经有质量词，scene 里不用再写；negative 只写这张图特有的（例如 extra arms, bad hands 这类易错点）。
+        |示例：
+        |scene: 2girls, cowboy shot, rooftop, night, city lights, (wind:1.2), cinematic lighting
+        |characters:
+        |白鸟|silver hair, long hair, red eyes, school uniform, smile, holding hands
+        |新人|blonde hair, twintails, maid, blush, holding hands
+        """.trimMargin()
+
+    private val GUIDE_COMFY = """
+        |
+        |ComfyUI：玩家自己的工作流可能另有节点，这里只管写好正向和负面；分辨率和种子由插图设置决定，不写进提示词。
+        """.trimMargin()
+
+    private val GUIDE_NATURAL = """
+        |后端是自然语言生图模型，读的是句子不是标签。
+        |- scene 用 2~4 句完整的英文描述画面：谁在哪里、在做什么、表情和姿态、环境细节、光线和时间、镜头角度和景别。具体胜过形容词堆砌（"rain drips from the brim of her hat" 好过 "beautiful rain"）。
+        |- 人物在 characters 里也写成句子，每人一行，写清外貌、服装和动作，名字照抄外貌库；多人时写清谁在左谁在右、谁对谁做了什么。
+        |- 不写标签、不写权重括号、不写 LoRA，不写 masterpiece / best quality 这类词，也不要写负面清单式的长串；negative 一般留空。
+        |- 画风模板会作为整体风格接在前面，scene 里不用再描述画风。
+        |- 内容要含蓄：亲密、暴力的场面写成氛围和情绪（a tense standoff, a quiet embrace），不写露骨细节，否则会被服务拒绝。
+        |示例：
+        |scene: Two girls stand on a windy rooftop at night, holding hands against the glow of the city below. Their hair and skirts whip sideways in the wind. Seen from a low angle, framed from the knees up.
+        |characters:
+        |白鸟|A girl with long silver hair and red eyes in a navy school uniform, smiling softly at the viewer.
+        |新人|A girl with blonde twintails in a black-and-white maid dress, blushing and looking away.
+        """.trimMargin()
+
+    private val GUIDE_OPENAI = """
+        |
+        |OpenAI（gpt-image / DALL·E）：尺寸只有方图、横图、竖图几档，按插图设置的宽高比就近取；画面里要出现的文字用英文引号写明，否则不要出现文字。
+        """.trimMargin()
+
+    private val GUIDE_GEMINI = """
+        |
+        |Gemini：宽高比按插图设置取；它会把描述理解成一整段创作要求，第一句就写清主体和动作，细节放后面。
+        """.trimMargin()
 
     /**
      * 解析 draw_image 的参数。characters 是多行文字，每行「名字|提示词|负面词|x,y」，后两项可空；
@@ -147,7 +292,7 @@ object Illustrator {
 
     /**
      * 拼成最终提示词：外貌库里有的人物换成库里的外貌词（同一个人每张图一样），新人物记下来交给上层存库。
-     * 标签类模型套画风模板，NovelAI 的人物走分角色栏；自然语言模型直接用 scene 加人物描述。
+     * 画风模板按后端取对应写法：标签类套模板占位，NovelAI 的人物走分角色栏；自然语言把画风句、画面和人物连成一段话。
      */
     fun compose(shot: Shot, style: Style, api: ImageApi, library: Map<String, String>): Composed {
         val learned = linkedMapOf<String, String>()
@@ -156,14 +301,28 @@ object Illustrator {
             if (known == null && figure.name.isNotBlank() && figure.prompt != figure.name) learned[figure.name] = figure.prompt
             figure.copy(prompt = known ?: figure.prompt)
         }
-        val negative = listOf(style.negative, shot.negative).filter(String::isNotBlank).joinToString(", ")
-        if (isNatural(api)) {
-            val positive = (listOf(shot.scene) + figures.map { "${it.name}: ${it.prompt}".trimStart(':', ' ') }).joinToString(" ")
+        val variant = style.variant(api.family)
+        val negative = listOf(variant.negative, shot.negative).filter(String::isNotBlank).joinToString(", ")
+        if (api.family == PromptFamily.NATURAL) {
+            val people = figures.joinToString(" ") { figure ->
+                val text = figure.prompt.trim().let { if (it.endsWith('.')) it else "$it." }
+                if (figure.name.isBlank() || text.contains(figure.name)) text else "${figure.name}: $text"
+            }
+            val template = variant.positive.ifBlank { "{{scene}} {{characters}}" }
+            val withScene = if ("{{scene}}" in template || "{{action}}" in template) template else "$template {{scene}}"
+            val withPeople = if ("{{characters}}" in withScene) withScene else "$withScene {{characters}}"
+            val positive = withPeople
+                .replace("{{scene}}", shot.scene.trim())
+                .replace("{{action}}", if ("{{scene}}" in withScene) "" else shot.scene.trim())
+                .replace("{{characters}}", people)
+                .replace(Regex("""\{\{\w+\}\}"""), "")
+                .replace(Regex("""\s{2,}"""), " ")
+                .trim()
             return Composed(positive, negative, emptyList(), learned)
         }
-        val separate = api == ImageApi.NOVELAI
+        val separate = api.family == PromptFamily.NOVELAI
         val people = if (separate) "" else figures.joinToString(", ") { it.prompt }
-        val template = style.positive
+        val template = variant.positive
         val positive = template
             .replace("{{characters}}", people)
             .replace("{{scene}}", shot.scene)
@@ -192,7 +351,7 @@ object Illustrator {
         append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
         append("只画这一楼真实发生的事，人物外观以卡设定为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
         append("【提示词写法】\n").append(guide(api)).append('\n')
-        append("【画风模板】").append(style.name).append("：").append(style.positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
+        append("【画风模板】").append(style.name).append("：").append(style.variant(api.family).positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
         if (appearances.isNotEmpty()) {
             append("【角色外貌库（这些人物名字照抄，外貌会自动套用）】\n")
             appearances.forEach { (name, look) -> append(name).append(": ").append(look).append('\n') }
@@ -201,6 +360,13 @@ object Illustrator {
         append("\n【卡】").append(cardName).append("\n【玩家】").append(userName).append("\n【卡设定】\n").append(context)
         append("\n\n【正文】\n")
         paragraphs.forEachIndexed { index, paragraph -> append(index + 1).append(". ").append(paragraph).append('\n') }
+    }
+
+    /** 生图服务以内容原因拒绝后，让文字模型改写一次提示词的任务。 */
+    fun rewriteTask(prompt: String, api: ImageApi, reason: String) = buildString {
+        append("下面这段生图提示词被生图服务以内容原因拒绝了（").append(reason.take(200)).append("）。\n")
+        append("改写成同一个画面、但能通过审核的版本：保留人物、场景、构图和画风，把可能被判为露骨、暴力或涉及未成年人的描述改成含蓄的氛围和情绪描写；")
+        append("不要解释，只输出改写后的提示词本身。\n\n【写法】\n").append(guide(api)).append("\n\n【原提示词】\n").append(prompt)
     }
 
     /** 图文交错的一块：一段正文，或一张图。 */

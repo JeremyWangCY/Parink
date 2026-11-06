@@ -1,6 +1,7 @@
 package dev.gorp.app.chat
 
 import dev.gorp.app.data.image.ImageApi
+import dev.gorp.app.data.image.PromptFamily
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -15,8 +16,8 @@ class IllustratorTest {
     private fun args(text: String) = Json.parseToJsonElement(text).jsonObject
 
     @Test fun stylesAreResolvable() {
-        assertEquals(Illustrator.Style(), Illustrator.Styles.resolve(null))
-        assertEquals(Illustrator.Style(), Illustrator.Styles.resolve("不存在的风格"))
+        assertEquals(Illustrator.Styles.builtIn.first(), Illustrator.Styles.resolve(null))
+        assertEquals(Illustrator.Styles.builtIn.first(), Illustrator.Styles.resolve("不存在的风格"))
         assertEquals("水彩", Illustrator.Styles.resolve("水彩").name)
         val mine = Illustrator.Style("水彩", "my watercolor")
         assertEquals("my watercolor", Illustrator.Styles.resolve("水彩", listOf(mine)).positive)
@@ -48,7 +49,7 @@ class IllustratorTest {
         val library = mapOf("白鸟" to "silver hair, red eyes")
 
         val nai = Illustrator.compose(shot, style, ImageApi.NOVELAI, library)
-        assertTrue(nai.positive.startsWith("masterpiece"))
+        assertFalse(nai.positive.contains("masterpiece"))
         assertTrue(nai.positive.contains("2girls, doorway, night"))
         assertFalse(nai.positive.contains("silver hair"))
         assertFalse(nai.positive.contains("{{"))
@@ -60,8 +61,42 @@ class IllustratorTest {
         assertTrue(sd.captions.isEmpty())
 
         val natural = Illustrator.compose(shot.copy(scene = "Two girls stand in a doorway at night."), style, ImageApi.OPENAI, library)
-        assertTrue(natural.positive.startsWith("Two girls"))
+        assertTrue(natural.positive.startsWith("An image in this style: illustration"))
+        assertTrue(natural.positive.contains("Two girls stand in a doorway at night."))
         assertFalse(natural.positive.contains("masterpiece"))
+        assertFalse(natural.positive.contains("{{"))
+    }
+
+    @Test fun stylesHaveAVariantPerFamily() {
+        val tags = Illustrator.Style("测试", "masterpiece, best quality, ink sketch, {{characters}}, {{action}}", "lowres")
+        assertEquals("ink sketch, {{characters}}, {{action}}", tags.variant(PromptFamily.NOVELAI).positive)
+        assertEquals("An image in this style: ink sketch. {{scene}} {{characters}}", tags.variant(PromptFamily.NATURAL).positive)
+        assertEquals(Illustrator.Style.NATURAL_NEGATIVE, tags.variant(PromptFamily.NATURAL).negative)
+
+        val mine = tags.withVariant(PromptFamily.NATURAL, Illustrator.Variant("A rough ink sketch. {{scene}}", "color"))
+        assertEquals("A rough ink sketch. {{scene}}", mine.variant(PromptFamily.NATURAL).positive)
+        assertEquals("lowres", mine.withVariant(PromptFamily.TAGS, Illustrator.Variant("x", "lowres")).negative)
+        Illustrator.Styles.builtIn.forEach { built ->
+            PromptFamily.entries.forEach { family -> assertTrue(built.name, built.variant(family).positive.isNotBlank()) }
+        }
+    }
+
+    @Test fun naturalComposeUsesTheStyleSentenceAndNamesPeople() {
+        val sketch = Illustrator.Style("测试", variants = mapOf(PromptFamily.NATURAL.name to Illustrator.Variant("A rough ink sketch. {{scene}} {{characters}}", "color")))
+        val shot = Illustrator.Shot(1, "A girl waits at a bus stop in the rain.", listOf(Illustrator.Figure("甲", "short black hair, yellow raincoat")))
+        val composed = Illustrator.compose(shot, sketch, ImageApi.GEMINI, emptyMap())
+        assertEquals("A rough ink sketch. A girl waits at a bus stop in the rain. 甲: short black hair, yellow raincoat.", composed.positive)
+        assertEquals("color", composed.negative)
+        assertTrue(composed.captions.isEmpty())
+    }
+
+    @Test fun guideDiffersPerFamily() {
+        assertTrue(Illustrator.guide(ImageApi.NOVELAI).contains("source#"))
+        assertTrue(Illustrator.guide(ImageApi.SD_WEBUI).contains("<lora:"))
+        assertTrue(Illustrator.guide(ImageApi.COMFYUI).contains("ComfyUI："))
+        assertFalse(Illustrator.guide(ImageApi.OPENAI).contains("danbooru"))
+        assertTrue(Illustrator.guide(ImageApi.GEMINI).contains("Gemini："))
+        assertTrue(Illustrator.rewriteTask("x", ImageApi.OPENAI, "blocked").contains("【原提示词】\nx"))
     }
 
     @Test fun weavesImagesAfterAnchoredParagraph() {

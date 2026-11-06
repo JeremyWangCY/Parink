@@ -2,6 +2,7 @@ package dev.gorp.app.data.llm
 
 import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageConfig
+import dev.gorp.app.data.image.ImageTuning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -105,6 +106,8 @@ data class ServiceModel(
     val contextSize: Int = 0,
     /** 语音模型的音色。 */
     val voice: String = "",
+    /** 生图模型按后端的出图参数。 */
+    val tuning: ImageTuning = ImageTuning(),
 )
 
 /** 向量或重排模型的调用配置，见 [Retrieval]。 */
@@ -169,6 +172,7 @@ data class Service(
                 workflow = model.workflow,
                 id = model.id,
                 name = "$label · ${model.model}",
+                tuning = model.tuning,
             )
         }
     }.orEmpty()

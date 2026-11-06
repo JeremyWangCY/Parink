@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.image.ImageApi
+import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.llm.ModelCatalog
 import dev.gorp.app.data.llm.ModelKind
 import dev.gorp.app.data.llm.Probe
@@ -212,6 +214,7 @@ private fun ModelEditor(
     var model by remember { mutableStateOf(saved ?: ServiceModel(model = "")) }
     var contextSize by remember { mutableStateOf(model.contextSize.takeIf { it > 0 }?.toString().orEmpty()) }
     var maxTokens by remember { mutableStateOf(model.maxTokens.toString()) }
+    var cfgText by remember { mutableStateOf(model.tuning.cfg.takeIf { it > 0 }?.toString().orEmpty()) }
     val extra = remember { mutableStateListOf<String>() }
     var showKey by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
@@ -365,13 +368,46 @@ private fun ModelEditor(
                     }
                 }
                 ModelKind.IMAGE -> {
+                    val api = vendor.image
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("1024x1024", "832x1216", "1216x832", "768x1344").forEach { option ->
+                        imageSizes(api, model.model).forEach { option ->
                             FilterChip(model.size == option, onClick = { model = model.copy(size = option) }, label = { Text(option) }, shape = CircleShape, colors = onChip())
                         }
                     }
                     Field("尺寸", model.size, { model = model.copy(size = it) }, placeholder = "1024x1024")
-                    if (vendor.image == ImageApi.OPENAI) Field("风格", model.style, { model = model.copy(style = it) }, placeholder = "留空或 vivid / natural")
+                    if (api == ImageApi.OPENAI) Field("风格", model.style, { model = model.copy(style = it) }, placeholder = "留空或 vivid / natural")
+                    if (api == ImageApi.NOVELAI) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("质量词", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            Switch(model.tuning.quality, { model = model.copy(tuning = model.tuning.copy(quality = it)) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("负面预设", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                            InlineSegments(NaiUc.entries.map { it to it.label }, model.tuning.uc, { model = model.copy(tuning = model.tuning.copy(uc = it)) })
+                        }
+                    }
+                    if (api == ImageApi.NOVELAI || api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Field(
+                                "步数", model.tuning.steps.takeIf { it > 0 }?.toString().orEmpty(),
+                                { text -> model = model.copy(tuning = model.tuning.copy(steps = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0)) },
+                                KeyboardType.Number, Modifier.weight(1f), placeholder = "28",
+                            )
+                            Field(
+                                "CFG", cfgText,
+                                { text -> cfgText = text.filter { it.isDigit() || it == '.' }.take(5); model = model.copy(tuning = model.tuning.copy(cfg = cfgText.toDoubleOrNull() ?: 0.0)) },
+                                KeyboardType.Decimal, Modifier.weight(1f), placeholder = if (api == ImageApi.NOVELAI) "5" else "7",
+                            )
+                        }
+                        Field(
+                            "采样器", model.tuning.sampler, { model = model.copy(tuning = model.tuning.copy(sampler = it.trim())) },
+                            placeholder = when (api) {
+                                ImageApi.NOVELAI -> "k_euler_ancestral"
+                                ImageApi.COMFYUI -> "euler_ancestral"
+                                else -> "DPM++ 2M"
+                            },
+                        )
+                    }
                     if (vendor.image == ImageApi.COMFYUI) {
                         FilledField(
                             model.workflow,
@@ -445,6 +481,15 @@ private fun summary(model: ServiceModel): String? = when (model.kind) {
     ModelKind.IMAGE -> model.size
     ModelKind.TTS -> model.voice.ifBlank { null }
     else -> model.kind.label
+}
+
+/** 各后端常用的尺寸档：OpenAI 只收固定几档，NovelAI 用官网的竖 / 横 / 方，Gemini 按宽高比。 */
+private fun imageSizes(api: ImageApi?, model: String): List<String> = when {
+    api == ImageApi.OPENAI && model.startsWith("dall-e-3") -> listOf("1024x1024", "1792x1024", "1024x1792")
+    api == ImageApi.OPENAI -> listOf("1024x1024", "1536x1024", "1024x1536")
+    api == ImageApi.NOVELAI -> listOf("832x1216", "1216x832", "1024x1024")
+    api == ImageApi.GEMINI -> listOf("1024x1024", "768x1344", "1344x768", "896x1152")
+    else -> listOf("1024x1024", "832x1216", "1216x832", "768x1344")
 }
 
 private fun tokens(value: Int) = if (value >= 1000 && value % 1000 == 0) "${value / 1000}k" else value.toString()

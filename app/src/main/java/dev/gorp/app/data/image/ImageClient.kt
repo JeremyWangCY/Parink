@@ -18,7 +18,10 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** 生成一张插图的请求：[prompt] 是最终的正向描述，[negative] 只在 SD 系接口用。 */
-class ImageException(message: String) : IOException(message)
+open class ImageException(message: String) : IOException(message)
+
+/** 生图服务以内容原因拒绝了这次请求（OpenAI 的内容审核、Gemini 的安全拦截），可以改写提示词再试。 */
+class ImageRefused(message: String) : ImageException(message)
 
 /**
  * 插图生成：OpenAI 兼容接口走 /images/generations 拿 b64_json；SD WebUI 走 /sdapi/v1/txt2img 拿 base64；
@@ -30,16 +33,41 @@ class ImageClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** 生成一张图，返回 PNG/JPEG 字节。[characters] 只有 NovelAI V4 以上分开传，其余接口拼进正向描述。 */
+    /**
+     * 生成一张图，返回 PNG/JPEG 字节。[characters] 只有 NovelAI V4 以上分开传，其余接口拼进正向描述。
+     * 发出去之前按后端换算权重和 LoRA 写法（[PromptSyntax]）；自然语言接口没有负面词参数，负面词写成一句 Avoid 接在后面。
+     */
     suspend fun generate(config: ImageConfig, prompt: String, negative: String = "", characters: List<Caption> = emptyList(), seed: Long? = null): ByteArray = withContext(Dispatchers.IO) {
         if (!config.ready) throw ImageException("先在设置里填好插图服务和 API Key")
-        val flat = (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString(", ")
+        val request = adapt(config.api, prompt, negative, characters)
         when (config.api) {
-            ImageApi.OPENAI -> openAi(config, flat)
-            ImageApi.SD_WEBUI -> webui(config, flat, negative, seed)
-            ImageApi.COMFYUI -> comfy(config, flat, negative, seed)
-            ImageApi.NOVELAI -> novelAi(config, prompt, negative, characters, seed)
-            ImageApi.GEMINI -> gemini(config, flat)
+            ImageApi.OPENAI -> openAi(config, request.flat)
+            ImageApi.SD_WEBUI -> webui(config, request.flat, request.negative, seed)
+            ImageApi.COMFYUI -> comfy(config, request.flat, request.negative, seed)
+            ImageApi.NOVELAI -> novelAi(config, request.prompt, request.negative, request.characters, seed)
+            ImageApi.GEMINI -> gemini(config, request.flat)
+        }
+    }
+
+    /** 换算好、要发给某个后端的提示词：[flat] 是人物并进正向后的整句（不分角色的接口用）。 */
+    data class Adapted(val prompt: String, val negative: String, val characters: List<Caption>, val flat: String)
+
+    companion object {
+        private val JSON_TYPE = "application/json".toMediaType()
+
+        fun adapt(api: ImageApi, prompt: String, negative: String, characters: List<Caption>): Adapted {
+            val positive = PromptSyntax.forApi(prompt, api)
+            val people = characters.map { it.copy(prompt = PromptSyntax.forApi(it.prompt, api), uc = PromptSyntax.forApi(it.uc, api)) }
+            val uc = PromptSyntax.forApi(negative, api)
+            return when (api.family) {
+                PromptFamily.NATURAL -> {
+                    val text = (listOf(positive) + people.map { it.prompt }).filter(String::isNotBlank).joinToString(" ")
+                    val avoid = (listOf(uc) + people.map { it.uc }).filter(String::isNotBlank).joinToString(", ")
+                    val flat = if (avoid.isBlank()) text else "$text\nAvoid: $avoid."
+                    Adapted(flat, "", emptyList(), flat)
+                }
+                else -> Adapted(positive, uc, people, (listOf(positive) + people.map { it.prompt }).filter(String::isNotBlank).joinToString(", "))
+            }
         }
     }
 
@@ -48,8 +76,8 @@ class ImageClient(
             put("model", config.model)
             put("prompt", prompt)
             put("n", 1)
-            put("size", config.size)
-            put("response_format", "b64_json")
+            put("size", ImageFormats.openAiSize(config.model, config.size))
+            if (ImageFormats.openAiWantsFormat(config.model)) put("response_format", "b64_json")
             config.style.takeIf(String::isNotBlank)?.let { put("style", it) }
         }
         val request = Request.Builder()
@@ -59,6 +87,7 @@ class ImageClient(
             .build()
         return http.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
+            if (ImageFormats.openAiRefused(response.code, text)) throw ImageRefused("内容被拒：${httpError(response.code, text)}")
             if (!response.isSuccessful) throw ImageException(httpError(response.code, text))
             val parsed = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
             // 大多数返回 data[0].b64_json；智谱、硅基流动之类只给 url（硅基流动放在 images 里），再去下载。
@@ -83,8 +112,9 @@ class ImageClient(
             put("negative_prompt", negative)
             put("width", width)
             put("height", height)
-            put("steps", 28)
-            put("cfg_scale", 7.0)
+            put("steps", config.tuning.steps.takeIf { it > 0 } ?: 28)
+            put("cfg_scale", config.tuning.cfg.takeIf { it > 0 } ?: 7.0)
+            config.tuning.sampler.takeIf(String::isNotBlank)?.let { put("sampler_name", it) }
             seed?.let { put("seed", it) }
             putJsonObject("override_settings") { put("sd_model_checkpoint", config.model) }
         }
@@ -104,7 +134,7 @@ class ImageClient(
 
     private fun comfy(config: ImageConfig, prompt: String, negative: String, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
-        val graph = ImageFormats.workflow(config.workflow, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), config.model)
+        val graph = ImageFormats.workflow(config.workflow, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), config.model, config.tuning)
         val body = buildJsonObject { put("prompt", graph) }
         val id = call(comfyRequest(config, "/prompt").post(body.toString().toRequestBody(JSON_TYPE))) { text ->
             ((json.parseToJsonElement(text) as? JsonObject)?.get("prompt_id") as? JsonPrimitive)?.contentOrNull
@@ -131,7 +161,7 @@ class ImageClient(
 
     private fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
-        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), characters)
+        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), characters, config.tuning)
         val request = Request.Builder()
             .url("${config.baseUrl.trimEnd('/')}/ai/generate-image")
             .header("Authorization", "Bearer ${config.apiKey}")
@@ -147,7 +177,10 @@ class ImageClient(
     private fun gemini(config: ImageConfig, prompt: String): ByteArray {
         val body = buildJsonObject {
             put("contents", JsonArray(listOf(buildJsonObject { put("parts", JsonArray(listOf(buildJsonObject { put("text", prompt) }))) })))
-            putJsonObject("generationConfig") { put("responseModalities", JsonArray(listOf(JsonPrimitive("IMAGE")))) }
+            putJsonObject("generationConfig") {
+                put("responseModalities", JsonArray(listOf(JsonPrimitive("IMAGE"))))
+                putJsonObject("imageConfig") { put("aspectRatio", ImageFormats.geminiAspect(config.size)) }
+            }
         }
         val request = Request.Builder()
             .url("${config.baseUrl.trimEnd('/')}/models/${config.model}:generateContent")
@@ -155,7 +188,9 @@ class ImageClient(
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
         return call(request) { text ->
-            val encoded = ImageFormats.geminiImage(json.parseToJsonElement(text))
+            val parsed = json.parseToJsonElement(text)
+            val encoded = ImageFormats.geminiImage(parsed)
+                ?: ImageFormats.geminiRefusal(parsed)?.let { throw ImageRefused("内容被拒：$it") }
                 ?: throw ImageException("Gemini 没有返回图片：${text.replace(Regex("\\s+"), " ").take(200)}")
             android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
         }
@@ -176,7 +211,4 @@ class ImageClient(
         return "HTTP $code：$brief"
     }
 
-    private companion object {
-        val JSON_TYPE = "application/json".toMediaType()
-    }
 }

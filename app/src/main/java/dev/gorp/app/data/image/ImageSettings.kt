@@ -8,14 +8,38 @@ import dev.gorp.app.data.llm.ModelSettings
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
+/** 提示词写法的三大类：SD 系标签、NovelAI 标签（分角色、自己的权重写法）、自然语言。 */
+enum class PromptFamily(val label: String) { TAGS("SD 标签"), NOVELAI("NovelAI"), NATURAL("自然语言") }
+
 /** 生图接口。[needsKey] 为 false 的是本地服务，Key 可以不填。 */
-enum class ImageApi(val label: String, val defaultBaseUrl: String, val defaultModel: String, val needsKey: Boolean = true) {
-    OPENAI("OpenAI 兼容", "https://api.openai.com/v1", "gpt-image-1"),
-    SD_WEBUI("SD WebUI", "http://127.0.0.1:7860", "sd_xl_base_1.0", needsKey = false),
-    COMFYUI("ComfyUI", "http://127.0.0.1:8188", "sd_xl_base_1.0.safetensors", needsKey = false),
-    NOVELAI("NovelAI", "https://image.novelai.net", "nai-diffusion-4-5-full"),
-    GEMINI("Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash-image"),
+enum class ImageApi(val label: String, val defaultBaseUrl: String, val defaultModel: String, val family: PromptFamily, val needsKey: Boolean = true) {
+    OPENAI("OpenAI 兼容", "https://api.openai.com/v1", "gpt-image-1", PromptFamily.NATURAL),
+    SD_WEBUI("SD WebUI", "http://127.0.0.1:7860", "sd_xl_base_1.0", PromptFamily.TAGS, needsKey = false),
+    COMFYUI("ComfyUI", "http://127.0.0.1:8188", "sd_xl_base_1.0.safetensors", PromptFamily.TAGS, needsKey = false),
+    NOVELAI("NovelAI", "https://image.novelai.net", "nai-diffusion-4-5-full", PromptFamily.NOVELAI),
+    GEMINI("Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash-image", PromptFamily.NATURAL),
 }
+
+/** NovelAI 的负面预设：和官网一样由客户端把预设词拼在负面词前面，[index] 记进 ucPreset。 */
+enum class NaiUc(val label: String, val index: Int) {
+    HEAVY("重", 0), LIGHT("轻", 1), HUMAN("人物", 2), NONE("无", 3);
+
+    companion object {
+        fun of(name: String?) = entries.firstOrNull { it.name == name } ?: HEAVY
+    }
+}
+
+/**
+ * 各后端自己的出图参数，0 / 空表示用后端默认值：
+ * [steps] [cfg] [sampler] 给 SD WebUI、ComfyUI 内置流程和 NovelAI；[quality] [uc] 只给 NovelAI。
+ */
+data class ImageTuning(
+    val steps: Int = 0,
+    val cfg: Double = 0.0,
+    val sampler: String = "",
+    val quality: Boolean = true,
+    val uc: NaiUc = NaiUc.HEAVY,
+)
 
 /**
  * 一个插图配置。[size] 形如 1024x1024，[style] 只在 OpenAI 兼容接口用。
@@ -31,6 +55,7 @@ data class ImageConfig(
     val workflow: String = "",
     val id: String = "",
     val name: String = "",
+    val tuning: ImageTuning = ImageTuning(),
 ) {
     val ready get() = baseUrl.isNotBlank() && (apiKey.isNotBlank() || !api.needsKey)
     val label get() = name.ifBlank { model.ifBlank { api.label } }
