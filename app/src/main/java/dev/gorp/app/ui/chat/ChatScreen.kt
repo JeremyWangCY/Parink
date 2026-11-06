@@ -96,6 +96,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -273,6 +274,12 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     }
     if (reading) ScriptSheet(chatId) { reading = false }
     val installed by gorp.plugins.store.all.collectAsStateWithLifecycle()
+    // 联网开关：插件开着、卡开了查资料才显示；没拨过的局沿用卡设置的「联网」。
+    val webChats by gorp.webSearch.chats.collectAsStateWithLifecycle()
+    val webOn = remember(model.setup, setupRevision, installed, webChats) {
+        model.setup?.first?.takeIf { installed.any { it.manifest.id == dev.gorp.app.plugin.Builtins.WEB.id && it.enabled } }
+            ?.let { gorp.setups.get(it) }?.takeIf { it.tools }?.let { gorp.webSearch.on(chatId, it) }
+    }
     val panels = remember(installed) { installed.filter { it.enabled && it.manifest.allows(dev.gorp.app.plugin.Permission.UI) }.map { it.manifest } }
     if (plugging && panels.isNotEmpty()) PluginSheet(gorp, chatId, panels) { plugging = false }
     model.inspector?.let { PromptInspector(it, onDismiss = model::closeInspector, onSave = model::saveEntry) }
@@ -352,6 +359,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onStop = model::stop,
                     onTools = { toolbox = true },
                     onDice = { rolling = true },
+                    web = webOn,
+                    onWeb = { gorp.webSearch.set(chatId, it) },
                     pending = model.pendingCheck,
                     onInserted = { model.pendingCheck = null },
                 )
@@ -716,7 +725,7 @@ class Tool(val label: String, val icon: ImageVector, val onClick: () -> Unit)
 
 /**
  * DeepSeek 式输入框：浅灰大圆角盒子，上面是文字，右下是工具箱和圆形发送键（生成中变停止键）。
- * 构思、联网、配图这些开关都在卡片设置里，开了就一直开，不放在输入框。
+ * 构思、配图这些开关都在卡片设置里；联网插件开着时左下多一个联网开关，按这一局记。
  */
 @Composable
 private fun Composer(
@@ -727,6 +736,8 @@ private fun Composer(
     onStop: () -> Unit,
     onTools: () -> Unit,
     onDice: () -> Unit,
+    web: Boolean?,
+    onWeb: (Boolean) -> Unit,
     pending: CheckRoller.Result?,
     onInserted: () -> Unit,
     modifier: Modifier = Modifier,
@@ -765,6 +776,9 @@ private fun Composer(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (web != null) IconToggleButton(checked = web, onCheckedChange = onWeb, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Outlined.Language, contentDescription = if (web) "联网：开" else "联网：关", tint = if (web) colors.primary else tones.faint)
+            }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onDice, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)

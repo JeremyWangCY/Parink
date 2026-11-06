@@ -1322,7 +1322,7 @@ class ChatEngine(
         // 工具里的模板只看最近几楼：整段历史塞进任务会让沙箱数据过大（长对话尤其明显）。
         val ejsHistory = turns(history).takeLast(STAGE_TURNS * 4)
         return StoryTools(
-            card.book, Macros(settings.userName.value, card.name), floors, stat, sheets, remembered.latestTables, web.takeIf { setup.web }, summaries, threads,
+            card.book, Macros(settings.userName.value, card.name), floors, stat, sheets, remembered.latestTables, null, summaries, threads,
             edited = chatOverrides(chatId).keys, originalCount = cardId?.let { card(it).book?.entries?.size } ?: card.book?.entries?.size ?: 0, conditions = setup.worldConditions,
             // 一次批量：所有含 EJS 的条目放进同一个沙箱任务（每个任务都要新建 isolate、重载脚本）。
             ejs = { texts ->
