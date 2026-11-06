@@ -329,9 +329,9 @@ data class PresetTune(
         /** 把优化套到预设上（[person] 是卡设置选的，空就用 tune 里的）。[tune] 为 null 原样返回。 */
         fun apply(preset: Preset, tune: PresetTune?, person: Person? = null): Preset {
             val who = person ?: tune?.person
-            if (tune == null && who == null && preset.prompts.none { PERSON_MACRO in it.content }) return preset
+            if (tune == null && who == null) return preset
             val prompts = preset.prompts.map { item ->
-                val content = withPerson(tune?.rewrites?.get(item.identifier) ?: item.content, who)
+                val content = (tune?.rewrites?.get(item.identifier) ?: item.content).let { text -> who?.let { withPerson(text, it) } ?: text }
                 item.copy(content = content, enabled = tune?.entries?.get(item.identifier) ?: item.enabled)
             }
             val scripts = preset.scripts.map { script ->

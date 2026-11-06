@@ -71,7 +71,8 @@ object CardRegex {
             if (script.maxDepth != null && script.maxDepth >= 0 && depth > script.maxDepth) continue
             val compiled = cached(script.find) ?: continue
             val template = macros?.render(script.replace) ?: script.replace
-            val replace = { match: MatchResult -> substitute(template, match, script.trims).let { if (display) ownLines(it) else it } }
+            val input = result
+            val replace = { match: MatchResult -> substitute(template, match, script.trims).let { if (display) ownLines(it, input, match.range) else it } }
             result = runCatching { compiled.replace(result, replace) }.getOrDefault(result)
         }
         return result
@@ -292,11 +293,13 @@ object CardRegex {
     /**
      * 替换出的是代码围栏块（状态栏正则常把整页 HTML 包在 ```html … ``` 里）时，前后各补一个换行：
      * 模型常把占位标签和别的字写在同一行（`……</content><StatusPlaceHolderImpl/>`），围栏不在行首、
-     * 收尾的 ``` 后面还跟着字，[segments] 就认不出这一块，整页 HTML 当成正文显示出来。多出的空行在 [segments] 里会被收掉。
+     * 收尾的 ``` 后面还跟着字，[segments] 就认不出这一块，整页 HTML 当成正文显示出来。只在前后紧挨着别的字时补。
      */
-    private fun ownLines(text: String): String {
-        val body = text.trim()
-        return if (FENCE_BLOCK.matches(body)) "\n" + body + "\n" else text
+    private fun ownLines(text: String, input: String, range: IntRange): String {
+        if (!FENCE_BLOCK.matches(text.trim())) return text
+        val before = if (range.first > 0 && input[range.first - 1] != '\n') "\n" else ""
+        val after = if (range.last + 1 < input.length && input[range.last + 1].let { it != '\n' && it != '\r' }) "\n" else ""
+        return before + text + after
     }
 
     /** $0..$n、$<name>、{{match}}；捕获内容先去掉 trimStrings。 */
