@@ -1,6 +1,10 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.foundation.layout.heightIn
+import dev.gorp.app.ui.theme.EaseInOutStrong
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.animateContentSize
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.Dp
@@ -654,6 +658,11 @@ internal fun <T> PairGrid(items: List<T>, wide: (T) -> Boolean, cell: @Composabl
 /**
  * 限高的底部面板：整个面板（拖动条和导航栏也算在内）最高 2/3 屏（[rememberSheetCap]）。[header] 固定在顶上，
  * [bar] 是固定在底部的一行操作，中间的 [content] 超出时在面板内滚动，内容短就矮。
+ *
+ * 限高不能加在 ModalBottomSheet 的 `modifier` 上：material3 1.3.x 拿面板自己收到的约束高度当整屏高来算锚点
+ * （展开 = 约束高 − 面板高），约束被压成 2/3 屏后，面板底边就停在 2/3 屏处、下面空一截。所以限高放进内容里，
+ * 导航栏内边距也由内容自己加（面板底色铺到导航栏后面，且算进 2/3），高度变化用 animateContentSize 跟上，
+ * 锚点每次测量都会按新高度重算，底边一直贴着屏幕底。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -664,11 +673,16 @@ internal fun CappedSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val max = rememberSheetCap()
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = max),
+    ModalBottomSheet(dragHandle = null,
+        onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page,
+        contentWindowInsets = { WindowInsets(0) },
     ) {
-        Column(Modifier.weight(1f, fill = false).padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = max)
+                .animateContentSize(tween(Motion.Panel, easing = EaseInOutStrong))
+                .navigationBarsPadding().padding(horizontal = 16.dp),
+        ) {
             header?.invoke(this)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
             ActionBar(content = bar)
