@@ -66,7 +66,7 @@ import kotlinx.serialization.json.contentOrNull
  * 工作台：一张卡的适配和改造都在这里。没初始化时按预设和要求把卡改造成 GoRP 的结构；
  * 初始化过以后写要求再改（加世界观、人物……），每次都能撤销。跑在应用作用域里，关掉面板也不停。
  *
- * 面板最高 2/3 屏：顶上一行是初始化的合计用量和进度条，底下一行是主操作，中间滚动。
+ * 面板高度按 [CappedSheet] 的规则（内容长就长到状态栏下留一截遮罩）：顶上一行是初始化的合计用量和进度条，底下一行是主操作，中间滚动。
  */
 @Composable
 fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {

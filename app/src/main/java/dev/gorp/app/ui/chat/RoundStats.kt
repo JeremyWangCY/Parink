@@ -32,6 +32,7 @@ import dev.gorp.app.ui.settings.Group
 import dev.gorp.app.ui.settings.GroupRow
 import dev.gorp.app.ui.settings.Lamp
 import dev.gorp.app.ui.settings.RowTextPadding
+import dev.gorp.app.ui.settings.rememberSheetBodyCap
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.chartHues
 import java.util.Locale
@@ -150,7 +150,7 @@ private fun RecallList(recalled: List<Recall.Item>) {
             Group(Modifier.padding(bottom = 24.dp)) {
                 Text(
                     item.entry.text, style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 2 / 3).dp).verticalScroll(rememberScrollState()).padding(RowTextPadding),
+                    modifier = Modifier.heightIn(max = rememberSheetBodyCap()).verticalScroll(rememberScrollState()).padding(RowTextPadding),
                 )
             }
         }

@@ -6,26 +6,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** 初始化面板和各产出弹层最高整屏（含状态栏、导航栏）的 2/3。 */
+/** 弹层上限：长到状态栏下面留一截遮罩为止，矮窗口里至少半屏。 */
 class SheetCapTest {
     @Test
-    fun capIsTwoThirdsOfTheWholeScreen() {
-        // 验收机：屏高 2400px，上限 1600px；世界书对照 1619px、回修详情 1640px 都该被压住。
-        assertEquals(1600, sheetCapPx(2400))
-        assertEquals(1280, sheetCapPx(1920))
+    fun capLeavesStatusBarAndAStripOfScrim() {
+        // 2400px 的竖屏，状态栏 63px、遮罩 147px（56dp × 2.625）：面板最高 2190px，约 91%。
+        assertEquals(2190, sheetCapPx(screenPx = 2400, statusBarPx = 63, gapPx = 147))
+        // 没有状态栏也照样留出遮罩。
+        assertEquals(2253, sheetCapPx(screenPx = 2400, statusBarPx = 0, gapPx = 147))
     }
 
     @Test
-    fun capIsDpOfTheSamePixels() {
-        assertEquals(1600f, sheetCapDp(2400, density = 2.625f).value * 2.625f, 0.5f)
+    fun shortWindowsStillGetHalfTheScreen() {
+        assertEquals(300, sheetCapPx(screenPx = 600, statusBarPx = 200, gapPx = 200))
     }
 
     @Test
-    fun workbenchSheetsUseTheSharedCap() {
-        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
-        val kit = File(dir, "Kit.kt").readText()
-        // 产出弹层以前单独放宽到 0.9 屏。
-        assertFalse(kit.contains("fraction = 0.9f"))
+    fun noFixedFractionLeftInTheUi() {
+        val root = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" && "/ui/" in it.invariantSeparatorsPath }.forEach { file ->
+            val source = file.readText()
+            // 弹层以前按屏高比例限高（三分之二、更早的 0.9），现在统一走 rememberSheetCap。
+            assertFalse(file.name, FRACTION.containsMatchIn(source))
+            assertFalse(file.name, source.contains("SHEET_FRACTION"))
+            assertFalse(file.name, source.contains("fraction = 0.9f"))
+        }
+        val kit = File(root, "dev/gorp/app/ui/settings/Kit.kt").readText()
         assertTrue(kit.contains("rememberSheetCap()"))
+    }
+
+    private companion object {
+        val FRACTION = Regex("""screenHeightDp\s*\*\s*2\s*/\s*3""")
     }
 }

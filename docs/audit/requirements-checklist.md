@@ -658,6 +658,7 @@
 - **来源**：TR #360；M:ui-compact-no-filler-copy
 - **是否实现**：**已实现**
 - **证据**：`ui/settings/Kit.kt:481–496` CappedSheet（fraction 默认 2f/3，`heightIn(max = …)`，header 固定 + 中间滚动 + ActionBar 固定）；使用方 `ui/settings/WorkbenchSheet.kt:100`；`ChatBookSheet` 用 twoThirds()（`stage/ui/cards/ChatBookSheet.kt:89`）
+- **更新（2026-11-07）**：用户放宽为「当时前端很糙，现在怎么顺眼怎么改」。现行规则见 `ui/settings/SheetCap.kt`：内容短的随内容变矮、贴底；内容长的长到状态栏下留 56dp 遮罩为止，再长在面板内滚动；矮窗口至少半屏。2/3 的上限作废。
 - **缺口**：未截图验证（X01）
 
 ### U03 深浅色主题 + 壁纸取色

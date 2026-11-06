@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -60,6 +59,7 @@ import dev.gorp.app.ui.settings.GroupRow
 import dev.gorp.app.ui.settings.Lamp
 import dev.gorp.app.ui.settings.NavRow
 import dev.gorp.app.ui.settings.RowTextPadding
+import dev.gorp.app.ui.settings.rememberSheetBodyCap
 import dev.gorp.app.ui.settings.SearchBox
 import dev.gorp.app.ui.settings.StepperRow
 import dev.gorp.app.ui.settings.SwitchRow
@@ -89,7 +89,7 @@ internal fun ChatPickSheet(recent: List<RecentChat>, onPick: (RecentChat) -> Uni
     ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = tones.page) {
         Text("选一个对话", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
         if (recent.isEmpty()) Faint("无对话", Modifier.padding(24.dp))
-        else LazyColumn(Modifier.heightIn(max = twoThirds()).padding(bottom = 24.dp)) {
+        else LazyColumn(Modifier.heightIn(max = rememberSheetBodyCap()).padding(bottom = 24.dp)) {
             item {
                 // 同名卡常常有好几个对话，光看卡名分不出来；右端补上标题和最后一次说话的时间。
                 val context = LocalContext.current
@@ -191,7 +191,7 @@ internal fun ChatBookSheet(
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
-        LazyColumn(Modifier.heightIn(max = twoThirds()).padding(bottom = 24.dp)) {
+        LazyColumn(Modifier.heightIn(max = rememberSheetBodyCap()).padding(bottom = 24.dp)) {
             if (grouped) {
                 ChatBook.Source.entries.forEach { source ->
                     val list = view.items.filter { it.source == source }
@@ -293,7 +293,6 @@ private const val FROM_TABLES = "记录表"
 private const val NEW_DRAFT = "__new__"
 
 @Composable
-private fun twoThirds() = (LocalConfiguration.current.screenHeightDp * 2 / 3).dp
 
 /** 只读的全文（记录表）。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -303,7 +302,7 @@ private fun TextSheet(title: String, text: String, note: String? = null, onDismi
         Text(title, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
         note?.let { Faint(it, Modifier.padding(start = 24.dp, bottom = 8.dp)) }
         Group(Modifier.padding(bottom = 24.dp)) {
-            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = twoThirds()).verticalScroll(rememberScrollState()).padding(RowTextPadding))
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = rememberSheetBodyCap()).verticalScroll(rememberScrollState()).padding(RowTextPadding))
         }
     }
 }

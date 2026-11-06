@@ -17,9 +17,10 @@ class SheetAnchorTest {
     @Test
     fun capOnTheSheetModifierLeavesAGapUnderTheSheet() {
         val screen = 2400
-        val cap = sheetCapPx(screen)
-        // 内容 900px：约束被压成上限时，底边在 1600px，下面空 800px。
+        val cap = sheetCapPx(screen, statusBarPx = 63, gapPx = 147)
+        // 内容 900px：约束被压成上限时，底边停在上限处，下面空出一截。
         assertEquals(cap, expandedBottom(anchorSpacePx = cap, sheetPx = 900))
+        assertTrue(screen - cap > 0)
         // 限高放进内容里，锚点按整屏算，不管内容多高，底边都在屏幕底。
         for (sheet in listOf(200, 900, cap)) assertEquals(screen, expandedBottom(anchorSpacePx = screen, sheetPx = sheet))
     }
@@ -49,7 +50,7 @@ class SheetAnchorTest {
         val body = kit.substringAfter("internal fun CappedSheet(").substringBefore("\n}\n")
         assertTrue(body.contains("contentWindowInsets = { WindowInsets(0) }"))
         val column = body.substringAfter("Column(").substringBefore(") {")
-        // 上限在导航栏内边距外面：导航栏算进 2/3，底色铺到导航栏后面。
+        // 上限在导航栏内边距外面：导航栏算进上限，底色铺到导航栏后面。
         assertTrue(column.indexOf("heightIn(max = max)") in 0 until column.indexOf("navigationBarsPadding()"))
         assertTrue(column.contains("animateContentSize("))
     }
