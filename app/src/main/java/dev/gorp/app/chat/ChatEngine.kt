@@ -119,6 +119,8 @@ class ChatEngine(
 ) {
     private val agent = Agent(client)
     private val reviews = notes?.let { Review.Log(java.io.File(it, "reviews")) }
+    /** 每楼的构思原文（楼层菜单「构思原文」）。 */
+    private val plans = notes?.let { PlanLog(java.io.File(it, "plans")) }
     private fun threadsFile(chatId: String) = notes?.let { java.io.File(it, "threads/$chatId.json") }
     /** 对话自己的世界书（写时复制）：chats/<对话 id>/book/。 */
     private val chatBooks = (files ?: notes?.parentFile)?.let { ChatBooks(java.io.File(it, "chats")) }
@@ -514,7 +516,7 @@ class ChatEngine(
         chats.delete(id)
         withContext(Dispatchers.IO) {
             memory.delete(id); illustrator.delete(id)
-            reviews?.delete(id); threadsFile(id)?.delete(); branches?.forget(id); chatBooks?.delete(id)
+            reviews?.delete(id); plans?.delete(id); threadsFile(id)?.delete(); branches?.forget(id); chatBooks?.delete(id)
         }
         state.update { it - id }
     }
@@ -533,6 +535,9 @@ class ChatEngine(
         if (current?.side == true) return dismissError(chatId)
         if (current?.settlement == true) launchSettlement(chatId) else launchTurn(chatId) {}
     }
+
+    /** 一楼的构思原文；构思关着、或是有这功能之前的楼时 null。 */
+    suspend fun planLog(chatId: String, messageId: Long): PlanLog.Entry? = withContext(Dispatchers.IO) { plans?.get(chatId, messageId) }
 
     /** 一楼的评审记录和现在的楼层原文；[last] 时才能按问题重写。 */
     data class Reviewed(val entry: Review.Log.Entry, val current: String, val last: Boolean)
@@ -623,6 +628,7 @@ class ChatEngine(
             // 伏笔按楼层序号记账：存活楼数就是该保留到的最大楼号。
             threadsFile(chatId)?.let { Threads.rewind(it, alive.size) }
             reviews?.retain(chatId, alive.map { it.id }.toSet())
+            plans?.retain(chatId, alive.map { it.id }.toSet())
         }
         // 删掉的楼带着插图一起清，图库不留没主的图和 PNG。
         pruneIllustrations(chatId)
@@ -802,11 +808,15 @@ class ChatEngine(
                     stage(chatId, "插件")
                 } else null
                 val pluginTools = if (tools != null && plugins != null && pluginTurn != null) plugins.tools(pluginTurn) else emptyList()
-                val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, history, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = lights.any { it.row != null }) else null
+                // 有按行进世界书的表格行才要构思写 <recall>。
+                val recallOn = lights.any { it.row != null }
+                val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, history, recall, guide(setup.plan, profile?.plan), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = recallOn) else null
                 val plan = planned?.text
                 // 构思召回的行和本轮扫到的绿灯合并：召回的另起一段（既定事实），表格那段跳过它们，同一行只给一次。
                 val recalled = Recall.of(planned?.recall, lights)
                 if (recalled.unknown.isNotEmpty()) Log.w(TAG, "构思召回里认不出：${recalled.unknown.joinToString("、")}")
+                // 召回没写、写了空的、认出几条：每轮都打一行，召回栏没出现时才分得清是哪种。
+                planned?.let { Recall.report(recallOn, it.recall, recalled) }?.let { Log.i(TAG, it) }
                 recalls.update { it + (chatId to recalled.items) }
                 val writeMemory = if (planned == null) recall else Stages.memory(older, lights, scan + "\n" + planned.text, recalled.ids)
                 // 评审开着：正文照样流式请求（不会撞上网关超时，停了也留得住已写的），但只在后台拼，界面只看进度。
@@ -859,6 +869,9 @@ class ChatEngine(
                 val story = Illustrator.markers(text.trim()).second
                 val reply = if (Mvu.enabled(card)) Mvu.withPlaceholder(story) else story
                 replied = withContext(NonCancellable) { append(chatId, "assistant", reply, snapshot).also { keepSwipes(chatId, it, reply, snapshot) } }
+                planned?.let { p ->
+                    withContext(Dispatchers.IO) { plans?.put(chatId, replied, PlanLog.Entry(p.raw, p.recall, recalled.items.map { it.key }, recalled.unknown, System.currentTimeMillis())) }
+                }
                 reviewed?.takeIf { it.verdict != null }?.let { outcome ->
                     withContext(Dispatchers.IO) { reviews?.put(chatId, replied, Review.Log.Entry(outcome.original, outcome.verdict?.score, outcome.verdict?.issues.orEmpty(), outcome.applied, System.currentTimeMillis())) }
                 }
@@ -1269,7 +1282,7 @@ class ChatEngine(
      * 当前可用的候选行动：只认最后一楼的。
      *
      * 来源是这一楼填表写进记录表的那几行（检定建议表的展示文本、选项表与「交互」列）——表的规则本来就是
-     * 照着「下一步能做什么」写的，同一件事不必再跑一次模型。正文自带 `<options>` 的旧卡，那几条排在最前。
+     * 照着「下一步能做什么」写的，同一件事不必再跑一次模型。表里有就只用表（[DiceTables.pick]）；表里没有时才用正文自带的 `<options>`。
      * 只读尾巴和楼号：几千楼时不必把整表正文读进来。
      */
     suspend fun options(chatId: String): List<String> = withContext(Dispatchers.IO) {
@@ -1280,7 +1293,7 @@ class ChatEngine(
             val sheets = sheets(cardId)
             if (sheets.isEmpty()) emptyList() else DiceTables.chips(sheets, remembered.latestTables)
         }.orEmpty()
-        DiceTables.merge(own, fromTables, OPTION_MAX)
+        DiceTables.pick(own, fromTables, OPTION_MAX)
     }
 
     /** 当前候选行动里要检定的那几条（按钮文字），界面给它们加骰子标记。 */

@@ -51,8 +51,61 @@ data class Schema(val table: String, val label: String, val columns: List<Column
     /** 按中文表头找列，找不到再按列名找。 */
     fun columnByLabel(label: String) = columns.firstOrNull { it.label == label.trim() } ?: column(label.trim())
 
-    /** 按行触发时用来匹配正文的列：第一个 UNIQUE 文本列，没有就第一个文本列。 */
+    /** 按行触发时用来匹配正文的列：第一个 UNIQUE 文本列，没有就第一个文本列。看得到别的表时用 [name]。 */
     val key: Column? get() = columns.firstOrNull { it.unique && !it.integer } ?: columns.firstOrNull { it.name != ROW_ID && !it.integer }
+
+    /**
+     * 指向别的表的列：和 [others] 里另一张表的 [key] 同列名或同表头（地图元素表的 location_name 指的是地点表那一行）。
+     * name、title、「名称」这类通用名不算：几张表各自都叫 name 时，说的是各自那一行。
+     */
+    fun references(others: List<Schema>): List<Column> {
+        val refs = others.filter { it.table != table }.mapNotNull { it.key }
+        return columns.filter { column ->
+            refs.any { ref ->
+                (ref.name.equals(column.name, ignoreCase = true) && column.name.lowercase() !in GENERIC_NAMES) ||
+                    (ref.label == column.label && column.label.trim() !in NAME_LABELS)
+            }
+        }
+    }
+
+    /**
+     * 这一行自己的名字（进世界书的标题、按行触发的主关键词）。文本列按这个顺序排：UNIQUE；像名字（*_name、*名称、名字、标题）
+     * 且和表名对得上的（element_name ↔ map_elements、元素名称 ↔ 地图元素）；像名字的；最后其余的。
+     * 指向别的表的列（[references]）在同一档里排后面。给了 [rows] 且不止一行时，跳过值有重复的候选
+     * （五行都写「活动室」的那列是「在哪」，不是「叫什么」）。
+     */
+    fun name(others: List<Schema> = emptyList(), rows: List<Row> = emptyList()): Column? {
+        val text = columns.filter { it.name != ROW_ID && !it.integer }
+        if (text.isEmpty()) return null
+        val refs = references(others).map { it.name }.toSet()
+        fun rank(column: Column) = when {
+            column.unique -> 0
+            namelike(column) && ofTable(column) -> 1
+            namelike(column) -> 2
+            else -> 4
+        } + if (column.name in refs) 1 else 0
+        val ranked = text.sortedBy(::rank)
+        if (rows.size < 2) return ranked.first()
+        return ranked.filter { rank(it) < 4 }.firstOrNull { distinct(it, rows) } ?: ranked.first()
+    }
+
+    /** 这一列在 [rows] 里的非空值没有重复。 */
+    fun distinct(column: Column, rows: List<Row>): Boolean {
+        val values = rows.mapNotNull { it[column.name]?.trim()?.ifEmpty { null } }
+        return values.isNotEmpty() && values.size == values.toSet().size
+    }
+
+    private fun namelike(column: Column): Boolean {
+        val name = column.name.lowercase()
+        return name == "name" || name == "title" || name.endsWith("_name") || name.endsWith("_title") || NAME_LABELS.any { column.label.trim().endsWith(it) }
+    }
+
+    private fun ofTable(column: Column): Boolean {
+        val stem = column.name.lowercase().removeSuffix("_name").removeSuffix("_title")
+        val labelStem = NAME_LABELS.fold(column.label.trim()) { text, suffix -> text.removeSuffix(suffix) }
+        return (stem.length >= 3 && stem != column.name.lowercase() && table.lowercase().contains(stem)) ||
+            (labelStem.length >= 2 && labelStem != column.label.trim() && label.contains(labelStem))
+    }
 
     /**
      * 用模板表头覆盖列的中文名：表头和列一样多时逐列对应；少一列且第一列是 row_id 时从第二列起对应（表头没写 row_id）。
@@ -95,6 +148,12 @@ data class Schema(val table: String, val label: String, val columns: List<Column
 }
 
 const val ROW_ID = "row_id"
+
+/** 表头像「名字」的结尾（[Schema.name] 用）；长的在前，去后缀时先去长的。 */
+private val NAME_LABELS = listOf("名称", "名字", "姓名", "标题", "称呼", "名")
+
+/** 几张表都可能有、各指各的行的列名：同名不算引用。 */
+private val GENERIC_NAMES = setOf("name", "title", "id", "code", "text", "note", "content", "description", "status", "type")
 
 object Sheets {
     /** 读 TavernDB 模板导出的 JSON（sheet_* 键）。认不出的表跳过。 */
@@ -140,7 +199,7 @@ object Sheets {
         val rows = data[schema.table].orEmpty().ifEmpty { return@mapNotNull null }
         val columns = schema.columns.filter { it.name != ROW_ID }
         if (!sheet.keyed) return@mapNotNull "## ${sheet.name}\n" + table(columns, rows)
-        val key = schema.key
+        val key = schema.name(sheets.map { it.schema }, rows)
         val hit = rows.filter { row -> key != null && row[key.name]?.let { it.length >= 2 && recent.contains(it) } == true }
         val indexColumns = columns.filter { it.label in sheet.index }.ifEmpty { listOfNotNull(key) }
         buildString {
