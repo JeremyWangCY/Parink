@@ -71,7 +71,7 @@ object CardRegex {
             if (script.maxDepth != null && script.maxDepth >= 0 && depth > script.maxDepth) continue
             val compiled = cached(script.find) ?: continue
             val template = macros?.render(script.replace) ?: script.replace
-            val replace = { match: MatchResult -> substitute(template, match, script.trims) }
+            val replace = { match: MatchResult -> substitute(template, match, script.trims).let { if (display) ownLines(it) else it } }
             result = runCatching { compiled.replace(result, replace) }.getOrDefault(result)
         }
         return result
@@ -289,6 +289,16 @@ object CardRegex {
         return out.toString()
     }
 
+    /**
+     * 替换出的是代码围栏块（状态栏正则常把整页 HTML 包在 ```html … ``` 里）时，前后各补一个换行：
+     * 模型常把占位标签和别的字写在同一行（`……</content><StatusPlaceHolderImpl/>`），围栏不在行首、
+     * 收尾的 ``` 后面还跟着字，[segments] 就认不出这一块，整页 HTML 当成正文显示出来。多出的空行在 [segments] 里会被收掉。
+     */
+    private fun ownLines(text: String): String {
+        val body = text.trim()
+        return if (FENCE_BLOCK.matches(body)) "\n" + body + "\n" else text
+    }
+
     /** $0..$n、$<name>、{{match}}；捕获内容先去掉 trimStrings。 */
     private fun substitute(template: String, match: MatchResult, trims: List<String>): String {
         fun trimmed(value: String?) = trims.fold(value.orEmpty()) { text, trim -> text.replace(trim, "") }
@@ -431,6 +441,8 @@ object CardRegex {
     /** 正文段里剩下的块级标签：成对的已经整段走 Html，走到这里的都是残渣。 */
     private val BLOCK_LEFTOVER = Regex("</?(?:div|details|summary|section|article|aside|table|ul|ol|li|h[1-6])\\s*>", RegexOption.IGNORE_CASE)
     private val BLANK_RUNS = Regex("\\n{3,}")
+    /** 整段是一个围栏代码块：开头 ``` / ~~~，结尾同样的围栏。 */
+    private val FENCE_BLOCK = Regex("^(`{3,}|~{3,})[^\\n]*\\n[\\s\\S]*\\n[ \\t]{0,3}\\1[`~]*$")
 
     private val VOID_TAGS = setOf("img", "link", "hr")
     private val SCRIPT_CLOSE = Regex("</script\\s*>", RegexOption.IGNORE_CASE)
