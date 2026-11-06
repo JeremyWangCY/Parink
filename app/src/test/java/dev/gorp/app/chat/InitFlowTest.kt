@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,7 +21,7 @@ import org.junit.Test
 
 /** 初始化流水线：额外验收项过滤、各步当场校验、评审出处、逐项回修，以及用假模型从头跑到尾。全是合成数据。 */
 class InitFlowTest {
-    private fun card(json: String) = CharacterCard.from(Json.parseToJsonElement(json))
+    private fun card(json: String) = CharacterCard.from(Json.parseToJsonElement(json).jsonObject)
 
     /** 合成卡：一个没标签的开场白、一个用旧标签 <game> 的开场白、一条世界书。 */
     private val harbor = card(
