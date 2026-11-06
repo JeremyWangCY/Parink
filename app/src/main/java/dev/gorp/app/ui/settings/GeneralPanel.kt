@@ -28,7 +28,9 @@ import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
@@ -84,58 +87,48 @@ internal fun GeneralPanel(app: GoRPApp) {
     var reading by remember { mutableStateOf(false) }
     val readingStyle by app.appearance.reading.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp)) {
+        // 三段：默认模型（会随配置出现几行）、外观、数据。组之间留 14–18dp，
+        // 组内靠发丝线分项——层与层之间靠空隙分开，同一层内部靠线分开，两种线不能混用。
         DefaultModels(app)
-        // 外观：三块可选卡片，选中的蓝框浅蓝底。
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Appearance.Mode.entries.forEach { item ->
-                val selected = mode == item
-                val press = remember { MutableInteractionSource() }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .pressScale(press)
-                        .clip(Radius.lg)
-                        .background(if (selected) tones.tint else tones.raised)
-                        .border(1.5.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, Radius.lg)
-                        .clickable(interactionSource = press, indication = LocalIndication.current) { app.appearance.setMode(item) }
-                        .padding(vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        when (item) {
-                            Appearance.Mode.SYSTEM -> Icons.Outlined.BrightnessAuto
-                            Appearance.Mode.LIGHT -> Icons.Outlined.LightMode
-                            Appearance.Mode.DARK -> Icons.Outlined.DarkMode
-                        },
-                        contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.primary else tones.faint,
+        Group {
+            GroupRow(
+                "外观",
+                first = true,
+                leading = { Monogram("", Icons.Outlined.Palette) },
+                trailing = {
+                    InlineSegments(
+                        Appearance.Mode.entries.map { it to it.label },
+                        mode,
+                        app.appearance::setMode,
+                        Modifier.padding(end = 8.dp),
                     )
-                    Text(item.label, style = MaterialTheme.typography.labelLarge, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Group {
+                },
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 GroupRow(
                     "壁纸取色",
-                    first = true,
-                    leading = { Monogram("", Icons.Outlined.Palette) },
-                    trailing = { Switch(checked = dynamic, onCheckedChange = app.appearance::setDynamic, modifier = Modifier.padding(end = 10.dp)) },
+                    leading = { Monogram("", Icons.Outlined.BrightnessAuto) },
+                    trailing = { GorpSwitch(checked = dynamic, onChange = app.appearance::setDynamic, modifier = Modifier.padding(end = 10.dp)) },
                     onClick = { app.appearance.setDynamic(!dynamic) },
                 )
             }
-        }
-        Group {
             GroupRow(
                 "阅读排版",
-                first = true,
-                subtitle = "正文字号、行距、字体",
                 leading = { Monogram("", Icons.Outlined.FormatSize) },
-                trailing = { Text(readingSummary(readingStyle), style = MaterialTheme.typography.bodyMedium, color = tones.faint) },
+                trailing = {
+                    Text(
+                        readingSummary(readingStyle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tones.faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 10.dp),
+                    )
+                },
                 onClick = { reading = true },
             )
         }
+        Spacer(Modifier.height(4.dp))
         Group {
             GroupRow(
                 "备份全部数据",

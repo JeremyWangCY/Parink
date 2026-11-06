@@ -44,7 +44,7 @@ internal fun readingSummary(reading: Reading): String = buildString {
 fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
     val reading by appearance.reading.collectAsStateWithLifecycle()
     val tones = LocalTones.current
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -56,15 +56,7 @@ fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 20.dp),
         ) {
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                Text("阅读排版", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "只影响显示，发给模型的内容不变；长篇读久了眼睛累就调大字号或换宋体。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tones.faint,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
+            Text("阅读排版", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp))
             // 预览：真正文渲染，长句、对白、斜体动作各来一点。
             Column(
                 Modifier
@@ -89,20 +81,10 @@ fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
                 )
             }
             Group {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Reading.Leading.entries.forEach { item ->
-                        FilterChip(
-                            selected = reading.leading == item,
-                            onClick = { appearance.setReading(reading.copy(leading = item)) },
-                            label = { Text(item.label) },
-                            shape = CircleShape,
-                            colors = onChip(),
-                        )
-                    }
-                }
+                SegmentRow(
+                    "行距", reading.leading,
+                    Reading.Leading.entries.map { it to it.label }, first = true,
+                ) { appearance.setReading(reading.copy(leading = it)) }
             }
             Group {
                 SwitchRow(

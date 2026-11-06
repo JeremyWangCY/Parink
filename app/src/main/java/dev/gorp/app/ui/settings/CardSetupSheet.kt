@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.FoldIn
+import dev.gorp.app.ui.theme.FoldOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
@@ -127,7 +129,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val modelChoices = models.map { it.id to it.label }
     val presetChoices = presetNames.map { it to it }
 
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
@@ -190,7 +192,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 
             Group {
                 SwitchRow("插图", setup.image, first = true) { save(setup.copy(image = it)) }
-                AnimatedVisibility(setup.image, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                AnimatedVisibility(setup.image, enter = FoldIn, exit = FoldOut) {
                     Column {
                         ValueRow(
                             "服务", setup.imageProfile,
@@ -239,7 +241,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 @Composable
 private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     val rows = remember { saved.entries.map { it.key to it.value }.toMutableStateList() }
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
@@ -290,7 +292,7 @@ private fun StagesSheet(
     // 没初始化过的卡也能直接写：保存时新建一份只有阶段要求的改造结果。
     val base = profile ?: CardProfiles.Profile(model = "手写")
     fun guide(change: (CardProfiles.Profile) -> CardProfiles.Profile) = onGuide(change(base).let { if (profile == null) it.copy(createdAt = System.currentTimeMillis()) else it })
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
@@ -355,14 +357,16 @@ private fun residentTokens(on: List<StagePresets.Entry>, guide: Guide, stage: Ca
 private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(guide.text) }
     var showBase by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             guide.base?.let { base ->
-                FilterChip(showBase, onClick = { showBase = !showBase }, label = { Text("基础提示词") }, shape = CircleShape, colors = onChip())
-                AnimatedVisibility(showBase, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                Group {
+                    RevealRow("基础提示词", showBase, first = true) { showBase = !showBase }
+                }
+                AnimatedVisibility(showBase, enter = FoldIn, exit = FoldOut) {
                     Text(base, style = MaterialTheme.typography.bodySmall, color = LocalTones.current.faint)
                 }
             }
@@ -391,7 +395,7 @@ private fun StagePresetSheet(
     var guiding by remember { mutableStateOf(false) }
     var showBase by remember { mutableStateOf(false) }
     val chosen = stage.skills
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LocalTones.current.page,
@@ -400,7 +404,7 @@ private fun StagePresetSheet(
             Group {
                 guide.base?.let { base ->
                     GroupRow("基础提示词", first = true, badge = { Tag("只读") }, onClick = { showBase = !showBase })
-                    AnimatedVisibility(showBase, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                    AnimatedVisibility(showBase, enter = FoldIn, exit = FoldOut) {
                         Text(base, style = MaterialTheme.typography.bodySmall, color = LocalTones.current.faint, modifier = Modifier.padding(RowTextPadding))
                     }
                 }
@@ -461,7 +465,15 @@ private fun StagePresetSheet(
 
 /** 紧凑的下拉选择：一行字，点开菜单。 */
 @Composable
-internal fun <T> Pick(selected: T, options: List<Pair<T, String>>, modifier: Modifier = Modifier, enabled: Boolean = true, onSelect: (T) -> Unit) {
+internal fun <T> Pick(
+    selected: T,
+    options: List<Pair<T, String>>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    /** 收起时显示的名字短一些；菜单里仍是全称。 */
+    compact: (String) -> String = { it },
+    onSelect: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val tones = LocalTones.current
     Box(modifier) {
@@ -470,7 +482,7 @@ internal fun <T> Pick(selected: T, options: List<Pair<T, String>>, modifier: Mod
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                options.firstOrNull { it.first == selected }?.second ?: options.first().second,
+                compact(options.firstOrNull { it.first == selected }?.second ?: options.first().second),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else tones.faint,
                 maxLines = 1,

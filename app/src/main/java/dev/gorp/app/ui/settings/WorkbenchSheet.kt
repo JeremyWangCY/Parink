@@ -51,6 +51,8 @@ import dev.gorp.app.data.card.CardProfiles.Spent
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.FoldIn
+import dev.gorp.app.ui.theme.FoldOut
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,7 +106,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
             if (run != null || status.running) {
                 SheetTitle(
                     "初始化" + run?.model?.let { " · $it" }.orEmpty(),
-                    aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.brief(),
+                    aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
                     menu = if (run == null || status.running) emptyList() else listOfNotNull(
                         MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },
                         MenuItem("重新初始化") { confirm = "重新初始化" }.takeIf { initialized },
@@ -129,8 +131,8 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     ) {
         AnimatedVisibility(
             run != null && (steps || initRunning),
-            enter = expandVertically(tween(220, easing = EaseOutStrong)) + fadeIn(tween(220, easing = EaseOutStrong)),
-            exit = shrinkVertically(tween(160, easing = EaseOutStrong)) + fadeOut(tween(120, easing = EaseOutStrong)),
+            enter = FoldIn,
+            exit = FoldOut,
         ) {
             run?.let { r ->
                 // 跑着的和出错的一步占满一行，多给一行写在做什么、错在哪。
@@ -155,7 +157,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         customs.asReversed().take(SHOWN_CUSTOMS).forEachIndexed { index, custom ->
             HistoryRow(
                 custom.request,
-                custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { it.brief() + " · " }.orEmpty() + custom.result,
+                custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() + " · " }.orEmpty() + custom.result,
                 onClick = { diffing = customs.lastIndex - index },
                 trailing = if (index == 0 && !status.running) ({
                     IconButton(onClick = { scope.launch { bench.undoCustom(cardId) } }) { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销", tint = LocalTones.current.faint) }
@@ -396,15 +398,19 @@ private fun problems(run: Workbench.Run, step: Step): String {
 private fun tally(issues: Workbench.Issues): String? =
     listOfNotNull("出错 ${issues.errors} 次".takeIf { issues.errors > 0 }, "重试 ${issues.retries} 次".takeIf { issues.retries > 0 }).joinToString(" · ").ifEmpty { null }
 
-/** 「12k/1.2k 80% 45s」：格子里放得下的用量。 */
+/**
+ * 格子里的用量：「12k → 1.2k tok · 45s」（输入 → 输出）。
+ * 原来是「12k/1.2k 80% 45s」：三个数字挨在一起，没有单位也没有主语，分不清哪个是输入、80% 又是什么。
+ * 格子里只有一行的宽度，所以「输入/输出」压成一个箭头；缓存命中率不是这一格的产出，留在详情里。
+ */
 private fun short(spent: Spent): String {
     fun k(n: Int) = when {
         n >= 10_000 -> "${n / 1000}k"
         n >= 1000 -> "%.1fk".format(n / 1000.0)
         else -> "$n"
     }
-    val time = if (spent.millis >= 60_000) "${spent.millis / 60_000}m${spent.millis / 1000 % 60}s" else "${spent.millis / 1000}s"
-    return (if (spent.input + spent.output > 0) "${k(spent.input)}/${k(spent.output)} ${spent.hitRate}%" else "${spent.requests} 次") + " $time"
+    return (if (spent.input + spent.output > 0) "${k(spent.input)} → ${k(spent.output)} tok" else "${spent.requests} 次请求") +
+        " · " + spent.time()
 }
 
 /** 跳过的步骤，或验收还有未过项。 */
@@ -536,7 +542,7 @@ private fun ChatPresetPick(cardId: String, enabled: Boolean) {
         listOf<Pair<String?, String>>(null to "聊天预设：默认（${active?.name ?: "未选"}）", "" to "聊天预设：不用") + names.map { it to "聊天预设：$it" },
         Modifier.fillMaxWidth(), enabled,
     ) { app.setups.put(cardId, setup.copy(write = setup.write.copy(preset = it))) }
-    if (none) Text("未选聊天预设，初始化不会对齐预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+    if (none) Text("未选聊天预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

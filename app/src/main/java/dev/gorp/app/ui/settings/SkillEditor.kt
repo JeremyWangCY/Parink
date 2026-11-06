@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StagePresets
 import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.FoldIn
+import dev.gorp.app.ui.theme.FoldOut
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -68,32 +70,27 @@ internal fun SkillEditor(
     var error by remember { mutableStateOf<String?>(null) }
     var showSample by remember { mutableStateOf(saved.name.isBlank()) }
     var deleting by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (readonly) {
                 Text(
-                    "内置的写作方法，不能改也不能删：要按自己的口味调，就另存一份再改。",
+                    "内置方法，只读",
                     style = MaterialTheme.typography.bodySmall,
                     color = LocalTones.current.faint,
                 )
             } else {
-                FilterChip(
-                    showSample,
-                    onClick = { showSample = !showSample },
-                    label = { Text("样文提炼") },
-                    leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-                    shape = CircleShape,
-                    colors = onChip(),
-                )
-                AnimatedVisibility(showSample, enter = fadeIn(tween(220, easing = EaseOutStrong)) + expandVertically(tween(220, easing = EaseOutStrong)), exit = fadeOut(tween(140)) + shrinkVertically(tween(140, easing = EaseOutStrong))) {
+                Group {
+                    RevealRow("样文提炼", showSample, first = true, icon = Icons.Outlined.AutoAwesome) { showSample = !showSample }
+                }
+                AnimatedVisibility(showSample, enter = FoldIn, exit = FoldOut) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledField(
                             sample, { sample = it },
                             label = { Text("样文") },
-                            placeholder = { Text("贴一段想学的文字，提炼成写作方法") },
+                            placeholder = { Text("贴一段文字") },
                             minLines = 3, maxLines = 8, enabled = !distilling,
                             textStyle = MaterialTheme.typography.bodySmall,
                         )
@@ -147,5 +144,5 @@ internal fun SkillEditor(
             }
         }
     }
-    if (deleting && onDelete != null) Confirm("删除写作 Skill「${saved.name}」？已经有卡在用的，那个阶段就变回不用。", onConfirm = onDelete, onDismiss = { deleting = false })
+    if (deleting && onDelete != null) Confirm("删除「${saved.name}」？", onConfirm = onDelete, onDismiss = { deleting = false })
 }

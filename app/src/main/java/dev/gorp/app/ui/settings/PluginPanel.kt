@@ -99,7 +99,7 @@ fun PluginPanel(app: GoRPApp) {
                         badge = { Tag(manifest.version) },
                         trailing = {
                             if (!manifest.builtin) IconButton(onClick = { deleting = manifest }) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = tones.faint) }
-                            Switch(checked = item.enabled, onCheckedChange = { app.plugins.store.setEnabled(manifest.id, it) }, modifier = Modifier.padding(end = 10.dp))
+                            GorpSwitch(checked = item.enabled, onChange = { app.plugins.store.setEnabled(manifest.id, it) }, modifier = Modifier.padding(end = 10.dp))
                         },
                     )
                 }

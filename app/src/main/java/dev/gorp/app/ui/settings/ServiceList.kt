@@ -70,6 +70,7 @@ import dev.gorp.app.data.llm.ServiceModel
 import dev.gorp.app.data.llm.Vendor
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
+import dev.gorp.app.ui.theme.tabular
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -89,6 +90,7 @@ internal fun ServiceList(app: GoRPApp) {
     val services by settings.services.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Pair<Service?, ServiceModel?>?>(null) }
     val rows = services.flatMap { service -> service.models.map { service to it } }.sortedBy { it.second.kind.ordinal }
+    val defaultText by settings.defaultId.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
         item {
             Group {
@@ -98,7 +100,11 @@ internal fun ServiceList(app: GoRPApp) {
                         first = index == 0,
                         subtitle = listOfNotNull(service.label, summary(model)).joinToString(" · "),
                         leading = { Monogram("", model.kind.icon) },
-                        badge = if (service.missingKey) ({ Tag("未填 Key", warn = true) }) else null,
+                        badge = when {
+                            service.missingKey -> ({ Tag("未填 Key", warn = true) })
+                            model.kind == ModelKind.CHAT && model.id == defaultText -> ({ Tag("默认") })
+                            else -> null
+                        },
                         onClick = { editing = service to model },
                     )
                 }
@@ -134,10 +140,12 @@ internal fun DefaultModels(app: GoRPApp) {
     val defaultVoice by settings.defaultVoiceId.collectAsStateWithLifecycle()
     Group {
         DefaultRow(ModelKind.CHAT, defaultText ?: text.firstOrNull()?.id, text.map { it.id to it.label }, first = true, onPick = settings::setDefault)
-        DefaultRow(ModelKind.IMAGE, defaultImage ?: images.firstOrNull()?.id, images.map { it.id to it.label }, onPick = app.images::setDefault)
-        DefaultRow(ModelKind.EMBEDDING, defaultVector ?: vectors.firstOrNull()?.id, vectors.map { it.id to it.label }, onPick = settings::setDefaultEmbedding)
-        DefaultRow(ModelKind.RERANK, defaultRanker ?: rankers.firstOrNull()?.id, rankers.map { it.id to it.label }, onPick = settings::setDefaultRerank)
-        DefaultRow(ModelKind.TTS, defaultVoice ?: voices.firstOrNull()?.id, voices.map { it.id to it.label }, onPick = settings::setDefaultVoice)
+        // 生图 / 向量 / 重排 / 语音这四类默认值，只有已经配过服务才出现：
+        // 没配的时候它们是四个「—」，白占四行，把真正要改的项挤到屏外。配完一家自然浮出来。
+        if (images.isNotEmpty()) DefaultRow(ModelKind.IMAGE, defaultImage ?: images.firstOrNull()?.id, images.map { it.id to it.label }, onPick = app.images::setDefault)
+        if (vectors.isNotEmpty()) DefaultRow(ModelKind.EMBEDDING, defaultVector ?: vectors.firstOrNull()?.id, vectors.map { it.id to it.label }, onPick = settings::setDefaultEmbedding)
+        if (rankers.isNotEmpty()) DefaultRow(ModelKind.RERANK, defaultRanker ?: rankers.firstOrNull()?.id, rankers.map { it.id to it.label }, onPick = settings::setDefaultRerank)
+        if (voices.isNotEmpty()) DefaultRow(ModelKind.TTS, defaultVoice ?: voices.firstOrNull()?.id, voices.map { it.id to it.label }, onPick = settings::setDefaultVoice)
     }
 }
 
@@ -149,7 +157,9 @@ private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<St
         leading = { Monogram("", kind.icon) },
         trailing = {
             if (options.isEmpty()) Text("—", color = LocalTones.current.faint, modifier = Modifier.padding(end = 12.dp))
-            else Pick<String?>(selected, options, Modifier.width(200.dp).padding(end = 8.dp)) { onPick(it) }
+            // 收起时只写模型名，服务商留给菜单：`tokenrhythm · deepseek-v4.1-flash` 在 200dp 里
+            // 会先截掉模型名——恰好是唯一能认出「是哪一个」的那半截。
+            else Pick<String?>(selected, options, Modifier.width(200.dp).padding(end = 8.dp), compact = { it.substringAfter(" · ", it) }) { onPick(it) }
         },
     )
 }
@@ -158,7 +168,7 @@ private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<St
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VendorSheet(kind: ModelKind, onDismiss: () -> Unit, onPick: (Vendor) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Group {
@@ -229,20 +239,16 @@ private fun ModelEditor(
             ?: Service(vendor = Vendor.all.first { next in it.kinds }.id)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModelKind.entries.forEach { option ->
-                    FilterChip(
-                        kind == option,
-                        onClick = { pickKind(option) },
-                        label = { Text(option.label) },
-                        leadingIcon = { Icon(option.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        shape = CircleShape,
-                        colors = onChip(),
-                    )
-                }
-            }
+            // 模型类型五选一：并排一次看完，不用点开下拉。
+            InlineSegments(
+                options = ModelKind.entries.map { it to it.label },
+                selected = kind,
+                onSelect = { pickKind(it) },
+                fill = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("连接", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(72.dp))
                 Pick(
@@ -331,19 +337,31 @@ private fun ModelEditor(
                         Text("思考", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp))
                         Pick(model.reasoning, listOf<Pair<Reasoning?, String>>(null to "自动") + Reasoning.entries.map { it to it.label }, Modifier.weight(1f)) { model = model.copy(reasoning = it) }
                     }
-                    // 温度：滑杆 0–2，「默认」胶囊表示不传，交给服务端。
+                    // 温度：未设置不等于 0。先选「默认 / 自定义」，选自定义才出滑杆，
+                    // 免得一个停住不动的滑杆既不能拖也看不出是没设过。
                     val temperature = model.temperature?.toFloat()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("温度", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp))
-                        Slider(
-                            value = temperature ?: 1f,
-                            onValueChange = { model = model.copy(temperature = ((it * 20).roundToInt() / 20f).toDouble()) },
-                            valueRange = 0f..2f,
-                            enabled = temperature != null,
-                            modifier = Modifier.weight(1f),
+                        InlineSegments(
+                            options = listOf(false to "默认", true to "自定义"),
+                            selected = temperature != null,
+                            onSelect = { custom -> model = model.copy(temperature = if (custom) (temperature ?: 1f).toDouble() else null) },
                         )
-                        Text(temperature?.let { "%.2f".format(it) } ?: "—", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(44.dp).padding(start = 8.dp))
-                        FilterChip(temperature == null, onClick = { model = model.copy(temperature = if (temperature == null) 1.0 else null) }, label = { Text("默认") }, shape = CircleShape, colors = onChip())
+                    }
+                    if (temperature != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Slider(
+                                value = temperature,
+                                onValueChange = { model = model.copy(temperature = ((it * 20).roundToInt() / 20f).toDouble()) },
+                                valueRange = 0f..2f,
+                                modifier = Modifier.weight(1f).padding(start = 12.dp),
+                            )
+                            Text(
+                                "%.2f".format(temperature),
+                                style = MaterialTheme.typography.bodyMedium.tabular(),
+                                modifier = Modifier.width(52.dp).padding(start = 8.dp),
+                            )
+                        }
                     }
                 }
                 ModelKind.IMAGE -> {
@@ -358,7 +376,7 @@ private fun ModelEditor(
                         FilledField(
                             model.workflow,
                             { model = model.copy(workflow = it) },
-                            label = { Text("工作流（API 格式 JSON，留空用内置）") },
+                            label = { Text("工作流") },
                             placeholder = { Text("%prompt% %negative% %width% %height% %seed% %model%") },
                             minLines = 3,
                             maxLines = 8,
@@ -415,7 +433,7 @@ private fun ModelEditor(
             fetched = null
         }
     }
-    if (deleting) Confirm("删除模型「${saved?.model}」？用它的卡会改用默认模型。", onConfirm = onDelete, onDismiss = { deleting = false })
+    if (deleting) Confirm("删除「${saved?.model}」？", onConfirm = onDelete, onDismiss = { deleting = false })
 }
 
 private fun summary(model: ServiceModel): String? = when (model.kind) {
@@ -445,7 +463,7 @@ private fun ModelPicker(options: List<String>, vendor: Vendor, kind: ModelKind, 
     var query by remember { mutableStateOf("") }
     val picked = remember { mutableStateListOf<String>() }
     val shown = options.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }.sortedBy { Service.guessKind(it, vendor) != kind }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchBox(query, { query = it }, "搜索 ${options.size} 个模型", Modifier.weight(1f))

@@ -109,7 +109,8 @@ fun PresetList(store: PresetStore) {
                                 gapSize = 0.dp,
                                 drawStopIndicator = {},
                             )
-                            Faint("${it.enabled.size}/${it.prompts.size}", Modifier.padding(start = 8.dp))
+                            // 只写数字会被读成字数或版本号；「已开 58 / 180」把主语补上。
+                            Faint("已开 ${it.enabled.size} / ${it.prompts.size}", Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -135,7 +136,7 @@ private fun PresetSheet(preset: Preset, onDismiss: () -> Unit, onToggle: (String
     val shown = preset.prompts.filter {
         (filter == 0 || (filter == 1) == it.enabled) && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
     }
-    ModalBottomSheet(
+    ModalBottomSheet(dragHandle = null, 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = tones.page,

@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import dev.gorp.app.ui.theme.EaseOutStrong
+import dev.gorp.app.ui.theme.Motion
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import dev.gorp.app.ui.theme.pressScale
@@ -88,6 +89,7 @@ import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.llm.ModelSettings
 import dev.gorp.app.data.llm.Provider
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.PageHeader
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.page
 
@@ -114,10 +116,9 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
         containerColor = Color.Transparent,
         modifier = Modifier.page(),
         topBar = {
-            androidx.compose.material3.CenterAlignedTopAppBar(
-                title = { Text(PAGES.getOrNull(tab)?.first ?: "设置", style = MaterialTheme.typography.titleMedium) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                navigationIcon = { IconButton(onClick = up) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
+            PageHeader(
+                title = PAGES.getOrNull(tab)?.first ?: "设置",
+                onBack = up,
             )
         },
     ) { padding ->
@@ -126,8 +127,8 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
             tab,
             transitionSpec = {
                 val forward = targetState > initialState
-                (fadeIn(tween(220, easing = EaseOutStrong)) + slideInHorizontally(tween(220, easing = EaseOutStrong)) { if (forward) it / 8 else -it / 8 }) togetherWith
-                    fadeOut(tween(120, easing = EaseOutStrong))
+                (fadeIn(tween(Motion.Small, easing = EaseOutStrong)) + slideInHorizontally(tween(Motion.Small, easing = EaseOutStrong)) { if (forward) it / 10 else -it / 10 }) togetherWith
+                    fadeOut(tween(Motion.Exit, easing = EaseOutStrong))
             },
             modifier = Modifier.padding(padding),
             label = "settings",

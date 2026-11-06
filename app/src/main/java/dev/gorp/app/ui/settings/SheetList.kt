@@ -88,7 +88,9 @@ fun SheetList(store: SheetStore) {
                     GroupRow(
                         name,
                         subtitle = sheets?.joinToString("、") { it.name },
-                        leading = { Monogram(sheets?.size?.toString() ?: name) },
+                        // 原来行首放的是子表数量，两行都是「1」，看着像序号又像 bug。改成模板名首字，和预设、卡列表一致；
+                        // 有几张表下面那行直接列着名字。
+                        leading = { Monogram(name) },
                         trailing = {
                             IconButton(onClick = {
                                 val copied = runCatching { store.copy(name) }
@@ -113,7 +115,7 @@ fun SheetList(store: SheetStore) {
 @Composable
 internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
+    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
         LazyColumn(Modifier.fillMaxHeight(0.92f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(sheets, key = { it.name }) { sheet -> SheetCard(sheet) }
         }
