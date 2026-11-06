@@ -676,19 +676,29 @@ internal fun DiffLines(lines: List<TextDiff.Line?>) {
     }
 }
 
-/** 一项检查：没过的红叉加原因，过了的灰勾。 */
+/** 一项检查：没过的红叉加原因，过了的灰勾；[advice] 是灰色建议：灰横线，原因也是淡色。 */
 @Composable
-internal fun CheckItem(pass: Boolean, title: String, note: String) {
+internal fun CheckItem(pass: Boolean, title: String, note: String, advice: Boolean = false) {
     val tones = LocalTones.current
     val scheme = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth()) {
         Icon(
-            if (pass) Icons.Filled.Check else Icons.Outlined.Close, contentDescription = if (pass) "通过" else "未过",
-            tint = if (pass) tones.faint else scheme.error, modifier = Modifier.padding(top = 2.dp).size(14.dp),
+            when {
+                advice -> Icons.Filled.Remove
+                pass -> Icons.Filled.Check
+                else -> Icons.Outlined.Close
+            },
+            contentDescription = when {
+                advice -> "建议"
+                pass -> "通过"
+                else -> "未过"
+            },
+            tint = if (pass || advice) tones.faint else scheme.error, modifier = Modifier.padding(top = 2.dp).size(14.dp),
         )
         Column(Modifier.padding(start = 6.dp)) {
-            Text(title, style = MaterialTheme.typography.bodySmall, color = if (pass) tones.faint else scheme.onSurface)
-            if (!pass && note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+            Text(if (advice) "建议：$title" else title, style = MaterialTheme.typography.bodySmall, color = if (pass && !advice) tones.faint else scheme.onSurface)
+            if (advice && note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall, color = tones.faint)
+            else if (!pass && note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall, color = scheme.error)
         }
     }
 }

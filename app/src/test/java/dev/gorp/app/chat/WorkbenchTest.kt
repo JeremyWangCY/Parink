@@ -98,13 +98,14 @@ class WorkbenchTest {
     }
 
     @Test
-    fun analysisKnowsTheTablesTheUserAlreadyHas() {        val template = listOf(Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true))
-        val withTemplate = Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记"), template)
-        // 分析就把模板表摆出来：后面建表那一步才不会照着分析另起一套，把玩家的表删掉。
+    fun analysisKnowsTheTablesTheUserAlreadyHas() {
+        val template = listOf(Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true))
+        val withTemplate = InitFlow.readTask(card, Workbench.Inventory("角色卡", emptyList()), template, emptyList(), material = "材料")
+        // 读卡分析就把模板表摆出来：后面建表那一步才不会照着分析另起一套，把玩家的表删掉。
         assertTrue(withTemplate.contains("纪要表"))
         assertTrue(withTemplate.contains("概览"))
-        assertTrue(withTemplate.contains("不要建议把它们删掉"))
-        assertFalse(Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记")).contains("用户已有的记录表模板"))
+        assertTrue(withTemplate.contains("默认沿用"))
+        assertFalse(InitFlow.readTask(card, Workbench.Inventory("角色卡", emptyList()), emptyList(), emptyList(), material = "材料").contains("用户已有的记录表模板"))
     }
 
     @Test
@@ -128,7 +129,7 @@ class WorkbenchTest {
     fun initializationTellsTheModelHowToTreatEjs() {
         // 卡里的 <% %> 是 EJS：正文和显示会执行，后台阶段只取渲染文本、不回写副作用。
         // 初始化必须知道这条边界，否则要么把有信息价值的动态文本整段删掉，要么把模板源码抄进阶段要求和表 note。
-        val analysis = Workbench.analyzeTask(card, Workbench.Inventory("角色卡", emptyList()), listOf("笔记"))
+        val analysis = InitFlow.readTask(card, Workbench.Inventory("角色卡", emptyList()), emptyList(), emptyList(), material = "材料")
         assertTrue(analysis.contains("EJS"))
 
         val sheets = listOf(Sheet("人物", "CREATE TABLE people (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT -- 姓名\n);"))
@@ -283,8 +284,77 @@ class WorkbenchTest {
 
     @Test
     fun everyAgentStepHasBudget() {
-        val agentSteps = listOf(Workbench.Step.ANALYZE, Workbench.Step.CONTRACT, Workbench.Step.GUIDE, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY, Workbench.Step.FIX)
+        val agentSteps = listOf(Workbench.Step.READ, Workbench.Step.SHEETS, Workbench.Step.BOOK, Workbench.Step.REGEX, Workbench.Step.VERIFY)
         assertTrue(agentSteps.all { (Workbench.STEP_BUDGET[it] ?: 0) > 0 })
+        assertTrue(Workbench.FIX_BUDGET > 0)
+    }
+
+    @Test
+    fun fiveModelStepsBetweenInventoryAndSave() {
+        val steps = Workbench.Step.entries.filter { it != Workbench.Step.CUSTOM }.map { it.label }
+        assertEquals(listOf("盘点", "读卡分析", "记录表与阶段要求", "世界书", "正则与开场白", "验收修正", "保存"), steps)
+    }
+
+    @Test
+    fun oldNineStepRunMovesIntoTheMergedSteps() {
+        // 旧进度：精读、分析、契约、阶段要求、开场白各占一步。
+        val old = """{"model":"m","analysis":"分析","contract":{"goal":"g"},
+            "spent":{"READ":{"requests":1},"ANALYZE":{"requests":2},"CONTRACT":{"requests":3},"GUIDE":{"requests":4},"SHEETS":{"requests":5},"OPENING":{"requests":6},"REGEX":{"requests":7}},
+            "errors":{"GUIDE":"太长","OPENING":"剧情改了"},"log":{"ANALYZE":["读条目"],"READ":["读全文"]}}"""
+        val run = Workbench.migrate(Json { ignoreUnknownKeys = true }.decodeFromString(Workbench.Run.serializer(), old))
+        assertEquals(setOf("READ", "SHEETS", "REGEX"), run.spent.keys)
+        assertEquals(6, run.spent["READ"]!!.requests)
+        assertEquals(9, run.spent["SHEETS"]!!.requests)
+        assertEquals(13, run.spent["REGEX"]!!.requests)
+        // 现在的键在前：先是精读的过程，再接分析的。
+        assertEquals(listOf("读全文", "读条目"), run.log["READ"])
+        // 阶段要求、开场白的错误记在合并步骤的块名下，不把整步记成没成。
+        assertEquals(mapOf(InitFlow.GUIDE_PART to "太长", InitFlow.OPENING_PART to "剧情改了"), run.errors)
+    }
+
+    @Test
+    fun oldRunWithSeparateFixStepStillLoads() {
+        // 旧进度：回修单列一步，用量、过程、出错按 "FIX" 存。
+        val old = """{"model":"m","review":[{"item":"x","pass":false}],"fixes":[{"before":1,"after":1,"changes":"改了","kept":false}],
+            "spent":{"VERIFY":{"requests":1,"input":100},"FIX":{"requests":2,"input":50}},
+            "log":{"VERIFY":["查卡"],"FIX":["读条目"]},"issues":{"FIX":{"retries":1,"messages":["坏"]}},"openingsDone":false}"""
+        val run = Workbench.migrate(Json { ignoreUnknownKeys = true }.decodeFromString(Workbench.Run.serializer(), old))
+        assertEquals(setOf("VERIFY"), run.spent.keys)
+        assertEquals(3, run.spent["VERIFY"]!!.requests)
+        assertEquals(150, run.spent["VERIFY"]!!.input)
+        assertEquals(listOf("查卡", "读条目"), run.log["VERIFY"])
+        assertEquals(1, run.issues["VERIFY"]!!.retries)
+        assertEquals(1, run.fixes.size)
+        // 没有旧键的原样返回。
+        val fresh = Workbench.Run("m", spent = mapOf("VERIFY" to Spent(requests = 1)))
+        assertTrue(Workbench.migrate(fresh) === fresh)
+    }
+
+    @Test
+    fun fixCanReformatOpeningsButNotTheStory() {
+        val originals = mapOf("primary" to "夜深了。<choice>走</choice>", "alternate:1" to "清晨。")
+        val run = Workbench.Run("m", openings = mapOf("primary" to "<content>夜深了。</content>"))
+        val patch = Workbench.fix(
+            Workbench.parseJson("""{"openings":{"alternate:1":"<content>清晨。</content>","primary":"<content>天亮了。</content>","nope":"<content>x</content>"}}"""),
+            run, emptyList(), null, originalOpenings = originals,
+        )
+        assertEquals("<content>清晨。</content>", patch.run.openings!!["alternate:1"])
+        // 改了剧情的退回，之前改写好的留着。
+        assertEquals("<content>夜深了。</content>", patch.run.openings!!["primary"])
+        assertEquals(setOf("primary", "nope"), patch.rejected.filter { it.part == "开场白" }.map { it.name }.toSet())
+        val stale = Workbench.fix(Workbench.parseJson("""{"openings":{"alternate:1":"<game>清晨。</game>"}}"""), run, emptyList(), null, originalOpenings = originals)
+        assertTrue(stale.changes.isEmpty())
+        assertTrue(stale.rejected.single().error.startsWith("还有旧标签"))
+    }
+
+    @Test
+    fun fixTaskShowsRewrittenOpenings() {
+        val contract = CardProfiles.Contract("目标", listOf("红线"), listOf("开场白统一成 <content>"))
+        val run = Workbench.Run("m", guidance = Workbench.Guidance(write = "写"), openings = mapOf("primary" to "<content>夜深了。</content>"))
+        val task = Workbench.fixTask(card, contract, run, listOf(CardProfiles.Check("开场白统一成 <content>", false, "开场白 1 还有 <game>")), emptyList())
+        assertTrue("edit_opening" in task)
+        assertTrue("<content>夜深了。</content>" in task)
+        assertTrue("【开场白】" in task)
     }
 
     private val card = CharacterCard.from(

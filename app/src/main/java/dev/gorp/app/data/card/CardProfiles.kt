@@ -110,8 +110,9 @@ class CardProfiles(private val root: File) {
     @Serializable
     data class Contract(val goal: String = "", val keep: List<String> = emptyList(), val accept: List<String> = emptyList())
 
+    /** 一项验收；[advice] 是没给出证据、降成灰色建议的不过项：算通过，不触发回修。 */
     @Serializable
-    data class Check(val item: String, val pass: Boolean, val note: String = "")
+    data class Check(val item: String, val pass: Boolean, val note: String = "", val advice: Boolean = false)
 
     private val cache = mutableMapOf<String, Profile?>()
     private val changes = MutableStateFlow(0)
