@@ -1323,10 +1323,11 @@ class ChatEngine(
         return StoryTools(
             card.book, Macros(settings.userName.value, card.name), floors, stat, sheets, remembered.latestTables, web.takeIf { setup.web }, summaries, threads,
             edited = chatOverrides(chatId).keys, originalCount = cardId?.let { card(it).book?.entries?.size } ?: card.book?.entries?.size ?: 0, conditions = setup.worldConditions,
-            ejs = { text ->
-                EjsAuxiliary.renderOne(card, settings.userName.value, ejsHistory, ejsVariables, chatId, templates, "tool", text) { errors ->
-                    errors.forEach { Log.w(TAG, "查书模板：$it") }
-                }
+            // 一次批量：所有含 EJS 的条目放进同一个沙箱任务（每个任务都要新建 isolate、重载脚本）。
+            ejs = { texts ->
+                EjsAuxiliary.render(card, settings.userName.value, ejsHistory, ejsVariables, chatId, templates, texts)
+                    .also { rendered -> rendered.errors.forEach { Log.w(TAG, "查书模板：$it") } }
+                    .forTool()
             },
         )
     }
@@ -1345,16 +1346,12 @@ class ChatEngine(
         val snapshot = variables ?: history?.lastOrNull { it.variables != null }?.let { FloorVariables.decode(it.variables) }
             ?.let { TemplateVariables(globals.load(), it.local, it.message) } ?: TemplateVariables(globals.load())
         val entries = activation.constant + activation.conditional + if (triggered) activation.triggered else emptyList()
-        val texts = LinkedHashMap<String, String>()
-        texts[CARD_TEXT] = macros.render(listOf(card.description, card.personality, card.scenario).filter(String::isNotBlank).joinToString("\n"))
-        entries.forEachIndexed { index, entry -> texts["wi:$index"] = macros.render(WorldBook.content(entry)) }
-        val rendered = EjsAuxiliary.render(card, settings.userName.value, turns, snapshot, chatId, templates, texts)
-        rendered.errors.forEach { Log.w(TAG, "辅助阶段模板：$it") }
-        // 渲染成空串的条目也要留在表里：Stages 看到它就不会拿原文兜底（否则 EJS 压掉的内容会漏出来）。
-        val entryTexts = entries.mapIndexedNotNull { index, entry -> rendered.texts["wi:$index"]?.let { entry to it } }.toMap()
+        // 模板 activewi 拉进来的条目只读地追加进「本轮世界书」，不改正文激活、不回写变量。
+        val staged = EjsAuxiliary.stage(card, settings.userName.value, turns, snapshot, chatId, templates, macros, entries)
+        staged.errors.forEach { Log.w(TAG, "辅助阶段模板：$it") }
         return Stages.context(
             card, macros, activation.constant, shown, settings.userName.value,
-            if (triggered) activation.triggered else emptyList(), activation.conditional, entryTexts, rendered.texts[CARD_TEXT],
+            (if (triggered) activation.triggered else emptyList()) + staged.activated, activation.conditional, staged.entryTexts, staged.cardText,
         )
     }
 
@@ -1587,14 +1584,13 @@ class ChatEngine(
         private const val DEFAULT_SCAN = 2
         private const val PLUGIN_FLOORS = 10
         private const val PLUGIN_TEXT = 6000
-        private const val PLAN_CALLS = 10
-        private const val WRITE_CALLS = 6
+        /** 构思和正文不限查询次数（P04）：只留防死循环的安全阀，模型自己不调工具就停。 */
+        internal const val PLAN_CALLS = Agent.SAFETY_CALLS
+        internal const val WRITE_CALLS = Agent.SAFETY_CALLS
         /** 一楼最多照块画几张（对照 z插图 这类写法的 1–4 张）。 */
         /** 文风提炼最多读这么多字样文。 */
         private const val DISTILL_LIMIT = 20_000
         private const val WRITE_TOOLS = "【工具】缺资料时可以先调工具查世界书条目全文、变量、记录表或更早的剧情原文；上面已经给了的不要重复查。查完直接写正文，不要解释查了什么。"
-        /** 辅助阶段渲染时人物卡字段用的编号（条目的编号是 "wi:序号"）。 */
-        private const val CARD_TEXT = "card"
 
         /** 填表时带的最近楼数。 */
         private const val STAGE_TURNS = 3

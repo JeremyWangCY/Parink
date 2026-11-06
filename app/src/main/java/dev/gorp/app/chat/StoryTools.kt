@@ -37,10 +37,11 @@ class StoryTools(
     /** 按变量条件激活开着时，目录里显示条件。 */
     private val conditions: Boolean = false,
     /**
-     * 条目正文的 EJS 渲染器（[EjsAuxiliary]）：查书工具只把渲染后的文本交给模型。
-     * 不给时按静态文字降级（去掉 EJS 片段），绝不返回原始源码。
+     * 条目正文的 EJS 批量渲染器（[EjsAuxiliary.render] + [EjsAuxiliary.Rendered.forTool]）：键是条目编号，
+     * 查书工具只把渲染后的文本交给模型。沙箱每个任务都要新建 isolate、重载脚本，所以第一次需要时
+     * 把本实例里所有含 EJS 的条目放进一个任务，之后都命中缓存。不给时按 [EjsAuxiliary.plain] 降级，绝不返回原始源码。
      */
-    private val ejs: (suspend (String) -> String)? = null,
+    private val ejs: (suspend (Map<String, String>) -> Map<String, String>)? = null,
 ) {
     /** 一楼：[number] 从 1 起，[speaker] 是“玩家”或角色名，[text] 已去掉变量块。 */
     data class Floor(val number: Int, val speaker: String, val text: String)
@@ -111,19 +112,26 @@ class StoryTools(
     private fun resolve(id: String): String = if (items.any { it.id == id }) id else TableLights.find(lights, id.substringAfterLast('/'))?.id ?: id
     private fun mustRead(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in overflow } == true
     private fun titleOf(id: String) = items.firstOrNull { it.id == id }?.title
-    /** 同一轮里反复读、反复搜同一条时不重复跑沙箱。 */
-    private val renderedTexts = mutableMapOf<String, String>()
+    /** 本实例所有含 EJS 条目的渲染结果（条目编号 → 文本）；第一次需要时一次批量渲染，之后反复读、反复搜都不再跑沙箱。 */
+    private var renderedTexts: Map<String, String>? = null
 
-    /** 条目正文：先展开宏再交给模板沙箱，渲染不了就降级成去掉 EJS 的静态文字（查书工具绝不漏源码）。 */
+    /** 条目正文：先展开宏再交给模板沙箱，渲染不了就降级（查书工具绝不漏源码，降级后什么也不剩就给占位）。 */
     private suspend fun textOf(item: ChatBook.Item): String {
         val entry = entryOf(item) ?: return tables.first { it.first === item }.second
         val text = macros.render(WorldBook.content(entry))
-        if (!text.contains("<%")) return text
-        renderedTexts[item.id]?.let { return it }
-        val out = ejs?.invoke(text) ?: EjsAuxiliary.plain(text)
-        renderedTexts[item.id] = out
-        return out
+        if (!EjsAuxiliary.hasEjs(text)) return text
+        val all = renderedTexts ?: renderAll().also { renderedTexts = it }
+        return all[item.id] ?: fallback(text)
     }
+
+    private suspend fun renderAll(): Map<String, String> {
+        val pending = LinkedHashMap<String, String>()
+        for ((item, entry) in world) macros.render(WorldBook.content(entry)).takeIf(EjsAuxiliary::hasEjs)?.let { pending[item.id] = it }
+        val out = if (pending.isEmpty()) emptyMap() else ejs?.invoke(pending).orEmpty()
+        return pending.mapValues { (id, text) -> out[id]?.takeUnless(EjsAuxiliary::hasEjs) ?: fallback(text) }
+    }
+
+    private fun fallback(text: String) = EjsAuxiliary.plain(text).ifBlank { EjsAuxiliary.OMITTED }
 
     /** 目录里的一行：编号「标题」 条件 触发方式 · 字数；[live] 时再标本轮状态。条件是单独一栏，不拼进标题。 */
     private fun line(item: ChatBook.Item, live: Boolean): String = buildString {

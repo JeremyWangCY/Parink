@@ -58,6 +58,25 @@ class AgentTest {
     }
 
     @Test
+    fun storyStagesOnlyHaveARunawaySafetyValve() = runBlocking {
+        // 构思和正文不限查询次数：上限只是防死循环的安全阀，远超实际用量；模型自己不调工具就停。
+        assertEquals(Agent.SAFETY_CALLS, ChatEngine.PLAN_CALLS)
+        assertEquals(Agent.SAFETY_CALLS, ChatEngine.WRITE_CALLS)
+        assertTrue(Agent.SAFETY_CALLS >= 64 && Agent.BOOK_CALLS >= 64)
+        var asked = 0
+        val agent = Agent { _, _, _, tools, _ ->
+            asked++
+            if (asked > 30) ToolReply("好", emptyList(), null, "stop")
+            else {
+                assertTrue(tools.isNotEmpty())
+                ToolReply("", listOf(ToolCall("c$asked", "echo", JsonObject(mapOf("text" to JsonPrimitive("$asked"))))), null, "tool_calls")
+            }
+        }
+        assertEquals("好", agent.run(config, "", "t", listOf(echo), maxCalls = ChatEngine.PLAN_CALLS) { it })
+        assertEquals(31, asked)
+    }
+
+    @Test
     fun stopsOfferingToolsWhenBudgetSpent() = runBlocking {
         val offered = mutableListOf<Int>()
         var spent = 0

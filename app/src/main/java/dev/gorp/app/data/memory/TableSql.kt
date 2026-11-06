@@ -90,7 +90,7 @@ object TableSql {
     }
 
     /** `{[sql "SELECT …"]}`：TavernDB 模板 note 里的查询宏，双引号里是 SQL，里面的双引号写作 \"。 */
-    private val MACRO = Regex("""\{\[sql\s+"((?:[^"\\]|\\.)*)"\s*]}""", RegexOption.IGNORE_CASE)
+    private val MACRO = Regex("""\{\[sql\s+"((?:[^"\\]|\\.)*)"\s*\]\}""", RegexOption.IGNORE_CASE)
     private const val FAILED = "（查询失败："
 
     /**

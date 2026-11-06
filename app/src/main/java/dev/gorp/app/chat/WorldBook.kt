@@ -198,5 +198,5 @@ object WorldBook {
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.bool(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull
 
-    private val MVU_UPDATE = Regex("^\\s*(?:\\d+[a-z]?[_\\s.-]*)?\\[mvu_update]", RegexOption.IGNORE_CASE)
+    private val MVU_UPDATE = Regex("^\\s*(?:\\d+[a-z]?[_\\s.-]*)?\\[mvu_update\\]", RegexOption.IGNORE_CASE)
     private val HOOKS = setOf("@@generate_before", "@@generate_after", "@@render_before", "@@render_after")}

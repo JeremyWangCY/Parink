@@ -789,7 +789,7 @@ class Workbench(
         private val SQL_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
         internal val MARKER = Regex("<([A-Za-z][A-Za-z0-9_-]*)")
         /** 显示后还留着的宏；{{// 注释}} 和 {{trim}} 一类不是变量，不算。 */
-        internal val MACRO = Regex("\\{\\{[^}]*\\}\\}")
+        internal val MACRO = Regex("\\{\\{[^\\}]*\\}\\}")
         private val FRONTEND = Regex("<(?:html|div|style|script|details|table)\\b", RegexOption.IGNORE_CASE)
         private val HTML_TAGS = setOf(
             "html", "head", "body", "div", "span", "p", "br", "hr", "b", "i", "u", "s", "em", "strong", "small", "font", "a", "img", "pre", "code",

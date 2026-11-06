@@ -228,7 +228,7 @@ object Mvu {
 
     /** a.b[0]['c'] → /a/b/0/c */
     private fun dotted(path: String): String {
-        val normalized = path.trim().replace(Regex("\\[\\s*['\"]([^'\"]*)['\"]\\s*]"), ".$1").replace(Regex("\\[(\\d+)]"), ".$1")
+        val normalized = path.trim().replace(Regex("\\[\\s*['\"]([^'\"]*)['\"]\\s*\\]"), ".$1").replace(Regex("\\[(\\d+)\\]"), ".$1")
         return "/" + normalized.split('.').filter(String::isNotEmpty).joinToString("/") { it.replace("~", "~0").replace("/", "~1") }
     }
 

@@ -173,5 +173,5 @@ object BookEdits {
 
     private fun prefix(comment: String) = SPECIAL.find(comment)?.groupValues?.get(1)?.lowercase()
 
-    private val SPECIAL = Regex("^\\s*(?:\\d+[a-z]?[_\\s.-]*)?\\[(mvu_update|initvar)]", RegexOption.IGNORE_CASE)
+    private val SPECIAL = Regex("^\\s*(?:\\d+[a-z]?[_\\s.-]*)?\\[(mvu_update|initvar)\\]", RegexOption.IGNORE_CASE)
 }

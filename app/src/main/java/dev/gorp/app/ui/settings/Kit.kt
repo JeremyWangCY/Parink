@@ -474,21 +474,23 @@ internal fun <T> PairGrid(items: List<T>, wide: (T) -> Boolean, cell: @Composabl
 }
 
 /**
- * 限高的底部面板：最高 [fraction] 屏（拖动条和导航栏也算在内）。[header] 固定在顶上，
+ * 限高的底部面板：整个面板（拖动条和导航栏也算在内）最高 2/3 屏（[rememberSheetCap]）。[header] 固定在顶上，
  * [bar] 是固定在底部的一行操作，中间的 [content] 超出时在面板内滚动，内容短就矮。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CappedSheet(
     onDismiss: () -> Unit,
-    fraction: Float = 2f / 3,
     header: (@Composable ColumnScope.() -> Unit)? = null,
     bar: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val max = (LocalConfiguration.current.screenHeightDp * fraction).dp - SHEET_CHROME
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
-        Column(Modifier.heightIn(max = max).padding(horizontal = 16.dp)) {
+    val max = rememberSheetCap()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = max),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page,
+    ) {
+        Column(Modifier.weight(1f, fill = false).padding(horizontal = 16.dp)) {
             header?.invoke(this)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
             ActionBar(content = bar)
@@ -573,7 +575,7 @@ internal fun ErrorLine(text: String, maxLines: Int = 3) {
 
 /**
  * 产出弹层：顶上一排标签切换（选中的自动滚进来），[summary] 一行汇总，中间滚动，
- * 底部左边小字 [footnote]、右边 [actions]。最高 0.9 屏，内容短就矮。
+ * 底部左边小字 [footnote]、右边 [actions]。和初始化面板一样最高 2/3 屏，内容短就矮。
  */
 @Composable
 internal fun <T> OutputSheet(
@@ -586,7 +588,7 @@ internal fun <T> OutputSheet(
     val chips = rememberLazyListState()
     LaunchedEffect(selected) { tabs.indexOf(selected).takeIf { it >= 0 }?.let { chips.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
     CappedSheet(
-        onDismiss, fraction = 0.9f,
+        onDismiss,
         header = {
             LazyRow(Modifier.fillMaxWidth(), state = chips, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(tabs) { tab -> FilterChip(selected = tab == selected, onClick = { onSelect(tab) }, label = { Text(label(tab)) }, enabled = tabsEnabled || tab == selected, colors = onChip()) }
@@ -703,14 +705,15 @@ internal fun Block(title: String? = null, titleColor: Color = Color.Unspecified,
     }
 }
 
-/** 拖动条和导航栏的高度。 */
-private val SHEET_CHROME = 80.dp
+/** 对话框标题、按钮和内边距的高度：正文限高时从弹层上限里扣掉。 */
+private val DIALOG_CHROME = 200.dp
 
-/** 对话框正文：竖排，[scroll] 时限高可滚。 */
+/** 对话框正文：竖排，[scroll] 时限高可滚（整个对话框不超过 2/3 屏）。 */
 @Composable
 internal fun DialogBody(scroll: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val max = minOf(480.dp, rememberSheetCap() - DIALOG_CHROME)
     Column(
-        if (scroll) Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()) else Modifier,
+        if (scroll) Modifier.heightIn(max = max).verticalScroll(rememberScrollState()) else Modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
     )
 }
