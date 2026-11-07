@@ -78,6 +78,21 @@ object CardRegex {
         return result
     }
 
+    /**
+     * 显示侧唯一的清洗顺序：先跑卡正则（它可能把变量协议块换成可见面板），再去掉没被处理的协议块，
+     * 最后按统一标签表拆包 / 隐藏。楼层、兜底渲染、工作台预览、开场白大预览、搜索索引都从这里走。
+     *
+     * 以前工作台是「先 strip 再 apply」，协议块在脚本看到之前就没了，预览和验收会和真实楼层不一致。
+     * [scripts] 给空表就是「正则还没跑到」的那条路径（原文兜底）。
+     */
+    fun shown(
+        text: String,
+        scripts: List<Script> = emptyList(),
+        user: Boolean = false,
+        depth: Int = 0,
+        macros: Macros? = null,
+    ): String = Tags.display(Mvu.strip(apply(text, scripts, user, depth, display = true, macros)))
+
     /** 编译好的查找式。[literals] 是每个分支都必须出现的字面量之一，文本里一个都没有就不可能匹配。 */
     private class Compiled(val regex: Regex, val global: Boolean, val literals: List<String>?, val ignoreCase: Boolean) {
         private fun possible(text: String, from: Int) = literals == null || literals.any { text.indexOf(it, from, ignoreCase) >= 0 }

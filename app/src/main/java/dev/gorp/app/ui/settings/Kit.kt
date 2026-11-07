@@ -579,7 +579,7 @@ private fun progressColor(state: Progress): Color {
 internal fun SegmentBar(states: List<Progress>, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         states.forEach { state ->
-            val color by animateColorAsState(progressColor(state), tween(200, easing = EaseOutStrong), label = "segment")
+            val color by animateColorAsState(progressColor(state), tween(Motion.Small, easing = EaseOutStrong), label = "segment")
             Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(color))
         }
     }
@@ -795,7 +795,7 @@ internal fun <T> OutputSheet(
             actions()
         },
     ) {
-        Crossfade(selected, animationSpec = tween(180, easing = EaseOutStrong), label = "output") { shown ->
+        Crossfade(selected, animationSpec = tween(Motion.Small, easing = EaseOutStrong), label = "output") { shown ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { content(shown) }
         }
     }

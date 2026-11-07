@@ -21,11 +21,15 @@ object FloorSearch {
     private val SPACES = Regex("[ \\t\\u00a0]{2,}")
 
     /**
-     * 库里存的是原文：思维链、选项、备忘还在，卡正则和 HTML 标签也在。
-     * 检索要的是屏幕上真能读到的那段字——思考块整段隐藏，剩下的标签拆掉，空白压平。
-     * 判定命中与生成片段都走这里，否则「搜正文」会搜出一堆本来就不显示的内容。
+     * 库里存的是原文：思维链、选项、备忘、变量协议块、HTML 标签都在。
+     * 检索要的是屏幕上真能读到的那段字——先走显示侧同一条 [CardRegex.shown] 链去掉隐藏块和协议块，
+     * 再把剩下的标签换成空白、压平空白。判定命中与生成片段都走这里，
+     * 否则「搜正文」会搜出一堆本来就不显示的内容。
+     *
+     * 卡正则脚本要按卡查，检索这一层拿不到，所以传空脚本：脚本注入的可见文字不进索引，
+     * 但协议块、隐藏块不再混进索引，和显示侧一致。
      */
-    fun visible(text: String): String = Tags.display(text)
+    fun visible(text: String): String = CardRegex.shown(text)
         .replace(TAG, " ")
         .replace(SPACES, " ")
         .trim()

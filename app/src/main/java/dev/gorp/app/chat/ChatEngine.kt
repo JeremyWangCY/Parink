@@ -1,5 +1,6 @@
 package dev.gorp.app.chat
 
+import dev.gorp.app.Format
 import android.util.Log
 import dev.gorp.app.data.card.CardLibrary
 import dev.gorp.app.data.card.CardSetups
@@ -78,11 +79,8 @@ data class Generation(
         fun writing(text: String, hidden: Boolean): Generation =
             if (hidden) Generation(phase = "正文 · " + size(text), draft = text) else Generation(text)
 
-        /** 「1.2k 字」这样的字数，不算空白。 */
-        fun size(text: String): String {
-            val count = text.count { !it.isWhitespace() }
-            return if (count < 1000) "$count 字" else String.format(java.util.Locale.ROOT, "%.1fk 字", count / 1000.0)
-        }
+        /** 「1.2k 字」这样的字数，不算空白；缩写走 [Format.number]，别另写一套。 */
+        fun size(text: String): String = Format.number(text.count { !it.isWhitespace() }) + " 字"
     }
 }
 

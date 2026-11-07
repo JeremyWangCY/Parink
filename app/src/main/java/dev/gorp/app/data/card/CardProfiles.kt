@@ -1,5 +1,6 @@
 package dev.gorp.app.data.card
 
+import dev.gorp.app.Format
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -110,12 +111,9 @@ class CardProfiles(private val root: File) {
          * 原来写作「12.3k/1.2k · 命中 80% · 45s」——数字没有主语也没有单位，读的人只能猜哪个是输入。
          */
         fun brief(): String {
-            fun k(n: Int) = when {
-                n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
-                n >= 1000 -> "%.1fk".format(n / 1000.0)
-                else -> "$n"
-            }
-            val usage = if (input + output > 0) "输入 ${k(input)} tok · 输出 ${k(output)} tok · 缓存命中 $hitRate%" else "$requests 次请求"
+            val usage = if (input + output > 0) {
+                "输入 ${Format.number(input)} tok · 输出 ${Format.number(output)} tok · 缓存命中 $hitRate%"
+            } else "$requests 次请求"
             return "$usage · 用时 ${time()}"
         }
 

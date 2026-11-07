@@ -3,83 +3,73 @@ package dev.gorp.app.chat
 import kotlin.random.Random
 
 /**
- * 本地检定：程序掷 d20，不让 AI 掷。结果写成一小段「（检定：潜行 d20=14+2 / 难度 15 → 成功）」填进输入框，
+ * 本地检定：程序掷 1d100，不让 AI 掷。默认记录表的属性是 [5,95] / [0,100] 的成功概率，
+ * 所以和脚本层 [Dice.check] 的 COC 规则同一套：掷点 + 难度修正 ≤ 属性目标值算成功，
+ * 1-5 大成功、96-100 大失败。结果写成一小段「（检定：潜行 d100=43-20 / ≤55 → 成功）」填进输入框，
  * 发出去之后它就是这一轮的既定事实（正文按 [Checks.writeNote] 照着写）。
  *
- * 独立成一个小模块、随机源可注入，方便测试；骰子插件以后要自定义骰式、加动画，从这里扩展。
+ * 以前这里掷 d20、把百分制属性折成加值、难度当 DC，和记录表 / 骰子插件各说一套话；
+ * 现在难度修正直接取 [DiceCommands.modifierOf]，两条路径不会再给出相反结论。
+ *
+ * 独立成一个小模块、随机源可注入，方便测试。
  */
 object CheckRoller {
-    /** 骰面。 */
-    const val SIDES = 20
+    /** 骰面：默认表格属性顶格 100，掷百分骰。 */
+    const val SIDES = 100
 
-    /** 没给难度时的目标值。 */
-    const val DEFAULT_DIFFICULTY = 12
+    /** 查不到属性时的目标值：默认表标尺里 42-59 是平均，取中间。 */
+    const val DEFAULT_TARGET = 50
 
-    /** 超过难度这么多算大成功，差这么多算大失败；掷出 20 / 1 也直接算大成功 / 大失败。 */
-    const val CRITICAL_MARGIN = 10
-
-    /** 属性值不超过这个按 d20 体系（10 为常人，每 2 点 +1），超过的按百分制（50 为常人，每 10 点 +1）。 */
-    const val D20_SCALE_MAX = 30
+    /** COC 口径，和 [Dice.check] 一致：小点大成功、大点大失败。 */
+    const val CRITICAL_SUCCESS_MAX = 5
+    const val CRITICAL_FAILURE_MIN = 96
 
     enum class Tier(val label: String) { CRITICAL_SUCCESS("大成功"), SUCCESS("成功"), FAILURE("失败"), CRITICAL_FAILURE("大失败") }
 
-    data class Result(val who: String?, val attribute: String, val roll: Int, val bonus: Int, val difficulty: Int, val tier: Tier) {
-        val total: Int get() = roll + bonus
+    /** [target] 是属性目标值，[modifier] 是加在掷点上的难度修正；[total] 才是拿来和 [target] 比的数。 */
+    data class Result(val who: String?, val attribute: String, val roll: Int, val modifier: Int, val target: Int, val tier: Tier) {
+        val total: Int get() = roll + modifier
 
         /** 填进输入框的那一段。[who] 为空（主角）时不写名字。 */
         val text: String get() {
             val name = who?.trim()?.takeIf(String::isNotEmpty)?.let { "$it·" }.orEmpty()
             val mod = when {
-                bonus > 0 -> "+$bonus"
-                bonus < 0 -> "$bonus"
+                modifier > 0 -> "+$modifier"
+                modifier < 0 -> "$modifier"
                 else -> ""
             }
-            return "$OPEN$name$attribute d$SIDES=$roll$mod / 难度 $difficulty → ${tier.label}$CLOSE"
+            return "$OPEN$name$attribute d$SIDES=$roll$mod / ≤$target → ${tier.label}$CLOSE"
         }
     }
 
     private const val OPEN = "（检定："
     private const val CLOSE = "）"
 
-    /** 输入框和消息里认检定结果用。 */
+    /** 输入框和消息里认检定结果用；只认「→ 档位」的结尾，旧 d20 格式的历史楼层也照样认。 */
     val PATTERN = Regex("""（检定：[^（）\n]*→\s*(?:大成功|成功|失败|大失败)）""")
 
-    /** 属性值换成加值。 */
-    fun bonusOf(value: Int?): Int = when {
-        value == null -> 0
-        value <= D20_SCALE_MAX -> Math.floorDiv(value - 10, 2)
-        else -> Math.floorDiv(value - 50, 10)
-    }
+    /** 属性值就是目标值，收敛到骰面范围；查不到用 [DEFAULT_TARGET]，不再折算成别的骰制加值。 */
+    fun targetOf(value: Int?): Int = (value ?: DEFAULT_TARGET).coerceIn(1, SIDES)
 
-    /** 难度：数字直接用，难度词按表换算，认不出或没给用 [DEFAULT_DIFFICULTY]。 */
-    fun difficultyOf(raw: String?): Int {
-        val text = raw?.trim().orEmpty()
-        text.toIntOrNull()?.let { return it.coerceIn(1, 40) }
-        return when (text.lowercase()) {
-            "简单", "容易", "easy" -> 8
-            "普通", "常规", "normal" -> DEFAULT_DIFFICULTY
-            "困难", "hard" -> 16
-            "极难", "极限", "extreme", "very hard" -> 20
-            else -> DEFAULT_DIFFICULTY
-        }
-    }
+    /** 难度修正：和脚本层共用的同一张表（普通 / 简单 0、困难 -20、极难 -40，认不出按 0）。 */
+    fun difficultyModifier(raw: String?): Int = DiceCommands.modifierOf(raw)
 
-    /** 档位判定：自然 20 / 1 优先，再看超出或差了多少。 */
-    fun tierOf(roll: Int, bonus: Int, difficulty: Int): Tier {
-        val total = roll + bonus
+    /** 档位判定：自然 1-5 / 96-100 优先，再看掷点加修正有没有落在目标值以内。 */
+    fun tierOf(roll: Int, modifier: Int, target: Int): Tier {
+        val total = roll + modifier
         return when {
-            roll == SIDES || total >= difficulty + CRITICAL_MARGIN -> Tier.CRITICAL_SUCCESS
-            roll == 1 || total <= difficulty - CRITICAL_MARGIN -> Tier.CRITICAL_FAILURE
-            total >= difficulty -> Tier.SUCCESS
+            roll <= CRITICAL_SUCCESS_MAX -> Tier.CRITICAL_SUCCESS
+            roll >= CRITICAL_FAILURE_MIN -> Tier.CRITICAL_FAILURE
+            total <= target -> Tier.SUCCESS
             else -> Tier.FAILURE
         }
     }
 
     fun roll(who: String?, attribute: String, value: Int?, difficulty: String?, random: Random = Random.Default): Result {
-        val roll = random.nextInt(1, SIDES + 1)
-        val bonus = bonusOf(value)
-        val dc = difficultyOf(difficulty)
-        return Result(who, attribute.trim(), roll, bonus, dc, tierOf(roll, bonus, dc))
+        val die = random.nextInt(1, SIDES + 1)
+        val modifier = difficultyModifier(difficulty)
+        val target = targetOf(value)
+        return Result(who, attribute.trim(), die, modifier, target, tierOf(die, modifier, target))
     }
 
     /**

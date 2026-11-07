@@ -89,7 +89,6 @@ object SpeechWire {
         else -> Audio(bytes, "mp3")
     }
 
-    private fun Request.Builder.bearer(config: RetrievalConfig) = apply { if (config.apiKey.isNotBlank()) header("Authorization", "Bearer ${config.apiKey}") }
 }
 
 /** 调语音模型。 */

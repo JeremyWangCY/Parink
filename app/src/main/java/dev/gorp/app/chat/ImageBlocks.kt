@@ -24,11 +24,24 @@ object ImageBlocks {
     private val BLOCK = Regex("""(?:【([^】\n]{1,40})】[ \t]*\n\s*)?image###([\s\S]*?)(?:###|$)""")
     private val FIELD = Regex("""^\s*(Scene Composition|Scene UC|Character\s*(\d+)\s*(Prompt|UC))\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
 
-    /** 写完整了的块，按出现顺序。 */
-    fun parse(text: String): List<Payload> = BLOCK.findAll(text.replace(THINK, ""))
-        .filter { it.value.endsWith("###") && it.value.length > "image######".length }
-        .mapNotNull { payload(it.groupValues[1], it.groupValues[2]) }
-        .toList()
+    private data class Block(val range: IntRange, val title: String, val payload: Payload?)
+
+    /**
+     * 显示和配图共用同一套块判定：只有收了尾、且能解析出场景的完整块才算一张图。
+     * 之前 [parse] 会丢掉「过短 / 没写 Scene Composition」的块而 [split] 照给序号，
+     * 图就会挂到后一个块上；现在两边都从这份清单取下标。
+     */
+    private fun scan(text: String): Pair<String, List<Block>> {
+        val source = text.replace(THINK, "")
+        val blocks = BLOCK.findAll(source).map { match ->
+            val usable = match.value.endsWith("###") && match.value.length > "image######".length
+            Block(match.range, match.groupValues[1].trim(), if (usable) payload(match.groupValues[1], match.groupValues[2]) else null)
+        }.toList()
+        return source to blocks
+    }
+
+    /** 写完整了的块，按出现顺序；下标就是 [split] 里 [CardRegex.Segment.Image] 的 index。 */
+    fun parse(text: String): List<Payload> = scan(text).second.mapNotNull { it.payload }
 
     private fun payload(title: String, body: String): Payload? {
         val fields = linkedMapOf<String, StringBuilder>()
@@ -59,17 +72,20 @@ object ImageBlocks {
         return Caption(text, uc, coord(center?.groupValues?.get(1)), coord(center?.groupValues?.get(2)))
     }
 
-    /** 显示用：去掉思考，把每个块换成 [CardRegex.Segment.Image]（序号对应 [parse] 的下标）。 */
+    /** 显示用：去掉思考，把每个可出图的块换成 [CardRegex.Segment.Image]（序号对应 [parse] 的下标）。 */
     fun split(text: String): List<CardRegex.Segment> {
-        val source = text.replace(THINK, "")
-        if (!source.contains("image###")) return listOf(CardRegex.Segment.Text(source)).filter { source.isNotBlank() }
+        val (source, blocks) = scan(text)
+        // 一个能出图的块都没有：整段照原文显示（含还没写完的流式块），不裁剪也不 trim。
+        if (blocks.none { it.payload != null }) return listOf(CardRegex.Segment.Text(source)).filter { source.isNotBlank() }
         val segments = mutableListOf<CardRegex.Segment>()
         var start = 0
         var index = 0
-        BLOCK.findAll(source).forEach { match ->
-            source.substring(start, match.range.first).trim('\n').takeIf(String::isNotBlank)?.let { segments += CardRegex.Segment.Text(it) }
-            if (match.value.endsWith("###")) segments += CardRegex.Segment.Image(index++, match.groupValues[1].trim())
-            start = match.range.last + 1
+        blocks.forEach { block ->
+            // 不成图的块不占序号，原文照留，别让后面的图整体错位、也别让正文凭空消失。
+            if (block.payload == null) return@forEach
+            source.substring(start, block.range.first).trim('\n').takeIf(String::isNotBlank)?.let { segments += CardRegex.Segment.Text(it) }
+            segments += CardRegex.Segment.Image(index++, block.title)
+            start = block.range.last + 1
         }
         source.substring(start).trim('\n').takeIf(String::isNotBlank)?.let { segments += CardRegex.Segment.Text(it) }
         return segments

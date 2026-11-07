@@ -503,10 +503,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 // 换轮（回复 → 下一条玩家消息）留大间距，同一轮内部留小间距。
                 val newer = reversed.getOrNull(index - 1)
                 val gap = if (newer == null) 0.dp else if (newer.role == "user") 28.dp else 14.dp
-                // 正则还没跑到的楼层用原文兜底；Mvu.strip 是整段正则，按楼缓存，别每次重组都重跑一遍。
+                // 正则还没跑到的楼层用原文兜底：scripts 给空表，但清洗顺序仍走同一条链。按楼缓存，别每次重组都重跑。
                 // 兜底也走同一套切分：原来直接塞成一个 Text，卡留下的 HTML 面板会连同落单的 </details> 一起显示成字。
                 val plain = remember(message.id, message.content) {
-                    CardRegex.segments(Tags.display(Mvu.strip(message.content)))
+                    CardRegex.segments(CardRegex.shown(message.content, user = message.role == "user"))
                         .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
                 }
                 MessageItem(

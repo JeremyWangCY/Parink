@@ -1437,7 +1437,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
             // 显示时的宏照实际流程给：变量名从开场白的变量初值来。
             val book = BookEdits.apply(card.book, run.book)
             val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(card.copy(book = book), opening.orEmpty())))
-            val shown = opening?.let { Tags.display(CardRegex.apply(Mvu.strip(it), scripts, user = false, depth = 0, display = true, macros)) }
+            val shown = opening?.let { CardRegex.shown(it, scripts, macros = macros) }
             if (shown != null && inventory.markers.isNotEmpty()) {
                 val left = inventory.markers.filter { Regex("<$it[\\s/>]").containsMatchIn(shown) }
                 add(Check("开场白显示时标记都渲染了", left.isEmpty(), left.joinToString(" ") { "<$it>" }))

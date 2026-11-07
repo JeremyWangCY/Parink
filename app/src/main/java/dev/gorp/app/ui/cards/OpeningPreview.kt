@@ -79,8 +79,9 @@ object OpeningPreview {
     }
 
     /**
-     * 大预览的渲染源：先跑卡的显示正则（很多开场白的 HTML 面板是正则替换出来的），
-     * 去掉变量协议块，再用统一标签取正文。调用方把结果交给 [CardRegex.segments] 拆段渲染。
+     * 大预览的渲染源：和真实楼层走同一条 [CardRegex.shown] 显示链（卡正则 → 去协议块 → 统一标签拆包 / 隐藏），
+     * 调用方把结果交给 [CardRegex.segments] 拆段渲染。以前这里用 [Tags.content] 只取 `<content>` 块，
+     * 开场白正文之外的状态栏、选项会凭空不见，和真实楼层对不上。
      * 不跑模板 / 变量结算 / 脚本层，纯字符串变换，预览零副作用。
      */
     fun renderSource(
@@ -89,7 +90,7 @@ object OpeningPreview {
         render: (String) -> String = { it },
     ): String =
         // 宏要在显示正则之前跑，和真实开局一致（先 macros.render 再进渲染管线）。
-        Tags.content(Mvu.strip(CardRegex.apply(render(raw), scripts, user = false, depth = 0, display = true)))
+        CardRegex.shown(render(raw), scripts)
 
     private val ENTITIES = mapOf("&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#x27;" to "'", "&nbsp;" to " ")
     private val ENTITY = Regex("&(?:lt|gt|quot|#39|#x27|nbsp);", RegexOption.IGNORE_CASE)

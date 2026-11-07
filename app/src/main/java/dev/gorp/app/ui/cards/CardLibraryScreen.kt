@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import dev.gorp.app.ui.theme.EaseInOutStrong
+import dev.gorp.app.ui.theme.Motion
 import dev.gorp.app.ui.theme.tabular
 import dev.gorp.app.ui.theme.tight
 import dev.gorp.app.ui.theme.whenText
@@ -681,7 +682,7 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
 @Composable
 private fun CardSkeleton() {
     val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { delay(300); alpha.animateTo(1f, tween(220, easing = EaseOutStrong)) }
+    LaunchedEffect(Unit) { delay(300); alpha.animateTo(1f, tween(Motion.Panel, easing = EaseOutStrong)) }
     val block = MaterialTheme.colorScheme.surfaceContainerHigh
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
@@ -889,7 +890,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
                     .clip(Radius.lg)
                     .background(tones.raised)
                     .clickable { expanded = !expanded }
-                    .animateContentSize(tween(240, easing = EaseInOutStrong))
+                    .animateContentSize(tween(Motion.Panel, easing = EaseInOutStrong))
                     .padding(14.dp, 12.dp),
             ) {
                 Text(text.trim(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)

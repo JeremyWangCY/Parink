@@ -1,17 +1,10 @@
 package dev.gorp.app.ui.settings
 
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import dev.gorp.app.ui.theme.EaseOutStrong
 import dev.gorp.app.ui.theme.FoldIn
 import dev.gorp.app.ui.theme.FoldOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.ArrowDropDown

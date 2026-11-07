@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -219,5 +220,21 @@ class CardRegexTest {
         }
         // 发给模型的不动：补换行只为显示。
         assertEquals("a<StatusPlaceHolderImpl/>b", CardRegex.apply("a<StatusPlaceHolderImpl/>b", listOf(script.copy(markdownOnly = false)), user = false, depth = 0, display = false).replace(panel, "<StatusPlaceHolderImpl/>"))
+    }
+
+    /** 显示侧只有一条链：卡正则先跑，没被处理的协议块再删。工作台预览、兜底、搜索都从这里走，别再各自拼顺序。 */
+    @Test fun shownRunsDisplayScriptsBeforeStrippingProtocols() {
+        val script = CardRegex.Script(
+            "状态栏", "<StatusPlaceHolderImpl/>", "```html\n<div>状态栏</div>\n```",
+            emptyList(), setOf(2), markdownOnly = true, promptOnly = false, minDepth = null, maxDepth = null,
+        )
+        val raw = "她把糖推过来。<StatusPlaceHolderImpl/>"
+        // 先 strip 再 apply 的话占位已经没了，工作台预览和验收会假通过；先 apply 才能看到面板。
+        val shown = CardRegex.shown(raw, listOf(script))
+        assertTrue("显示正则没跑到：$shown", "<div>状态栏</div>" in shown)
+        assertEquals("正则还没跑到的兜底路径只删协议块", "她把糖推过来。", CardRegex.shown(raw))
+        val visible = FloorSearch.visible(raw)
+        assertFalse("协议块不该进搜索索引：$visible", "StatusPlaceHolderImpl" in visible)
+        assertTrue("索引里得留下正文：$visible", "她把糖推过来" in visible)
     }
 }

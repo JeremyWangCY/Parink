@@ -347,8 +347,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 val depth = (newest - message.seq).coerceAtLeast(0)
                 val key = Objects.hash(text, message.role, depth, scripts, vars[i], name)
                 if (renderedAt[message.id] == key) continue
-                // 先过卡片正则（它可能把变量块换成日志面板），没被处理的变量块再去掉，统一标签再按表拆包或隐藏。
-                val segments = CardRegex.segments(dev.gorp.app.chat.Tags.display(Mvu.strip(CardRegex.apply(text, scripts, message.role == "user", depth, display = true, macrosAt(i)))))
+                // 卡正则 → 去协议块 → 统一标签的顺序只在 CardRegex.shown 一处定义，别在这里另写一遍。
+                val segments = CardRegex.segments(CardRegex.shown(text, scripts, message.role == "user", depth, macrosAt(i)))
                     .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
                 renderedAt[message.id] = key
                 if (segments.any { it is CardRegex.Segment.Html }) htmlFloors += message.id else htmlFloors -= message.id

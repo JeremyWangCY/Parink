@@ -103,7 +103,11 @@ object RetrievalWire {
         }.sortedByDescending { it.second }
     }
 
-    private fun Request.Builder.bearer(config: RetrievalConfig) = apply { if (config.apiKey.isNotBlank()) header("Authorization", "Bearer ${config.apiKey}") }
+}
+
+/** 检索、语音共用：空 Key 不写 Authorization 头。两个 Wire 以前各复制了一份，改口径容易漏一处。 */
+internal fun Request.Builder.bearer(config: RetrievalConfig) = apply {
+    if (config.apiKey.isNotBlank()) header("Authorization", "Bearer ${config.apiKey}")
 }
 
 /** 调向量和重排模型。 */

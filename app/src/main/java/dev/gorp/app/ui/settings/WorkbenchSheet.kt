@@ -1,20 +1,11 @@
 package dev.gorp.app.ui.settings
 
+import dev.gorp.app.Format
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -53,7 +44,6 @@ import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CardProfiles.Spent
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.memory.Sheet
-import dev.gorp.app.ui.theme.EaseOutStrong
 import dev.gorp.app.ui.theme.FoldIn
 import dev.gorp.app.ui.theme.FoldOut
 import dev.gorp.app.ui.theme.LocalTones
@@ -437,15 +427,10 @@ private fun tally(issues: Workbench.Issues): String? =
  * 原来是「12k/1.2k 80% 45s」：三个数字挨在一起，没有单位也没有主语，分不清哪个是输入、80% 又是什么。
  * 格子里只有一行的宽度，所以「输入/输出」压成一个箭头；缓存命中率不是这一格的产出，留在详情里。
  */
-private fun short(spent: Spent): String {
-    fun k(n: Int) = when {
-        n >= 10_000 -> "${n / 1000}k"
-        n >= 1000 -> "%.1fk".format(n / 1000.0)
-        else -> "$n"
-    }
-    return (if (spent.input + spent.output > 0) "${k(spent.input)} → ${k(spent.output)} tok" else "${spent.requests} 次请求") +
-        " · " + spent.time()
-}
+private fun short(spent: Spent): String =
+    (if (spent.input + spent.output > 0) {
+        "${Format.number(spent.input)} → ${Format.number(spent.output)} tok"
+    } else "${spent.requests} 次请求") + " · " + spent.time()
 
 /** 跳过的步骤，或验收还有未过项。 */
 private fun bad(run: Workbench.Run, step: Step) = errorOf(run, step) != null || (step == Step.VERIFY && run.review?.any { !it.pass } == true)

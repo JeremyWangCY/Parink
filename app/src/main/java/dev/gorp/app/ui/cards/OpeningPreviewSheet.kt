@@ -39,7 +39,7 @@ import dev.gorp.app.ui.theme.tight
  * 开场白全文预览：全屏 Dialog（卡详情本身在 bottom sheet 里，这里独立成窗，避免嵌套、
  * 滚动互不干扰；全屏弹层的写法和 ChatScreen 的 [dev.gorp.app.ui.chat.IllustrationDetail] 一致）。
  *
- * 正文走楼层渲染管线：显示正则 + Tags.content → [CardRegex.segments] → [RichText] / [CardFrame]，
+ * 正文走楼层渲染管线：[CardRegex.shown] → [CardRegex.segments] → [RichText] / [CardFrame]，
  * 所以卡里写 HTML / 前端的开场白能正常渲染，而不是把标签糊成纯文本。
  *
  * 预览零副作用：不持有 model、不创建对话、不结算变量、不调模型、不跑 ScriptLayer / ScriptOverlay；
@@ -62,7 +62,7 @@ fun OpeningPreviewSheet(
 ) {
     val tones = LocalTones.current
     val opening = openings[index]
-    // 只在预览打开时算一次：宏 + 显示正则 + 统一标签取正文 + 拆段。预览不跑模板 / 变量 / 脚本层。
+    // 只在预览打开时算一次：宏 + 楼层显示链 + 拆段。预览不跑模板 / 变量 / 脚本层。
     val segments = remember(opening.id, card, renderMacros) {
         CardRegex.segments(OpeningPreview.renderSource(opening.text, CardRegex.scripts(card), renderMacros))
     }

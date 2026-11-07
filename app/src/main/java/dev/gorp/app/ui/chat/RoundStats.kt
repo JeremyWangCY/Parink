@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.Format
 import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -173,7 +174,7 @@ private fun Figure(value: String, label: String, modifier: Modifier) {
     }
 }
 
-private fun tokens(count: Int): String = if (count >= 1000) String.format(Locale.US, "%.1fk", count / 1000f) else count.toString()
+private fun tokens(count: Int): String = Format.number(count)
 
 private fun percent(part: Int, whole: Int): String = if (whole <= 0) "0%" else "${(part * 100f / whole).toInt()}%"
 

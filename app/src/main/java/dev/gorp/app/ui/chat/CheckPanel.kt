@@ -9,14 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
@@ -56,8 +49,8 @@ internal object CheckMarks {
 }
 
 /**
- * 主动检定：对象（主角或表里的任意人物）、属性（表里的或手填）、难度（可空），掷完把结果交给 [onRolled]，
- * 由输入框插到光标处。
+ * 主动检定：对象（主角或表里的任意人物）、属性（表里的或手填）、难度（四档），掷完把结果交给 [onRolled]，
+ * 由输入框插到光标处。属性是百分制成功概率，检定掷 1d100，两者本来就是同一套数。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,8 +73,8 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
             attributes.keys.none { it == attribute } -> { manual = false; attribute = attributes.keys.first() }
         }
     }
-    // 难度是有范围的整数（1–40，默认 12 = 普通），用步进器；旁边标出对应的难度词。
-    var difficulty by remember { mutableStateOf(CheckRoller.DEFAULT_DIFFICULTY) }
+    // 难度四档直接选词：修正值由 CheckRoller 查 DiceCommands 的表，面板不再自己维护一套数字。
+    var difficulty by remember { mutableStateOf(DIFFICULTIES.first()) }
     BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding().padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("检定", style = MaterialTheme.typography.titleMedium)
@@ -90,10 +83,8 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
                 if (attributes.isNotEmpty()) Pick<String?>(
                     attribute.takeIf { !manual }?.takeIf { key -> key in attributes },
                     listOf<Pair<String?, String>>(null to "手填…") + attributes.map { (k, v) ->
-                        // 表里可能是百分制（力量 52），检定掷的却是 d20：把 bonusOf 折算出的加值
-                        // 一并写出来，52 和「难度 12」才看得出在同一套数上。
-                        val bonus = CheckRoller.bonusOf(v)
-                        k to "$k $v ${if (bonus >= 0) "+" else ""}$bonus"
+                        // 表里数值就是 d100 的目标值，直接写出来，不用再折算成别的骰制。
+                        k to "$k $v"
                     },
                     Modifier.weight(1f),
                 ) { picked ->
@@ -102,12 +93,9 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
             }
             // 手填属性用和下拉同一套描边样式（原来下拉描边、输入框填充，一张表单两套样式）。
             if (manual) OutlineField(attribute, { attribute = it }, placeholder = "属性", modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("难度", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = { difficulty-- }, enabled = difficulty > 1) { Icon(Icons.Filled.Remove, contentDescription = "降低难度") }
-                Text("$difficulty", style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.width(32.dp))
-                IconButton(onClick = { difficulty++ }, enabled = difficulty < 40) { Icon(Icons.Filled.Add, contentDescription = "提高难度") }
-                Text(difficultyName(difficulty), style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.width(36.dp))
+                Pick(difficulty, DIFFICULTIES.map { it to it }, Modifier.weight(1f)) { difficulty = it }
             }
             SheetActions(
                 onDismiss = onDismiss,
@@ -115,20 +103,15 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
                 saveLabel = "掷骰",
                 onSave = {
                     val shown = who.takeUnless { CheckRoller.isHero(it, hero) }
-                    onRolled(CheckRoller.roll(shown, attribute, book?.value(who, attribute.trim()), difficulty.toString()))
+                    onRolled(CheckRoller.roll(shown, attribute, book?.value(who, attribute.trim()), difficulty))
                 },
             )
         }
     }
 }
 
-/** 难度数字对应的词，和 [CheckRoller.difficultyOf] 的表一致（8 简单 / 12 普通 / 16 困难 / 20 极难）。 */
-private fun difficultyName(value: Int): String = when {
-    value <= 9 -> "简单"
-    value <= 13 -> "普通"
-    value <= 17 -> "困难"
-    else -> "极难"
-}
+/** 难度四档：默认普通，修正值统一由 [CheckRoller.difficultyModifier] 查表。 */
+private val DIFFICULTIES = listOf("普通", "简单", "困难", "极难")
 
 /** 和 [dev.gorp.app.ui.settings.Pick] 同样外观的单行输入：页底色、1dp 描边、小圆角。 */
 @Composable

@@ -48,6 +48,21 @@ class ImageBlocksTest {
         assertTrue(ImageBlocks.parse("image###\nScene Composition: a").isEmpty())
     }
 
+    /** 夹一个没写场景的块：配图侧会丢掉它，显示侧不能还给它留序号，否则后面的图全挂错块。 */
+    @Test fun invalidBlocksDoNotShiftImageIndexes() {
+        val text = listOf(
+            "image###\nScene Composition: first;\n###",
+            "image###\nCharacter 1 Prompt: no scene;\n###",
+            "image###\nScene Composition: second;\n###",
+        ).joinToString("\n")
+        assertEquals(2, ImageBlocks.parse(text).size)
+        assertEquals(
+            listOf(CardRegex.Segment.Image(0, ""), CardRegex.Segment.Image(1, "")),
+            ImageBlocks.split(text).filterIsInstance<CardRegex.Segment.Image>(),
+        )
+        assertTrue("没写场景的块原文不能凭空消失", ImageBlocks.split(text).filterIsInstance<CardRegex.Segment.Text>().any { "no scene" in it.text })
+    }
+
     @Test fun novelAiV5CarriesCharacterCaptions() {
         val block = ImageBlocks.parse(reply).single()
         val body = ImageFormats.novelAiBody("nai-diffusion-5-full", block.scene, block.sceneUc, 832, 1216, 1, block.characters)

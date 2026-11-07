@@ -98,8 +98,8 @@ class WorkbenchTools(
         }
     }
 
-    val renderOpening = tool(
-        "render_opening", "看第 index 个开场白（从 0 起）在显示时的样子：去掉变量块，套上当前的正则（开场白和正则已改过就用改过的）。" +
+        val renderOpening = tool(
+        "render_opening", "看第 index 个开场白（从 0 起）在显示时的样子：先套当前的正则（开场白和正则已改过就用改过的），再去掉没被渲染的变量块。" +
             "变量宏（如 {{体力}}）按开场白里的变量初值展开，和 GoRP 实际显示一致。",
         mapOf("index" to ("integer" to "开场白编号，默认 0")),
         required = emptyList(),
@@ -109,7 +109,7 @@ class WorkbenchTools(
         val text = openingDraft()?.get(opening.id) ?: opening.text
         val scripts = draft()?.let(CardRegex::parse) ?: CardRegex.scripts(card)
         val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(bookCard(), text)))
-        Tags.display(CardRegex.apply(Mvu.strip(text), scripts, user = false, depth = 0, display = true, macros)).take(PREVIEW)
+        CardRegex.shown(text, scripts, macros = macros).take(PREVIEW)
     }
 
     /** 套上世界书改动之后的卡（初值条目可能被改过）。 */
@@ -126,8 +126,8 @@ class WorkbenchTools(
             ?: card.openings.firstOrNull()?.let { openingDraft()?.get(it.id) ?: it.text } ?: throw IllegalArgumentException("卡里没有开场白，请给 sample")
         val scripts = draft()?.let(CardRegex::parse) ?: CardRegex.scripts(card)
         val macros = Macros("", card.name, values = Mvu.macroValues(Mvu.initial(bookCard(), raw)))
-        // 卡正则之后 GoRP 还会按统一标签表拆包或隐藏，和实际显示一致。
-        val shown = Tags.display(CardRegex.apply(Mvu.strip(raw), scripts, user = false, depth = 0, display = true, macros))
+        // 和真实楼层同一条显示链：卡正则 → 去协议块 → 统一标签拆包 / 隐藏。
+        val shown = CardRegex.shown(raw, scripts, macros = macros)
         val markers = MARKER.findAll(shown).map { it.groupValues[1] }.filterNot { it.lowercase() in HTML_TAGS }.distinct().toList()
         val macrosLeft = MACRO.findAll(shown).map { it.value }.distinct().toList()
         buildString {
