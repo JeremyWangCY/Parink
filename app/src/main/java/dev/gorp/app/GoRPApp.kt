@@ -25,6 +25,12 @@ import dev.gorp.app.data.image.Illustrations
 import java.io.File
 
 class GoRPApp : Application() {
+    /** 崩溃记录与运行日志（filesDir/crash/），见 [dev.gorp.app.data.CrashLog]。 */
+    val crashLog by lazy { dev.gorp.app.data.CrashLog(File(filesDir, "crash")) }
+
+    /** 版本号，写进崩溃记录和导出的日志。 */
+    val versionLabel get() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
     val database by lazy { GoRPDatabase.open(this) }
     val cards by lazy { CardLibrary(File(filesDir, "cards"), database.cards()) }
     val settings by lazy { ModelSettings(this) }
@@ -83,9 +89,32 @@ class GoRPApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 最先装：后面初始化崩了也能记下来。记完交回系统默认处理（弹「已停止」、结束进程）。
+        crashLog.install { versionLabel }
+        crashLog.note("app", "启动 $versionLabel")
         KeepAlive.watch(this, scope)
         // 上次进程被杀（覆盖安装、系统回收）时没跑完的初始化/改造，接着跑。
         workbench.resume()
+    }
+
+    /** 导出日志的抬头：版本、系统、机型。 */
+    fun logHeader() = buildString {
+        append("GoRP 日志\n")
+        append("版本：").append(versionLabel).append('\n')
+        append("系统：Android ").append(android.os.Build.VERSION.RELEASE).append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）\n")
+        append("机型：").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n')
+    }
+
+    /** 本进程最近的系统日志（logcat 只给自己进程的，不需要权限）；读不出就空着。 */
+    fun processLogcat(): String = runCatching {
+        val process = ProcessBuilder("logcat", "-d", "-t", "800", "--pid=${android.os.Process.myPid()}").redirectErrorStream(true).start()
+        process.inputStream.bufferedReader().use { it.readText() }.also { process.destroy() }
+    }.getOrDefault("")
+
+    /** 导出日志（设置页和卡库提示共用）：抬头、崩溃记录、运行记录、本进程 logcat，全部脱敏；导出后崩溃提示算看过。 */
+    fun exportLog(out: java.io.OutputStream) {
+        crashLog.export(out, logHeader(), processLogcat())
+        crashLog.acknowledge()
     }
 
     /** 某张插图的文件。 */
