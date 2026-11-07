@@ -448,25 +448,33 @@ class ChatEngine(
     }
 
     /**
-     * 工作台改写了开场白之后，把这张卡已有对话的首楼换成当前生效的开场白（只换首楼，变量快照不动）；
-     * 给了 [restore]（对话 id → 原文）就只把这些对话的首楼恢复成原文。返回改过的对话 id → 改之前的首楼。
+     * 工作台改写了开场白、或拨了「改造版」开关之后，把这张卡已有对话的首楼换成当前生效的开场白；
+     * 给了 [restore]（对话 id → 原文）就只把这些对话的首楼恢复成原文，[except] 里的对话不动。
+     * 首楼的 MVU 初值快照跟着新首楼重算（[openingVariables]）；只有首楼的对话顺手清掉首楼挂的记录表 / 选项，
+     * 免得残留按旧开场白填的内容。返回改过的对话 id → 改之前的首楼。
      */
-    suspend fun syncOpenings(cardId: String, restore: Map<String, String>? = null): Map<String, String> {
+    suspend fun syncOpenings(cardId: String, restore: Map<String, String>? = null, except: Set<String> = emptySet()): Map<String, String> {
         val card = card(cardId)
         val macros = Macros(settings.userName.value, card.name)
-        // 卡里各开场白渲染后的文本，用来认首楼是不是其中之一。
-        val openingTexts = card.openings.map { Mvu.strip(macros.render(it.text).trim()) }
+        // 卡里各开场白渲染后的全文（带 <initvar>，算初值用）和去掉变量块后的正文（用来认首楼是不是其中之一）。
+        val rendered = card.openings.map { macros.render(it.text).trim() }
+        val openingTexts = rendered.map { Mvu.strip(it) }
         val before = mutableMapOf<String, String>()
         for (chat in chats.forCard(cardId)) {
+            if (chat.id in except) continue
             if (jobs[chat.id]?.isActive == true) continue
-            val first = messages.all(chat.id).firstOrNull()?.takeIf { it.seq == 0 && it.role == OPENING } ?: continue
+            val all = messages.all(chat.id)
+            val first = all.firstOrNull()?.takeIf { it.seq == 0 && it.role == OPENING } ?: continue
             // 导入对话带哨兵 openingId、首楼是自带的自定义开场白；首楼文本对不上卡里任何开场白时
             // 跳过，绝不用第一个开场白把它覆盖掉（撤销改造按原文恢复，不受此限）。
             if (skipOpeningSync(chat.openingId, first.content, openingTexts, restore != null)) continue
-            val text = if (restore != null) restore[chat.id] ?: continue
-            else (card.openings.firstOrNull { it.id == chat.openingId } ?: card.openings.firstOrNull() ?: continue).let { Mvu.strip(macros.render(it.text).trim()) }
+            val raw = if (restore != null) restore[chat.id]?.let { text -> rendered.getOrNull(openingTexts.indexOf(text)) ?: text } ?: continue
+            else card.openings.indexOfFirst { it.id == chat.openingId }.let { if (it >= 0) it else 0 }.let { rendered.getOrNull(it) ?: continue }
+            val text = if (restore != null) restore.getValue(chat.id) else Mvu.strip(raw)
             if (text == first.content) continue
             messages.updateContent(first.id, text)
+            openingVariables(card, raw, first.variables)?.let { messages.updateVariables(first.id, it) }
+            if (all.size == 1) withContext(Dispatchers.IO) { memory.clearAt(chat.id, setOf(first.id), first.id) }
             before[chat.id] = first.content
         }
         return before
@@ -1708,6 +1716,17 @@ class ChatEngine(
          * 是否命中来判断）；旧数据 openingId 为空时保守处理——首楼文本对不上卡里任何开场白才跳过。
          * [restoring] 是撤销改造按原文恢复，不受此限。
          */
+        /**
+         * 首楼换成 [raw]（渲染后、还带 <initvar> 的开场白全文）之后的变量快照：MVU 卡按它重算 stat_data
+         * （开场白里没有 <initvar> 就用卡里的初值条目，都没有就是空对象），和新开对话时一样；
+         * local 原样保留。不是 MVU 卡返回 null，快照不动。
+         */
+        fun openingVariables(card: CharacterCard, raw: String, current: String?): String? {
+            if (!Mvu.enabled(card)) return null
+            val stat = Mvu.initial(card, raw) ?: EMPTY
+            return FloorVariables.decode(current).copy(message = JsonObject(mapOf(Mvu.STAT to stat))).encode()
+        }
+
         fun skipOpeningSync(openingId: String, firstContent: String, openingTexts: List<String>, restoring: Boolean): Boolean =
             !restoring && (openingId == IMPORTED_OPENING ||
                 (openingId.isEmpty() && firstContent !in openingTexts))
