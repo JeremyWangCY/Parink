@@ -1,0 +1,225 @@
+# GoRP 1.0 发布就绪审计
+
+- 基线：`integrate/20261105` @ `3e261d6`。CI run `42374574633` 绿（`testDebugUnitTest` + `assembleDebug`），debug APK 产物 21.3 MB（zip 后）。
+- 方法：只读代码，不跑构建。路径都相对 `app/src/main/java/dev/gorp/app/`（另注明的除外），行号以 `3e261d6` 为准。
+- 需求来源：
+  - 需求记忆（`gorp-*`、风格画像）
+  - `docs/audit/requirements-checklist.md`（2026-11-05，120 条，下称「11-05 清单」）
+  - `docs/handoff-20261105-083037.md`、`docs/handoff-20261107-012029.md`
+  - `NOTES-components.md`
+  - `docs/e2e/group1-20261106.md`（第三次实测）
+  - `docs/ui-verify/walkthrough-2026-11-06.md`、`walkthrough-2026-11-07.md`
+- 分级：
+  - **阻塞**：1.0 发布阻塞。
+  - **应修**：应该在 1.0 修。
+  - **后**：1.0 后再说。
+
+结论先行：**功能侧基本到位，发布工程侧还没起步。** 11-05 清单的 118 条计入需求里，114 条在当前代码里仍然成立。两次 UI 走查的 A/B 类问题已全部处置。真正挡住 1.0 的是下面这些事：
+
+- release 签名、R8 和 keep 规则
+- 崩溃兜底
+- 数据库 schema 与迁移护栏
+- 备份恢复的安全性
+- debug 包升级到 release 包时的签名断层
+
+---
+
+## 一、需求审计
+
+### 1.1 11-05 清单复核
+
+11-05 清单逐条带了证据，这里不再逐条重抄。下面只列状态有变化、或需要重新确认的条目，其余 114 条已实现的条目抽查了关键几条，仍然成立：
+
+- 评审默认开：`data/card/CardSetups.kt:22-28` 的 `Stage.enabled = true`；`chat/ChatEngine.kt:870` 按 `setup.review.enabled` 跑评审。
+- 核心表不删：`chat/Workbench.kt:844-864` 的 `isOptionSheet` / `isSummarySheet` / `mustKeep`。
+- 按阶段配模型、发几轮原文：`CardSetups.kt:35-43`，含 plan / write / update / summary / review 与 `window`。
+- 模型页只存模型、不做向量召回：全仓没有 embedding 调用。`vectorized` 只出现在 `data/card/Worldbooks.kt:103,158`，作用是兼容 ST 世界书字段。
+- 工作台是会联网的 agent：`chat/WorkbenchTools.kt:61` 的 `WebTools.of(web)`。
+- 工具上限宽松：构思、正文都是 `Agent.SAFETY_CALLS = 64`（`chat/Agent.kt:167`），查书另计 `BOOK_CALLS = 64`（`Agent.kt:165`）。11-05 的 X04 要求「宽松到实际用不满」，已满足。
+- 远程代码：zod 已本地化（`app/src/main/assets/frame/zod.js`，头注释带来源与 sha256）。
+
+| 编号 | 需求 | 11-05 | 现在 | 证据 | 分级 |
+|---|---|---|---|---|---|
+| B03 | 所有 agent 都能查世界书 | 部分 | **部分（没变）** | 只有构思、正文挂了 `StoryTools`（`ChatEngine.kt:966`、`:856`）。评审是 `agent.run(config, prompt, emptyList(), maxCalls = 0)`（`:935`）。填表、总结直接 `ask(...)`（`:1148`、`:1199`、`:1229`）。 | 应修 |
+| P06 | 几千楼长对话性能 | 部分 | **部分** | 显示侧已分页（提交 `4f5afe7`、`13df846`），候选只读末楼（`ChatEngine.options` 用 `messages.tail`）。提示词侧仍按设计读全量历史，真机 3000 楼没测过（11-05 X07）。 | 应修（实测） |
+| U08 | Claude 风格统一 | 未实现 | **部分** | 主题已是纸色 + 墨蓝（`ui/theme/Theme.kt:43-49`），动效收成 token（`ui/theme/Motion.kt`）。风格方向有两份记录：一份写 DeepSeek 美学，一份写 Claude 风格，两者不一致，要先定方向。 | 后 |
+| C30 | 三国参考卡 | 暂缓 | 暂缓 | 按既定安排，等明确再做 | 后 |
+| T11 / E17 | 表模板导入导出 / 插件工具缺失提示 | 非需求 | 非需求 | `NOTES-components.md:285` 起的「候选」 | 后 |
+
+### 1.2 遗留缺陷（G 编号）
+
+| 编号 | 内容 | 现在 | 证据 | 分级 |
+|---|---|---|---|---|
+| G01 | 分支丢记录表 / 纪要 / 记忆 | **已做** | 提交 `830072f`；`chat/StateBundle.kt:23` 拷插图目录；`app/src/test/.../chat/StateBundleTest.kt:27-39` | — |
+| G02 | 导出导入丢记录表 / 纪要 | **已做** | `830072f`、`6014899`；`ChatEngine.kt:476-516` 的 jsonl 首行 `gorp_state` 私有段，按新楼 id 重映射；`StateBundleTest.kt:128` 起是往返测试 | — |
+| G26 | 导入对话被换成第一个开场白 | **已做** | `ChatEngine.kt:503,1607` 的 `IMPORTED_OPENING` 哨兵 | — |
+| G05 | 插图序号错位 | **没法确认** | 代码和提交记录里都找不到 G05 的修复或复现。两份交接都写着「未动」 | 应修（先复现） |
+| G09 | 改写开场白只换首楼正文，后续楼的变量快照、记录表、纪要不跟 | **没做** | `ChatEngine.kt:450-453` 的注释就写着「只换首楼，变量快照不动」 | 应修 |
+| G14 | 卡设置关掉「改造版」后，已同步的首楼不换回 | **没做** | `ui/settings/CardSetupSheet.kt:208` 只存 `setup.copy(profile = it)`，不调 `syncOpenings(restore = …)`。恢复逻辑本身已有（`Workbench.kt:457,491`），这里没接上 | 应修 |
+
+### 1.3 第三次实测（8298351）发现的问题
+
+| 问题 | 现在 | 证据 | 分级 |
+|---|---|---|---|
+| 召回日志恒为空（`tag()` 调了两次） | **已做**，未复测 | `70f39e2`；`ChatEngine.kt:821` 现为 `Recall.of(planned, lights)` | 应修（复测） |
+| 初始化 think 并层只修一半 | **已做**，未复测 | `70f39e2`：按栈配对，验收加了「`<think>` 开闭配对」 | 应修（复测） |
+| 别的卡专属条目漏出（`<erii_memo>` 类） | **已做**，未复测 | `70f39e2`：`chat/PresetTune.kt` 的 `foreign` | 应修（复测） |
+| 回修整轮被丢 / 「填表：填表：」 | **已做**，未复测 | `70f39e2`：`chat/InitFlow.kt`、`Workbench.kt` | 应修（复测） |
+| 没改过的世界书条目 EJS 报 `Unexpected token 'catch'`，降级成静态文字 | **部分** | `70f39e2` 只防止工作台把条目改坏（`chat/EjsCheck.kt`）。原书条目里引擎不认的语法仍走降级 | 应修 |
+| 卡脚本在生成中途写变量，每轮弹 2～4 次「变量没存上」 | **没做** | e2e 文档第 2 轮记录；变量最终是对的，只是提示噪声 | 应修 |
+| 初始化验收 39 项过 37（约 95%） | 部分 | 剩 2 项是内容冲突（卡自身矛盾），不是程序错 | 后 |
+
+### 1.4 UI 走查（11-06、11-07）未处理条目
+
+两份走查的 A 类 3 条、B 类 34 条全部已处置：
+
+- 11-06：`walkthrough-2026-11-06.md` 第七节
+- 11-07：`walkthrough-2026-11-07.md` 的「处置 / 处理」列，已合入 `bc784d9`、`d7b38f8`
+
+C 类剩下的：
+
+| 条目 | 状态 | 分级 |
+|---|---|---|
+| C9 封面异步加载，卡片墙跳一下 | 没做（11-06 第七节） | 应修 |
+| C11 冷启动约 3 秒 | 没做，没测过真机 | 应修（先量） |
+| 图片查看器全屏、状态栏跟黑底 | 已改，**未真机验证**（11-07 图库一节） | 应修（复测） |
+| 弹幕 WebView 每楼约 760px | 不改：高度来自卡自己的 HTML | 后 |
+| 卡脚本 toast 压在输入框上 | 不改：Android 11+ 文本 Toast 不能挪位置，要改成页内提示，得动 CardFrame 消息通道 | 后 |
+| `[mvu_update]` 常驻却不显示「生效中」 | 不改：规则一致，这类条目应另起分组 | 后 |
+| 「改造」禁用时不给原因 | 部分改 | 后 |
+
+### 1.5 NOTES 里的候选（不是需求，列出备查）
+
+都放 1.0 后：
+
+- 工作台结果命名版本与回滚
+- 渐进式工具披露
+- 工作台编辑先预览再保存
+- 预设引用插件工具、插件缺失时提示
+- `required_variables`
+- 压缩摘要模板
+- 骰子记录落库（`NOTES-components.md:269`）
+- ElecKoi 未跟的几项（`:283`）
+
+---
+
+## 二、发布工程缺口
+
+| # | 项 | 现状（证据） | 缺口 | 分级 |
+|---|---|---|---|---|
+| R1 | 版本号 | `app/build.gradle.kts:18-19`：`versionCode = 1`、`versionName = "0.1.0"` | 改 `1.0.0`，定 versionCode 规则（建议 `major*10000 + minor*100 + patch`，即 `10000`），之后只增不减 | 阻塞 |
+| R2 | release 签名 | `build.gradle.kts:22-26` 的 release 块只有 `isMinifyEnabled = false`，没有 `signingConfigs`。CI 只出 debug 包（`.github/workflows/android.yml` 的 `assembleDebug`） | 加 `signingConfigs.release`，从环境变量或 CI Secrets 读 keystore（不入库），CI 加 `assembleRelease` 任务和产物 | 阻塞 |
+| R3 | **debug → release 签名断层** | 现有安装都是 debug 签名，release 签名不同，系统不允许覆盖安装 | 升级只能卸载重装，会丢数据。要在更新日志和 README 写明「先在 设置 → 通用 导出整库备份，装 1.0 后恢复」，并实测这条路径（见 R8） | 阻塞 |
+| R4 | R8 / minify | 关着。根目录 `build.gradle.kts` 用 AGP 8.7.3，模块里没有 `proguard-rules.pro` | 开 `isMinifyEnabled` + `isShrinkResources`，新建 `app/proguard-rules.pro`。至少 keep 三类：`ui/chat/CardFrame.kt:155` 的 `@JavascriptInterface` 方法（被混淆后卡页面的 JS 桥会整个失效）；kotlinx.serialization 的 `@Serializable` 类（插件已带规则，但 `chat/StateBundle.kt` 的私有段和各 Store 的 JSON 要回归一遍）；`androidx.javascriptengine` 的反射入口 | 阻塞 |
+| R5 | 崩溃兜底与日志导出 | 全仓没有 `setDefaultUncaughtExceptionHandler`；日志只走 `Log.w`（例如 `ChatEngine.kt:735,941,972`）；没有导出入口。诊断（`chat/Debugger.kt`）只分析单楼 | 加崩溃记录：异常写进 `filesDir/crash/`，下次启动用 `Notice` 显示一行，带「复制」「导出」。另加一个环形日志缓冲（只留 GoRP 自己的 tag、脱敏），在 设置 → 通用 导出 | 阻塞 |
+| R6 | 首次启动引导 | 对话页没配模型时有常驻提示（`ui/chat/ChatScreen.kt:391`，`Notice("模型未配置", "去设置")`）。卡库空时没有入口指引 | 卡库空态放两行动作：「导入角色卡」「配置模型」。不写教学文案，和 UI 约定一致 | 应修 |
+| R7 | Room 迁移 | `data/db/GoRPDatabase.kt:146`：`version = 2, exportSchema = false`；`:154` 只加了 `SWIPES`（1→2，`:157`）。没有 `fallbackToDestructiveMigration`，是好的 | 没有 schema 存档，也没有迁移测试：以后改实体，漏写 Migration 会直接崩，不会丢库，但打不开。要开 `exportSchema = true`、把 `app/schemas/` 入库、加 `MigrationTestHelper` 的 1→2 测试 | 阻塞 |
+| R8 | 文件结构升级 | 各 Store 存 JSON，28 处 `Json {}` 里 26 处带 `ignoreUnknownKeys`（另两处是 `Mvu.kt:342` 宽松解析、`StoryTools.kt:306` 只用来输出），老文件读得进来。已有迁移先例：`GoRPApp` 里 `StagePresets.migrate(setups)`、`CardSetups` 旧卡级 skills 迁进 `write.skills` | 文件格式没有版本号，要靠「字段只加不改名」的约定，不成文。在 `NOTES-components.md` 写成规则，并给 `StateBundle` 私有段加 `version` | 应修 |
+| R9 | 整库备份恢复 | `data/Backup.kt`。导出时 WAL 先 checkpoint（`:26`），API Key 清空（`:21,34`）；恢复时校验标记文件、防路径穿越（`:45`），保留本机的 `model.xml` / `image.xml`（`:22,58-61`） | 三个问题。① **非原子**：先删掉整个 `filesDir`（`:52`）再拷贝，中途失败数据全没。② **不查版本**：高版本备份恢复到低版本 App 时，Room 打不开（`:29` 写了 `version:1`，但恢复时不读，也不比对库的 `user_version`）。③ 导出时每个文件 `readBytes()` 整读进内存（`:31-32`），插图多、库大时会 OOM。要改成流式拷贝、恢复前比对版本、先拷到旁路目录再整体替换，失败就回滚 | 阻塞 |
+| R10 | 权限声明 | `AndroidManifest.xml`：`INTERNET`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`（运行时申请：`ChatScreen.kt:287-290`）；`allowBackup="false"`；`KeepAlive` 前台服务 `dataSync` | 都有用处，没有多余权限。注意 targetSdk 35 下 `dataSync` 前台服务每天合计 6 小时上限，生成任务远到不了，但 `KeepAlive.kt:32` 起服务失败时要确认有降级（现在是 `stopSelf()`） | 应修（核对） |
+| R11 | 明文 HTTP | `res/xml/network_security_config.xml` 全局 `cleartextTrafficPermitted="true"`，注释说明是给局域网 / 本机模型用的 | 设计如此。隐私说明里要写清楚：填 `http://` 地址时流量不加密 | 应修（写进隐私说明） |
+| R12 | 第三方许可证 | 前端资源有 NOTICE：`assets/frame/NOTICE.txt`、`zod.LICENSE.txt`、`assets/template/NOTICE.txt`，涵盖 jQuery、zod、lodash、ejs。Gradle 依赖（AndroidX、Compose、OkHttp、Coil、kotlinx、Room，都是 Apache-2.0）没有清单，App 里也没有「开源许可」页；仓库没有 `LICENSE` | 加 `docs/licenses.md`，或用 `oss-licenses` 插件生成；设置 → 通用 加一行「开源许可」；仓库补 `LICENSE`。对外分发前必须有 | 阻塞（对外分发时） |
+| R13 | 隐私说明 / Key 存储 | **Key 已本地加密**：`data/llm/ModelSettings.kt:351-378` 用 AndroidKeyStore 的 AES/GCM 存密钥，`:210` 存密文，`:339` 读时解密。生图 Key 也走 `ModelSettings`（`data/image/ImageSettings.kt:64-72`）。备份不含 Key。联网搜索免 Key，只发 GET，不碰内网（`data/web/Web.kt:12`） | 缺一份隐私说明（`docs/privacy.md` + App 内入口）：数据全在本机；网络只发往用户填的模型和生图地址，以及搜索时的 DuckDuckGo / Bing；卡片页面 WebView 跑卡自带脚本；不收集统计 | 应修 |
+| R14 | 包体 | debug APK 21.3 MB（zip 后，run `42374574633`）。`material-icons-extended` 未裁剪是大头；assets 965 KB，zod 596 KB 最大 | 开 R8 + `shrinkResources` 后应明显下降。1.0 前在 CI 产物里记下 release 包体，写进更新日志 | 应修 |
+| R15 | 更新日志 | 没有 `CHANGELOG.md` | 新建，1.0.0 一节按「对话 / 初始化 / 世界书与记录表 / 插件 / 界面 / 已知问题」整理，写明 R3 的升级方式 | 阻塞 |
+| R16 | 发布前回归 | 三次 e2e 都在模拟器上跑 debug 包；`70f39e2` 之后没再实测 | release 包（R8 开）跑第 1 组全流程：初始化 → 2 轮对话 → 分支 → 导出导入 → 整库备份恢复 → 升级覆盖安装（同签名） | 阻塞 |
+
+---
+
+## 三、执行清单（按顺序）
+
+### 第一批：发布阻塞
+
+1. **版本号与 CHANGELOG**（R1、R15）
+   - 改：`app/build.gradle.kts`（`versionCode = 10000`、`versionName = "1.0.0"`）；新建 `CHANGELOG.md`。
+   - 验收：CI 产物 `aapt dump badging` 读出 `versionName='1.0.0'`；CHANGELOG 有 1.0.0 一节，写了升级说明。
+2. **Room schema 护栏**（R7）
+   - 改：`data/db/GoRPDatabase.kt`（`exportSchema = true`）；`app/build.gradle.kts`（`ksp { arg("room.schemaLocation", "$projectDir/schemas") }`，测试依赖 `room-testing`）；新增 `app/schemas/…/2.json`；新增 `app/src/androidTest/.../MigrationTest.kt`，或者用 JVM 侧 sqlite-jdbc 做等价测试。
+   - 验收：1→2 迁移测试绿；schema 文件已入库；改实体不写迁移时 CI 失败。
+3. **备份恢复安全**（R9）
+   - 改：`data/Backup.kt`。
+   - 改法：导出改流式 `copyTo`。备份标记写入 `dbVersion`，恢复前比对：备份的版本高于本机就拒绝，并提示升级 App。恢复先解到 `cacheDir/restore`，把现有 `filesDir` / 库挪到 `cacheDir/rollback`，再整体拷入；任一步失败就回滚。
+   - 测试：新增 `BackupTest`，用合成数据做往返、版本过高被拒、中途失败回滚、路径穿越被拒。
+   - 验收：测试绿；真机上 500 MB 量级（插图多）导出不 OOM。
+4. **崩溃兜底与日志导出**（R5）
+   - 改：`GoRPApp.kt`（`onCreate` 里装 `UncaughtExceptionHandler`，把堆栈、版本号、时间写进 `filesDir/crash/`，然后交回系统默认处理）；新增 `data/CrashLog.kt`（环形缓冲 + 脱敏：过滤 `apiKey`、`Authorization`、`sk-` 前缀）；`ui/settings/GeneralPanel.kt` 加「导出日志」；首页（卡库）有崩溃记录时显示 `Notice`。
+   - 验收：注入一个测试崩溃后，重启出现提示，导出文件里有堆栈、没有任何 Key 片段。
+5. **R8 + keep 规则**（R4、R14）
+   - 改：`app/build.gradle.kts`（`isMinifyEnabled = true`、`isShrinkResources = true`、`proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`）；新建 `app/proguard-rules.pro`，keep `@JavascriptInterface` 成员、`@Serializable` 伴生 `serializer()`、javascriptengine 入口。
+   - 验收：release 包能打出来；卡页面按钮（JS 桥）、MVU 变量、导出导入、EJS 模板都可用；包体记入 CHANGELOG。
+6. **release 签名与 CI**（R2）
+   - 改：`app/build.gradle.kts`（`signingConfigs.release` 从 `System.getenv` 读，缺失时回退成不签名，本地开发不受影响）；`.github/workflows/android.yml`（新增 `assembleRelease` 任务，keystore 由 Secrets 解码到临时文件，产物上传，只对 tag 或手动触发运行）。
+   - 验收：tag 触发的 run 产出已签名的 `app-release.apk`；`apksigner verify` 通过；仓库里没有 keystore 和密码。
+7. **许可证**（R12）
+   - 改：新增 `LICENSE`、`docs/licenses.md`（Gradle 依赖 + assets 里的四个 JS 库）；`GeneralPanel.kt` 加「开源许可」一行，打开整页列表，读 `assets/licenses.txt`。
+   - 验收：依赖清单与 `build.gradle.kts` 一一对应；App 内可查看。
+8. **升级断层与发布回归**（R3、R16）
+   - 做：按 CHANGELOG 的升级说明走一遍「debug 包备份 → 卸载 → 装 release → 恢复」；再用 release 包跑第 1 组全流程，并做一次同签名的覆盖升级（1.0.0 → 1.0.1 测试版本号）。
+   - 验收：恢复后卡、对话、记录表、纪要、插图、设置齐全（Key 需重填，符合设计）；`70f39e2` 的四项修复（召回、think 并层、别的卡专属、回修保留）在实测里成立；图片查看器全屏在真机上正常。
+
+### 第二批：应该修
+
+9. **B03 查书工具补到填表 / 总结 / 评审**
+   - 改：`chat/ChatEngine.kt`。`review`（`:923`）、`fillTables`（`:1123`）、`summarize`（`:1206`）改走 `agent.run`，只挂只读的 `list_book` / `read_entries` / `search_book`；目录不进稳定前缀，免得破坏缓存。`chat/StoryTools.kt` 拆出一个只读子集。
+   - 测试：`StagesTest` 补「三个阶段的工具表只有只读查书」。
+   - 验收：三阶段能查书，提示词前缀不变，缓存命中不下降（用量面板对比）。
+10. **G14 / G09 开场白连带**
+    - 改：`ui/settings/CardSetupSheet.kt:208`，关掉「改造版」时调 `Workbench` 的恢复路径（同 `Workbench.kt:491`），打开时调 `syncOpenings`。`ChatEngine.syncOpenings` 换首楼时，同步重算首楼的 MVU 初值快照（`Mvu.initial`）。
+    - 验收：开关来回拨，首楼正文与变量快照跟着换；只有首楼的对话里，记录表 / 纪要不残留旧开场白的内容。
+11. **G05 插图序号**
+    - 做：先用合成对话复现（多楼配图 → 删中间楼 / 分支 / 重画），定位到 `chat/Illustrator.kt` 或 `plugin/ImagePlugin.kt` 再修，并补测试。
+    - 验收：复现脚本写进测试，修后通过；复现不了就在本文件把 G05 标「已不复现」，写明步骤。
+12. **EJS 兼容与变量提示噪声**
+    - 改：`template/`（EJS 引擎，确认 `try/catch` 在 `assets/template/ejs.js` 的编译选项下是否被支持）；`ui/chat/CardFrame.kt`，生成中写变量改为排队到落楼后再写，不弹提示。
+    - 验收：第 1 组原书 #3 条目不再降级；两轮对话没有「变量没存上」。
+13. **首次启动空态**（R6）
+    - 改：`ui/cards/CardLibraryScreen.kt`，空库时放两行动作。
+    - 验收：新装后 3 次点击内能进入第一个对话的前置步骤，页面上没有说明性文字。
+14. **隐私说明与权限核对**（R10、R11、R13）
+    - 改：新增 `docs/privacy.md`；`GeneralPanel.kt` 加入口；`KeepAlive.kt` 起服务失败时在通知 / 日志里留痕。
+    - 验收：说明覆盖 Key 存储、网络去向、明文 HTTP、卡脚本、无统计五点。
+15. **文件格式版本约定**（R8）
+    - 改：`NOTES-components.md` 写「JSON 字段只加不改名、解析一律 `ignoreUnknownKeys`」；`chat/StateBundle.kt` 的 `GorpState` 加 `version`。
+    - 验收：新增字段的往返测试；旧格式（无 version）仍能导入。
+16. **性能实测**（P06、C9、C11）
+    - 做：造 3000 楼合成对话，量打开、滚动、单轮输入 token；冷启动用 `adb shell am start -W` 量。
+    - 改：C9 在 `ui/cards/CardLibraryScreen.kt` 和图库给封面固定宽高比占位。
+    - 验收：数字写进本文件；冷启动有骨架或书名页；封面不跳。
+
+### 第三批：1.0 后
+
+17. 视觉方向定稿后统一风格（U08）。
+18. 三国参考卡（C30）。
+19. NOTES 候选（1.5 节），以及弹幕折叠、卡脚本 toast 改页内、`[mvu_update]` 另起分组。
+20. 骰子记录落库、ElecKoi 设定库的剩余几项。
+
+---
+
+## 四、当前版本打分
+
+按风格画像的六个维度、从高到低加权（30 / 25 / 15 / 15 / 10 / 5）。
+
+| 维度 | 权重 | 得分（10 分制） | 依据 |
+|---|---|---|---|
+| 写作 / 核心效果 | 30 | 7.5 | 五段流水线、评审默认开、表驱动候选、阶段 Skill 都在。初始化验收通过率约 95%。扣分在三处：B03 只做一半；`70f39e2` 的四项核心修复没复测；原书 EJS 仍有降级 |
+| 功能完整与连带一致 | 25 | 8.0 | 计入需求 118 条，已实现 114 条；G01 / G02 / G26 已收口。连带没跟上的是 G09、G14（开场白改了，快照和开关没跟），G05 状态不明 |
+| 用户掌控与透明 | 15 | 8.5 | 对话级世界书可看可开关（行尾开关、正则标签）；构思原文、诊断、评审对照、用量都能查；工作台改动可撤销。缺工作台结果的版本回滚 |
+| 原生成熟度与 UI 紧凑 | 15 | 6.0 | 两轮走查 A / B 全清，控件按语义选型，动效统一成 token。但没有崩溃兜底、没有 release 签名和混淆，冷启动约 3 秒，封面会跳，查看器没真机验证。离「可商业」还差发布工程这一层 |
+| 生态兼容 | 10 | 8.5 | 变量卡、MVU、酒馆助手脚本层、正则、预设、ST jsonl 导出导入都通，前端资源全部本地化。个别卡脚本语法降级、生成中写变量有噪声 |
+| 成本与性能 | 5 | 6.5 | 稳定前缀复用，实测缓存命中 36%～52%（依赖中转站）；显示侧分页。长对话提示词侧和包体都没量过 |
+
+**加权总分：约 77 / 100。**
+
+- 功能侧：约 82 分。
+- 发布就绪度：约 55 分。第一批 8 项做完，能到 85 左右。
+
+### 主要缺陷（按影响排序）
+
+1. 没有 release 签名和 R8；现有用户从 debug 升级会因签名不同而丢数据（R2、R3、R4）。
+2. 整库恢复非原子、不查版本，导出整文件读入内存。这是唯一的数据兜底，本身却可能丢数据（R9）。
+3. 没有崩溃兜底和日志导出，出了问题用户没法反馈（R5）。
+4. Room 没有 schema 存档和迁移测试，下次改表容易打不开库（R7）。
+5. 「所有 agent 都能查世界书」只做到构思和正文（B03）。
+6. 开场白连带不完整（G09、G14），G05 状态不明。
+7. `70f39e2` 的核心修复和查看器改动都没有真机复测。
+8. 缺许可证清单、隐私说明、更新日志（R12、R13、R15）。
