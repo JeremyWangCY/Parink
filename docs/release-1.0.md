@@ -444,7 +444,7 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 | 渲染链 | `CardRegex.shown()` 成为显示侧唯一顺序（卡正则 → 去协议块 → 统一标签）；楼层、兜底、工作台两个预览工具、初始化验收、开场白大预览、搜索索引全改走它。工作台原先「先 strip 再 apply」会让脚本看不到变量块、验收假通过 |
 | 预览 / 搜索 | 大预览不再只取 `<content>` 块；`FloorSearch.visible()` 不再把协议块、隐藏块收进索引（脚本注入的可见文字仍不索引，已注明） |
 | 插图 | `ImageBlocks.scan()` 让 `parse` / `split` 共用一份块清单，没写场景的块不占序号；补了多块夹空块的单测 |
-| 检定 | 默认表格属性是百分制成功概率，内置 `CheckRoller` 统一成 1d100 ≤ 目标值，难度修正直接取 `DiceCommands.modifierOf`，与脚本层 `Dice.check` 同口径；旧 `d20=…` 结果文本仍能识别 |
+| 检定 | 默认表格属性是百分制成功概率，内置 `CheckRoller` 统一成 1d100；旧 `d20=…` 结果文本仍能识别。**当时难度仍是 `modifierOf` 的 -20/-40 修正，7.8 已改成门槛制**，别按这一格改代码 |
 | 文档 | CHANGELOG / NOTES / P06 三处「上下文不裁剪」改成与代码一致；NOTES 里写着「硬约束」那句最容易让下一位误改窗口 |
 | 冗余 | 15 个死 import、数字格式化、动效裸毫秒、重复 `bearer` 扩展一并清理 |
 
@@ -465,13 +465,11 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 
 **d100 的口径取舍**（用户确认：默认表格属性顶格就是 100）
 
+> 这一小节的难度语义**已被 7.8 取代**：当时 `困难/极难` 是 `-20/-40` 的掷点修正，
+> 现在改成 `目标÷2 / 目标÷5` 的门槛。属性当目标值、四档成败、`PATTERN` 兼容旧文本这几条没变。
+
 - 属性数值直接当目标值，不再折算任何加值；查不到属性取 `DEFAULT_TARGET = 50`。
-- 难度修正沿用脚本层 `DiceCommands.modifierOf`（普通/简单 0、困难 -20、极难 -40），
-  判定 `roll + modifier ≤ target`，与 `Dice.check` 逐字一致。
-  「困难是负修正、加在掷点上让结果更小」是脚本层既有约定，本轮只统一口径，**没有改它的语义**；
-  要改就两边一起改，否则又变成两套规则。
-- 内置结果只写四档（大成功 / 成功 / 失败 / 大失败），脚本层 COC 另有「极难成功 / 困难成功」两档；
-  这是输入框里那段短文本的显示简化，判定阈值一致。1–5 / 96–100 的大成功大失败两边共用。
+- 内置结果只写四档（大成功 / 成功 / 失败 / 大失败），1–5 / 96–100 的大成功大失败与脚本层共用。
 - `PATTERN` 只认「→ 档位」结尾，历史楼里旧的 `d20=… / DC … → 成功` 仍能识别，不会被当成正文。
 
 **刻意保留，别当冗余再删**
@@ -485,3 +483,36 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 - 全仓库粗筛出 195 条「未引用 import」，其中绝大多数是 `by remember` 隐式使用的 `getValue/setValue`
   以及页面拆分后留下的历史 import，文本扫描无法判定；本轮只清了 grep 逐字确认零引用的 15 条动画 import，
   不为凑数扩大改动面。
+
+### 7.8 难度门槛制与二轮 bug 走查（2026-11-08 03:20 之后）
+
+用户要求「AI 根据这个动作选择难度」，并给出 COC 三档：**侦查 75 → 普通 ≤75、困难 ≤37、极难 ≤15**。
+7.7 里「难度是 -20/-40 掷点修正」的语义因此作废；下面以本节为准。
+
+**改动**
+
+| 处 | 现在的行为 |
+| --- | --- |
+| `DiceCommands.Difficulty` | `REGULAR/HARD/EXTREME` 三档，`threshold(target) = floorDiv(target, 1/2/5)`；取代 `modifierOf`，全仓库不再有第二套难度规则 |
+| `Checks.DIFFICULTY_RULE` | 写进建议表 `note()` 与填表提示 `rules()`：按动作阻力逐条挑难度，附 75/37/15 例子；`WRITE_NOTE` 告诉正文怎么写「困难成功 / 极难成功」 |
+| `CheckRoller` | `Result` 带 `difficulty / threshold / grading`；`tierOf` 按门槛判成败，评级按原始目标算。结果文本如 `（检定：侦查 d100=28 / 困难 ≤37 · 困难成功 → 成功）`，结尾仍是四档以便 `PATTERN` 与历史楼兼容 |
+| `Dice.check` / `DiceService` | 新增 `requiredTarget`：成败按门槛、评级仍按 `target`；建议表命令把 `难度=困难` 翻成门槛传给引擎，`Check.required` 记下这次要求 |
+| `CheckPanel` | 三档下拉直接显示 `困难 ≤37`，不再让玩家猜难度对应多少 |
+
+**二轮 bug 走查：6 条候选，修 5 留 1**
+
+| 候选 | 处置 |
+| --- | --- |
+| `Result.text` 把含全角括号的角色名原样拼进去，`PATTERN` 匹配失败 → `Checks.writeNote` 丢掉「既定事实」 | `safe()` 清理括号与换行，补回归用例 |
+| 配图侧 `parse` 吃楼层原文、显示侧 `split` 吃清洗后文本；`<think>` 里的块会被画出来却没占位 | `ImagePlugin.draw` 改吃 `CardRegex.shown()`；新增 `CardRegex.displaySegments()` 跨多个 Text 段累计图片序号（HTML 面板分隔时不再每段从 0 开始） |
+| 大预览 `renderSource` 没把宏应用到卡正则的 `replace`，面板里显示字面 `{{user}}` | 用现有的 `render` lambda 展开脚本替换文本，补用例 |
+| `rollCommand` 主角行叫「主角」、主角本名是「小明」时查不到属性，静默按 50 掷 | `heroNames()` 逐个试主角别名；查不到**不掷**（`rollOption` 返回 null，界面给一句「属性表里没有这项」），与脚本层抛 `DiceException` 一致 |
+| `Format.number(999999)` 写成 `1000k`，与 `1000000 → 1M` 断档 | 四舍五入到 1000 时直接归 M 档，新增 `FormatTest` |
+| 大预览从 `Tags.content` 改成 `Tags.display` 后，`<content>` 块外文字和 `<status>` 会显示 | **刻意不改**：真实楼层走 `display`，大预览要的就是「和楼层一致」；小卡片预览仍用 `content` 只取正文，两者用途不同 |
+
+**验证**：`testDebugUnitTest` **738 用例 / 0 失败 / 2 跳过**（新增难度门槛、评级、提示词规则、图片跨段序号、隐藏块同源、宏展开、数字断点等 8 条）；
+模拟器 `connectedDebugAndroidTest` 3 个用例全绿；`testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease`
+**BUILD SUCCESSFUL 3m30s**（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动。
+
+评分维持 **92 / 100、发布就绪 91**：这一轮是规则正确性修复，7.5 列的外部门槛（四个 Secrets、正式 keystore、
+真实模型/生图回归、真机 3000 楼内存曲线、覆盖率与静态检查）一条没变。
