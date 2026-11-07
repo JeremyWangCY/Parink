@@ -65,7 +65,7 @@ class ImagePlugin(
         turn.phase("插图")
         val style = Illustrator.Styles.resolve(setup.imageStyle, images.styles.value)
         var library = setup.appearances
-        val first = illustrations.floor(turn.chatId, floor).size
+        val first = dev.gorp.app.data.image.nextSlot(illustrations.at(turn.chatId, messageId, floor))
         var drawn = 0
         val draw = Agent.tool(
             "draw_image", "画一张插图，插在正文第 after 段后面。",
@@ -115,7 +115,7 @@ class ImagePlugin(
     private suspend fun drawBlocks(turn: BuiltinPlugin.Turn, floor: Int, blocks: List<ImageBlocks.Payload>) {
         val config = images.resolve(turn.setup.imageProfile)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
-        val done = illustrations.floor(turn.chatId, floor).mapNotNull { it.block }.toSet()
+        val done = illustrations.at(turn.chatId, turn.replyId ?: turn.history.getOrNull(floor)?.id, floor).mapNotNull { it.block }.toSet()
         var left = budget(turn.chatId, turn.setup).let { if (turn.setup.imageBudget <= 0) Int.MAX_VALUE else it }
         val queued = blocks.take(MAX_BLOCKS).mapIndexedNotNull { block, payload ->
             if (block in done || left <= 0) return@mapIndexedNotNull null

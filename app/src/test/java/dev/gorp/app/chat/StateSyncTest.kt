@@ -110,4 +110,56 @@ class StateSyncTest {
         assertEquals(setOf(1L), log.all("c").keys)
         assertEquals("一楼原文", log.get("c", 1L)!!.original)
     }
+
+    // —— G14 / G09：拨「改造版」开关换首楼时，首楼变量快照跟着换，只有首楼的对话不残留旧表 ——
+
+    private fun mvuCard(book: String = "") = dev.gorp.app.data.card.CharacterCard.from(
+        kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"spec":"chara_card_v2","data":{"name":"合成",
+            "first_mes":"雨夜。<initvar>{\"体力\":10}</initvar>",
+            "alternate_greetings":["清晨。<initvar>{\"体力\":3}</initvar>"],
+            "character_book":{"entries":[$book]}}}""",
+        ) as kotlinx.serialization.json.JsonObject,
+    )
+
+    private fun stat(encoded: String?) = dev.gorp.app.template.FloorVariables.decode(encoded).message[Mvu.STAT].toString()
+
+    @Test fun openingSwapRecomputesMvuSnapshot() {
+        val card = mvuCard()
+        val old = dev.gorp.app.template.FloorVariables(
+            local = kotlinx.serialization.json.buildJsonObject { put("天气", kotlinx.serialization.json.JsonPrimitive("雨")) },
+            message = kotlinx.serialization.json.buildJsonObject { put(Mvu.STAT, kotlinx.serialization.json.buildJsonObject { put("体力", kotlinx.serialization.json.JsonPrimitive(10)) }) },
+        ).encode()
+        val next = ChatEngine.openingVariables(card, "清晨。<initvar>{\"体力\":3}</initvar>", old)
+        assertEquals("""{"体力":3}""", stat(next))
+        // local 原样保留。
+        assertEquals("雨", (dev.gorp.app.template.FloorVariables.decode(next).local["天气"] as kotlinx.serialization.json.JsonPrimitive).content)
+        // 换回去：初值也回去。
+        assertEquals("""{"体力":10}""", stat(ChatEngine.openingVariables(card, "雨夜。<initvar>{\"体力\":10}</initvar>", next)))
+    }
+
+    @Test fun openingSwapWithoutInitvarFallsBackToBookOrEmpty() {
+        // 恢复原文时首楼文本已去掉 <initvar>：退到卡里的 [initvar] 条目。
+        val withBook = mvuCard("""{"id":1,"comment":"[initvar]初值","content":"{\"体力\":7}"}""")
+        assertEquals("""{"体力":7}""", stat(ChatEngine.openingVariables(withBook, "雨夜。", null)))
+        // 也没有初值条目：空对象，不留旧开场白的值。
+        assertEquals("{}", stat(ChatEngine.openingVariables(mvuCard(), "雨夜。", null)))
+    }
+
+    @Test fun openingSwapLeavesNonMvuCardSnapshotAlone() {
+        val plain = dev.gorp.app.data.card.CharacterCard.from(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"spec":"chara_card_v2","data":{"name":"合成","first_mes":"雨夜。"}}""") as kotlinx.serialization.json.JsonObject,
+        )
+        assertEquals(null, ChatEngine.openingVariables(plain, "清晨。", null))
+    }
+
+    @Test fun onlyFirstFloorChatDropsOpeningTables() {
+        val store = MemoryStore(folder.newFolder("memory"))
+        store.putTables("c", setOf(1L), MemoryStore.Tables(1L, mapOf("人物" to listOf(mapOf("row_id" to "1", "name" to "旧开场白里的人")))))
+        store.putOptions("c", setOf(1L), MemoryStore.Options(1L, listOf("旧开场白的候选")))
+        store.clearAt("c", setOf(1L), 1L)
+        val left = store.load("c", setOf(1L))
+        assertTrue(left.tables.isEmpty())
+        assertEquals(null, left.options)
+    }
 }
