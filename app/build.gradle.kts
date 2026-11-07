@@ -17,6 +17,7 @@ android {
         // versionCode = major * 10000 + minor * 100 + patch，只增不减。
         versionCode = 200
         versionName = "0.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // release 签名只从环境变量读（keystore 和密码都不进仓库）；四个变量缺任何一个就不签名，照样能打出 release 包验证 R8。
@@ -86,4 +87,11 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // 记录表的 SQL 引擎在 App 里用 Android 自带的 SQLite；JVM 单测没有它，用 sqlite-jdbc 实现同一个 SqlDriver 接口。
     testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
+
+    // 黑盒 UI 冒烟：用 UiAutomator 读无障碍节点，不依赖 Compose 的 idle 判定，也不需要 ui-test-manifest。
+    // CI 每次推送都编译这些测试（assembleDebugAndroidTest），真机执行用 connectedDebugAndroidTest。
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

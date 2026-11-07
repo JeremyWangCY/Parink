@@ -449,12 +449,19 @@ class Workbench(
         }
     }
 
-    /** 撤销最近一次改造，五段阶段要求、世界书、开场白和这次同步过的已有对话首楼一起恢复。 */
-    suspend fun undoCustom(cardId: String) = withContext(Dispatchers.IO) {
+    /**
+     * 撤销改造。[index] 是要回到的版本下标：默认回到最近一次改造之前；传第 N 次改造的下标，
+     * 就回到那次之前，之后历次改造的结果一起丢掉。五段阶段要求、世界书、开场白跟着恢复，
+     * 被撤销的这些改造同步过的已有对话首楼按各自记下的最早原文一起恢复。
+     */
+    suspend fun undoCustom(cardId: String, index: Int = Int.MAX_VALUE) = withContext(Dispatchers.IO) {
         val profile = profiles.get(cardId) ?: return@withContext
-        val last = profile.customs.lastOrNull() ?: return@withContext
-        profiles.put(cardId, profile.undoLast())
-        last.beforeFloors?.takeIf { it.isNotEmpty() }?.let { engine.syncOpenings(cardId, restore = it) }
+        val size = profile.customs.size
+        if (size == 0) return@withContext
+        val at = index.coerceIn(0, size - 1)
+        val floors = floorsBefore(profile.customs, at)
+        profiles.put(cardId, profile.undoTo(at))
+        if (floors.isNotEmpty()) engine.syncOpenings(cardId, restore = floors)
     }
 
     /**
@@ -1555,6 +1562,17 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
         fun originalFloors(profile: CardProfiles.Profile?): Map<String, String> = buildMap {
             profile?.customs?.asReversed()?.forEach { putAll(it.beforeFloors.orEmpty()) }
             putAll(profile?.beforeFloors.orEmpty())
+        }
+
+        /**
+         * 回滚到第 [at] 次改造之前时，要恢复哪些首楼：只收这次及之后被撤销的改造记下的原文，
+         * 从新往旧覆盖，同一个对话以最早那次记的为准。更早、仍保留的改造动过的首楼不在此列。
+         */
+        fun floorsBefore(customs: List<CardProfiles.Custom>, at: Int): Map<String, String> {
+            if (at !in customs.indices) return emptyMap()
+            return buildMap {
+                customs.subList(at, customs.size).asReversed().forEach { putAll(it.beforeFloors.orEmpty()) }
+            }
         }
 
         fun review(element: JsonElement): List<Check> {

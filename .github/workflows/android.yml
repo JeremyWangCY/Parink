@@ -25,8 +25,9 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: Unit tests and debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      # assembleDebugAndroidTest 只编译 UI 冒烟测试，不需要模拟器；测试代码腐化了这里就会红。
+      - name: Unit tests, debug APK and UI test APK
+        run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --no-daemon
 
       # 编译时 Room 把表结构写进 app/schemas。和仓库里的不一致（改了实体没升版本，或新版本的 schema 没提交）就失败。
       - name: Room schema committed
@@ -125,3 +126,44 @@ jobs:
           path: app/build/outputs/mapping/release
           if-no-files-found: ignore
           retention-days: 30
+
+  # 黑盒 UI 冒烟要起模拟器，只在手动触发时跑；每次推送仍会编译测试 APK（见 build job）。
+  ui-test:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run UI smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: ./gradlew connectedDebugAndroidTest --no-daemon
+
+      - name: Upload UI test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-reports
+          path: app/build/reports/androidTests/connected
+          if-no-files-found: ignore
+          retention-days: 7

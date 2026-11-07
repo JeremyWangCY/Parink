@@ -99,6 +99,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     var steps by remember(initialized, run != null) { mutableStateOf(run != null && (!initialized || pending)) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var diffing by remember { mutableStateOf<Int?>(null) }
+    var rollbackTo by remember { mutableStateOf<Int?>(null) }
     val initRunning = status.running && status.step != Step.CUSTOM
     val viewable = run?.let { r -> STEPS.filter { it != Step.SAVE && done(r, it) } }.orEmpty()
     // 跑完了清掉输入框。
@@ -164,14 +165,27 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         )
         if (status.running && status.step == Step.CUSTOM) Working(status.action ?: "改造中")
         status.error?.takeIf { !(steps && run != null) || status.step !in STEPS }?.let { ErrorLine(it) }
-        customs.asReversed().take(SHOWN_CUSTOMS).forEachIndexed { index, custom ->
+        customs.asReversed().forEachIndexed { index, custom ->
+            val at = customs.lastIndex - index
             HistoryRow(
                 custom.request,
-                custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() + " · " }.orEmpty() + custom.result,
-                onClick = { diffing = customs.lastIndex - index },
-                trailing = if (index == 0 && !status.running) ({
-                    IconButton(onClick = { scope.launch { bench.undoCustom(cardId) } }) { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销", tint = LocalTones.current.faint) }
-                }) else null,
+                "v${at + 1} · " + custom.score?.let { "$it 分 · " }.orEmpty() + custom.spent.values.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() + " · " }.orEmpty() + custom.result,
+                onClick = { diffing = at },
+                trailing = {
+                    IconButton(
+                        enabled = !status.running,
+                        onClick = {
+                            if (index == 0) scope.launch { bench.undoCustom(cardId) }
+                            else rollbackTo = at
+                        },
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Undo,
+                            contentDescription = if (index == 0) "撤销" else "回到这版之前",
+                            tint = LocalTones.current.faint,
+                        )
+                    }
+                },
             )
         }
     }
@@ -181,6 +195,16 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         Confirm("$action？", action = action, onConfirm = {
             if (action == "清除初始化") scope.launch { bench.reset(cardId) } else initialize(fresh = true)
         }, onDismiss = { confirm = null })
+    }
+
+    // 回到更早的版本会丢掉之后几次改造的结果，先确认；撤销最近一次沿用原来的直接执行。
+    rollbackTo?.let { at ->
+        Confirm(
+            "回到第 ${at + 1} 次改造之前？之后 ${customs.size - at} 次改造会一起丢掉",
+            action = "回滚",
+            onConfirm = { if (!status.running) scope.launch { bench.undoCustom(cardId, at) } },
+            onDismiss = { rollbackTo = null },
+        )
     }
 
     diffing?.let { at ->
@@ -580,4 +604,3 @@ private fun PresetEditor(old: String?, names: List<String>, onDismiss: () -> Uni
 
 private const val NEW_PRESET = "\u0000new"
 private const val PRESET_HINT = "改完的格式要求"
-private const val SHOWN_CUSTOMS = 3

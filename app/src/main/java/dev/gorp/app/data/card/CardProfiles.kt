@@ -59,6 +59,17 @@ class CardProfiles(private val root: File) {
                 customs = customs.dropLast(1),
             )
         }
+
+        /**
+         * 回到第 [index] 次改造之前：保留前 [index] 条记录，之后历次改造的结果和记录一起丢掉。
+         * 逐条退回而不是直接取那条的快照，旧记录里没存全的字段（[Custom.beforeUpdate] 等）才能按原有的兼容口径走。
+         */
+        fun undoTo(index: Int): Profile {
+            require(index in 0..customs.size) { "没有这一版：$index" }
+            var state = this
+            repeat(customs.size - index) { state = state.undoLast() }
+            return state
+        }
     }
 
     @Serializable

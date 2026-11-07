@@ -495,6 +495,54 @@ class WorkbenchTest {
         assertEquals(mapOf("a" to "初始化前", "b" to "b改造1前", "c" to "c改造2前"), Workbench.originalFloors(profile))
     }
 
+    @Test
+    fun undoToRestoresChosenVersion() {
+        val customs = listOf(
+            CardProfiles.Custom("r1", "", 1, beforePlan = "p0", beforeWrite = "w0", beforeUpdate = "u0", beforeSummary = "s0", beforeReview = "v0", beforeOpenings = mapOf("primary" to "o0")),
+            CardProfiles.Custom("r2", "", 2, beforePlan = "p1", beforeWrite = "w1", beforeUpdate = "u1", beforeSummary = "s1", beforeReview = "v1", beforeOpenings = mapOf("primary" to "o1")),
+            CardProfiles.Custom("r3", "", 3, beforePlan = "p2", beforeWrite = "w2", beforeUpdate = "u2", beforeSummary = "s2", beforeReview = "v2", beforeOpenings = mapOf("primary" to "o2")),
+        )
+        val profile = CardProfiles.Profile(
+            plan = "p3", write = "w3", update = "u3", summary = "s3", reviewGuide = "v3",
+            openings = mapOf("primary" to "o3"), customs = customs,
+        )
+        // 撤销最近一次 = 回到最后一版之前，两种写法结果一致。
+        assertEquals(profile.undoLast(), profile.undoTo(2))
+        assertEquals(2, profile.undoLast().customs.size)
+
+        val back = profile.undoTo(1)
+        assertEquals("p1", back.plan)
+        assertEquals("w1", back.write)
+        assertEquals("u1", back.update)
+        assertEquals("s1", back.summary)
+        assertEquals("v1", back.reviewGuide)
+        assertEquals(mapOf("primary" to "o1"), back.openings)
+        assertEquals(listOf("r1"), back.customs.map { it.request })
+
+        val fresh = profile.undoTo(0)
+        assertEquals("p0", fresh.plan)
+        assertEquals(mapOf("primary" to "o0"), fresh.openings)
+        assertTrue(fresh.customs.isEmpty())
+        assertEquals(fresh, fresh.undoTo(0))
+        assertThrows(IllegalArgumentException::class.java) { profile.undoTo(4) }
+    }
+
+    @Test
+    fun floorsBeforeOnlyCoversRolledBackRange() {
+        val customs = listOf(
+            CardProfiles.Custom("r1", "", 1, beforeFloors = mapOf("a" to "a0", "b" to "b0")),
+            CardProfiles.Custom("r2", "", 2, beforeFloors = mapOf("b" to "b1", "c" to "c1")),
+            CardProfiles.Custom("r3", "", 3, beforeFloors = mapOf("c" to "c2", "d" to "d2")),
+        )
+        // 撤销最近一次：只恢复这一次同步过的首楼。
+        assertEquals(mapOf("c" to "c2", "d" to "d2"), Workbench.floorsBefore(customs, 2))
+        // 回到第 2 次之前：两次一起撤销，重叠的对话以更早那次记的为准；a 属于仍保留的 r1，不动。
+        assertEquals(mapOf("b" to "b1", "c" to "c1", "d" to "d2"), Workbench.floorsBefore(customs, 1))
+        // 回到最初：所有改造动过的首楼都恢复。
+        assertEquals(mapOf("a" to "a0", "b" to "b0", "c" to "c1", "d" to "d2"), Workbench.floorsBefore(customs, 0))
+        assertTrue(Workbench.floorsBefore(customs, 3).isEmpty())
+    }
+
     @Test fun judgeVerdictClampsScoreAndDropsBlankIssues() {
         val verdict = Workbench.verdict(Json.parseToJsonElement("""{"score": 12.5, "issues": ["新人物没有关键词", " ", "和红线冲突"]}"""))
         assertEquals(10, verdict.score)
