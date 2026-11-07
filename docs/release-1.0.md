@@ -223,3 +223,47 @@ C 类剩下的：
 6. 开场白连带不完整（G09、G14），G05 状态不明。
 7. `70f39e2` 的核心修复和查看器改动都没有真机复测。
 8. 缺许可证清单、隐私说明、更新日志（R12、R13、R15）。
+
+---
+
+## 五、第一批落地记录（第 1、2、5、6、7 项）
+
+> 版本号调整：这一版发 **0.2.0**（`versionCode = 200`），不发 1.0.0；规则不变。第三节第 1 项里的 1.0.0 / 10000 以此为准。
+
+### 5.1 改了什么
+
+| 项 | 文件 | 说明 |
+|---|---|---|
+| 1 版本号与 CHANGELOG | `app/build.gradle.kts`、`CHANGELOG.md` | `versionCode = 200`、`versionName = "0.2.0"`；CHANGELOG 第一节就是 0.1.x → 0.2.0 的升级步骤 |
+| 2 Room schema 护栏 | `data/db/GoRPDatabase.kt`、新增 `data/db/DbMigrations.kt`、`app/build.gradle.kts`（`ksp { arg("room.schemaLocation", …) }`）、`app/schemas/`、新增 `app/src/test/.../data/db/DbMigrationTest.kt`、CI「Room schema committed」一步 | `exportSchema = true`；迁移集中到 `DbMigrations.ALL`。测试在 JVM 上用 sqlite-jdbc 代替 `MigrationTestHelper`，查四件事：当前版本有 schema 文件；每一步正好一个迁移；逐步迁移后的列、主键、索引、外键和导出的 schema 一致；1 版的数据迁移后还在。1 版早于 schema 导出，所以按 2 版去掉两列来还原。CI 编译后比对 `app/schemas`，和仓库里的不一致就失败 |
+| 5 R8 与 keep 规则 | `app/build.gradle.kts`（`isMinifyEnabled`、`isShrinkResources`）、新增 `app/proguard-rules.pro` | keep 的内容：`@JavascriptInterface` 成员、kotlinx.serialization 的 Companion / `serializer()`、行号。测试专用的 `JdbcSqlDriver` 加 `-dontwarn` |
+| 6 release 签名与 CI | `app/build.gradle.kts`、`.github/workflows/android.yml`（新增 `release` job） | 签名只从环境变量读，四个变量缺一个就不签名。CI 的 release job 在每次推送时都跑：有 Secrets 就解码 keystore 并签名、用 `apksigner verify` 校验；没有就跳过签名，照样产出未签名包。包体写进 run 的 Summary，`mapping.txt` 作为产物 `r8-mapping` 保留 30 天 |
+| 7 许可证 | 新增 `docs/licenses.md`、`app/src/main/assets/licenses.txt` | App 内入口不在本批，`assets/licenses.txt` 就是给入口读的文本。仓库自身的 `LICENSE` 留给项目所有者决定 |
+
+### 5.2 需要配置的 GitHub Secrets
+
+在仓库 **Settings → Secrets and variables → Actions** 里添加下面四个。全部配好才会签名，少一个就出未签名包。
+
+| Secret 名 | 内容 |
+|---|---|
+| `GORP_KEYSTORE_BASE64` | release keystore 文件的 base64（例：`base64 -w0 release.jks`） |
+| `GORP_KEYSTORE_PASSWORD` | keystore 密码 |
+| `GORP_KEY_ALIAS` | 签名用的 key alias |
+| `GORP_KEY_PASSWORD` | 这个 key 的密码 |
+
+本地打签名包用同名环境变量，只是第一个换成文件路径：`GORP_KEYSTORE_FILE`。keystore 一旦用于发布就不能换，丢了之后的版本都没法覆盖安装，要离线备份。
+
+### 5.3 R8 包要在模拟器上回归的点
+
+CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8 出问题的典型表现是功能静默失效，不一定会崩。
+
+1. **卡页面 JS 桥**：卡面按钮（开局类按钮）能发出消息；酒馆助手脚本能读写变量；`AcuDice` 能掷骰；卡脚本 toast 能弹出。
+2. **MVU 变量**：开场楼层的初值快照正确；一轮对话后变量结算、变量面板显示正确；`[mvu_update]` 规则生效。
+3. **JSON 持久化**（kotlinx.serialization）：卡设置、阶段 Skill、写作条目、画风模板、插件开关改完杀进程重开还在；工作台改造结果和撤销正常。
+4. **对话导出导入**：导出 jsonl → 导入，记录表、纪要、伏笔、评审跟着回来（`StateBundle` 私有段）。
+5. **整库备份恢复**：导出 → 恢复 → 重启后数据齐全，Key 需重填。
+6. **EJS 模板与插件沙箱**：带 EJS 的世界书条目能渲染；内置插件（骰子、联网、剧本、插图）能开能用。
+7. **网络**：OkHttp 流式输出正常，包括 OpenAI 兼容、Claude、Gemini 三类；生图（至少一个后端）正常。
+8. **Room**：在 0.1.x debug 包上建的数据，经备份恢复进 release 包后能打开（库版本 2）。
+9. **崩溃堆栈**：故意触发一次异常，用 `r8-mapping` 产物 `retrace` 能还原出源码行号。
+10. **包体**：记下 run Summary 里的 release 包大小，写进 CHANGELOG。

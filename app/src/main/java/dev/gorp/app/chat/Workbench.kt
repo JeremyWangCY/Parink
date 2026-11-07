@@ -458,6 +458,23 @@ class Workbench(
     }
 
     /**
+     * 卡设置里拨「改造版」开关（[CardSetups.Setup.profile] 已经存好）：打开时已有对话的首楼换成改造后的开场白，
+     * 换下来的原文并进 beforeFloors；关掉时按 beforeFloors 恢复原文（和 [reset] 同一条路），
+     * 改造期间新开的对话不在里面，再按原卡开场白同步一遍。首楼变量快照跟着重算，见 [ChatEngine.syncOpenings]。
+     */
+    suspend fun switchProfile(cardId: String, on: Boolean) = withContext(Dispatchers.IO) {
+        val profile = profiles.get(cardId) ?: return@withContext
+        if (on) {
+            val floors = engine.syncOpenings(cardId)
+            if (floors.isNotEmpty()) profiles.put(cardId, profile.copy(beforeFloors = floors + originalFloors(profile)))
+        } else {
+            val floors = originalFloors(profile)
+            if (floors.isNotEmpty()) engine.syncOpenings(cardId, restore = floors)
+            engine.syncOpenings(cardId, except = floors.keys)
+        }
+    }
+
+    /**
      * 改造后顺带的开场白改写：先把旧标签换成统一标签（[Tags.rewrite]），还没有 <content> 块的再交给 agent 按正文要求整理格式。
      * agent 的结果逐个验：剧情文字一个字不差、没有旧标签、有 <content> 块，不合格的退回只换标签的底稿。返回改了的（id → 全文），都不用改时 null。
      */

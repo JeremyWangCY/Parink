@@ -14,13 +14,30 @@ android {
         applicationId = "dev.gorp.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // versionCode = major * 10000 + minor * 100 + patch，只增不减。
+        versionCode = 200
+        versionName = "0.2.0"
+    }
+
+    // release 签名只从环境变量读（keystore 和密码都不进仓库）；四个变量缺任何一个就不签名，照样能打出 release 包验证 R8。
+    val releaseKeystore = System.getenv("GORP_KEYSTORE_FILE")?.let { project.file(it) }?.takeIf { it.isFile }
+    val releaseSecrets = listOf("GORP_KEYSTORE_PASSWORD", "GORP_KEY_ALIAS", "GORP_KEY_PASSWORD").map { System.getenv(it).orEmpty() }
+    val canSign = releaseKeystore != null && releaseSecrets.all { it.isNotEmpty() }
+    signingConfigs {
+        if (canSign) create("release") {
+            storeFile = releaseKeystore
+            storePassword = releaseSecrets[0]
+            keyAlias = releaseSecrets[1]
+            keyPassword = releaseSecrets[2]
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (canSign) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -34,6 +51,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// Room 每个版本的表结构存进 app/schemas 并入库：改了实体没升版本、或升了版本没写迁移，CI 都会失败（见 DbMigrationTest）。
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

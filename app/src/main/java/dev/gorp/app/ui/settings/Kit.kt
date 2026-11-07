@@ -433,7 +433,7 @@ internal fun FilledField(
 internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val tones = LocalTones.current
     Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(tones.raised).padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(tones.raised).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))

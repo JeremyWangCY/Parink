@@ -205,7 +205,11 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             Group {
                 if (profile == null) NavRow("初始化", first = true) { bench = true }
                 else {
-                    SwitchRow("改造版", setup.profile, first = true) { save(setup.copy(profile = it)) }
+                    // 开关连带已有对话的首楼：开了换成改造后的开场白，关了恢复原文，首楼变量快照一起重算。
+                    SwitchRow("改造版", setup.profile, first = true) { on ->
+                        save(setup.copy(profile = on))
+                        scope.launch { app.workbench.switchProfile(cardId, on) }
+                    }
                     NavRow("工作台", shortModel(profile.model)) { bench = true }
                     // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
                     profile.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->

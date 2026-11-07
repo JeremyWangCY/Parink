@@ -14,6 +14,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.foundation.layout.fillMaxSize
+import dev.gorp.app.ui.theme.fullScreenNavigationPadding
+import dev.gorp.app.ui.theme.fullScreenStatusPadding
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FormatSize
@@ -59,7 +71,33 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 通用：外观、整库备份和恢复。 */
+private const val LICENSES = "licenses.txt"
+
+/** 开源许可：整页显示 assets/licenses.txt。 */
+@Composable
+private fun LicensesPage(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val text by produceState("") { value = withContext(Dispatchers.IO) { runCatching { context.assets.open(LICENSES).bufferedReader().use { it.readText() } }.getOrDefault("") } }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(color = LocalTones.current.page, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
+                    Text("开源许可", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
+                }
+                SelectionContainer(Modifier.weight(1f)) {
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).fullScreenNavigationPadding().padding(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 通用：外观、整库备份和恢复、日志、开源许可。 */
 @Composable
 internal fun GeneralPanel(app: GoRPApp) {
     val mode by app.appearance.mode.collectAsStateWithLifecycle()
@@ -82,6 +120,18 @@ internal fun GeneralPanel(app: GoRPApp) {
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoring = uri }
+    val logExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { app.exportLog(it) } ?: error("写不进去") }
+            }
+            toast(result.fold({ "已导出日志" }, { "导出失败：${it.message}" }))
+        }
+    }
+    // 开源许可清单由构建放进 assets/licenses.txt；没有这个文件就不显示那一行。
+    val hasLicenses = remember { runCatching { context.assets.list("")?.contains(LICENSES) == true }.getOrDefault(false) }
+    var licenses by remember { mutableStateOf(false) }
 
     val tones = LocalTones.current
     var reading by remember { mutableStateOf(false) }
@@ -143,7 +193,24 @@ internal fun GeneralPanel(app: GoRPApp) {
             )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
+        Group {
+            GroupRow(
+                "导出日志",
+                first = true,
+                leading = { Monogram("", Icons.Outlined.BugReport) },
+                onClick = { logExporter.launch("GoRP-log-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".txt") },
+            )
+            if (hasLicenses) {
+                GroupRow(
+                    "开源许可",
+                    leading = { Monogram("", Icons.Outlined.Description) },
+                    onClick = { licenses = true },
+                )
+            }
+        }
     }
+
+    if (licenses) LicensesPage { licenses = false }
 
     if (reading) ReadingSheet(app.appearance) { reading = false }
 

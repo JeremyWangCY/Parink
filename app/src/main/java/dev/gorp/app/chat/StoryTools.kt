@@ -105,6 +105,12 @@ class StoryTools(
         addAll(WebTools.of(web))
     }
 
+    /**
+     * 评审、填表、总结挂的只读子集：只有查书三件（[READING]），不带变量、回忆、线索和联网。
+     * 目录不进这几个阶段的提示词（稳定前缀不变），要看目录让模型自己调 list_book。
+     */
+    val reading: List<Agent.Tool> = all.filter { it.spec.name in READING }
+
     private fun entryOf(item: ChatBook.Item) = world.firstOrNull { it.first === item }?.second
     private fun inPrompt(item: ChatBook.Item) = entryOf(item)?.raw?.let { it in inPrompt } == true || item.id in tablesInPrompt
 
@@ -293,16 +299,18 @@ class StoryTools(
         return text.substring(start, end) + if (end < text.length) "\n（未完，下一段 offset=$end，共 ${text.length} 字）" else ""
     }
 
-    private companion object {
-        const val PAGE = 4000
-        const val PAGE_ENTRIES = 50
-        const val CATALOG_LINES = 60
-        const val MAX_HITS = 15
-        const val MAX_NOTES = 5
-        const val NOTE_CHARS = 300
-        const val CONTEXT = 60
-        const val VALUE_LIMIT = 3000
-        const val SHORT = 80
-        val pretty = Json { prettyPrint = true }
+    companion object {
+        /** 只读查书的三个工具名，见 [reading]。 */
+        val READING = setOf("list_book", "read_entries", "search_book")
+        private const val PAGE = 4000
+        private const val PAGE_ENTRIES = 50
+        private const val CATALOG_LINES = 60
+        private const val MAX_HITS = 15
+        private const val MAX_NOTES = 5
+        private const val NOTE_CHARS = 300
+        private const val CONTEXT = 60
+        private const val VALUE_LIMIT = 3000
+        private const val SHORT = 80
+        private val pretty = Json { prettyPrint = true }
     }
 }

@@ -127,6 +127,7 @@ class ChatEngine(
     private val state = MutableStateFlow<Map<String, Generation>>(emptyMap())
     val generations: StateFlow<Map<String, Generation>> = state
     private val jobs = mutableMapOf<String, Job>()
+    private val variableQueue = VariableQueue()
     private val loaded = mutableMapOf<String, CharacterCard>()
     private val prompts = java.util.concurrent.ConcurrentHashMap<String, PromptRecord>()
     private val meters = java.util.concurrent.ConcurrentHashMap<String, Meter>()
@@ -448,25 +449,33 @@ class ChatEngine(
     }
 
     /**
-     * 工作台改写了开场白之后，把这张卡已有对话的首楼换成当前生效的开场白（只换首楼，变量快照不动）；
-     * 给了 [restore]（对话 id → 原文）就只把这些对话的首楼恢复成原文。返回改过的对话 id → 改之前的首楼。
+     * 工作台改写了开场白、或拨了「改造版」开关之后，把这张卡已有对话的首楼换成当前生效的开场白；
+     * 给了 [restore]（对话 id → 原文）就只把这些对话的首楼恢复成原文，[except] 里的对话不动。
+     * 首楼的 MVU 初值快照跟着新首楼重算（[openingVariables]）；只有首楼的对话顺手清掉首楼挂的记录表 / 选项，
+     * 免得残留按旧开场白填的内容。返回改过的对话 id → 改之前的首楼。
      */
-    suspend fun syncOpenings(cardId: String, restore: Map<String, String>? = null): Map<String, String> {
+    suspend fun syncOpenings(cardId: String, restore: Map<String, String>? = null, except: Set<String> = emptySet()): Map<String, String> {
         val card = card(cardId)
         val macros = Macros(settings.userName.value, card.name)
-        // 卡里各开场白渲染后的文本，用来认首楼是不是其中之一。
-        val openingTexts = card.openings.map { Mvu.strip(macros.render(it.text).trim()) }
+        // 卡里各开场白渲染后的全文（带 <initvar>，算初值用）和去掉变量块后的正文（用来认首楼是不是其中之一）。
+        val rendered = card.openings.map { macros.render(it.text).trim() }
+        val openingTexts = rendered.map { Mvu.strip(it) }
         val before = mutableMapOf<String, String>()
         for (chat in chats.forCard(cardId)) {
+            if (chat.id in except) continue
             if (jobs[chat.id]?.isActive == true) continue
-            val first = messages.all(chat.id).firstOrNull()?.takeIf { it.seq == 0 && it.role == OPENING } ?: continue
+            val all = messages.all(chat.id)
+            val first = all.firstOrNull()?.takeIf { it.seq == 0 && it.role == OPENING } ?: continue
             // 导入对话带哨兵 openingId、首楼是自带的自定义开场白；首楼文本对不上卡里任何开场白时
             // 跳过，绝不用第一个开场白把它覆盖掉（撤销改造按原文恢复，不受此限）。
             if (skipOpeningSync(chat.openingId, first.content, openingTexts, restore != null)) continue
-            val text = if (restore != null) restore[chat.id] ?: continue
-            else (card.openings.firstOrNull { it.id == chat.openingId } ?: card.openings.firstOrNull() ?: continue).let { Mvu.strip(macros.render(it.text).trim()) }
+            val raw = if (restore != null) restore[chat.id]?.let { text -> rendered.getOrNull(openingTexts.indexOf(text)) ?: text } ?: continue
+            else rendered.getOrNull(card.openings.indexOfFirst { it.id == chat.openingId }.coerceAtLeast(0)) ?: continue
+            val text = if (restore != null) restore.getValue(chat.id) else Mvu.strip(raw)
             if (text == first.content) continue
             messages.updateContent(first.id, text)
+            openingVariables(card, raw, first.variables)?.let { messages.updateVariables(first.id, it) }
+            if (all.size == 1) withContext(Dispatchers.IO) { memory.clearAt(chat.id, setOf(first.id), first.id) }
             before[chat.id] = first.content
         }
         return before
@@ -693,10 +702,39 @@ class ChatEngine(
 
     /**
      * 卡片页面写变量（replaceVariables / Mvu.replaceMvuData）：message 换掉第 [index] 楼的 message 变量，
-     * chat 换掉最新快照的 local，global 换掉全局变量。生成中不写，免得和结算抢同一楼。
+     * chat 换掉最新快照的 local，global 换掉全局变量。
+     * 生成中不直接写（免得和结算抢同一楼），排进 [variableQueue]，这一轮的任务结束（落楼、结算完）后再写；
+     * 不再报错，卡片那边也就不会出「变量没存上」。没给楼层的 message 写入在排队时就定下是哪一楼。
+     * [queue] 为 false 时（状态面板里玩家手改）生成中照旧明确拒绝，免得提示「已保存」其实还没写。
      */
-    suspend fun setVariables(chatId: String, type: String, index: Int?, value: JsonObject) {
-        check(jobs[chatId]?.isActive != true) { "正在生成，稍后再写变量" }
+    suspend fun setVariables(chatId: String, type: String, index: Int?, value: JsonObject, queue: Boolean = true) {
+        if (jobs[chatId]?.isActive == true) {
+            check(queue) { "正在生成，稍后再写变量" }
+            val at = if (type == "message") index ?: messages.all(chatId).lastIndex else index
+            if (variableQueue.put(chatId, VariableQueue.Write(type, at, value))) scope.launch { flushVariables(chatId) }
+            return
+        }
+        writeVariables(chatId, type, index, value)
+    }
+
+    /** 等这一轮的任务（连着起的也等）都结束，把排着的变量按顺序写进去。 */
+    private suspend fun flushVariables(chatId: String) {
+        while (true) {
+            val job = jobs[chatId]?.takeIf { it.isActive } ?: break
+            job.join()
+        }
+        for (write in variableQueue.drain(chatId)) {
+            try {
+                writeVariables(chatId, write.type, write.index, write.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "排队的变量没写进去：${e.message}")
+            }
+        }
+    }
+
+    private suspend fun writeVariables(chatId: String, type: String, index: Int?, value: JsonObject) {
         val history = messages.all(chatId)
         fun floorAt(i: Int) = FloorVariables.decode(history.take(i + 1).lastOrNull { it.variables != null }?.variables)
         when (type) {
@@ -868,7 +906,7 @@ class ChatEngine(
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
                 val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write, personOf(setup, profile, card)), guide(setup.review, profile?.reviewGuide, personOf(setup, profile, card)), text, retag = profile != null, world = world,
-                    variables = built.variables ?: TemplateVariables(globals.load(), base.local, base.message),
+                    variables = built.variables ?: TemplateVariables(globals.load(), base.local, base.message), books = tools?.reading.orEmpty(),
                 ) else null
                 reviewed?.let { text = it.text }
                 val story = Illustrator.markers(text.trim()).second
@@ -922,7 +960,7 @@ class ChatEngine(
      */
     private suspend fun review(
         chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, plan: String?, rules: String?, guidance: String?, text: String, retag: Boolean,
-        world: PromptBuilder.World = PromptBuilder.World(), variables: TemplateVariables? = null,
+        world: PromptBuilder.World = PromptBuilder.World(), variables: TemplateVariables? = null, books: List<Agent.Tool> = emptyList(),
     ): Review.Outcome {
         val tagged = if (retag) Review.retag(text) else text
         val config = model(setup, setup.review)
@@ -932,7 +970,7 @@ class ChatEngine(
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }.ifBlank { null }
             val prompt = Review.prompt(context(chatId, card, staged(card, turns, world), turns, emptyList(), variables = variables).copy(history = previous), plan, rules, tagged, stageSkills(StagePresets.REVIEW, setup.review), guidance)
-            val verdict = agent.run(config, prompt, emptyList(), maxCalls = 0) { Review.parse(it) }
+            val verdict = agent.run(config, prompt, books, onCall = { label -> state.update { it + (chatId to Generation(phase = "评审 · $label", draft = text)) } }, onText = {}, maxCalls = 0, localCalls = STAGE_LOCAL_CALLS) { Review.parse(it) }
             val (fixed, applied) = Review.apply(tagged, verdict.fixes)
             Review.Outcome(fixed, text, verdict, applied)
         } catch (e: CancellationException) {
@@ -1009,12 +1047,13 @@ class ChatEngine(
         coroutineScope {
             // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
             val tables = async {
+                val books = if (fill || setup.summary.enabled) books(chatId, card, setup, history.subList(0, index + 1), sheets) else emptyList()
                 if (fill) withContext(StageName("填表")) {
                     phase(chatId, "填表")
-                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase)
+                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase, books = books)
                 }
                 if (setup.summary.enabled) withContext(StageName("总结")) {
-                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary)
+                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary, books)
                 }
             }
             val others = async {
@@ -1095,7 +1134,7 @@ class ChatEngine(
             if (regular.isEmpty()) throw IllegalStateException("这张卡没有可重填的记录表")
             if (!model(setup, setup.update).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
             phase(chatId, "重填表")
-            fillTables(chatId, card, setup, regular, history, index, alive.toSet(), guidance, base = plan.base)
+            fillTables(chatId, card, setup, regular, history, index, alive.toSet(), guidance, base = plan.base, books = books(chatId, card, setup, history.subList(0, index + 1), sheets(chat.cardId)))
             bumpTables()
         }.join()
     }
@@ -1130,6 +1169,7 @@ class ChatEngine(
         alive: Set<Long>,
         guidance: String?,
         base: TableData? = null,
+        books: List<Agent.Tool> = emptyList(),
     ) {
         val replyId = history[index].id
         val config = model(setup, setup.update)
@@ -1145,7 +1185,7 @@ class ChatEngine(
         val round = history.take(index + 1).count { it.role == "user" }
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round)
-            reply = ask(config, prompt)
+            reply = stageAsk(chatId, "填表", config, prompt, books)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
             applied.warnings.forEach { Log.w(TAG, "填表建表：$it") }
@@ -1196,7 +1236,7 @@ class ChatEngine(
                 Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary, personOf(setup, profile(chat.cardId), card)),
                 stageSkills(StagePresets.SUMMARY, setup.summary),
             )
-            val reply = ask(model(setup, setup.summary), prompt)
+            val reply = stageAsk(chatId, "重算纪要表", model(setup, setup.summary), prompt, books(chatId, card, setup, history, sheets(chat.cardId)))
             writePeriodic(chatId, alive.toSet(), target, periodic, data, reply)
             bumpTables()
         }
@@ -1212,6 +1252,7 @@ class ChatEngine(
         index: Int,
         alive: Set<Long>,
         guidance: String?,
+        books: List<Agent.Tool> = emptyList(),
     ) {
         val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
         val covered = remembered.summaries.maxOfOrNull { it.to }?.let { id -> history.indexOfFirst { it.id == id } } ?: -1
@@ -1226,7 +1267,7 @@ class ChatEngine(
             context(chatId, card, staged(card, turns, worldOf(setup, history.take(index + 1))), turns, emptyList(), history.take(index + 1)), remembered.summaries.lastOrNull()?.text,
             Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance, setup.person ?: PresetTune.detectPerson(card)), stageSkills(StagePresets.SUMMARY, setup.summary),
         )
-        val reply = ask(model(setup, setup.summary), prompt)
+        val reply = stageAsk(chatId, "总结", model(setup, setup.summary), prompt, books)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
         withContext(Dispatchers.IO) { memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text)) }
         writePeriodic(chatId, alive, replyId, periodic, data, reply)
@@ -1390,6 +1431,34 @@ class ChatEngine(
 
     /** 常驻世界书（整局不变，进阶段提示词的稳定部分）。 */
     private fun staged(card: CharacterCard, turns: List<Turn>, world: PromptBuilder.World): WorldBook.Activation = PromptBuilder.activation(card, turns, world)
+
+    /**
+     * 评审、填表、总结用的只读查书工具（[StoryTools.reading]）：设置里关了工具、或没有世界书和记录表时为空。
+     * [history] 截到这一楼为止；变量和记录表都取这一楼之前的，和阶段提示词看到的同一份。
+     */
+    private suspend fun books(chatId: String, card: CharacterCard, setup: CardSetups.Setup, history: List<MessageEntity>, sheets: List<Sheet>): List<Agent.Tool> {
+        if (!setup.tools) return emptyList()
+        if (card.book?.entries.isNullOrEmpty() && sheets.isEmpty()) return emptyList()
+        return try {
+            val base = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables)
+            val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
+            storyTools(chatId, card, setup, history, base, remembered, sheets, null).reading
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "查书工具没建起来：${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * 辅助阶段问一次模型：没有工具就和以前一样直接流式请求；有查书工具就走 agent，
+     * 只给查书（maxCalls = 0，只受查书和本地次数上限管），提示词原样不动，稳定前缀和缓存命中不受影响。
+     */
+    private suspend fun stageAsk(chatId: String, label: String, config: ModelConfig, prompt: Prompt, books: List<Agent.Tool>): String {
+        if (books.isEmpty()) return ask(config, prompt)
+        return agent.run(config, prompt, books, onCall = { call -> state.update { it + (chatId to Generation(settlement = true, phase = "$label · $call")) } }, onText = {}, maxCalls = 0, localCalls = STAGE_LOCAL_CALLS) { it }
+    }
 
     private suspend fun ask(config: ModelConfig, prompt: Prompt): String {
         val reply = StringBuilder()
@@ -1622,6 +1691,8 @@ class ChatEngine(
         internal const val WRITE_CALLS = Agent.SAFETY_CALLS
         internal const val PLAN_LOCAL_CALLS = Agent.LOCAL_CALLS
         internal const val WRITE_LOCAL_CALLS = Agent.LOCAL_CALLS
+        /** 评审、填表、总结每次最多查几回书：它们只是对照设定，用不着构思那么多。 */
+        internal const val STAGE_LOCAL_CALLS = 8
         /** 一楼最多照块画几张（对照 z插图 这类写法的 1–4 张）。 */
         /** 文风提炼最多读这么多字样文。 */
         private const val DISTILL_LIMIT = 20_000
@@ -1675,6 +1746,17 @@ class ChatEngine(
          * 是否命中来判断）；旧数据 openingId 为空时保守处理——首楼文本对不上卡里任何开场白才跳过。
          * [restoring] 是撤销改造按原文恢复，不受此限。
          */
+        /**
+         * 首楼换成 [raw]（渲染后、还带 <initvar> 的开场白全文）之后的变量快照：MVU 卡按它重算 stat_data
+         * （开场白里没有 <initvar> 就用卡里的初值条目，都没有就是空对象），和新开对话时一样；
+         * local 原样保留。不是 MVU 卡返回 null，快照不动。
+         */
+        fun openingVariables(card: CharacterCard, raw: String, current: String?): String? {
+            if (!Mvu.enabled(card)) return null
+            val stat = Mvu.initial(card, raw) ?: EMPTY
+            return FloorVariables.decode(current).copy(message = JsonObject(mapOf(Mvu.STAT to stat))).encode()
+        }
+
         fun skipOpeningSync(openingId: String, firstContent: String, openingTexts: List<String>, restoring: Boolean): Boolean =
             !restoring && (openingId == IMPORTED_OPENING ||
                 (openingId.isEmpty() && firstContent !in openingTexts))

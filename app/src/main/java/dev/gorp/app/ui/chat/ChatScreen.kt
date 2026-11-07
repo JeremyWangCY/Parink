@@ -985,12 +985,13 @@ private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) ->
         }
         if (items.size > 4) {
             Hairline()
+            // 整行可点，内容本身就撑到 48dp（24dp 图标 + 上下各 12dp），不只靠 heightIn：复查实测这一行只有 43dp。
             Row(
-                Modifier.heightIn(min = 48.dp).clip(Radius.md).clickable { all = !all }.padding(end = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.md).clickable { all = !all }.padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (all) "收起" else "还有 ${items.size - 4} 条", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Icon(if (all) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(if (all) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
             }
         }
     }

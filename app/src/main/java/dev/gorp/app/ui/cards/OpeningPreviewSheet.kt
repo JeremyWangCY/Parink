@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import dev.gorp.app.ui.theme.fullScreenNavigationPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import dev.gorp.app.ui.theme.fullScreenStatusPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -77,7 +77,7 @@ fun OpeningPreviewSheet(
                 // 顶部：关闭 X + 「开场白 N / 共 M」+ 卡名 + 用这张开局。
                 // 底部最后 128px 会被窗口裁掉，所以操作按钮全部落在顶部这一行。
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
@@ -101,7 +101,7 @@ fun OpeningPreviewSheet(
                 Column(
                     Modifier
                         .weight(1f)
-                        .navigationBarsPadding()
+                        .fullScreenNavigationPadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),

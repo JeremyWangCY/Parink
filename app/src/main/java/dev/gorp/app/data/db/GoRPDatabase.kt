@@ -143,7 +143,7 @@ interface MessageDao {
     suspend fun truncate(chatId: String, seq: Int)
 }
 
-@Database(entities = [CardEntity::class, ChatEntity::class, MessageEntity::class], version = 2, exportSchema = false)
+@Database(entities = [CardEntity::class, ChatEntity::class, MessageEntity::class], version = 2, exportSchema = true)
 abstract class GoRPDatabase : RoomDatabase() {
     abstract fun cards(): CardDao
     abstract fun chats(): ChatDao
@@ -151,14 +151,6 @@ abstract class GoRPDatabase : RoomDatabase() {
 
     companion object {
         fun open(context: Context): GoRPDatabase =
-            Room.databaseBuilder(context, GoRPDatabase::class.java, "gorp.db").addMigrations(SWIPES).build()
-
-        /** 1 → 2：楼层加上重新生成的各版本。 */
-        private val SWIPES = object : androidx.room.migration.Migration(1, 2) {
-            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE messages ADD COLUMN swipes TEXT")
-                db.execSQL("ALTER TABLE messages ADD COLUMN swipeId INTEGER NOT NULL DEFAULT 0")
-            }
-        }
+            Room.databaseBuilder(context, GoRPDatabase::class.java, "gorp.db").addMigrations(*DbMigrations.ALL.toTypedArray()).build()
     }
 }

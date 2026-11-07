@@ -6,6 +6,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 
 /**
@@ -141,8 +145,28 @@ object StateBundle {
         state.book.forEach { (uid, raw) -> books.put(chatId, uid, raw) }
     }
 
-    /** 分支：复制 memory / 评审 / 伏笔（各自按楼 id 或楼层序号重写），插图整目录原样复制。
-     *  只按目录整体拷贝，不解析、不改写 index.json 里的 Record 结构（字段由 gallery 分支定义）。 */
+    /**
+     * 分支时重写插图索引（G05）：messageId 按「旧楼 id → 新楼 id」换掉；分支点之后的楼（不在 [idMap] 里）的图丢掉。
+     * 没有 messageId 的旧数据靠楼层序号对楼，分支只带走前 idMap.size 楼，序号之外的也丢掉。
+     * 只动这两个字段，其余字段（由 gallery 分支定义）原样保留。返回新索引和被丢掉的记录 id（调用方删 PNG）。
+     */
+    fun remapIllustrations(index: JsonArray, idMap: Map<Long, Long>): Pair<JsonArray, List<String>> {
+        val dropped = mutableListOf<String>()
+        val kept = index.mapNotNull { element ->
+            val record = element as? JsonObject ?: return@mapNotNull element
+            val id = (record["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val messageId = (record["messageId"] as? JsonPrimitive)?.longOrNull
+            val floor = (record["floor"] as? JsonPrimitive)?.intOrNull
+            when {
+                messageId != null -> idMap[messageId]?.let { JsonObject(record + ("messageId" to JsonPrimitive(it))) }
+                floor != null -> record.takeIf { floor < idMap.size }
+                else -> record
+            } ?: run { dropped += id; null }
+        }
+        return JsonArray(kept) to dropped
+    }
+
+    /** 分支：复制 memory / 评审 / 伏笔（各自按楼 id 或楼层序号重写）；插图整目录复制后按 [remapIllustrations] 重写索引。 */
     fun forkState(files: File, oldChatId: String, newChatId: String, idMap: Map<Long, Long>, floor: Int) {
         write(memoryFile(files, newChatId), json.encodeToString(remapMemory(readMemory(memoryFile(files, oldChatId)), idMap)))
         write(reviewsFile(files, newChatId), json.encodeToString(remapReviews(readReviews(reviewsFile(files, oldChatId)), idMap)))
@@ -153,6 +177,14 @@ object StateBundle {
             val dst = illustrationsDir(files, newChatId)
             dst.deleteRecursively()
             src.copyRecursively(dst, overwrite = true)
+            // 原样拷过去的索引还挂着旧对话的楼 id：分支里的图对不上楼，配图时还会把没画的块当成画过。
+            val index = File(dst, "index.json")
+            val old = if (index.exists()) runCatching { json.parseToJsonElement(index.readText()) as? JsonArray }.getOrNull() else null
+            if (old != null) {
+                val (next, dropped) = remapIllustrations(old, idMap)
+                write(index, next.toString())
+                dropped.filter { it.isNotEmpty() }.forEach { File(dst, "$it.png").delete() }
+            }
         }
     }
 }

@@ -21,6 +21,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.composed
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
@@ -60,9 +68,9 @@ fun ContentPage(
     ) {
         FullScreenDialogWindow(page)
         Surface(color = page, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().fullScreenNavigationPadding()) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().fullScreenStatusPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "返回" }) {
@@ -86,7 +94,8 @@ fun ContentPage(
 
 /**
  * 全屏 Dialog 的窗口设置：铺满整屏（含状态栏、导航栏下面）、去掉遮罩、状态栏图标明暗跟 [background] 走，关闭时还原。
- * [ContentPage] 和插图查看器共用。调用方自己用 statusBarsPadding / navigationBarsPadding 让开系统栏。
+ * [ContentPage] 和插图查看器共用。调用方用 [fullScreenStatusPadding] / [fullScreenNavigationPadding] 让开系统栏
+ * （不要用 statusBarsPadding / navigationBarsPadding：这种窗口里 Compose 读到的 insets 可能是 0，复查时按钮就压在了手势条上）。
  */
 @Composable
 fun FullScreenDialogWindow(background: androidx.compose.ui.graphics.Color) {
@@ -110,6 +119,13 @@ fun FullScreenDialogWindow(background: androidx.compose.ui.graphics.Color) {
         // 让它铺满整屏、自己画到状态栏下面，图标明暗才和页面底色一致。
         window?.let { w ->
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            // 有挖孔的屏幕上，窗口默认不进挖孔那一条：浅色下顶上会露出一道底层页面的浅色缝。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            w.navigationBarColor = android.graphics.Color.TRANSPARENT
             w.setLayout(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -124,6 +140,44 @@ fun FullScreenDialogWindow(background: androidx.compose.ui.graphics.Color) {
             if (controller != null && oldLight != null) controller.isAppearanceLightStatusBars = oldLight
         }
     }
+}
+
+/**
+ * 宿主 Activity 窗口的系统栏 insets。全屏 Dialog 的窗口加了 FLAG_LAYOUT_NO_LIMITS，系统不一定给它分发 insets，
+ * Compose 的 WindowInsets.navigationBars 读到 0；Activity 那边的值是准的，拿来兜底。
+ */
+@Composable
+private fun hostBars(): androidx.compose.foundation.layout.WindowInsets {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val view = remember(context) { context.findActivity()?.window?.decorView }
+    val bars = view?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+        ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+    return androidx.compose.foundation.layout.WindowInsets(left = bars?.left ?: 0, top = bars?.top ?: 0, right = bars?.right ?: 0, bottom = bars?.bottom ?: 0)
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** 全屏页让开底部导航栏 / 手势条：取本窗口和宿主 Activity 两边 insets 的较大值。 */
+fun Modifier.fullScreenNavigationPadding(): Modifier = composed {
+    val host = hostBars()
+    windowInsetsPadding(
+        androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .union(host.only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom + androidx.compose.foundation.layout.WindowInsetsSides.Horizontal)),
+    )
+}
+
+/** 全屏页让开顶部状态栏（含挖孔）：同 [fullScreenNavigationPadding]。 */
+fun Modifier.fullScreenStatusPadding(): Modifier = composed {
+    val host = hostBars()
+    windowInsetsPadding(
+        androidx.compose.foundation.layout.WindowInsets.statusBars
+            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout.only(androidx.compose.foundation.layout.WindowInsetsSides.Top))
+            .union(host.only(androidx.compose.foundation.layout.WindowInsetsSides.Top)),
+    )
 }
 
 /** 统一的空状态：居中、有说明、不靠一行灰色小字凑数。 */

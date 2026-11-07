@@ -184,7 +184,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
             val edited = setAtPath(shown, job.first.path, typedValue(job.first.original, job.second))
             val nextMessage = if ("stat_data" in base) JsonObject(base + ("stat_data" to edited)) else edited
             try {
-                app.chats.setVariables(chatId, "message", variableAt, nextMessage)
+                app.chats.setVariables(chatId, "message", variableAt, nextMessage, queue = false)
                 android.widget.Toast.makeText(app, "已保存", android.widget.Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 android.widget.Toast.makeText(app, "没保存：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
@@ -408,7 +408,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         }
     }
 
-    // 变量区：点值 → 输入 → 保存。走 ChatEngine.setVariables（type=message），生成中会明确拒绝。
+    // 变量区：点值 → 输入 → 保存。走 ChatEngine.setVariables（type=message, queue = false），生成中会明确拒绝。
     editingVariable?.let { variable ->
         var text by remember(variable) { mutableStateOf(variable.value) }
         AlertDialog(

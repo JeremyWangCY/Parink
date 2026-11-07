@@ -69,4 +69,34 @@ class StagesTest {
         assertEquals(a.system, b.system)
         assertEquals(a.messages.first(), b.messages.first())
     }
+
+    /**
+     * B03：评审、填表、总结挂的工具表只有只读查书三件（变量、回忆、联网都不给），
+     * 提示词本身不带目录：有没有工具，稳定前缀都一样。合成数据。
+     */
+    @Test
+    fun auxiliaryStagesOnlyGetReadOnlyBookTools() {
+        val card = dev.gorp.app.data.card.CharacterCard.from(
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"spec":"chara_card_v2","data":{"name":"合成","character_book":{"entries":[
+                {"id":1,"comment":"灯塔","keys":["灯塔"],"content":"灯塔在北岸"}]}}}""",
+            ) as kotlinx.serialization.json.JsonObject,
+        )
+        val stat = kotlinx.serialization.json.Json.parseToJsonElement("""{"体力":3}""") as kotlinx.serialization.json.JsonObject
+        val tools = StoryTools(
+            card.book, Macros("乙", "合成"), listOf(StoryTools.Floor(1, "合成", "他推开门。")), stat, emptyList(), emptyMap(),
+            dev.gorp.app.data.web.Web(),
+        )
+        assertTrue("全量里还有变量和回忆", tools.all.any { it.spec.name == "read_variables" } && tools.all.any { it.spec.name == "recall_history" })
+        assertEquals(listOf("list_book", "read_entries", "search_book"), tools.reading.map { it.spec.name })
+        assertEquals(StoryTools.READING, tools.reading.map { it.spec.name }.toSet())
+        assertTrue("都是查书（只读、算本地）", tools.reading.all { it.book && it.local })
+        // 没有世界书也没有表：子集为空，阶段照旧直接请求。
+        assertTrue(StoryTools(null, Macros("乙", "合成"), emptyList(), stat, emptyList(), emptyMap(), null).reading.isEmpty())
+        // 三个阶段的提示词里没有目录。
+        val update = Stages.update(context, emptyList(), emptyMap(), "他推开门。", null, null)
+        val summary = Stages.summary(context, null, "正文", emptyList(), emptyMap(), null)
+        listOf(update, summary).forEach { assertFalse(all(it).contains("【世界书目录】")) }
+        assertEquals(context.stable, update.messages.first().text)
+    }
 }
