@@ -305,8 +305,8 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
 
 /** 搜索行：全应用统一用设置页那个胶囊 [dev.gorp.app.ui.settings.SearchBox]（原来这里是下划线样式，提示词页又是描边框，三种）。 */
 @Composable
-private fun SearchPill(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    dev.gorp.app.ui.settings.SearchBox(value, onChange, "搜索角色卡", modifier)
+private fun SearchPill(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "搜索角色卡") {
+    dev.gorp.app.ui.settings.SearchBox(value, onChange, hint, modifier)
 }
 
 /** 抽屉：所有卡的对话按今天、昨天、7 天内、30 天内、更早分组，底部是设置。 */
@@ -375,13 +375,19 @@ private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, on
     val tones = LocalTones.current
     val context = LocalContext.current
     val userName = (context.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value
-    val groups = remember(recent) {
+    // 对话多了只能按日期翻；按卡名、标题、最后一句搜（和角色卡页同一个搜索框）。
+    var query by rememberSaveable { mutableStateOf("") }
+    val matched = remember(recent, query) {
+        val q = query.trim()
+        if (q.isEmpty()) recent else recent.filter { q in it.cardName || q in it.title || it.preview?.contains(q) == true }
+    }
+    val groups = remember(matched) {
         val now = System.currentTimeMillis()
         val day = 24 * 3600 * 1000L
         val midnight = java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
         }.timeInMillis
-        recent.groupBy {
+        matched.groupBy {
             when {
                 it.updatedAt >= midnight -> "今天"
                 it.updatedAt >= midnight - day -> "昨天"
@@ -398,6 +404,12 @@ private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, on
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        item(key = "search") { SearchPill(query, { query = it }, Modifier.padding(vertical = 4.dp), hint = "搜索对话") }
+        if (matched.isEmpty()) item(key = "none") {
+            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                Blank("没有匹配的对话", action = "清除条件", onAction = { query = "" })
+            }
+        }
         groups.forEach { (label, chats) ->
             item(key = "h:$label") { SectionLabel(label, count = chats.size, indent = 0.dp) }
             items(chats, key = { chat -> chat.id }) { chat ->
