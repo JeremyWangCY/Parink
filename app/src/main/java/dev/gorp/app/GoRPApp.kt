@@ -99,14 +99,10 @@ class GoRPApp : Application() {
 
     /** 导出日志的抬头：版本、系统、机型。 */
     fun logHeader() = buildString {
-        append("GoRP 日志
-")
-        append("版本：").append(versionLabel).append('
-')
-        append("系统：Android ").append(android.os.Build.VERSION.RELEASE).append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）
-")
-        append("机型：").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('
-')
+        append("GoRP 日志\n")
+        append("版本：").append(versionLabel).append('\n')
+        append("系统：Android ").append(android.os.Build.VERSION.RELEASE).append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）\n")
+        append("机型：").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n')
     }
 
     /** 本进程最近的系统日志（logcat 只给自己进程的，不需要权限）；读不出就空着。 */
