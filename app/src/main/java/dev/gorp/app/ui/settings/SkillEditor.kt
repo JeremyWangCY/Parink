@@ -1,11 +1,6 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,22 +13,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StagePresets
-import dev.gorp.app.ui.theme.EaseOutStrong
 import dev.gorp.app.ui.theme.FoldIn
 import dev.gorp.app.ui.theme.FoldOut
 import dev.gorp.app.ui.theme.LocalTones
@@ -68,77 +60,83 @@ internal fun SkillEditor(
     var error by remember { mutableStateOf<String?>(null) }
     var showSample by remember { mutableStateOf(saved.name.isBlank()) }
     var deleting by remember { mutableStateOf(false) }
+    // 表单在中间滚，删除/取消/保存钉在底部；「样文提炼」是辅助工具，放在主字段（名称、场景、写法）下面。
     BottomSheet(onDismiss = onDismiss) {
-        Column(
-            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (readonly) {
-                Text(
-                    "内置方法，只读",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LocalTones.current.faint,
-                )
-            } else {
-                Group {
-                    RevealRow("样文提炼", showSample, first = true, icon = Icons.Outlined.AutoAwesome) { showSample = !showSample }
+        Column(Modifier.imePadding()) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (readonly) {
+                    Text(
+                        "内置方法，只读",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalTones.current.faint,
+                    )
                 }
-                AnimatedVisibility(showSample, enter = FoldIn, exit = FoldOut) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledField(
-                            sample, { sample = it },
-                            label = { Text("样文") },
-                            placeholder = { Text("贴一段文字") },
-                            minLines = 3, maxLines = 8, enabled = !distilling,
-                            textStyle = MaterialTheme.typography.bodySmall,
-                        )
-                        if (distilling) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        FilledTonalButton(
-                            onClick = {
-                                distilling = true; error = null
-                                scope.launch {
-                                    try {
-                                        val skill = app.chats.distillSkill(sample, null)
-                                        if (name.isBlank()) name = skill.name
-                                        description = skill.description
-                                        body = skill.body
-                                        showSample = false
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        error = e.message ?: e.javaClass.simpleName
-                                    } finally {
-                                        distilling = false
+                Field("名称", name, { name = it }, enabled = !readonly)
+                FilledField(description, { description = it }, label = { Text("适用场景") }, minLines = 1, maxLines = 3, enabled = !readonly, textStyle = MaterialTheme.typography.bodySmall)
+                FilledField(body, { body = it }, label = { Text("写法") }, minLines = 6, maxLines = 12, enabled = !readonly, textStyle = MaterialTheme.typography.bodySmall)
+                if (!readonly) {
+                    Group {
+                        RevealRow("样文提炼", showSample, first = true, icon = Icons.Outlined.AutoAwesome) { showSample = !showSample }
+                    }
+                    AnimatedVisibility(showSample, enter = FoldIn, exit = FoldOut) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledField(
+                                sample, { sample = it },
+                                label = { Text("样文") },
+                                placeholder = { Text("贴一段文字") },
+                                minLines = 3, maxLines = 8, enabled = !distilling,
+                                textStyle = MaterialTheme.typography.bodySmall,
+                            )
+                            if (distilling) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                            FilledTonalButton(
+                                onClick = {
+                                    distilling = true; error = null
+                                    scope.launch {
+                                        try {
+                                            val skill = app.chats.distillSkill(sample, null)
+                                            if (name.isBlank()) name = skill.name
+                                            description = skill.description
+                                            body = skill.body
+                                            showSample = false
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = e.message ?: e.javaClass.simpleName
+                                        } finally {
+                                            distilling = false
+                                        }
                                     }
-                                }
-                            },
-                            enabled = sample.isNotBlank() && !distilling,
-                            shape = CircleShape,
-                            colors = onTonal(),
-                        ) { Text("提炼文风") }
+                                },
+                                enabled = sample.isNotBlank() && !distilling,
+                                shape = CircleShape,
+                                colors = onTonal(),
+                            ) { Text("提炼文风") }
+                        }
                     }
                 }
             }
-            Field("名称", name, { name = it }, enabled = !readonly)
-            FilledField(description, { description = it }, label = { Text("适用场景") }, minLines = 1, maxLines = 3, enabled = !readonly)
-            FilledField(body, { body = it }, label = { Text("写法") }, minLines = 6, maxLines = 12, enabled = !readonly, textStyle = MaterialTheme.typography.bodySmall)
-            if (readonly) {
-                SheetActions(
-                    onDismiss = onDismiss,
-                    onSave = {
-                        name = saved.name + "·改"
-                        readonly = false
-                    },
-                    saveLabel = "另存一份",
-                )
-            } else {
-                SheetActions(
-                    onDismiss = onDismiss,
-                    saveEnabled = name.isNotBlank() && body.isNotBlank(),
-                    onDelete = onDelete?.takeIf { saved.name.isNotBlank() && !builtin }?.let { { deleting = true } },
-                    onSave = { onSave(StagePresets.Entry(name.trim(), description.trim(), body.trim())) },
-                )
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                if (readonly) {
+                    SheetActions(
+                        onDismiss = onDismiss,
+                        onSave = {
+                            name = saved.name + "·改"
+                            readonly = false
+                        },
+                        saveLabel = "另存一份",
+                    )
+                } else {
+                    SheetActions(
+                        onDismiss = onDismiss,
+                        saveEnabled = name.isNotBlank() && body.isNotBlank(),
+                        onDelete = onDelete?.takeIf { saved.name.isNotBlank() && !builtin }?.let { { deleting = true } },
+                        onSave = { onSave(StagePresets.Entry(name.trim(), description.trim(), body.trim())) },
+                    )
+                }
             }
         }
     }

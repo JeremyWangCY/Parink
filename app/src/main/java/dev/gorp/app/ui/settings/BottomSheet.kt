@@ -74,23 +74,35 @@ internal fun BottomSheet(
 }
 
 /**
- * 夹在面板和内容之间的滑动规则：内容滚动优先，只有手指真把面板拖下来了，松手的速度才交给面板。
+ * 夹在面板和内容之间的滑动规则：内容滚动优先，只有一次手势从头到尾都没滚动内容、直接拖的面板，松手的速度才交给面板。
  *
  * material3 1.3.x 的面板在 `onPostFling` 里把内容没用完的速度整个拿去 settle：往回滚内容时一甩，
  * 滚到顶还剩的速度超过阈值，面板就直接落到「隐藏」——「向下滑内容，弹层被关掉」就是这样。
- * 这里在手指拖动阶段记下有没有剩余位移交给了面板（那才是在拖面板）；没有的话，松手剩的速度就地吃掉。
+ * 另一条路：从内容中段大幅快甩，手指还没抬起内容就到顶了，剩下的拖动位移（UserInput）被面板接走往下拖，
+ * 再带着松手速度关掉（实测对话世界书中段 900px 快甩）。所以按手势记：这一次手势里内容滚过，
+ * 到顶后剩的位移这里吃掉、面板不动，松手剩的速度也吃掉；要拖面板得在内容已经到顶时重新按下。
  */
 internal class FlingGuard : NestedScrollConnection {
+    /** 这次手势里手指直接拖了面板。 */
     private var dragged = false
+    /** 这次手势里内容滚过。 */
+    private var scrolled = false
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source == NestedScrollSource.UserInput && available.y != 0f) dragged = true
+        // 惯性阶段的剩余位移面板不接（1.3.x 只认 UserInput）。这里不吃：吃了内容会以为还在滚，
+        // 惯性动画空转到速度耗尽，期间下一次点按只会被当成「停住滚动」。
+        if (source != NestedScrollSource.UserInput) return Offset.Zero
+        if (consumed.y != 0f) scrolled = true
+        if (available.y == 0f) return Offset.Zero
+        if (scrolled) return available.copy(x = 0f)
+        dragged = true
         return Offset.Zero
     }
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
         val pass = dragged
         dragged = false
+        scrolled = false
         return if (pass) Velocity.Zero else available
     }
 }

@@ -1,16 +1,12 @@
 package dev.gorp.app.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.ui.chat.RichText
 import dev.gorp.app.ui.theme.Appearance
-import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.Reading
 
@@ -41,7 +36,6 @@ internal fun readingSummary(reading: Reading): String = buildString {
 @Composable
 fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
     val reading by appearance.reading.collectAsStateWithLifecycle()
-    val tones = LocalTones.current
     BottomSheet(onDismiss = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier
@@ -73,23 +67,22 @@ fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
                     onMinus = { appearance.setReading(reading.copy(size = reading.size - 1)) },
                     onPlus = { appearance.setReading(reading.copy(size = reading.size + 1)) },
                 )
-            }
-            Group {
+                // 三项是同一层的排版参数，放一组里靠发丝线分开；原来各占一组，每两项之间是「线 + 空隙 + 线」。
                 SegmentRow(
                     "行距", reading.leading,
-                    Reading.Leading.entries.map { it to it.label }, first = true,
+                    Reading.Leading.entries.map { it to it.label },
                 ) { appearance.setReading(reading.copy(leading = it)) }
-            }
-            Group {
                 SwitchRow(
-                    "宋体正文", reading.serif, first = true,
+                    "宋体正文", reading.serif,
                     onChange = { appearance.setReading(reading.copy(serif = it)) },
                 )
             }
+            // 已经是默认值时禁用：灰掉有了明确含义，平时用正常的按钮色。
             TextButton(
                 onClick = { appearance.setReading(Reading()) },
+                enabled = reading != Reading(),
                 modifier = Modifier.padding(start = 8.dp),
-            ) { Text("恢复默认", color = tones.faint) }
+            ) { Text("恢复默认") }
         }
     }
 }

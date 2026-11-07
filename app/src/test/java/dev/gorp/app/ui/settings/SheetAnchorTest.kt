@@ -85,6 +85,20 @@ class SheetAnchorTest {
     }
 
     @Test
+    fun bigFlickFromMidContentDoesNotDragTheSheetAfterReachingTop() = runBlocking {
+        val guard = FlingGuard()
+        // 从中段大幅快甩：前半段被内容吃掉，手指还没抬起就到顶了，剩下的位移不交给面板。
+        guard.onPostScroll(consumed = Offset(0f, 600f), available = Offset.Zero, source = NestedScrollSource.UserInput)
+        assertEquals(Offset(0f, 200f), guard.onPostScroll(consumed = Offset(0f, 300f), available = Offset(0f, 200f), source = NestedScrollSource.UserInput))
+        assertEquals(Offset(0f, 150f), guard.onPostScroll(consumed = Offset.Zero, available = Offset(0f, 150f), source = NestedScrollSource.UserInput))
+        // 松手的速度也吃掉，面板不 settle 到隐藏。
+        assertEquals(Velocity(0f, 6000f), guard.onPostFling(consumed = Velocity.Zero, available = Velocity(0f, 6000f)))
+        // 下一次手势从顶上直接往下拉，才算拖面板。
+        guard.onPostScroll(consumed = Offset.Zero, available = Offset(0f, 120f), source = NestedScrollSource.UserInput)
+        assertEquals(Velocity.Zero, guard.onPostFling(consumed = Velocity.Zero, available = Velocity(0f, 3000f)))
+    }
+
+    @Test
     fun draggingTheSheetItselfStillDismissesOnRelease() = runBlocking {
         val guard = FlingGuard()
         // 内容已在顶，再往下拉：剩余位移交给了面板，松手的速度照常交给面板去决定关不关。
