@@ -229,7 +229,7 @@ class InitFlow(
                 work(Step.VERIFY, Workbench.reviewTask(card, contract, run, checks, preset)) { reply -> review(parseJson(reply), evidence(card, run, parts, preset)) }
             }
             run = run.copy(errors = run.errors - Step.VERIFY.name)
-            return checks + (review ?: listOf(Check("模型评审", true, "评审没给出可用结果，只有程序检查", advice = true)))
+            return checks + (review?.let { Workbench.dedupe(checks, it) } ?: listOf(Check("模型评审", true, "评审没给出可用结果，只有程序检查", advice = true)))
         }
         if (run.review == null) {
             run = run.copy(review = verify())
@@ -327,12 +327,14 @@ class InitFlow(
                 describe = { "改世界书" }, cached = false,
             ) { args -> val change = single(payload(args, "change")); apply("世界书 " + index(change), JsonObject(mapOf("book" to JsonArray(listOf(change))))) },
             tool(
-                "edit_regex", "改一条正则：给一个决定的 JSON（同正则那步：{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/…/g\",\"reason\":\"…\"}，drop 删除，add 新增）；序号按回修前的正则算。",
+                "edit_regex", "改一条正则：给一个决定的 JSON（同正则那步：{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/…/g\",\"reason\":\"…\"}，drop 删除；" +
+                    "add 新增要给 scriptName、findRegex、replaceString，例如 {\"action\":\"add\",\"scriptName\":\"隐藏旁白\",\"findRegex\":\"/<aside>[\\\\s\\\\S]*?<\\\\/aside>/g\",\"replaceString\":\"\",\"reason\":\"…\"}）；序号按回修前的正则算。",
                 mapOf("change" to ("string" to "一条正则决定的 JSON 对象")),
                 describe = { "改正则" }, cached = false,
             ) { args -> val change = single(payload(args, "change")); apply("正则 " + index(change), JsonObject(mapOf("regex" to JsonArray(listOf(change))))) },
             tool(
-                "edit_tune", "改预设调整：{\"style\":\"文风条目 id\",\"groups\":{\"互斥组名\":\"要开的条目 id\"},\"person\":\"第三人称\",\"think\":[\"旧标签名\"],\"why\":{\"文风\":\"理由\"}}，只写要改的项。",
+                "edit_tune", "改预设调整：{\"style\":\"文风条目 id\",\"groups\":{\"互斥组名\":\"要开的条目 id\"},\"person\":\"第三人称\",\"think\":[\"旧标签名\"],\"why\":{\"文风\":\"理由\"}}，只写要改的项。" +
+                    "某个组不该当互斥组（比如选项靠变量切换、没有对应正则可联动）就把它整组摘掉：groups 里这个组名给空字符串 \"\"。",
                 mapOf("change" to ("string" to "预设调整的 JSON 对象")),
                 describe = { "改预设调整" }, cached = false,
             ) { args -> apply("预设调整 tune", JsonObject(mapOf("tune" to single(payload(args, "change"))))) },

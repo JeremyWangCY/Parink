@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.runtime.snapshotFlow
@@ -188,6 +188,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var debugging by remember { mutableStateOf<MessageEntity?>(null) }
     /** 独立打开的评审对照（不再藏在「日志」里）。 */
     var reviewing by remember { mutableStateOf<MessageEntity?>(null) }
+    var planning by remember { mutableStateOf<MessageEntity?>(null) }
     var reading by remember { mutableStateOf(false) }
     /** 阅读模式：收起顶栏和输入区，只留正文。 */
     var immersed by remember { mutableStateOf(false) }
@@ -286,6 +287,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
 
     debugging?.let { DebugSheet(chatId, it.id) { debugging = null } }
     reviewing?.let { ReviewSheet(chatId, it.id) { reviewing = null } }
+    planning?.let { PlanSheet(chatId, it.id) { planning = null } }
     peeking?.let { section ->
         // 要看很多行的主内容用统一整页壳：没有小横条、不会下滑误退，表格有整屏宽度。
         ContentPage(title = section, onClose = { peeking = null }) {
@@ -511,6 +513,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
                     onDebug = { debugging = message },
                     onReview = { reviewing = message },
+                    onPlan = { planning = message },
                     images = images[message.id].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
                     onImage = { image -> model.openDetail(image.second) },
                     onImageAction = { record, action ->
@@ -875,7 +878,7 @@ private fun Composer(
 @Composable
 private fun Toolbox(tools: List<Tool>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    BottomSheet(onDismiss = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
             columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),
@@ -1054,6 +1057,8 @@ private fun MessageItem(
     onDebug: () -> Unit,
     /** 独立打开的评审对照。 */
     onReview: () -> Unit,
+    /** 这一楼构思回了什么、召回写了什么。 */
+    onPlan: () -> Unit,
     onImage: (Pair<java.io.File, Record>) -> Unit,
     onImageAction: (Record, ImageAction) -> Unit,
     onEdit: () -> Unit,
@@ -1117,6 +1122,7 @@ private fun MessageItem(
                 if (canRegenerate && !user) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
                 onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
                 DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
+                if (!user) DropdownMenuItem(text = { Text("构思原文") }, onClick = { onPlan(); menu = false })
                 DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
                 if (!user) {
                     MenuRule()

@@ -103,16 +103,20 @@ object Stages {
                 """
 <recall>编码索引（理由）, 编码索引（理由）; 名字（理由）, 名字</recall>
 
-记忆召回：先看纪要索引和人物等表格的索引，判断本轮牵涉哪些过往事件和人物，写进 <recall>。分号前写纪要的编码索引，分号后写人物、地点等表格行的名字或别名，每项括号里写一句为什么相关。
-只写本轮真用得上的，几条都行，没有就写空的 <recall></recall>。召回的条目程序会把全文交给正文，「相关前情」里写条目名和要点就行，不用抄全文。""",
+<plan> 和 <recall> 两块都要写，<recall> 放在 </plan> 后面，程序只认这个标签。
+记忆召回：先看纪要索引和人物等表格的索引，判断本轮牵涉哪些过往事件和人物，写进 <recall>。分号前写纪要的编码索引，分号后写人物、地点、物品等表格行的名字或别名（就是表格索引里那一列的写法），每项括号里写一句为什么相关。
+【记录表】里已经给出全文的行，本轮用得上也照样写进来；只写本轮真用得上的，几条都行，确实没有就写空的 <recall></recall>。召回的条目程序会把全文交给正文，「相关前情」里写条目名和要点就行，不用抄全文。""",
             )
         },
     )
 
-    /** [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。 */
+    /**
+     * [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。
+     * [round] 是开场白之后的第几轮（0 表示不知道）：表规则里「首轮」「开局」这类按轮次的要求靠它才知道这一轮该不该照做。
+     */
     fun update(
         context: Context, sheets: List<Sheet>, data: TableData, story: String, guide: String?, feedback: String?,
-        entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false,
+        entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false, round: Int = 0,
     ): Prompt = stage(
         UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
@@ -122,11 +126,20 @@ object Stages {
         },
         context, null,
         buildString {
-            append("【任务：根据新正文更新记录表】\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
+            append("【任务：根据新正文更新记录表】\n")
+            roundNote(round)?.let { append(it).append('\n') }
+            append("\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
         },
     )
+
+    /** 填表时告诉模型这是第几轮；第一轮额外点明表规则里写给首轮 / 开局的要求这一轮要照做。 */
+    fun roundNote(round: Int): String? = when {
+        round <= 0 -> null
+        round == 1 -> "【本轮】开场白之后的第 1 轮（首轮）：表格规则里写给「首轮」「开局」「第一轮」的要求，这一轮要照做。"
+        else -> "【本轮】开场白之后的第 $round 轮。"
+    }
 
     fun summary(
         context: Context,
@@ -161,10 +174,10 @@ object Stages {
         TableLights.render(TableLights.active(tables, scan).filter { it.id !in recalled })?.let { "【记录表】\n$it" },
     ).joinToString("\n\n").ifBlank { null }
 
-    /** 构思的结果：[text] 是给正文看的构思（去掉了 `<recall>`），[recall] 是 `<recall>` 里的原文。 */
-    data class Planned(val text: String, val recall: String?)
+    /** 构思的结果：[text] 是给正文看的构思（去掉了 `<recall>`），[recall] 是 `<recall>` 里的原文，[raw] 是构思回复原文（落盘给楼层菜单看）。 */
+    data class Planned(val text: String, val recall: String?, val raw: String = "")
 
-    fun planned(reply: String): Planned? = planText(reply)?.let { text -> Recall.strip(text).ifBlank { null }?.let { Planned(it, Recall.tag(reply)) } }
+    fun planned(reply: String): Planned? = planText(reply)?.let { text -> Recall.strip(text).ifBlank { null }?.let { Planned(it, Recall.tag(reply), reply) } }
 
     fun planText(reply: String): String? =
         (Regex("""<plan>([\s\S]*?)(?:</plan>|$)""").find(reply)?.groupValues?.get(1) ?: reply).trim().ifBlank { null }

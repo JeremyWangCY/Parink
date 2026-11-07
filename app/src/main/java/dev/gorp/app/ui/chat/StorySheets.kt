@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.ChatEngine
 import dev.gorp.app.chat.Debugger
+import dev.gorp.app.chat.PlanLog
 import dev.gorp.app.chat.Review
 import dev.gorp.app.chat.TextDiff
 import dev.gorp.app.data.story.StoryScripts
@@ -214,6 +215,34 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                     },
                     onRewrite = { feedback -> app.chats.regenerate(chatId, feedback); onDismiss() },
                 )
+            }
+        }
+    }
+}
+
+/** 构思原文：这一楼构思回了什么、`<recall>` 写了什么、程序认出了哪些。召回栏没出现时在这里看是哪种情况。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
+    val app = LocalContext.current.applicationContext as GoRPApp
+    val tones = LocalTones.current
+    var entry by remember { mutableStateOf<PlanLog.Entry?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(chatId, messageId) {
+        entry = app.chats.planLog(chatId, messageId)
+        loaded = true
+    }
+    ContentPage(title = "构思原文", onClose = onDismiss) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val current = entry
+            if (current == null) {
+                if (!loaded) CircularProgressIndicator() else Text("这一楼没有构思记录：构思关着，或是更新前的楼", color = tones.faint)
+            } else {
+                Text(current.recallLine(), style = MaterialTheme.typography.bodySmall, color = tones.faint)
+                SelectionContainer { Text(current.raw, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

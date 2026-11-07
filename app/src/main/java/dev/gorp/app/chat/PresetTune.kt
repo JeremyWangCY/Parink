@@ -75,8 +75,11 @@ data class PresetTune(
     }
 
     companion object {
-        /** 统一成 `<think>` 的旧思考标签。 */
-        val THINK_TAGS = listOf("thinking", "think_process", "thought", "thoughts", "reasoning", "cot", "思考", "思维链", "内心")
+        /** 统一成 `<think>` 的旧思考标签：常见写法加上统一标签表里 think 的别名（含 `konatan_planning~` 这类带 ~ 的）。 */
+        val THINK_TAGS = (
+            listOf("thinking", "think_process", "thought", "thoughts", "reasoning", "cot", "思考", "思维链", "内心") +
+                Tags.ALL.first { it.name == "think" }.aliases
+            ).distinctBy { it.lowercase() }
 
         private val STYLE_WORDS = listOf("文风", "风格", "文笔", "笔触", "style", "写作风格")
         private val EXTRA_WORDS = listOf("吐槽", "弹幕", "小剧场", "评论区", "论坛", "番外", "彩蛋", "后记", "幕后")
@@ -86,11 +89,22 @@ data class PresetTune(
         /** 人称宏：预设条目里写 `{{person}}`，换成「第一人称」之类。 */
         const val PERSON_MACRO = "{{person}}"
 
+        /** 不知道人称时 `{{person}}` 换成这个：宏原文不能留在提示词里，模型会把它照抄进正文。 */
+        const val PERSON_UNKNOWN = "开场白所用的人称"
+
+        /** 文本里的 `{{person}}` 换成人称（「第一人称」之类）。 */
+        fun withPerson(text: String, who: Person?): String = text.replace(PERSON_MACRO, who?.label ?: PERSON_UNKNOWN)
+
         fun unifyThink(text: String, extra: List<String> = emptyList()): String {
             var out = text
             for (tag in THINK_TAGS + extra) out = out.replace(Regex("""<(/?)\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE), "<$1think>")
-            return out
+            if (out == text) return text
+            // 外层已经包了 <think>、里面还套着旧标签的，改名后会叠成两层：并成一层。
+            return out.replace(NESTED_OPEN, "<think>").replace(NESTED_CLOSE, "</think>")
         }
+
+        private val NESTED_OPEN = Regex("""<think>(\s*<think>)+""", RegexOption.IGNORE_CASE)
+        private val NESTED_CLOSE = Regex("""</think>(\s*</think>)+""", RegexOption.IGNORE_CASE)
 
         /** 正则 find 里的思考标签名也换掉（只换标签名，不动正则结构）。 */
         fun unifyThinkRegex(find: String, extra: List<String> = emptyList()): String {
@@ -231,7 +245,7 @@ data class PresetTune(
         data class Revision(val tune: PresetTune, val changes: List<String>, val rejected: List<Pair<String, String>>)
 
         /**
-         * 回修里改预设调整（JSON 见 Workbench.fixTask 的 tune 字段）：`style` 换文风，`groups` 组名 → 要开的条目，`person` 改人称，
+         * 回修里改预设调整（JSON 见 Workbench.fixTask 的 tune 字段）：`style` 换文风，`groups` 组名 → 要开的条目（空字符串是整组摘掉），`person` 改人称，
          * `think` 追加要统一成 `<think>` 的旧标签名，`why` 补理由。逐项套用、逐项校验：条目要在预设里、组和选项要存在，
          * 套上后不能多出问题（每组恰好开一个、正则跟着开关、文风只开一个），不过的只丢那一项。[tune] 为 null 时从空的调整开始。
          */
@@ -268,7 +282,9 @@ data class PresetTune(
                 val group = current.groups.firstOrNull { it.name == name }
                 when {
                     group == null -> rejected += "互斥组「$name」" to "没有这个组，有：${current.groups.joinToString("、") { it.name }.ifEmpty { "（无）" }}"
-                    group.options.none { it.entry == id } -> rejected += "互斥组「$name」" to "「$id」不是这个组的选项，选项：${group.options.joinToString("、") { it.entry }}"
+                    // 空串或 null：整组摘掉，不再当互斥组（各条目和正则的开关停在现在的样子，程序不再联动）。
+                    id.isEmpty() || id == "null" -> take("互斥组「$name」", current.copy(groups = current.groups - group), "互斥组「$name」摘掉，不再联动")
+                    group.options.none { it.entry == id } -> rejected += "互斥组「$name」" to "「$id」不是这个组的选项，选项：${group.options.joinToString("、") { it.entry }}；要整组摘掉就给空字符串"
                     else -> take("互斥组「$name」", current.choose(name, id), "互斥组「$name」开「${items[id]?.name ?: id}」")
                 }
             }
@@ -307,12 +323,13 @@ data class PresetTune(
             val styles = (tune?.styles.orEmpty() + preset.prompts.filter(::isStyle).map { it.identifier }).distinct()
             if (styles.isNotEmpty()) append("文风候选：").append(styles.joinToString("、") { "$it「${names[it] ?: it}」" }).append('\n')
             tune?.groups?.forEach { group ->
-                append("互斥组「${group.name}」选项：").append(group.options.joinToString("、") { "${it.entry}「${names[it.entry] ?: it.label}」" }).append('\n')
+                append("互斥组「${group.name}」选项：").append(group.options.joinToString("、") { "${it.entry}「${names[it.entry] ?: it.label}」" }).append("（给空字符串是整组摘掉）\n")
             }
         }
 
         private const val NO_REGEX = "没有对应的正则"
-        private val TAG_NAME = Regex("""[\p{L}_][\p{L}\p{N}_-]*""")
+        /** 标签名：字母或下划线开头；预设里常见 `konatan_planning~` 这种带 ~ 的，也认。 */
+        private val TAG_NAME = Regex("""[\p{L}_][\p{L}\p{N}_~-]*""")
 
         /** 套上优化之后，启用的条目里还留着的旧思考标签（含模型另认的 [extra]）。 */
         fun thinkLeftovers(tuned: Preset, extra: List<String> = emptyList()): List<String> {
@@ -325,7 +342,7 @@ data class PresetTune(
             val who = person ?: tune?.person
             if (tune == null && who == null) return preset
             val prompts = preset.prompts.map { item ->
-                val content = (tune?.rewrites?.get(item.identifier) ?: item.content).let { text -> who?.let { text.replace(PERSON_MACRO, it.label) } ?: text }
+                val content = (tune?.rewrites?.get(item.identifier) ?: item.content).let { text -> who?.let { withPerson(text, it) } ?: text }
                 item.copy(content = content, enabled = tune?.entries?.get(item.identifier) ?: item.enabled)
             }
             val scripts = preset.scripts.map { script ->

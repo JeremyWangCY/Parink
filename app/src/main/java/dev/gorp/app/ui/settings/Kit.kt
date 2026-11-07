@@ -1,10 +1,6 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.foundation.layout.heightIn
-import dev.gorp.app.ui.theme.EaseInOutStrong
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.animation.animateContentSize
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.Dp
@@ -97,10 +93,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -656,15 +649,9 @@ internal fun <T> PairGrid(items: List<T>, wide: (T) -> Boolean, cell: @Composabl
 }
 
 /**
- * 限高的底部面板：整个面板（拖动条和导航栏也算在内）最高 2/3 屏（[rememberSheetCap]）。[header] 固定在顶上，
- * [bar] 是固定在底部的一行操作，中间的 [content] 超出时在面板内滚动，内容短就矮。
- *
- * 限高不能加在 ModalBottomSheet 的 `modifier` 上：material3 1.3.x 拿面板自己收到的约束高度当整屏高来算锚点
- * （展开 = 约束高 − 面板高），约束被压成 2/3 屏后，面板底边就停在 2/3 屏处、下面空一截。所以限高放进内容里，
- * 导航栏内边距也由内容自己加（面板底色铺到导航栏后面，且算进 2/3），高度变化用 animateContentSize 跟上，
- * 锚点每次测量都会按新高度重算，底边一直贴着屏幕底。
+ * 限高的底部面板：内容短就矮、贴底；内容长就往上长到状态栏下留一截遮罩（[rememberSheetCap]，导航栏也算在内）。[header] 固定在顶上，
+ * [bar] 是固定在底部的一行操作，中间的 [content] 超出时在面板内滚动，内容短就矮。高度和滑动规则见 [BottomSheet]。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CappedSheet(
     onDismiss: () -> Unit,
@@ -672,17 +659,8 @@ internal fun CappedSheet(
     bar: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val max = rememberSheetCap()
-    ModalBottomSheet(dragHandle = null,
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page,
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = max)
-                .animateContentSize(tween(Motion.Panel, easing = EaseInOutStrong))
-                .navigationBarsPadding().padding(horizontal = 16.dp),
-        ) {
+    BottomSheet(onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
             header?.invoke(this)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
             ActionBar(content = bar)
@@ -767,7 +745,7 @@ internal fun ErrorLine(text: String, maxLines: Int = 3) {
 
 /**
  * 产出弹层：顶上一排标签切换（选中的自动滚进来），[summary] 一行汇总，中间滚动，
- * 底部左边小字 [footnote]、右边 [actions]。和初始化面板一样最高 2/3 屏，内容短就矮。
+ * 底部左边小字 [footnote]、右边 [actions]。和初始化面板一样用 [CappedSheet] 的高度规则，内容短就矮。
  */
 @Composable
 internal fun <T> OutputSheet(
@@ -911,10 +889,16 @@ internal fun Block(title: String? = null, titleColor: Color = Color.Unspecified,
 /** 对话框标题、按钮和内边距的高度：正文限高时从弹层上限里扣掉。 */
 private val DIALOG_CHROME = 200.dp
 
-/** 对话框正文：竖排，[scroll] 时限高可滚（整个对话框不超过 2/3 屏）。 */
+/**
+ * 对话框正文的上限：对话框是拿主意用的，正文过了约 480dp 就该挪进底部面板，所以不跟着弹层放宽；
+ * 矮窗口（横屏、分屏）里再按弹层上限扣掉标题和按钮，整个对话框不顶到状态栏。
+ */
+private val DIALOG_BODY_MAX = 480.dp
+
+/** 对话框正文：竖排，[scroll] 时限高可滚（见 [DIALOG_BODY_MAX]）。 */
 @Composable
 internal fun DialogBody(scroll: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val max = minOf(480.dp, rememberSheetCap() - DIALOG_CHROME)
+    val max = minOf(DIALOG_BODY_MAX, rememberSheetCap() - DIALOG_CHROME)
     Column(
         if (scroll) Modifier.heightIn(max = max).verticalScroll(rememberScrollState()) else Modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
@@ -966,7 +950,7 @@ internal fun FailedBlock(title: String, error: String, onRetry: () -> Unit, modi
 
 /**
  * 默认收起的只读内容：[header] 那一行末尾放 [label] 开关，点开在下面展开，
- * 最多占屏幕 2/3 高、内部滚动。[available] 为 false 时只显示 [header]（开关先藏着，行的位置不变）。
+ * 最多半屏高、内部滚动（它常嵌在会滚的面板里，再高外层就难滚了）。[available] 为 false 时只显示 [header]（开关先藏着，行的位置不变）。
  */
 @Composable
 internal fun Collapsible(
@@ -977,7 +961,7 @@ internal fun Collapsible(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    val max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 2 / 3).dp
+    val max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp / 2).dp
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             header()

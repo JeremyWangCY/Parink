@@ -21,9 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +86,7 @@ private fun StyleEditor(saved: Illustrator.Style, onDismiss: () -> Unit, onSave:
     val drafts = remember { PromptFamily.entries.associateWith { mutableStateOf(saved.variant(it)) } }
     val draft = drafts.getValue(family)
     var deleting by remember { mutableStateOf(false) }
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),

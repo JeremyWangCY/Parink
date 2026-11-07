@@ -39,15 +39,15 @@ object TableLights {
     const val INDEX = "索引"
 
     /** 表的设置：模板里写了就用，旧数据按 keyed / index 推；检定建议、选项这类按钮表和 injectIntoWorldbook=false 的不进世界书。 */
-    fun export(sheet: Sheet): SheetExport? {
+    fun export(sheet: Sheet, others: List<Sheet> = emptyList()): SheetExport? {
         if (DiceTables.kindOf(sheet).let { it == DiceTables.Kind.CHECK || it == DiceTables.Kind.OPTION }) return null
         val export = sheet.export ?: SheetExport(split = sheet.keyed, index = sheet.index)
         if (!export.inject) return null
-        return if (export.split && export.keywords.isEmpty()) export.copy(keywords = listOfNotNull(sheet.schema.key?.label)) else export
+        return if (export.split && export.keywords.isEmpty()) export.copy(keywords = listOfNotNull(sheet.schema.name(others.map { it.schema })?.label)) else export
     }
 
     fun entries(sheets: List<Sheet>, data: TableData): List<Entry> = sheets.flatMap { sheet ->
-        val export = export(sheet) ?: return@flatMap emptyList()
+        val export = export(sheet, sheets) ?: return@flatMap emptyList()
         val schema = sheet.schema
         val rows = data[schema.table].orEmpty()
         if (rows.isEmpty()) return@flatMap emptyList()
@@ -55,7 +55,14 @@ object TableLights {
         val columns = schema.columns.filter { it.name != ROW_ID }
         if (!export.split) return@flatMap listOf(Entry(folder, sheet.name, export.name.ifBlank { sheet.name }, Light.BLUE, emptyList(), wrap(export.template, table(columns, rows))))
         fun column(label: String) = schema.columns.firstOrNull { it.label == label || it.name == label }
-        val keyColumns = export.keywords.mapNotNull(::column)
+        // 标题取这一行自己的名字：模板指定的关键词列里第一个不指向别的表的，没有就推断（[Schema.name]）；
+        // 指向别的表的列（所在地点之类）只作附加关键词，不当标题。
+        val others = sheets.map { it.schema }
+        val listed = export.keywords.mapNotNull(::column)
+        val refs = schema.references(others).map { it.name }.toSet()
+        val titleColumn = listed.firstOrNull { it.name !in refs && (rows.size < 2 || schema.distinct(it, rows)) } ?: schema.name(others, rows) ?: listed.firstOrNull()
+        // export() 补的默认关键词列是没看数据推的；按数据推出来的标题列换掉它，模板自己写的照留作附加关键词。
+        val keyColumns = (listOfNotNull(titleColumn) + listed.filter { sheet.export?.keywords.orEmpty().isNotEmpty() }).distinctBy { it.name }
         val indexColumns = export.index.mapNotNull(::column).filter { it.name != ROW_ID }.ifEmpty { keyColumns.take(1) }
         val active = export.activeColumn?.let(::column)
         val header = header(columns)

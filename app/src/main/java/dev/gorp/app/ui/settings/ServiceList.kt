@@ -37,12 +37,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -170,7 +168,7 @@ private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<St
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VendorSheet(kind: ModelKind, onDismiss: () -> Unit, onPick: (Vendor) -> Unit) {
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, containerColor = LocalTones.current.page) {
+    BottomSheet(onDismiss = onDismiss) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Group {
@@ -242,7 +240,7 @@ private fun ModelEditor(
             ?: Service(vendor = Vendor.all.first { next in it.kinds }.id)
     }
 
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = tones.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // 模型类型五选一：并排一次看完，不用点开下拉。
             InlineSegments(
@@ -508,7 +506,7 @@ private fun ModelPicker(options: List<String>, vendor: Vendor, kind: ModelKind, 
     var query by remember { mutableStateOf("") }
     val picked = remember { mutableStateListOf<String>() }
     val shown = options.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }.sortedBy { Service.guessKind(it, vendor) != kind }
-    ModalBottomSheet(dragHandle = null, onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LocalTones.current.page) {
+    BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchBox(query, { query = it }, "搜索 ${options.size} 个模型", Modifier.weight(1f))

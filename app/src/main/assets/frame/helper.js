@@ -373,30 +373,29 @@
   window.getTavernVersion = async function () { return '1.13.0' }
 
   // 卡片常把文字填进酒馆的 #send_textarea 再点 #send_but 来发消息；页面里没有这两个元素时给替身，点击就交给宿主发送。
-  // 脚本用 .value、$(...).val()、dispatchEvent 三种写法都有，替身要都认。
-  var sendBox = {
-    id: 'send_textarea', tagName: 'TEXTAREA', className: 'textarea', type: 'textarea',
-    value: '', readOnly: false, disabled: false, style: {}, dataset: {},
-    dispatchEvent: function () { return true }, focus: function () {}, blur: function () {},
-    addEventListener: function () {}, removeEventListener: function () {},
-    getAttribute: function () { return null }, setAttribute: function () {}, removeAttribute: function () {},
-    getBoundingClientRect: function () { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 } },
-    scrollIntoView: function () {},
-  }
-  var sendButton = {
-    id: 'send_but', tagName: 'DIV', className: 'mes_send', style: {}, dataset: {},
-    addEventListener: function () {}, removeEventListener: function () {},
-    dispatchEvent: function () { return true },
-    getAttribute: function () { return null }, setAttribute: function () {}, removeAttribute: function () {},
-    getBoundingClientRect: function () { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 } },
-    scrollIntoView: function () {},
-    click: function () {
+  // 替身必须是真元素：卡片会拿原生的 HTMLTextAreaElement.prototype value setter 去 .call(输入框)，
+  // 普通对象会抛 Illegal invocation。两个元素不挂进页面（不占高度、不显示），按需创建。
+  var sendBox = null
+  var sendButton = null
+  function sendElements() {
+    if (sendBox) return
+    sendBox = document.createElement('textarea')
+    sendBox.id = 'send_textarea'
+    sendBox.className = 'textarea'
+    sendButton = document.createElement('div')
+    sendButton.id = 'send_but'
+    sendButton.className = 'mes_send'
+    sendButton.addEventListener('click', function () {
       var text = String(sendBox.value || '').trim()
       sendBox.value = ''
       if (text) post('send', { text: text, trigger: true })
-    }
+    })
   }
-  function shim(id) { return id === 'send_textarea' ? sendBox : id === 'send_but' ? sendButton : null }
+  function shim(id) {
+    if (id !== 'send_textarea' && id !== 'send_but') return null
+    sendElements()
+    return id === 'send_textarea' ? sendBox : sendButton
+  }
   // 三个入口都要认：getElementById、querySelector、$ / jQuery 的 DOM 查询（jQuery 最终走 querySelector）。
   if (typeof Document === 'function') {
     var findById = Document.prototype.getElementById

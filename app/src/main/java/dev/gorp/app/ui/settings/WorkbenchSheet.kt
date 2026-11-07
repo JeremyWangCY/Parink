@@ -66,7 +66,7 @@ import kotlinx.serialization.json.contentOrNull
  * 工作台：一张卡的适配和改造都在这里。没初始化时按预设和要求把卡改造成 GoRP 的结构；
  * 初始化过以后写要求再改（加世界观、人物……），每次都能撤销。跑在应用作用域里，关掉面板也不停。
  *
- * 面板最高 2/3 屏：顶上一行是初始化的合计用量和进度条，底下一行是主操作，中间滚动。
+ * 面板高度按 [CappedSheet] 的规则（内容长就长到状态栏下留一截遮罩）：顶上一行是初始化的合计用量和进度条，底下一行是主操作，中间滚动。
  */
 @Composable
 fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
@@ -81,6 +81,8 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val status = statuses[cardId] ?: Workbench.Status()
     val run = progress[cardId]
     val profile = remember(revision) { app.profiles.get(cardId) }
+    // 标题带卡名：几张卡的面板长得一样，不写卡名容易点错了卡还不知道。
+    val cardName by produceState<String?>(null, cardId) { value = withContext(Dispatchers.IO) { runCatching { app.cards.load(cardId).name }.getOrNull() } }
     val initialized = profile != null
     val customs = profile?.customs.orEmpty()
     // 初始化没跑完，或保存了但验收还有未过项。
@@ -105,7 +107,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         header = {
             if (run != null || status.running) {
                 SheetTitle(
-                    "初始化" + run?.model?.let { " · $it" }.orEmpty(),
+                    listOfNotNull("初始化", cardName?.takeIf(String::isNotBlank), run?.model).joinToString(" · "),
                     aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
                     menu = if (run == null || status.running) emptyList() else listOfNotNull(
                         MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },

@@ -266,6 +266,14 @@ object DiceTables {
     }
 
     /**
+     * 楼层下方的候选行动：表里这一轮有就以表为准，正文自带的 <options> 不再显示——有建议表 / 选项表的卡，
+     * 候选行动由填表那一趟写，正文里多出来的那块只会和表重复，还会把表里的挤出条数上限。
+     * 表里一条都没有（没填表、填表失败、纯文字卡）才用正文的。
+     */
+    fun pick(body: List<String>, fromTables: List<String>, limit: Int): List<String> =
+        merge(if (fromTables.any(String::isNotBlank)) emptyList() else body, fromTables, limit)
+
+    /**
      * 表驱动的候选行动，两个来源：
      * ① 表名含「选项」的表，除 row_id 外每个非空单元格都是一条；
      * ② 任意表里列名含「交互」的单元格，交谈,观察,离开 拆成三条。

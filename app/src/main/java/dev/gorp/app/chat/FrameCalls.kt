@@ -35,10 +35,10 @@ class DiceBridge(private val dice: DiceService, private val enabled: () -> Boole
 
     /**
      * 处理一次卡片脚本的骰子调用。[world] 只在开着时读（关着时不碰记录表、不掷骰、不写流水）。
-     * 关着时返回 `{"error":"骰子插件未启用…"}`，这是页面唯一会当成"宿主拒绝"的对象。
+     * 关着时返回 `{"error":"骰子插件未启用…","disabled":true}`：页面把 error 当成"宿主拒绝"，disabled 让初始化安静降级。
      */
     suspend fun call(chatId: String, method: String, args: JsonObject, world: suspend () -> DiceTables.World): JsonElement {
-        if (!enabled()) return buildJsonObject { put("error", DISABLED) }
+        if (!enabled()) return buildJsonObject { put("error", DISABLED); put("disabled", true) }
         return DiceCalls(dice).call(chatId, DiceCalls.methodOf(method), args, world())
     }
 

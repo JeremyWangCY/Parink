@@ -19,7 +19,12 @@
     var channel = window.__gorpCall
     if (typeof channel !== 'function') return Promise.reject(new Error('宿主不可用'))
     return channel(method, args || {}).then(function (result) {
-      if (result && result.error) throw new Error(result.error)
+      if (result && result.error) {
+        var failure = new Error(result.error)
+        // 宿主标了 disabled：插件没开，属于正常状态，不是故障。
+        if (result.disabled) failure.disabled = true
+        throw failure
+      }
       return result
     })
   }
@@ -149,13 +154,16 @@
   // 就绪：把这一局的角色名单报给页面（卡的脚本常一上来就 listCharacters）。
   call('AcuDice.info').then(function (info) {
     if (info && info.version) AcuDice.version = info.version
+    AcuDice.enabled = true
     ready = true
     AcuDice.isReady = true
     flushReady()
     emit('ready', info)
   }).catch(function (error) {
-    // 拿不到上下文也算就绪：掷骰本身仍然可用，卡脚本不该为了等名单卡住。
-    console.warn('[AcuDice] 初始化没拿到上下文：' + (error && error.message))
+    // 拿不到上下文也算就绪：卡脚本不该为了等名单卡住。
+    // 插件没开是正常状态：标出来让卡脚本能判断，不打告警（真用到骰子时 roll/check 照样 reject 并给出原因）。
+    if (error && error.disabled) AcuDice.enabled = false
+    else console.warn('[AcuDice] 初始化没拿到上下文：' + (error && error.message))
     ready = true
     AcuDice.isReady = true
     flushReady()

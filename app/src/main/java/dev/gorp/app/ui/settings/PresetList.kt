@@ -28,10 +28,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,12 +134,8 @@ private fun PresetSheet(preset: Preset, onDismiss: () -> Unit, onToggle: (String
     val shown = preset.prompts.filter {
         (filter == 0 || (filter == 1) == it.enabled) && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
     }
-    ModalBottomSheet(dragHandle = null, 
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tones.page,
-    ) {
-        Column(Modifier.fillMaxHeight(0.92f)) {
+    BottomSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxHeight()) {
             Text(preset.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))
             SearchBox(query, { query = it }, "搜索条目", Modifier.padding(16.dp, 10.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
