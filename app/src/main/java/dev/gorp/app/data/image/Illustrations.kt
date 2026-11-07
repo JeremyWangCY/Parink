@@ -66,6 +66,16 @@ data class Caption(val prompt: String, val uc: String = "", val x: Double? = nul
  * 旧数据 messageId 为 null 时按 [Record.floor] 序号回退到 [messageIds] 对应那一条。
  * 供正文渲染、小说导出共用，也便于 JVM 单测（不依赖 Android / 磁盘）。
  */
+/**
+ * 某一楼已有的选中版本（G05）：有 [messageId] 时只认 messageId 相同的，外加 messageId 为空、序号正好是 [floor] 的旧数据；
+ * 不再单按序号认——删楼 / 回退 / 分支之后序号会挪，按序号会数到别的楼的图（起始槽位算错、没画的块被当成画过）。
+ */
+fun recordsAt(records: List<Record>, messageId: Long?, floor: Int): List<Record> =
+    records.filter { it.selected && if (messageId != null && it.messageId != null) it.messageId == messageId else it.floor == floor }.sortedBy { it.slot }
+
+/** 这一楼下一张图的槽位：接在已有的最大槽位后面（删过槽位时按个数算会撞上还在的槽位）。 */
+fun nextSlot(existing: List<Record>): Int = (existing.maxOfOrNull { it.slot } ?: -1) + 1
+
 fun associateSelectedByMessage(records: List<Record>, messageIds: List<Long>): Map<Long, List<Record>> {
     val live = java.util.HashSet(messageIds)
     val out = LinkedHashMap<Long, MutableList<Record>>()
@@ -157,6 +167,9 @@ class Illustrations(private val root: File) {
 
     /** 某一楼当前生效的插图（只认 selected），按 slot 排。生成时查「这一楼已画几张」用。 */
     fun floor(chatId: String, floor: Int): List<Record> = list(chatId).filter { it.selected && it.floor == floor }.sortedBy { it.slot }
+
+    /** 某一楼已有的选中版本：按 [messageId] 认（和正文显示同一规则），旧数据没有 messageId 才按 [floor] 序号回退。 */
+    fun at(chatId: String, messageId: Long?, floor: Int): List<Record> = recordsAt(list(chatId), messageId, floor)
 
     /** 某条消息当前生效的插图（只认 selected），按 slot 排。 */
     fun byMessage(chatId: String, messageId: Long): List<Record> = list(chatId).filter { it.selected && it.messageId == messageId }.sortedBy { it.slot }
