@@ -39,7 +39,7 @@ fun GalleryGrid(
     val context = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(120.dp),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier,
@@ -65,7 +65,7 @@ fun GalleryGrid(
                 if (!record.selected) {
                     Text(
                         "历史版本", color = Color.White, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.6f)).padding(4.dp, 2.dp),
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
                 labelFor?.let { label ->

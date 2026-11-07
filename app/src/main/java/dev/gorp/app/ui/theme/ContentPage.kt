@@ -58,40 +58,7 @@ fun ContentPage(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        // Compose Dialog 用独立 window，系统状态栏默认是一条深灰，浅色主题下和页面底色断开。
-        // 向上遍历 parent 链找 DialogWindowProvider（它通常不在第一层），把状态栏染成页面底色，
-        // 图标明暗跟着底色走，关闭时把原值还回去。
-        val view = LocalView.current
-        DisposableEffect(page) {
-            var parent: ViewParent? = view.parent
-            while (parent != null && parent !is DialogWindowProvider) parent = parent.parent
-            val window = (parent as? DialogWindowProvider)?.window
-            // 控制器必须挂在 decorView 上：挂内容 view 改不到状态栏图标，白底上会变成「白图标看不见」。
-            val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
-            val oldColor = window?.statusBarColor
-            val oldDim = window?.attributes?.dimAmount
-            val oldLight = controller?.isAppearanceLightStatusBars
-            // Dialog 默认给整屏盖一层 dim，状态栏也被压成深灰，单独改 statusBarColor 没用
-            //（实测设完读回仍是 transparent）。去掉遮罩，页面自己铺到状态栏下，图标明暗跟着底色走。
-            // Dialog 的 window 默认按 insets 缩进（实测 frame 从状态栏下方 128px 才开始），
-            // 状态栏那一条其实还是底层 Activity 的内容，图标明暗按哪一层都说不清。
-            // 让它铺满整屏、自己画到状态栏下面，图标明暗才和页面底色一致。
-            window?.let { w ->
-                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-                w.setLayout(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-            }
-            window?.setDimAmount(0f)
-            window?.statusBarColor = android.graphics.Color.TRANSPARENT
-            controller?.isAppearanceLightStatusBars = page.luminance() > 0.5f
-            onDispose {
-                if (window != null && oldColor != null) window.statusBarColor = oldColor
-                if (window != null && oldDim != null) window.setDimAmount(oldDim)
-                if (controller != null && oldLight != null) controller.isAppearanceLightStatusBars = oldLight
-            }
-        }
+        FullScreenDialogWindow(page)
         Surface(color = page, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 Row(
@@ -113,6 +80,48 @@ fun ContentPage(
                 HorizontalDivider(color = tones.rule)
                 Column(Modifier.weight(1f).fillMaxWidth(), content = content)
             }
+        }
+    }
+}
+
+/**
+ * 全屏 Dialog 的窗口设置：铺满整屏（含状态栏、导航栏下面）、去掉遮罩、状态栏图标明暗跟 [background] 走，关闭时还原。
+ * [ContentPage] 和插图查看器共用。调用方自己用 statusBarsPadding / navigationBarsPadding 让开系统栏。
+ */
+@Composable
+fun FullScreenDialogWindow(background: androidx.compose.ui.graphics.Color) {
+    // Compose Dialog 用独立 window，系统状态栏默认是一条深灰，浅色主题下和页面底色断开。
+    // 向上遍历 parent 链找 DialogWindowProvider（它通常不在第一层），把状态栏染成页面底色，
+    // 图标明暗跟着底色走，关闭时把原值还回去。
+    val view = LocalView.current
+    DisposableEffect(background) {
+        var parent: ViewParent? = view.parent
+        while (parent != null && parent !is DialogWindowProvider) parent = parent.parent
+        val window = (parent as? DialogWindowProvider)?.window
+        // 控制器必须挂在 decorView 上：挂内容 view 改不到状态栏图标，白底上会变成「白图标看不见」。
+        val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+        val oldColor = window?.statusBarColor
+        val oldDim = window?.attributes?.dimAmount
+        val oldLight = controller?.isAppearanceLightStatusBars
+        // Dialog 默认给整屏盖一层 dim，状态栏也被压成深灰，单独改 statusBarColor 没用
+        //（实测设完读回仍是 transparent）。去掉遮罩，页面自己铺到状态栏下，图标明暗跟着底色走。
+        // Dialog 的 window 默认按 insets 缩进（实测 frame 从状态栏下方 128px 才开始），
+        // 状态栏那一条其实还是底层 Activity 的内容，图标明暗按哪一层都说不清。
+        // 让它铺满整屏、自己画到状态栏下面，图标明暗才和页面底色一致。
+        window?.let { w ->
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            w.setLayout(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        window?.setDimAmount(0f)
+        window?.statusBarColor = android.graphics.Color.TRANSPARENT
+        controller?.isAppearanceLightStatusBars = background.luminance() > 0.5f
+        onDispose {
+            if (window != null && oldColor != null) window.statusBarColor = oldColor
+            if (window != null && oldDim != null) window.setDimAmount(oldDim)
+            if (controller != null && oldLight != null) controller.isAppearanceLightStatusBars = oldLight
         }
     }
 }

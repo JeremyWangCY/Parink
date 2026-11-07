@@ -6,8 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,23 +13,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,7 +47,6 @@ fun SheetList(store: SheetStore) {
     val active by store.active.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    val tones = LocalTones.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
@@ -89,12 +80,19 @@ fun SheetList(store: SheetStore) {
                         // 原来行首放的是子表数量，两行都是「1」，看着像序号又像 bug。改成模板名首字，和预设、卡列表一致；
                         // 有几张表下面那行直接列着名字。
                         leading = { Monogram(name) },
+                        // 只有一套是内置的，标出来才有信息量；它删不了，⋮ 里也就没有删除。
+                        badge = if (name == SheetStore.BUILTIN) ({ Tag("内置") }) else null,
+                        // 另存、删除收进 ⋮：行尾只剩 ⋮ 和单选圈两个固定槽位，删除标红，不和单选圈挨着。
                         trailing = {
-                            IconButton(onClick = {
-                                val copied = runCatching { store.copy(name) }
-                                Toast.makeText(context, copied.fold({ "已另存为：$it" }, { "另存失败：${it.message}" }), Toast.LENGTH_SHORT).show()
-                            }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "另存副本", tint = tones.faint) }
-                            if (name != SheetStore.BUILTIN) IconButton(onClick = { deleting = name }) { Icon(Icons.Outlined.Delete, contentDescription = "删除模板", tint = tones.faint) }
+                            RowMenu(
+                                listOfNotNull(
+                                    MenuItem("另存副本") {
+                                        val copied = runCatching { store.copy(name) }
+                                        Toast.makeText(context, copied.fold({ "已另存为：$it" }, { "另存失败：${it.message}" }), Toast.LENGTH_SHORT).show()
+                                    },
+                                    MenuItem("删除", danger = true) { deleting = name }.takeIf { name != SheetStore.BUILTIN },
+                                ),
+                            )
                             DefaultMark(active == name) { store.select(name) }
                         },
                         onClick = { viewing = name },
@@ -104,43 +102,52 @@ fun SheetList(store: SheetStore) {
             }
         }
     }
-    viewing?.let { name -> store.get(name)?.let { SheetsSheet(it) { viewing = null } } ?: run { viewing = null } }
+    viewing?.let { name -> store.get(name)?.let { SheetsSheet(it, title = name) { viewing = null } } ?: run { viewing = null } }
     deleting?.let { name -> Confirm("删除表格模板「$name」？", onConfirm = { store.delete(name) }, onDismiss = { deleting = null }) }
 }
 
-/** 各表一张卡：表名和规则标记，列名做成胶囊，备注在最下。 */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** 一套模板的各表：顶上模板名，每张表一张卡。各表说明开头那句一样时（模板的通用规则）只在顶上写一次。 */
 @Composable
-internal fun SheetsSheet(sheets: List<Sheet>, onDismiss: () -> Unit) {
-    val tones = LocalTones.current
+internal fun SheetsSheet(sheets: List<Sheet>, title: String? = null, onDismiss: () -> Unit) {
+    val lead = remember(sheets) { sharedLead(sheets.map { it.note }) }
     BottomSheet(onDismiss = onDismiss) {
-        LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(sheets, key = { it.name }) { sheet -> SheetCard(sheet) }
+        LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (title != null || lead != null) item(key = "title") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    title?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                    lead?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+            items(sheets, key = { it.name }) { sheet -> SheetCard(sheet, note = lead?.let { sheet.note.trim().removePrefix(it).trim() } ?: sheet.note) }
         }
     }
 }
 
-/** 一张表：表名和规则标记，列名做成胶囊，备注在最下。 */
-@OptIn(ExperimentalLayoutApi::class)
+/** 两张表以上、说明的第一句全都一样时返回这句（含句号），否则 null。 */
+internal fun sharedLead(notes: List<String>): String? {
+    if (notes.size < 2) return null
+    val leads = notes.map { note -> note.trim().let { text -> text.indexOf('。').takeIf { it >= 0 }?.let { text.substring(0, it + 1) } } }
+    val first = leads.first() ?: return null
+    return first.takeIf { lead -> lead.length > 1 && leads.all { it == lead } }
+}
+
+/** 一张表：表名和规则标记，列名是一行表头字（不做成胶囊，免得像能点的 chip），备注在最下。 */
 @Composable
-internal fun SheetCard(sheet: Sheet) {
+internal fun SheetCard(sheet: Sheet, note: String = sheet.note) {
     val tones = LocalTones.current
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(sheet.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (sheet.periodic) Tag("随总结")
             if (sheet.keyed) Tag("按行触发")
-            sheet.schema.maxRows?.let { Tag("限 $it 行", warn = true) }
+            // 行数上限是规则不是警告：用中性色，红色留给危险和出错。
+            sheet.schema.maxRows?.let { Tag("限 $it 行") }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            sheet.schema.columns.filter { it.name != "row_id" }.forEach { column ->
-                Text(
-                    column.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clip(CircleShape).background(tones.page).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-        if (sheet.note.isNotBlank()) Text(sheet.note.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            sheet.schema.columns.filter { it.name != "row_id" }.joinToString("  ·  ") { it.label },
+            style = MaterialTheme.typography.labelMedium,
+            color = tones.faint,
+        )
+        if (note.isNotBlank()) Text(note.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

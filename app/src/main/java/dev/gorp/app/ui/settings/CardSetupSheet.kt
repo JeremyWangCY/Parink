@@ -41,7 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
@@ -132,7 +131,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
                 val others = listOf(setup.plan, setup.review, setup.update, setup.summary).filter { it.enabled && it.model != null }.mapNotNull { app.settings.resolve(it.model).label.takeIf { label -> label != writer.label } }.distinct()
-                NavRow("模型", (listOf(writer.label) + others).joinToString(" · "), first = true) { staging = true }
+                // 右边只写模型短名：「服务商 · 模型」两段一拼就被截断，截掉的恰好是认得出是哪个的那半截。
+                NavRow("模型", (listOf(writer.label) + others).map(::shortModel).distinct().joinToString(" · "), first = true) { staging = true }
                 StepperRow(
                     "原文", "${setup.window} 轮",
                     canMinus = setup.window > CardSetups.WINDOWS.first, canPlus = setup.window < CardSetups.WINDOWS.last,
@@ -203,10 +203,10 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 
             // 没适配过的卡只有初始化入口；初始化过的显示改造版开关和工作台入口。
             Group {
-                if (profile == null) NavRow("初始化", first = true, leading = { Monogram("", Icons.Outlined.AutoFixHigh) }) { bench = true }
+                if (profile == null) NavRow("初始化", first = true) { bench = true }
                 else {
-                    SwitchRow("改造版", setup.profile, first = true, leading = { Monogram("", Icons.Outlined.AutoFixHigh) }) { save(setup.copy(profile = it)) }
-                    NavRow("工作台", profile.model) { bench = true }
+                    SwitchRow("改造版", setup.profile, first = true) { save(setup.copy(profile = it)) }
+                    NavRow("工作台", shortModel(profile.model)) { bench = true }
                     // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
                     profile.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
                         NavRow("更新建议表规则", "写进填表规则") { app.profiles.put(cardId, profile.copy(sheets = dev.gorp.app.chat.Checks.prepare(sheets))) }
@@ -478,3 +478,6 @@ internal fun <T> Pick(
         }
     }
 }
+
+/** 「服务商 · 模型」只留模型名；没有服务商前缀的原样返回。 */
+internal fun shortModel(label: String): String = label.substringAfter(" · ")

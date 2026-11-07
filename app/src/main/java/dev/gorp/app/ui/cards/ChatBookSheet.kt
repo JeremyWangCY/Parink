@@ -1,10 +1,17 @@
 package dev.gorp.app.ui.cards
 
+import dev.gorp.app.ui.settings.TrailingSwitch
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
 import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -151,6 +157,13 @@ internal fun ChatBookSheet(
             BookSort.SIZE -> items.sortedByDescending { it.chars }
         }
     }
+    // 行尾开关：开关一条就是在这个对话里存一份改了 enabled 的副本，和进详情改开关是同一条路。
+    // 记录表的条目和对话里删掉的原书条目没有开关（前者跟着表走，后者要进详情撤销）。
+    val toggle: (ChatBook.Item) -> ((Boolean) -> Unit)? = { item ->
+        view?.entries?.get(item.id)?.takeIf { !ChatBook.isRemoved(it) }?.let { raw ->
+            { on: Boolean -> onSave(item.id.toInt(), edited(raw, EntryDraft.of(raw).copy(enabled = on))) }
+        }
+    }
     BottomSheet(onDismiss = onDismiss) {
         Text(
             title,
@@ -162,12 +175,10 @@ internal fun ChatBookSheet(
             return@BottomSheet
         }
         SearchBox(query, { query = it }, "搜标题 / 条件 / 触发方式", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        // 七个胶囊横着放不进一屏，最后一个被裁在屏幕外，也没有「还能滑」的暗示。
-        // 两件事分开：筛选是会换行的多选行（全部看得见），排序是换着按的按钮，挪到下面那行计数旁边。
-        FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        // 筛选一行横滑：折成两行时「表格」单独占一行，白占一行高度。左右留 16dp，最后一个露半截就是「还能滑」的暗示。
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             BookFilter.values().forEach { option ->
                 FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option.label) }, shape = CircleShape, colors = onChip())
@@ -179,15 +190,30 @@ internal fun ChatBookSheet(
                 if (shown.size == view.items.size) "共 ${view.items.size} 条" else "筛出 ${shown.size} / ${view.items.size} 条",
                 Modifier.weight(1f),
             )
-            Text(
-                "排序：${sort.label}",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (sort == BookSort.GROUP) tones.faint else MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { sort = BookSort.values()[(sort.ordinal + 1) % BookSort.values().size] }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+            // 排序是四选一：下拉菜单带箭头，一眼看得出能点、有几种；整块 48dp 高，好按。
+            var sorting by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable { sorting = true }
+                        .padding(start = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val tint = if (sort == BookSort.GROUP) tones.faint else MaterialTheme.colorScheme.primary
+                    Text("排序：${sort.label}", style = MaterialTheme.typography.labelMedium, color = tint)
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                    BookSort.values().forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label, color = if (option == sort) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+                            onClick = { sort = option; sorting = false },
+                        )
+                    }
+                }
+            }
         }
         LazyColumn(Modifier.heightIn(max = rememberSheetBodyCap()).padding(bottom = 24.dp)) {
             if (grouped) {
@@ -199,14 +225,14 @@ internal fun ChatBookSheet(
                     }
                     item(key = "g:${source.name}") {
                         Group {
-                            list.forEachIndexed { index, item -> BookRow(item, view.active, index == 0) { editing = item } }
+                            list.forEachIndexed { index, item -> BookRow(item, view.active, index == 0, onToggle = toggle(item)) { editing = item } }
                             if (source == ChatBook.Source.ADDED) AddRow("新增条目", first = list.isEmpty()) { adding = true }
                         }
                     }
                 }
             } else {
                 items(shown, key = { it.id }) { item ->
-                    BookRow(item, view.active, false, Modifier.padding(horizontal = 16.dp)) { editing = item }
+                    BookRow(item, view.active, false, Modifier.padding(horizontal = 16.dp), onToggle = toggle(item)) { editing = item }
                 }
                 if (query.isBlank() && filter == BookFilter.ALL) {
                     item(key = "add") { Group { AddRow("新增条目", first = shown.isEmpty()) { adding = true } } }
@@ -246,17 +272,27 @@ internal fun ChatBookSheet(
 }
 
 @Composable
-private fun BookRow(item: ChatBook.Item, active: Set<String>, first: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun BookRow(
+    item: ChatBook.Item, active: Set<String>, first: Boolean, modifier: Modifier = Modifier,
+    onToggle: ((Boolean) -> Unit)? = null, onClick: () -> Unit,
+) {
     GroupRow(
         titleOf(item),
         modifier = modifier,
         subtitle = subtitleOf(item),
         first = first,
         leading = item.blue?.let { blue -> { Lamp(blue, item.enabled) } },
-        badge = { if (item.id in active) Tag("生效中") },
+        badge = { if (item.id in active) Tag("生效中") else if (isRegex(item.how)) Tag("正则") },
+        trailing = if (onToggle != null) ({ TrailingSwitch(item.enabled, onChange = onToggle) }) else null,
         onClick = onClick,
     )
 }
+
+/** 关键词里有 `/…/flags` 写法的就是正则触发。 */
+internal fun isRegex(how: String): Boolean =
+    how.substringAfter("关键词：", "").split(',').any { REGEX_KEY.matches(it.trim()) }
+
+private val REGEX_KEY = Regex("""/.+/[a-z]*""")
 
 private fun List<ChatBook.Item>.filterMatches(query: String, filter: BookFilter, active: Set<String>): List<ChatBook.Item> {
     val needle = query.trim()
@@ -283,7 +319,8 @@ private fun subtitleOf(item: ChatBook.Item) = if (!item.enabled) {
     // 「常驻还是触发」（设计门禁 UX-003）。常驻条目的 how 本来就是「常驻」，会重复，跳过。
     item.blue?.let { if (it) "常驻" else "触发" },
     // 关键词为空时 joinToString 仍会留下「关键词：」这个空冒号，整段不显示。
-    item.how.takeIf { item.cond == null && item.blue != true && !it.endsWith("：") },
+    // 正则原文普通人读不懂，行上只挂「正则」标签，原文进详情看。
+    item.how.takeIf { item.cond == null && item.blue != true && !it.endsWith("：") && !isRegex(it) },
     "${item.chars} 字",
 ).joinToString(" · ")
 

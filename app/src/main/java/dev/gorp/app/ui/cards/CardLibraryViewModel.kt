@@ -55,6 +55,16 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
         books.value = withContext(Dispatchers.IO) { store.names().map { it to (store.read(it)?.size ?: 0) } }
     }
 
+    /** 卡自带的世界书：卡 id 和条数，没有世界书的卡不列。 */
+    val cardBooks = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
+
+    fun loadCardBooks(ids: List<String>) = viewModelScope.launch {
+        val app = getApplication<Application>() as GoRPApp
+        cardBooks.value = withContext(Dispatchers.IO) {
+            ids.mapNotNull { id -> runCatching { app.cards.load(id).book?.entries?.size }.getOrNull()?.takeIf { it > 0 }?.let { id to it } }
+        }
+    }
+
     fun importBooks(uris: List<Uri>) = viewModelScope.launch {
         val store = (getApplication<Application>() as GoRPApp).books
         val resolver = getApplication<Application>().contentResolver

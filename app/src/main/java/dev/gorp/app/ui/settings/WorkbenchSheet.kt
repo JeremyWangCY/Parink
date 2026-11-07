@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -107,7 +110,8 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         header = {
             if (run != null || status.running) {
                 SheetTitle(
-                    listOfNotNull("初始化", cardName?.takeIf(String::isNotBlank), run?.model).joinToString(" · "),
+                    // 不带模型名：底栏的模型下拉里已经写着，带上只会把卡名挤成省略号。
+                    listOfNotNull("初始化", cardName?.takeIf(String::isNotBlank)).joinToString(" · "),
                     aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
                     menu = if (run == null || status.running) emptyList() else listOfNotNull(
                         MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },
@@ -120,9 +124,13 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
             }
         },
         bar = {
-            FilterChip(selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip())
+            // 开没开靠勾看：只靠浅蓝底，看不出是按钮还是开关。
+            FilterChip(
+                selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip(),
+                leadingIcon = if (online) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
+            )
             Pick(model, listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + models.map { it.id to it.label }, Modifier.weight(1f), !status.running) { model = it }
-            if (viewable.isNotEmpty()) SecondaryAction("查看") { viewing = viewable.last() }
+            if (viewable.isNotEmpty()) SecondaryAction("查看产出") { viewing = viewable.last() }
             when {
                 status.running -> PrimaryAction("停止") { bench.stop(cardId) }
                 initialized -> PrimaryAction("改造", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online) }

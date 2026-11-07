@@ -7,25 +7,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,16 +26,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.plugin.PluginManifest
 import dev.gorp.app.plugin.Plugins
-import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,7 +47,6 @@ import java.util.concurrent.TimeUnit
 fun PluginPanel(app: GoRPApp) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tones = LocalTones.current
     val plugins by app.plugins.store.all.collectAsStateWithLifecycle()
     var pending by remember { mutableStateOf<Pair<String, PluginManifest>?>(null) }
     var deleting by remember { mutableStateOf<PluginManifest?>(null) }
@@ -89,6 +77,8 @@ fun PluginPanel(app: GoRPApp) {
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
         item {
             Group {
+                // 全是内置时每行都挂「内置」没有信息量；装了外部插件才用它把两类分开。外部插件挂版本号。
+                val mixed = plugins.any { !it.manifest.builtin }
                 plugins.forEachIndexed { index, item ->
                     val manifest = item.manifest
                     GroupRow(
@@ -96,10 +86,13 @@ fun PluginPanel(app: GoRPApp) {
                         first = index == 0,
                         subtitle = manifest.description.ifBlank { manifest.permissions.joinToString(" · ") { it.label } },
                         leading = { Monogram(manifest.name) },
-                        badge = { Tag(manifest.version) },
+                        badge = if (!manifest.builtin || mixed) ({ Tag(manifest.version) }) else null,
                         trailing = {
-                            if (!manifest.builtin) IconButton(onClick = { deleting = manifest }) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = tones.faint) }
-                            GorpSwitch(checked = item.enabled, onChange = { app.plugins.store.setEnabled(manifest.id, it) }, modifier = Modifier.padding(end = 10.dp))
+                            if (!manifest.builtin) RowMenu(listOf(MenuItem("删除", danger = true) { deleting = manifest }))
+                            GorpSwitch(
+                                checked = item.enabled, onChange = { app.plugins.store.setEnabled(manifest.id, it) },
+                                modifier = Modifier.padding(start = if (manifest.builtin) 16.dp else 0.dp, end = 10.dp),
+                            )
                         },
                     )
                 }
@@ -155,7 +148,7 @@ fun PluginPanel(app: GoRPApp) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             text = { Text("删除插件「${manifest.name}」和它保存的数据？") },
-            confirmButton = { TextButton(onClick = { app.plugins.store.uninstall(manifest.id); deleting = null }) { Text("删除") } },
+            confirmButton = { TextButton(onClick = { app.plugins.store.uninstall(manifest.id); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
     }

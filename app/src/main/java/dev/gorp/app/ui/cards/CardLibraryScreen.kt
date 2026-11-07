@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import dev.gorp.app.ui.theme.EaseOutStrong
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.gorp.app.ui.settings.onChip
+import dev.gorp.app.ui.settings.Tag
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import dev.gorp.app.ui.theme.pressScale
@@ -376,7 +377,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .clickable { onPick(tab) }
                             .padding(horizontal = 12.dp),
@@ -486,7 +487,8 @@ private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onIm
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
-        item(key = "h:bench") { SectionLabel("角色卡", count = cards.size, indent = 0.dp) }
+        // 只有一组，不挂「角色卡 n」分组标题；顶上留出原来标题的间距。
+        item(key = "h:bench") { Spacer(Modifier.height(8.dp)) }
         items(cards, key = { it.id }) { card ->
             val press = remember { MutableInteractionSource() }
             Row(
@@ -510,16 +512,13 @@ private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onIm
                     card.id in initialized -> "已初始化"
                     else -> "未初始化"
                 }
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when {
-                        state?.running == true -> MaterialTheme.colorScheme.primary
-                        state?.error != null -> MaterialTheme.colorScheme.error
-                        card.id in initialized -> tones.faint
-                        else -> tones.faint.copy(alpha = 0.7f)
-                    },
-                )
+                // 已初始化 / 出错用徽标，未初始化只留灰字：原来四种状态只靠灰度深浅分，一眼分不出。
+                when {
+                    state?.running == true -> Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    state?.error != null -> Tag(label, warn = true)
+                    card.id in initialized -> Tag(label)
+                    else -> Text(label, style = MaterialTheme.typography.labelSmall, color = tones.faint)
+                }
             }
             Hairline(start = 54.dp)
         }
@@ -536,15 +535,18 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
     val chatBook by model.chatBook.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf(false) }
+    // 选对话：null 是没在选，"" 是从全部对话里选，否则只列这张卡的对话。
+    var picking by remember { mutableStateOf<String?>(null) }
     var chatTitle by remember { mutableStateOf("") }
+    val cardBooks by model.cardBooks.collectAsStateWithLifecycle()
+    LaunchedEffect(cards) { model.loadCardBooks(cards.map { it.id }) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
         item(key = "h:chat") { SectionLabel("对话", indent = 0.dp) }
         // 每个对话自己的一本：原书加对话里的改动和记录表。
         item(key = "chat-book") {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 16.dp),
+                    Modifier.fillMaxWidth().clickable { picking = "" }.padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -553,6 +555,27 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                 }
                 Hairline()
+            }
+        }
+        // 卡自带的世界书：每个对话各有一份副本（改动只落在那个对话里），点开先选这张卡的哪个对话。
+        if (cardBooks.isNotEmpty()) {
+            item(key = "h:cardbooks") { SectionLabel("角色卡世界书", count = cardBooks.size, indent = 0.dp) }
+            items(cardBooks, key = { "cb:" + it.first }) { (id, count) ->
+                val card = cards.firstOrNull { it.id == id } ?: return@items
+                Column(Modifier.clickable { picking = id }) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            card.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("$count 条", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 6.dp).size(18.dp))
+                    }
+                    Hairline()
+                }
             }
         }
         item(key = "h:books") { SectionLabel("独立世界书", count = books.size, indent = 0.dp) }
@@ -599,7 +622,13 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
             }
         }
     }
-    if (picking) ChatPickSheet(recent, onPick = { chat -> picking = false; chatTitle = chat.title.ifBlank { chat.cardName }; model.openChatBook(chat.id) }, onDismiss = { picking = false })
+    picking?.let { only ->
+        ChatPickSheet(
+            if (only.isEmpty()) recent else recent.filter { it.cardId == only },
+            onPick = { chat -> picking = null; chatTitle = chat.title.ifBlank { chat.cardName }; model.openChatBook(chat.id) },
+            onDismiss = { picking = null },
+        )
+    }
     chatBook?.let { (chatId, view) ->
         ChatBookSheet(
             title = chatTitle,

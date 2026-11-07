@@ -62,7 +62,7 @@ object Builtins {
 
     val DICE = manifest(
         "dice", "骰子",
-        "掷骰与检定（COC / DND / 对抗）。属性和「接下来能做什么」来自这一局的记录表（主角表 / 重要角色表的属性列、检定建议表、选项表和交互列），记录表读不到时退回当前楼的 MVU 变量；掷过之后会在下一轮正文前加一条注记",
+        "对话里的掷骰面板（COC / DND / 对抗）。属性和「接下来能做什么」来自这一局的记录表（主角表 / 重要角色表的属性列、检定建议表、选项表和交互列），记录表读不到时退回当前楼的 MVU 变量；掷过之后会在下一轮正文前加一条注记。卡设置里的「检定」单独开关，不归这里管",
         setOf("prompt", "reply"), Permission.CHAT, Permission.PROMPT, Permission.UI, Permission.SEND,
     )
 

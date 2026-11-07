@@ -23,7 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.NetworkCheck
@@ -38,16 +39,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -152,7 +152,8 @@ internal fun DefaultModels(app: GoRPApp) {
 @Composable
 private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<String, String>>, first: Boolean = false, onPick: (String?) -> Unit) {
     GroupRow(
-        "默认${kind.label}",
+        // 「默认对话」会被读成「某一个默认的对话」，带上「模型」才是指这一类的默认模型。
+        "默认${kind.label}模型",
         first = first,
         leading = { Monogram("", kind.icon) },
         trailing = {
@@ -177,7 +178,7 @@ private fun VendorSheet(kind: ModelKind, onDismiss: () -> Unit, onPick: (Vendor)
                             vendor.label,
                             first = index == 0,
                             subtitle = capability(vendor),
-                            leading = { Monogram(vendor.label) },
+                            leading = { VendorMark(vendor) },
                             onClick = { onPick(vendor) },
                         )
                     }
@@ -240,216 +241,217 @@ private fun ModelEditor(
             ?: Service(vendor = Vendor.all.first { next in it.kinds }.id)
     }
 
+    // 三段：类型分段钉在顶上、删除/取消/保存钉在底部，中间的表单在两者之间滚。
+    // 原来底栏跟着表单一起滚，刚打开只露出半截，得先往下滑才能保存。
     BottomSheet(onDismiss = onDismiss) {
-        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.imePadding()) {
             // 模型类型五选一：并排一次看完，不用点开下拉。
             InlineSegments(
                 options = ModelKind.entries.map { it to it.label },
                 selected = kind,
                 onSelect = { pickKind(it) },
                 fill = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("连接", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(72.dp))
-                Pick(
-                    if (existing) connection.id else NEW,
-                    connections.map { it.id to it.label } + (NEW to "新建连接"),
-                    Modifier.weight(1f),
-                ) { id ->
-                    result = null
-                    connection = services.firstOrNull { it.id == id } ?: Service(vendor = Vendor.all.first { kind in it.kinds }.id)
-                }
-            }
-            Panel {
-                GroupRow(vendor.label, first = true, subtitle = capability(vendor), leading = { Monogram(vendor.label) }, onClick = { switching = true })
-            }
-            if (!existing) Field("连接名称", connection.name, { connection = connection.copy(name = it) }, placeholder = vendor.label)
-            Field("地址", connection.baseUrl, { connection = connection.copy(baseUrl = it) }, KeyboardType.Uri)
-            FilledField(
-                value = connection.apiKey,
-                onValueChange = { connection = connection.copy(apiKey = it) },
-                label = { Text(if (vendor.needsKey) "API Key" else "API Key（可留空）") },
-                singleLine = true,
-                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                trailingIcon = {
-                    IconButton(onClick = { showKey = !showKey }) {
-                        Icon(if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = if (showKey) "隐藏" else "显示")
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 选的东西（连接、服务商、协议）都是分组里的行，填的东西（地址、Key、模型名、数字）都是输入框：一张表单一种规矩。
+                Panel {
+                    ValueRow(
+                        "连接",
+                        if (existing) connection.id else NEW,
+                        connections.map { it.id to it.label } + (NEW to "新建连接"),
+                        first = true,
+                    ) { id ->
+                        result = null
+                        connection = services.firstOrNull { it.id == id } ?: Service(vendor = Vendor.all.first { kind in it.kinds }.id)
                     }
-                },
-            )
-            if (kind == ModelKind.CHAT && vendor.protocol != null) {
+                    GroupRow(vendor.label, subtitle = capability(vendor), leading = { VendorMark(vendor) }, onClick = { switching = true })
+                    if (kind == ModelKind.CHAT && vendor.protocol != null) {
+                        // 和预设一样时存空，以后预设改了跟着走。
+                        ValueRow("API 协议", connection.chat, Provider.entries.map { it to it.label }) { picked ->
+                            connection = connection.copy(protocol = picked.takeIf { it != vendor.protocol })
+                        }
+                    }
+                }
+                if (!existing) Field("连接名称", connection.name, { connection = connection.copy(name = it) }, placeholder = vendor.label)
+                Field("地址", connection.baseUrl, { connection = connection.copy(baseUrl = it) }, KeyboardType.Uri)
+                FilledField(
+                    value = connection.apiKey,
+                    onValueChange = { connection = connection.copy(apiKey = it) },
+                    label = { Text(if (vendor.needsKey) "API Key" else "API Key（可留空）") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = if (showKey) "隐藏" else "显示")
+                        }
+                    },
+                )
+                FilledField(
+                    value = model.model,
+                    onValueChange = { model = model.copy(model = it); result = null },
+                    label = { Text("模型") },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            enabled = !fetching && connection.baseUrl.isNotBlank(),
+                            onClick = {
+                                fetching = true
+                                error = null
+                                scope.launch {
+                                    runCatching { ModelCatalog.list(connection) }
+                                        .onSuccess { fetched = it.ifEmpty { vendor.suggested } }
+                                        .onFailure { error = it.message ?: "获取失败"; fetched = vendor.suggested.takeIf { list -> list.isNotEmpty() } }
+                                    fetching = false
+                                }
+                            },
+                        ) {
+                            if (fetching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.AutoMirrored.Outlined.List, contentDescription = "获取模型列表")
+                        }
+                    },
+                )
+                if (extra.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        extra.toList().forEach { name -> FilterChip(true, onClick = { extra.remove(name) }, label = { Text(name) }, shape = CircleShape, colors = onChip()) }
+                    }
+                }
+                if (model.model.isBlank() && extra.isEmpty()) {
+                    val suggested = vendor.suggested.filter { Service.guessKind(it, vendor) == kind }
+                    if (suggested.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        suggested.forEach { option -> FilterChip(false, onClick = { model = model.copy(model = option) }, label = { Text(option) }, shape = CircleShape, colors = onChip()) }
+                    }
+                }
+                when (kind) {
+                    ModelKind.CHAT -> {
+                        // 快选档就是上下文长度的值，贴在它下面成一组；最大输出另起一行。
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Field("上下文长度", contextSize, { contextSize = it.filter(Char::isDigit) }, KeyboardType.Number, placeholder = "不限")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(32_000, 64_000, 128_000, 200_000, 1_000_000).forEach { option ->
+                                    FilterChip(contextSize == option.toString(), onClick = { contextSize = option.toString() }, label = { Text(tokens(option)) }, shape = CircleShape, colors = onChip())
+                                }
+                            }
+                        }
+                        Field("最大输出", maxTokens, { maxTokens = it.filter(Char::isDigit) }, KeyboardType.Number)
+                        // 温度：未设置不等于 0。先选「默认 / 自定义」，选自定义才出滑杆，
+                        // 免得一个停住不动的滑杆既不能拖也看不出是没设过。
+                        val temperature = model.temperature?.toFloat()
+                        Panel {
+                            // 思考强度互斥、选项少：分段一次看全，不用点开下拉。
+                            SegmentRow(
+                                "思考", model.reasoning,
+                                listOf<Pair<Reasoning?, String>>(null to "自动") + Reasoning.entries.map { it to it.label },
+                                first = true,
+                            ) { model = model.copy(reasoning = it) }
+                            SegmentRow(
+                                "温度", temperature != null, listOf(false to "默认", true to "自定义"),
+                            ) { custom -> model = model.copy(temperature = if (custom) (temperature ?: 1f).toDouble() else null) }
+                            if (temperature != null) {
+                                Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Slider(
+                                        value = temperature,
+                                        onValueChange = { model = model.copy(temperature = ((it * 20).roundToInt() / 20f).toDouble()) },
+                                        valueRange = 0f..2f,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        "%.2f".format(temperature),
+                                        style = MaterialTheme.typography.bodyMedium.tabular(),
+                                        modifier = Modifier.width(52.dp).padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    ModelKind.IMAGE -> {
+                        val api = vendor.image
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            imageSizes(api, model.model).forEach { option ->
+                                FilterChip(model.size == option, onClick = { model = model.copy(size = option) }, label = { Text(option) }, shape = CircleShape, colors = onChip())
+                            }
+                        }
+                        Field("尺寸", model.size, { model = model.copy(size = it) }, placeholder = "1024x1024")
+                        if (api == ImageApi.OPENAI) Field("风格", model.style, { model = model.copy(style = it) }, placeholder = "留空或 vivid / natural")
+                        if (api == ImageApi.NOVELAI) {
+                            Panel {
+                                SwitchRow("质量词", model.tuning.quality, first = true) { model = model.copy(tuning = model.tuning.copy(quality = it)) }
+                                SegmentRow("负面预设", model.tuning.uc, NaiUc.entries.map { it to it.label }) { model = model.copy(tuning = model.tuning.copy(uc = it)) }
+                            }
+                        }
+                        if (api == ImageApi.NOVELAI || api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Field(
+                                    "步数", model.tuning.steps.takeIf { it > 0 }?.toString().orEmpty(),
+                                    { text -> model = model.copy(tuning = model.tuning.copy(steps = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0)) },
+                                    KeyboardType.Number, Modifier.weight(1f), placeholder = "28",
+                                )
+                                Field(
+                                    "CFG", cfgText,
+                                    { text -> cfgText = text.filter { it.isDigit() || it == '.' }.take(5); model = model.copy(tuning = model.tuning.copy(cfg = cfgText.toDoubleOrNull() ?: 0.0)) },
+                                    KeyboardType.Decimal, Modifier.weight(1f), placeholder = if (api == ImageApi.NOVELAI) "5" else "7",
+                                )
+                            }
+                            Field(
+                                "采样器", model.tuning.sampler, { model = model.copy(tuning = model.tuning.copy(sampler = it.trim())) },
+                                placeholder = when (api) {
+                                    ImageApi.NOVELAI -> "k_euler_ancestral"
+                                    ImageApi.COMFYUI -> "euler_ancestral"
+                                    else -> "DPM++ 2M"
+                                },
+                            )
+                        }
+                        if (vendor.image == ImageApi.COMFYUI) {
+                            FilledField(
+                                model.workflow,
+                                { model = model.copy(workflow = it) },
+                                label = { Text("工作流") },
+                                placeholder = { Text("%prompt% %negative% %width% %height% %seed% %model%") },
+                                minLines = 3,
+                                maxLines = 8,
+                                textStyle = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    ModelKind.TTS -> Field("音色", model.voice, { model = model.copy(voice = it) }, placeholder = voiceHint(vendor))
+                    else -> Unit
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("API 协议", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(72.dp))
-                    // 和预设一样时存空，以后预设改了跟着走。
-                    Pick(connection.chat, Provider.entries.map { it to it.label }, Modifier.weight(1f)) { picked ->
-                        connection = connection.copy(protocol = picked?.takeIf { it != vendor.protocol })
-                    }
-                }
-            }
-            FilledField(
-                value = model.model,
-                onValueChange = { model = model.copy(model = it); result = null },
-                label = { Text("模型") },
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(
-                        enabled = !fetching && connection.baseUrl.isNotBlank(),
+                    TextButton(
+                        enabled = !checking && model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
                         onClick = {
-                            fetching = true
-                            error = null
+                            checking = true
                             scope.launch {
-                                runCatching { ModelCatalog.list(connection) }
-                                    .onSuccess { fetched = it.ifEmpty { vendor.suggested } }
-                                    .onFailure { error = it.message ?: "获取失败"; fetched = vendor.suggested.takeIf { list -> list.isNotEmpty() } }
-                                fetching = false
+                                result = runCatching { Probe.check(connection, current()) }.fold({ true to it }, { false to (it.message ?: it.javaClass.simpleName) })
+                                checking = false
                             }
                         },
                     ) {
-                        if (fetching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.CloudDownload, contentDescription = "获取模型列表")
+                        if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("检测", modifier = Modifier.padding(start = 6.dp))
                     }
-                },
-            )
-            if (extra.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    extra.toList().forEach { name -> FilterChip(true, onClick = { extra.remove(name) }, label = { Text(name) }, shape = CircleShape, colors = onChip()) }
+                    result?.let { (ok, text) ->
+                        Text(text, style = MaterialTheme.typography.labelSmall, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, maxLines = 2)
+                    }
                 }
+                error?.let { Faint(it) }
             }
-            if (model.model.isBlank() && extra.isEmpty()) {
-                val suggested = vendor.suggested.filter { Service.guessKind(it, vendor) == kind }
-                if (suggested.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suggested.forEach { option -> FilterChip(false, onClick = { model = model.copy(model = option) }, label = { Text(option) }, shape = CircleShape, colors = onChip()) }
-                }
-            }
-            when (kind) {
-                ModelKind.CHAT -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Field("上下文长度", contextSize, { contextSize = it.filter(Char::isDigit) }, KeyboardType.Number, Modifier.weight(1f), placeholder = "不限")
-                        Field("最大输出", maxTokens, { maxTokens = it.filter(Char::isDigit) }, KeyboardType.Number, Modifier.weight(1f))
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(32_000, 64_000, 128_000, 200_000, 1_000_000).forEach { option ->
-                            FilterChip(contextSize == option.toString(), onClick = { contextSize = option.toString() }, label = { Text(tokens(option)) }, shape = CircleShape, colors = onChip())
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("思考", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp))
-                        Pick(model.reasoning, listOf<Pair<Reasoning?, String>>(null to "自动") + Reasoning.entries.map { it to it.label }, Modifier.weight(1f)) { model = model.copy(reasoning = it) }
-                    }
-                    // 温度：未设置不等于 0。先选「默认 / 自定义」，选自定义才出滑杆，
-                    // 免得一个停住不动的滑杆既不能拖也看不出是没设过。
-                    val temperature = model.temperature?.toFloat()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("温度", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp))
-                        InlineSegments(
-                            options = listOf(false to "默认", true to "自定义"),
-                            selected = temperature != null,
-                            onSelect = { custom -> model = model.copy(temperature = if (custom) (temperature ?: 1f).toDouble() else null) },
-                        )
-                    }
-                    if (temperature != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Slider(
-                                value = temperature,
-                                onValueChange = { model = model.copy(temperature = ((it * 20).roundToInt() / 20f).toDouble()) },
-                                valueRange = 0f..2f,
-                                modifier = Modifier.weight(1f).padding(start = 12.dp),
-                            )
-                            Text(
-                                "%.2f".format(temperature),
-                                style = MaterialTheme.typography.bodyMedium.tabular(),
-                                modifier = Modifier.width(52.dp).padding(start = 8.dp),
-                            )
-                        }
-                    }
-                }
-                ModelKind.IMAGE -> {
-                    val api = vendor.image
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        imageSizes(api, model.model).forEach { option ->
-                            FilterChip(model.size == option, onClick = { model = model.copy(size = option) }, label = { Text(option) }, shape = CircleShape, colors = onChip())
-                        }
-                    }
-                    Field("尺寸", model.size, { model = model.copy(size = it) }, placeholder = "1024x1024")
-                    if (api == ImageApi.OPENAI) Field("风格", model.style, { model = model.copy(style = it) }, placeholder = "留空或 vivid / natural")
-                    if (api == ImageApi.NOVELAI) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("质量词", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            Switch(model.tuning.quality, { model = model.copy(tuning = model.tuning.copy(quality = it)) })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("负面预设", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                            InlineSegments(NaiUc.entries.map { it to it.label }, model.tuning.uc, { model = model.copy(tuning = model.tuning.copy(uc = it)) })
-                        }
-                    }
-                    if (api == ImageApi.NOVELAI || api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Field(
-                                "步数", model.tuning.steps.takeIf { it > 0 }?.toString().orEmpty(),
-                                { text -> model = model.copy(tuning = model.tuning.copy(steps = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0)) },
-                                KeyboardType.Number, Modifier.weight(1f), placeholder = "28",
-                            )
-                            Field(
-                                "CFG", cfgText,
-                                { text -> cfgText = text.filter { it.isDigit() || it == '.' }.take(5); model = model.copy(tuning = model.tuning.copy(cfg = cfgText.toDoubleOrNull() ?: 0.0)) },
-                                KeyboardType.Decimal, Modifier.weight(1f), placeholder = if (api == ImageApi.NOVELAI) "5" else "7",
-                            )
-                        }
-                        Field(
-                            "采样器", model.tuning.sampler, { model = model.copy(tuning = model.tuning.copy(sampler = it.trim())) },
-                            placeholder = when (api) {
-                                ImageApi.NOVELAI -> "k_euler_ancestral"
-                                ImageApi.COMFYUI -> "euler_ancestral"
-                                else -> "DPM++ 2M"
-                            },
-                        )
-                    }
-                    if (vendor.image == ImageApi.COMFYUI) {
-                        FilledField(
-                            model.workflow,
-                            { model = model.copy(workflow = it) },
-                            label = { Text("工作流") },
-                            placeholder = { Text("%prompt% %negative% %width% %height% %seed% %model%") },
-                            minLines = 3,
-                            maxLines = 8,
-                            textStyle = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                ModelKind.TTS -> Field("音色", model.voice, { model = model.copy(voice = it) }, placeholder = voiceHint(vendor))
-                else -> Unit
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    enabled = !checking && model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
-                    onClick = {
-                        checking = true
-                        scope.launch {
-                            result = runCatching { Probe.check(connection, current()) }.fold({ true to it }, { false to (it.message ?: it.javaClass.simpleName) })
-                            checking = false
-                        }
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                SheetActions(
+                    onDismiss = onDismiss,
+                    saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
+                    onDelete = if (saved != null) ({ deleting = true }) else null,
+                    onSave = {
+                        val edited = current()
+                        // 一起勾选的其他模型用同样的参数，各自一个 id。
+                        onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
                     },
-                ) {
-                    if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("检测", modifier = Modifier.padding(start = 6.dp))
-                }
-                result?.let { (ok, text) ->
-                    Text(text, style = MaterialTheme.typography.labelSmall, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, maxLines = 2)
-                }
+                )
             }
-            error?.let { Faint(it) }
-            SheetActions(
-                onDismiss = onDismiss,
-                saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
-                onDelete = if (saved != null) ({ deleting = true }) else null,
-                onSave = {
-                    val edited = current()
-                    // 一起勾选的其他模型用同样的参数，各自一个 id。
-                    onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
-                },
-            )
         }
     }
     if (switching) VendorSheet(kind, onDismiss = { switching = false }) { next ->
@@ -529,8 +531,14 @@ private fun ModelPicker(options: List<String>, vendor: Vendor, kind: ModelKind, 
     }
 }
 
-/** 抽屉里的分组底板：和 [Group] 一样的圆角浅底，但不再加左右边距。 */
+/** 抽屉里的分组底板：和 [Group] 一样的圆角浅底，行字离底板边 12dp。 */
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(Radius.lg).background(LocalTones.current.raised), content = content)
+    Column(Modifier.fillMaxWidth().clip(Radius.lg).background(LocalTones.current.raised).padding(horizontal = 12.dp), content = content)
+}
+
+/** 服务商的标：一般是名字首字；「自定义」没有品牌，首字「自」像个占位，换成链接图标。 */
+@Composable
+internal fun VendorMark(vendor: Vendor) {
+    if (vendor.id == Vendor.CUSTOM) Monogram("", Icons.Outlined.Link) else Monogram(vendor.label)
 }

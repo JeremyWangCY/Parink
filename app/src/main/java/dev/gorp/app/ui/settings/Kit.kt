@@ -26,6 +26,8 @@ import dev.gorp.app.ui.theme.serif
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -240,7 +242,8 @@ internal fun <T> InlineSegments(
                     .clip(RoundedCornerShape(4.dp))
                     // 选中块在禁用时也留着：整条变灰已经说明改不了，再抹掉底块就看不出当前是哪个值。
                     .background(block)
-                    .clickable(enabled = enabled) { onSelect(value) }
+                    // selectable + Tab：读屏能读出哪一段是选中的（原来只是可点的字）。
+                    .selectable(selected = on, enabled = enabled, role = Role.Tab) { onSelect(value) }
                     // 均分整行时分段只分到四分之一宽，内边距跟着收窄，否则四字标签会被裁掉末尾。
                     .padding(horizontal = if (fill) 6.dp else 9.dp, vertical = 5.dp),
             )
@@ -584,7 +587,7 @@ internal fun SegmentBar(states: List<Progress>, modifier: Modifier = Modifier) {
 
 /**
  * 一步的小格子：状态图标、名字、[detail] 跟在名字后面，[note] 小字在下一行。
- * [expanded] 的格子占满一行、[note] 最多三行，失败时标红。
+ * [note] 收起时最多两行（一行时用量和问题数常被截掉一半），[expanded] 的格子占满一行、[note] 最多三行，失败时标红。
  */
 @Composable
 internal fun StatusTile(
@@ -615,7 +618,7 @@ internal fun StatusTile(
         note?.let {
             Text(
                 it, style = MaterialTheme.typography.labelSmall.tabular(), color = if (expanded && state == Progress.FAILED) scheme.error else tones.faint,
-                maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 22.dp),
+                maxLines = if (expanded) 3 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 22.dp),
             )
         }
     }
@@ -711,6 +714,25 @@ internal fun SheetTitle(title: String, aside: String?, menu: List<MenuItem>, onC
                         onClick = { open = false; item.onClick() },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 行尾的「更多」：删除这类破坏性操作收在这里、标红，不和单选圈、开关挨着摆在行上。
+ */
+@Composable
+internal fun RowMenu(items: List<MenuItem>, description: String = "更多") {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = description, tint = LocalTones.current.faint) }
+        DropdownMenu(open, { open = false }) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(item.label, color = if (item.danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
+                    onClick = { open = false; item.onClick() },
+                )
             }
         }
     }
@@ -999,5 +1021,6 @@ internal fun Lamp(blue: Boolean, enabled: Boolean = true, modifier: Modifier = M
         blue -> Modifier.background(MaterialTheme.colorScheme.primary)
         else -> Modifier.background(tones.good)
     }
-    Box(modifier.size(8.dp).clip(CircleShape).then(fill).semantics { contentDescription = label })
+    // 形状也分：常驻是圆、触发是方，色弱分不清蓝绿时靠形状认。
+    Box(modifier.size(8.dp).clip(if (blue) CircleShape else RoundedCornerShape(1.5.dp)).then(fill).semantics { contentDescription = label })
 }

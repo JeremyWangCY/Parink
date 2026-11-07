@@ -1,64 +1,35 @@
 package dev.gorp.app.ui.settings
 
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import dev.gorp.app.ui.theme.EaseOutStrong
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.story.StoryScripts
 import dev.gorp.app.data.story.StagePresets
-import dev.gorp.app.ui.theme.Hairline
 import dev.gorp.app.ui.theme.LocalTones
-import dev.gorp.app.ui.theme.tracked
-import kotlinx.coroutines.CancellationException
+import dev.gorp.app.ui.theme.ScrollTabs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,7 +99,7 @@ fun WritingPanel(app: GoRPApp) {
                             onClick = { editing = stage to skill },
                         )
                     }
-                    AddRow("添加${StagePresets.label(stage)} 条目", first = list.isEmpty()) { editing = stage to StagePresets.Entry("") }
+                    AddRow("添加${StagePresets.label(stage)}条目", first = list.isEmpty()) { editing = stage to StagePresets.Entry("") }
                 }
             }
         }
@@ -149,38 +120,13 @@ fun WritingPanel(app: GoRPApp) {
 /** 剧本这组的键，不是写作阶段，所以单独一支。 */
 private const val SCRIPTS_KEY = "__scripts__"
 
-/**
- * 阶段标签：一排疏排小字，选中的压一条墨蓝短线。
- *
- * 不用 M3 的 Tab：它自带指示器动画和 48dp 容器，在这套纸墨版面里太重。
- * 这里就是「目录上的一行章节」，选中的那条线是唯一的位置提示。
- */
+/** 阶段标签：和变量页、产出弹层同一套 [ScrollTabs]，选中项字变色、下面压一段短线。 */
 @Composable
 private fun StageTabs(items: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    val tones = LocalTones.current
-    Column {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        ) {
-            items.forEach { (key, label) ->
-                val on = key == selected
-                Column(
-                    Modifier.clickable { onSelect(key) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelLarge.tracked(0.08f),
-                        color = if (on) MaterialTheme.colorScheme.primary else tones.faint,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                    )
-                    Box(
-                        Modifier.fillMaxWidth().height(2.dp)
-                            .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent),
-                    )
-                }
-            }
-        }
-        Hairline()
-    }
+    ScrollTabs(
+        items = items.map { it.second },
+        selected = items.indexOfFirst { it.first == selected }.coerceAtLeast(0),
+        onSelect = { index -> items.getOrNull(index)?.let { onSelect(it.first) } },
+        modifier = Modifier.padding(horizontal = 10.dp),
+    )
 }
