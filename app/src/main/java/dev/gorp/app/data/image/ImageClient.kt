@@ -30,6 +30,7 @@ class ImageRefused(message: String) : ImageException(message)
  */
 class ImageClient(
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(3, TimeUnit.MINUTES).build(),
+    private val naiQueue: NaiQueue = NaiQueue.shared,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -159,18 +160,45 @@ class ImageClient(
         if (config.apiKey.isNotBlank()) header("Authorization", "Bearer ${config.apiKey}")
     }
 
-    private fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray {
+    /** 同一个账户的出图排队发（[NaiQueue]）：两张之间隔设置里的秒数，429 退避后重试一次。 */
+    private suspend fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
         val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), characters, config.tuning)
+        val apiKey = config.apiKey.trim()
         val request = Request.Builder()
             .url("${config.baseUrl.trimEnd('/')}/ai/generate-image")
-            .header("Authorization", "Bearer ${config.apiKey}")
+            .header("Authorization", "Bearer $apiKey")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        return http.newCall(request).execute().use { response ->
-            val bytes = response.body?.bytes() ?: ByteArray(0)
-            if (!response.isSuccessful) throw ImageException(httpError(response.code, String(bytes)))
-            ImageFormats.unzipImage(bytes) ?: throw ImageException("NovelAI 返回的压缩包里没有图片")
+        return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
+            http.newCall(request).execute().use { response ->
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (response.code == 429) throw NaiRateLimited(NovelAi.retryAfter(response.header("Retry-After")))
+                if (!response.isSuccessful) throw ImageException(NovelAi.error(response.code, String(bytes)))
+                ImageFormats.unzipImage(bytes) ?: throw ImageException("NovelAI 返回的压缩包里没有图片")
+            }
+        }
+    }
+
+    /**
+     * NovelAI 账户剩余 Anlas（官方 GET /user/subscription，固定额度加购买额度）。
+     * Key 为空、401 给简短的话；官方出图域名会换成 api.novelai.net 去查，反代地址照用。
+     */
+    suspend fun novelAiAnlas(baseUrl: String, apiKey: String): Int = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw ImageException(NovelAi.NO_KEY)
+        val request = Request.Builder()
+            .url(NovelAi.accountBase(baseUrl) + "/user/subscription")
+            .header("Authorization", "Bearer $key")
+            .get()
+            .build()
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            when {
+                response.code == 401 -> throw ImageException("API Key 无效（401）")
+                !response.isSuccessful -> throw ImageException(httpError(response.code, text).take(120))
+                else -> NovelAi.anlas(text) ?: throw ImageException("返回里没有 Anlas")
+            }
         }
     }
 

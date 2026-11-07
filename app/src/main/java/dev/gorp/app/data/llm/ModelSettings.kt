@@ -227,6 +227,7 @@ class ModelSettings(context: Context) {
                                         put("sampler", model.tuning.sampler)
                                         put("quality", model.tuning.quality)
                                         put("uc", model.tuning.uc.name)
+                                        put("interval", model.tuning.interval)
                                     }
                                     model.reasoning?.let { put("reasoning", it.name) }
                                     put("contextSize", model.contextSize)
@@ -275,6 +276,7 @@ class ModelSettings(context: Context) {
                             sampler = model.text("sampler").orEmpty(),
                             quality = (model["quality"] as? JsonPrimitive)?.booleanOrNull ?: true,
                             uc = dev.gorp.app.data.image.NaiUc.of(model.text("uc")),
+                            interval = (model["interval"] as? JsonPrimitive)?.intOrNull ?: dev.gorp.app.data.image.NovelAi.DEFAULT_INTERVAL,
                         ),
                     )
                 },

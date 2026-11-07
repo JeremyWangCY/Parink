@@ -166,7 +166,7 @@ data class Service(
                 api = api,
                 baseUrl = baseUrl.trimEnd('/'),
                 model = model.model,
-                apiKey = apiKey,
+                apiKey = apiKey.trim(),
                 size = model.size,
                 style = model.style,
                 workflow = model.workflow,

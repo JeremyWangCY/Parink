@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material3.Checkbox
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.image.ImageApi
+import dev.gorp.app.data.image.ImageClient
+import dev.gorp.app.data.image.NovelAi
 import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.llm.ModelCatalog
 import dev.gorp.app.data.llm.ModelKind
@@ -213,6 +216,10 @@ private fun ModelEditor(
     var model by remember { mutableStateOf(saved ?: ServiceModel(model = "")) }
     var contextSize by remember { mutableStateOf(model.contextSize.takeIf { it > 0 }?.toString().orEmpty()) }
     var maxTokens by remember { mutableStateOf(model.maxTokens.toString()) }
+    // NovelAI：两张图的间隔（防 429）和账户剩余 Anlas
+    var intervalText by remember { mutableStateOf(model.tuning.interval.takeIf { it > 0 }?.toString().orEmpty()) }
+    var anlas by remember { mutableStateOf<String?>(null) }
+    var anlasLoading by remember { mutableStateOf(false) }
     var cfgText by remember { mutableStateOf(model.tuning.cfg.takeIf { it > 0 }?.toString().orEmpty()) }
     val extra = remember { mutableStateListOf<String>() }
     var showKey by remember { mutableStateOf(false) }
@@ -280,7 +287,7 @@ private fun ModelEditor(
                 Field("地址", connection.baseUrl, { connection = connection.copy(baseUrl = it) }, KeyboardType.Uri)
                 FilledField(
                     value = connection.apiKey,
-                    onValueChange = { connection = connection.copy(apiKey = it) },
+                    onValueChange = { connection = connection.copy(apiKey = it.trim()) },
                     label = { Text(if (vendor.needsKey) "API Key" else "API Key（可留空）") },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -381,7 +388,35 @@ private fun ModelEditor(
                             Panel {
                                 SwitchRow("质量词", model.tuning.quality, first = true) { model = model.copy(tuning = model.tuning.copy(quality = it)) }
                                 SegmentRow("负面预设", model.tuning.uc, NaiUc.entries.map { it to it.label }) { model = model.copy(tuning = model.tuning.copy(uc = it)) }
+                                GroupRow(
+                                    "剩余 Anlas",
+                                    subtitle = anlas ?: "点右边刷新",
+                                    trailing = {
+                                        IconButton(
+                                            enabled = !anlasLoading,
+                                            onClick = {
+                                                anlasLoading = true
+                                                scope.launch {
+                                                    anlas = runCatching { ImageClient().novelAiAnlas(connection.baseUrl, connection.apiKey) }
+                                                        .fold({ "%,d".format(it) }, { it.message ?: "查询失败" })
+                                                    anlasLoading = false
+                                                }
+                                            },
+                                        ) {
+                                            if (anlasLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            else Icon(Icons.Outlined.Refresh, contentDescription = "刷新余额")
+                                        }
+                                    },
+                                )
                             }
+                            Field(
+                                "出图间隔（秒）", intervalText,
+                                { text ->
+                                    intervalText = text.filter(Char::isDigit).take(2)
+                                    model = model.copy(tuning = model.tuning.copy(interval = intervalText.toIntOrNull()?.coerceAtMost(NovelAi.MAX_INTERVAL) ?: 0))
+                                },
+                                KeyboardType.Number, placeholder = NovelAi.DEFAULT_INTERVAL.toString(),
+                            )
                         }
                         if (api == ImageApi.NOVELAI || api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

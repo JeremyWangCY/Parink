@@ -32,6 +32,7 @@ enum class NaiUc(val label: String, val index: Int) {
 /**
  * 各后端自己的出图参数，0 / 空表示用后端默认值：
  * [steps] [cfg] [sampler] 给 SD WebUI、ComfyUI 内置流程和 NovelAI；[quality] [uc] 只给 NovelAI。
+ * [interval] 是 NovelAI 同一账户两张图之间至少隔的秒数（防 429），0 用默认。
  */
 data class ImageTuning(
     val steps: Int = 0,
@@ -39,6 +40,7 @@ data class ImageTuning(
     val sampler: String = "",
     val quality: Boolean = true,
     val uc: NaiUc = NaiUc.HEAVY,
+    val interval: Int = NovelAi.DEFAULT_INTERVAL,
 )
 
 /**
