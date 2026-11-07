@@ -244,6 +244,8 @@ class InitFlow(
             var current = best
             var regexAccepted = emptyList<JsonElement>()
             val applied = mutableListOf<String>()
+            // 采纳了的每一步原样记下：复核冒出新问题时按步重放，只退回引出新问题的那几步。
+            val steps = mutableListOf<JsonObject>()
             val tries = mutableListOf<FixTry>()
             // 目标（哪一类的哪一项）→ 最近一次没过校验的原因；后来改对了就去掉。
             val pending = linkedMapOf<String, Rejected>()
@@ -259,15 +261,20 @@ class InitFlow(
                 current = result.run
                 regexAccepted = result.regexDecisions
                 applied += result.changes
+                steps += patch
                 pending -= target
                 return "已采纳：" + result.changes.joinToString("；")
             }
             var note: String? = null
             var invalid: String? = null
             try {
-                note = work(Step.VERIFY, Workbench.fixTask(card, contract, run, failed, entries, preset), shared + fixTools(::apply), maxCalls = Workbench.FIX_CALLS, budget = Workbench.FIX_BUDGET) { reply ->
-                    ((runCatching { parseJson(reply) }.getOrNull() as? JsonObject)?.get("note") as? JsonPrimitive)?.contentOrNull ?: reply.trim().take(NOTE_LIMIT)
-                }.takeIf(String::isNotBlank)
+                val (said, edits) = work(Step.VERIFY, Workbench.fixTask(card, contract, run, failed, entries, preset), shared + fixTools(::apply), maxCalls = Workbench.FIX_CALLS, budget = Workbench.FIX_BUDGET) { reply ->
+                    val obj = runCatching { parseJson(reply) }.getOrNull() as? JsonObject
+                    ((obj?.get("note") as? JsonPrimitive)?.contentOrNull ?: reply.trim().take(NOTE_LIMIT)) to (obj?.get("edits") as? JsonArray).orEmpty()
+                }
+                note = said.takeIf(String::isNotBlank)
+                // 工具次数用完、还没来得及提交的改动写在最终 JSON 的 edits 里：照工具一样逐项校验、套上。
+                edits.filterIsInstance<JsonObject>().forEach { apply("收尾 ${it.keys.firstOrNull().orEmpty()}", it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -286,10 +293,38 @@ class InitFlow(
                 break
             }
             run = current.copy(log = trace.log, issues = trace.issues)
-            val review = verify()
+            var review = verify()
+            // 逐项保留：修好的项留着；复核冒出的新未过项里程序检查能复现的，按步重放、退回引出它的那几步，再复核一次。
+            // 程序复现不了的（模型评审新提的）留给下一轮当目标。
+            val reverted = mutableListOf<String>()
+            val fresh = newlyFailing(failed, review)
+            val watch = fresh intersect Workbench.checks(card, inventory, run, preset).filter { !it.pass }.map { it.item }.toSet()
+            if (fixedItems(failed, review).isNotEmpty() && watch.isNotEmpty()) {
+                data class State(val run: Run, val regex: List<JsonElement>, val changes: List<String>)
+                val (replayed, dropped) = replay(
+                    State(best.copy(log = trace.log, issues = trace.issues), emptyList(), emptyList()), steps,
+                    apply = { state, step ->
+                        val result = Workbench.fix(step, state.run, entries, originalRegex, best.regex ?: originalRegex, state.regex, preset, originalOpenings)
+                        if (result.changes.isEmpty()) null else State(result.run, result.regexDecisions, state.changes + result.changes)
+                    },
+                    failing = { state -> Workbench.checks(card, inventory, state.run, preset).filter { !it.pass }.map { it.item }.toSet() },
+                    watch = watch,
+                )
+                if (dropped.isNotEmpty()) {
+                    reverted += dropped.map { step -> step.keys.joinToString("、") + "：" + step.toString().take(REVERT_PREVIEW) }
+                    applied.clear()
+                    applied += replayed.changes
+                    run = replayed.run.copy(log = run.log, issues = run.issues)
+                    review = verify()
+                }
+            }
             val after = review.count { !it.pass }
-            val kept = after < failed.size
+            val fixedNow = fixedItems(failed, review)
+            val kept = after < failed.size || fixedNow.isNotEmpty()
             val changes = applied.joinToString("；") + note?.let { "\n$it" }.orEmpty() +
+                fixedNow.takeIf { it.isNotEmpty() && after >= failed.size }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
+                newlyFailing(failed, review).takeIf { it.isNotEmpty() }?.let { "\n新冒出（留给下一轮）：" + it.joinToString("、") }.orEmpty() +
+                reverted.takeIf { it.isNotEmpty() }?.let { "\n退回（引出了新的未过项）：" + it.joinToString("；") }.orEmpty() +
                 rejected.takeIf { it.isNotEmpty() }?.let { list -> "\n丢掉：" + list.joinToString("；") { "${it.part} ${it.name}（${it.error}）" } }.orEmpty()
             val record = Fix(
                 failed.size, after, changes, kept,
@@ -368,6 +403,32 @@ class InitFlow(
         const val EXTRA_LIMIT = 8
         private const val ANALYSIS_MIN = 200
         private const val NOTE_LIMIT = 300
+        private const val REVERT_PREVIEW = 120
+
+        /** 回修前没过、复核后过了的项（按验收项名比）。 */
+        fun fixedItems(before: List<Check>, after: List<Check>): Set<String> =
+            before.filter { !it.pass }.map { it.item }.toSet() - after.filter { !it.pass }.map { it.item }.toSet()
+
+        /** 回修前没有（或过了）、复核后没过的项。 */
+        fun newlyFailing(before: List<Check>, after: List<Check>): Set<String> =
+            after.filter { !it.pass }.map { it.item }.toSet() - before.filter { !it.pass }.map { it.item }.toSet()
+
+        /**
+         * 按顺序重放回修的每一步：某一步套上后 [failing] 多出了 [watch] 里的项，就跳过这一步（退回），其余照套。
+         * [apply] 返回 null 表示这一步套不上，也算跳过。返回最后的状态和退回的步。
+         */
+        fun <T, S> replay(start: T, steps: List<S>, apply: (T, S) -> T?, failing: (T) -> Set<String>, watch: Set<String>): Pair<T, List<S>> {
+            var state = start
+            var base = failing(start) intersect watch
+            val dropped = mutableListOf<S>()
+            steps.forEach { step ->
+                val next = apply(state, step)
+                val now = next?.let { failing(it) intersect watch }
+                if (next == null || now == null || (now - base).isNotEmpty()) dropped += step
+                else { state = next; base = now }
+            }
+            return state to dropped
+        }
 
         /** 固定验收清单：按卡的特征（世界书、MVU、正则、开场白、EJS、聊天预设）选，模型只能在这之外补本卡特有的。 */
         fun fixedAccept(card: CharacterCard, preset: Preset?, template: List<Sheet>): List<String> = buildList {
@@ -593,7 +654,7 @@ class InitFlow(
             }
             if (preset != null) {
                 append("\n二、tune（预设调整对象）\n")
-                append(Workbench.tuneTask(preset, heuristic).replace("只输出 JSON：", "格式："))
+                append(Workbench.tuneTask(preset, heuristic, PresetTune.foreign(preset, card)).replace("只输出 JSON：", "格式："))
                 append("程序会查：文风 1～3 个且默认开的在其中、每个互斥组至少两个选项且恰好开一个、正则跟着开关、人称已定。\n")
             }
             if (drafts != null) {
@@ -625,7 +686,7 @@ class InitFlow(
             }
             val tune = preset?.let { chat ->
                 val raw = obj["tune"] ?: run { errors += "缺 tune"; return@let null }
-                runCatching { PresetTune.decide(raw, chat, heuristic) }.onSuccess { salvage.tune = it }.getOrElse { errors += "tune：${it.message}"; null }
+                runCatching { PresetTune.decide(raw, chat, heuristic, PresetTune.foreign(chat, card)) }.onSuccess { salvage.tune = it }.getOrElse { errors += "tune：${it.message}"; null }
             }
             val openings = drafts?.let { all ->
                 val part = mutableListOf<String>()

@@ -65,6 +65,9 @@ object BookEdits {
                     if ((fields["content"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) errors += "新增条目缺 content"
                     if ((fields["comment"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) errors += "新增条目缺 comment"
                     if (needsKeys(fields, null)) errors += "新增条目「${(fields["comment"] as? JsonPrimitive)?.contentOrNull}」不是常驻，要给 keys"
+                    (fields["content"] as? JsonPrimitive)?.contentOrNull?.let(EjsCheck::problem)?.let {
+                        errors += "新增条目「${(fields["comment"] as? JsonPrimitive)?.contentOrNull}」的 EJS 编译不过：$it"
+                    }
                     Edit("add", fields = fields, reason = reason)
                 }
                 "edit", "drop" -> {
@@ -78,6 +81,10 @@ object BookEdits {
                         if (special(entry.comment) && (fields["enabled"] as? JsonPrimitive)?.booleanOrNull == false) errors += "$name 是变量规则，不能关"
                         if (comment != null && special(entry.comment) && prefix(entry.comment) != prefix(comment)) errors += "$name 名字里的 ${prefix(entry.comment)} 前缀不能去掉"
                         if (needsKeys(fields, entry)) errors += "$name 改完不是常驻却没有 keys"
+                        // 原文能编译、改完括号对不上：多半是删段落时把 `<% } %>` 一起删了，运行时会整条降级成静态文字。
+                        val content = (fields["content"] as? JsonPrimitive)?.contentOrNull
+                        val broken = content?.let(EjsCheck::problem)
+                        if (broken != null && EjsCheck.problem(entry.content) == null) errors += "$name 改后的 EJS 编译不过：$broken。对照原文把 `<% if (…) { %>` 和 `<% } %>` 配齐"
                     }
                     Edit(action, index, entry.comment, entry.content.hashCode(), if (action == "drop") JsonObject(emptyMap()) else fields, reason)
                 }

@@ -116,7 +116,19 @@ class Workbench(
     data class Inventory(val type: String, val facts: List<String>, val markers: List<String> = emptyList())
 
     @Serializable
-    data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "", val review: String = "")
+    data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "", val review: String = "") {
+        /** 段首重复的标签（「填表：填表：…」）并成一个：模型改段时常把原段首连同新写的一起留下。 */
+        fun deduped() = copy(plan = dedupe(plan), write = dedupe(write), update = dedupe(update), summary = dedupe(summary), review = dedupe(review))
+
+        companion object {
+            private val REPEATED_LABEL = Regex("""^(\s*[^\s：:]{1,8}[：:])(?:\s*\1)+""")
+
+            fun dedupe(text: String): String {
+                val match = REPEATED_LABEL.find(text) ?: return text
+                return match.groupValues[1] + text.substring(match.range.last + 1)
+            }
+        }
+    }
 
     /**
      * 在跑的活（初始化或改造）。正常结束、出错、用户停下都会删掉；进程被杀（覆盖安装、系统回收）时来不及删，
@@ -966,7 +978,9 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
 - edit_regex：改、删或新增一条正则（同正则那步的一条决定；序号按回修前的正则算）；
 - edit_tune：改预设调整（文风、互斥组、人称、思考块，只写要改的项；id 见可选项，程序会让每组恰好开一个、正则跟着开关）；
 - edit_opening：整理一个开场白的格式（给整篇；剧情文字和原卡逐字一致，不能留旧标签，正文要有 <content> 块）。
-都改完、或者改不了，就直接回复 JSON，不再调工具：{"note":"一句话：改了什么，哪些改不了、为什么"}""",
+都改完、或者改不了，就直接回复 JSON，不再调工具：{"note":"一句话：改了什么，哪些改不了、为什么"}
+工具次数用完了还有没提交的改动，放进同一个 JSON 的 edits 数组，每项是一个改动对象，程序照样逐项校验套上：
+{"note":"…","edits":[{"guidance":{"update":"整段新文字"}},{"book":[{"index":3,"action":"edit","content":"…"}]},{"regex":[…]},{"sheets":[…]},{"tune":{…}},{"openings":{"开场白 id":"整篇"}}]}""",
             )
         }
 
@@ -1020,7 +1034,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
                     out = out.copy(
                         guidance = Guidance(
                             fields["plan"] ?: old.plan, fields["write"] ?: old.write, fields["update"] ?: old.update, fields["summary"] ?: old.summary, fields["review"] ?: old.review,
-                        ),
+                        ).deduped(),
                     )
                     changes += "阶段要求：" + fields.keys.joinToString("、")
                 }
@@ -1349,6 +1363,13 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 add(Check("预设人称已设置", tune.person != null, "没定默认人称".takeIf { tune.person == null }.orEmpty()))
                 val left = PresetTune.thinkLeftovers(PresetTune.apply(preset, tune), tune.think)
                 add(Check("预设思考块已统一成 <think>", left.isEmpty(), left.joinToString(" ").takeIf { left.isNotEmpty() }?.let { "还有：$it" }.orEmpty()))
+                // 预设里给别的卡写的条目（本卡没有的人名）还开着：每楼都会照着输出。
+                val foreign = PresetTune.foreign(PresetTune.apply(preset, tune), card)
+                val names = preset.prompts.associate { it.identifier to it.name }
+                add(Check("预设里没开着别的卡专属的条目", foreign.isEmpty(), foreign.entries.joinToString("；") { (id, who) -> "「${names[id] ?: id}」提到 ${who.joinToString("、")}" }))
+                // 并层没并干净（外层和内层之间隔着文字之类）时开闭会对不上：逐条数。
+                val unbalanced = PresetTune.thinkUnbalanced(PresetTune.apply(preset, tune))
+                add(Check("每个预设条目 <think> 开闭配对", unbalanced.isEmpty(), unbalanced.joinToString("、", "对不上：").takeIf { unbalanced.isNotEmpty() }.orEmpty()))
             }
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
@@ -1391,6 +1412,12 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
             val texts = listOfNotNull(guidance?.plan, guidance?.write, guidance?.update, guidance?.summary, guidance?.review) +
                 book?.entries.orEmpty().filterIndexed { index, entry -> entry.enabled && (index in rewritten || index >= before) }.map { it.content }
             val old = Tags.leftovers(texts.joinToString("\n"))
+            // 改过或新增的 EJS 条目括号配对（原文本来就对不上的不算）：不配对时运行时整条降级成静态文字。
+            val ejs = book?.entries.orEmpty().withIndex().filter { (index, entry) ->
+                (index in rewritten || index >= before) && EjsCheck.problem(entry.content) != null &&
+                    card.book?.entries?.getOrNull(index)?.let { EjsCheck.problem(it.content) == null } != false
+            }
+            add(Check("改过的 EJS 条目能编译", ejs.isEmpty(), ejs.joinToString("；") { (index, entry) -> "#$index「${entry.comment}」${EjsCheck.problem(entry.content)}" }))
             add(Check("阶段要求和世界书用统一标签", old.isEmpty(), old.joinToString(" ").takeIf { old.isNotEmpty() }?.let { "还有旧标签：$it" }.orEmpty()))
             val write = guidance?.write.orEmpty()
             // 候选行动改由填表那一趟产出（见「一轮的五段」），正文不再要求输出 <options>，这里只查正文标签。
@@ -1616,7 +1643,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 else if (value.length > limit * 3 / 2) errors += "$key ${value.length} 字，太长（上限 $limit 字）"
                 return value
             }
-            val result = Guidance(text("plan", GUIDE_LONG), text("write", GUIDE_LONG), text("update", GUIDE_SHORT), text("summary", GUIDE_SHORT), text("review", GUIDE_SHORT))
+            val result = Guidance(text("plan", GUIDE_LONG), text("write", GUIDE_LONG), text("update", GUIDE_SHORT), text("summary", GUIDE_SHORT), text("review", GUIDE_SHORT)).deduped()
             if (PERSON_WORDS.containsMatchIn(result.write) && PresetTune.PERSON_MACRO !in result.write) {
                 errors += "write 写死了人称：人称写 ${PresetTune.PERSON_MACRO}，程序按卡设置换"
             }
@@ -1629,14 +1656,19 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
         private val PERSON_WORDS = Regex("第[一二三]人称")
 
         /** 给模型的预设调整任务：条目目录（名字 + 开头）、程序的初步判断。结构分析在共享前缀里。 */
-        internal fun tuneTask(preset: Preset, heuristic: PresetTune?) = buildString {
+        internal fun tuneTask(preset: Preset, heuristic: PresetTune?, foreign: Map<String, List<String>> = emptyMap()) = buildString {
             append("调整这张卡要用的正文预设「${preset.name}」。只定开关和改名，预设文件不改；按结构分析里卡的题材、基调、写法判断，效果第一。\n")
             append("1. 文风：从条目里选最适合这张卡的 1～3 个文风条目放进 styles，默认开的那一个写在 style，styleWhy 一句话；只看内容合不合这张卡，不看名字；\n")
             append("2. 互斥组：几选一的条目（吐槽、弹幕、小剧场这类附加内容，或标明互斥的）每组列出 options（条目 id），chosen 是默认开的一个，why 一句话；没有就给空数组；\n")
             append("3. 人称：正文默认用哪个人称（person 写「第一人称」「第二人称」「第三人称」之一），personWhy 按开场白和卡的写法说明；\n")
             append("4. 思考块：预设里要求先思考再写的包裹标签一律统一成 <think>；常见的 ${PresetTune.THINK_TAGS.joinToString("、")} 程序已经会改，think 里只列别的还要改成 <think> 的旧标签名，没有就空数组。\n")
+            append("5. 别的卡专属：预设作者给某部作品、某张卡写的条目（思考步骤、备忘块、改写规则里出现本卡没有的人名、作品名或专属标签，如「{{user}} 不是某某」「某某的备忘」），对这张卡要关，放进 off（条目 id），offWhy 一句话；程序疑似的会自动关，确属本卡、要留的放进 keep。\n")
+            if (foreign.isNotEmpty()) {
+                val names = preset.prompts.associate { it.identifier to it.name }
+                append("   程序疑似：").append(foreign.entries.joinToString("；") { (id, who) -> "$id「${names[id]}」（${who.joinToString("、")}）" }).append('\n')
+            }
             append("下面的「初步判断」是程序按字面匹配猜的，容易认错，只当参考，不对就改。拿不准的条目用 read_part 读全文。\n")
-            append("只输出 JSON：{\"styles\":[\"id\"],\"style\":\"id\",\"styleWhy\":\"…\",\"groups\":[{\"name\":\"…\",\"options\":[\"id\",\"id\"],\"chosen\":\"id\",\"why\":\"…\"}],\"person\":\"第三人称\",\"personWhy\":\"…\",\"think\":[]}\n")
+            append("只输出 JSON：{\"styles\":[\"id\"],\"style\":\"id\",\"styleWhy\":\"…\",\"groups\":[{\"name\":\"…\",\"options\":[\"id\",\"id\"],\"chosen\":\"id\",\"why\":\"…\"}],\"person\":\"第三人称\",\"personWhy\":\"…\",\"think\":[],\"off\":[],\"offWhy\":\"…\",\"keep\":[]}\n")
             append("\n【条目目录】（id「名字」 角色 · 开/关 · 开头）\n")
             preset.prompts.filter { !it.marker && it.content.isNotBlank() }.forEach { item ->
                 append("${item.identifier}「${item.name}」 ${item.role} · ${if (item.enabled) "开" else "关"} · ${item.content.replace('\n', ' ').take(TUNE_PREVIEW)}\n")
@@ -1669,6 +1701,12 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 append('\n')
                 append("思考块：改写 ${tune.rewrites.size} 个条目、${tune.regexFind.size} 条正则统一成 <think>")
                 if (tune.think.isNotEmpty()) append("，另外改名：${tune.think.joinToString("、")}")
+                val grouped = tune.styles.toSet() + tune.groups.flatMap { group -> group.options.map { it.entry } }
+                val off = tune.entries.filter { (id, on) -> !on && id !in grouped && preset?.prompts?.firstOrNull { it.identifier == id }?.let { it.enabled && !PresetTune.isStyle(it) } == true }.keys
+                if (off.isNotEmpty()) {
+                    append("\n关掉别的卡专属：${off.joinToString("、") { name(it) }}")
+                    tune.why[PresetTune.FOREIGN]?.let { append("（$it）") }
+                }
                 val problems = preset?.let { PresetTune.problems(tune, it) }.orEmpty()
                 if (problems.isNotEmpty()) append("\n程序校验：${problems.joinToString("；")}")
             }

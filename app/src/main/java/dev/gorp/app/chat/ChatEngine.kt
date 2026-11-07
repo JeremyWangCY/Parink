@@ -818,7 +818,7 @@ class ChatEngine(
                 val planned = if (setup.plan.enabled) plan(chatId, card, setup, turns, history, recall, guide(setup.plan, profile?.plan, personOf(setup, profile, card)), listOfNotNull(threads?.note(), rewrite, pluginNotes).joinToString("\n\n").ifBlank { null }, tools, pluginTools, world, recallOn = recallOn) else null
                 val plan = planned?.text
                 // 构思召回的行和本轮扫到的绿灯合并：召回的另起一段（既定事实），表格那段跳过它们，同一行只给一次。
-                val recalled = Recall.of(planned?.recall, lights)
+                val recalled = Recall.of(planned, lights)
                 if (recalled.unknown.isNotEmpty()) Log.w(TAG, "构思召回里认不出：${recalled.unknown.joinToString("、")}")
                 // 召回没写、写了空的、认出几条：每轮都打一行，召回栏没出现时才分得清是哪种。
                 planned?.let { Recall.report(recallOn, it.recall, recalled) }?.let { Log.i(TAG, it) }

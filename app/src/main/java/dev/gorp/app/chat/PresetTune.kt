@@ -100,11 +100,50 @@ data class PresetTune(
             for (tag in THINK_TAGS + extra) out = out.replace(Regex("""<(/?)\s*${Regex.escape(tag)}\s*>""", RegexOption.IGNORE_CASE), "<$1think>")
             if (out == text) return text
             // 外层已经包了 <think>、里面还套着旧标签的，改名后会叠成两层：并成一层。
-            return out.replace(NESTED_OPEN, "<think>").replace(NESTED_CLOSE, "</think>")
+            return flattenThink(out)
         }
 
-        private val NESTED_OPEN = Regex("""<think>(\s*<think>)+""", RegexOption.IGNORE_CASE)
-        private val NESTED_CLOSE = Regex("""</think>(\s*</think>)+""", RegexOption.IGNORE_CASE)
+        private val THINK_TAG = Regex("""<(/?)think>""", RegexOption.IGNORE_CASE)
+
+        /**
+         * 套在另一对 `<think>…</think>` 里面的整对去掉标签、留下内文。开闭按栈配对，所以外层和内层之间隔着说明文字
+         * （「思考需用 … 包裹」⏎ `<think>步骤…</think>` ⏎ `</think>`）也能并；中间只有空白的空对（「用<think></think>包裹」这种提及）
+         * 不动；配不上对的标签原样留着，交给 [thinkUnbalanced] 报。
+         */
+        fun flattenThink(text: String): String {
+            val tags = THINK_TAG.findAll(text).toList()
+            val stack = ArrayDeque<Int>()
+            val pairs = mutableListOf<Pair<Int, Int>>()
+            tags.forEachIndexed { index, tag ->
+                if (tag.groupValues[1].isEmpty()) stack.addLast(index) else stack.removeLastOrNull()?.let { pairs += it to index }
+            }
+            fun empty(pair: Pair<Int, Int>) = text.substring(tags[pair.first].range.last + 1, tags[pair.second].range.first).isBlank()
+            val real = pairs.filterNot(::empty)
+            fun gap(from: Int, to: Int) = text.substring(tags[from].range.last + 1, tags[to].range.first)
+            // 去掉的开标签紧跟在另一个开标签后面（闭标签紧挨着下一个闭标签）时，中间的空白一起去掉。
+            fun open(index: Int) = tags[index].range.let { range ->
+                if (index > 0 && tags[index - 1].groupValues[1].isEmpty() && gap(index - 1, index).isBlank()) tags[index - 1].range.last + 1..range.last else range
+            }
+            fun close(index: Int) = tags[index].range.let { range ->
+                if (index < tags.lastIndex && tags[index + 1].groupValues[1].isNotEmpty() && gap(index, index + 1).isBlank()) range.first until tags[index + 1].range.first else range
+            }
+            val drop = real.filter { inner -> real.any { outer -> outer.first < inner.first && inner.second < outer.second } }
+                .flatMap { listOf(open(it.first), close(it.second)) }.sortedBy { it.first }
+            if (drop.isEmpty()) return text
+            return buildString {
+                var at = 0
+                drop.forEach { range -> append(text, at, range.first); at = range.last + 1 }
+                append(text, at, text.length)
+            }
+        }
+
+        /** 启用的条目里 `<think>` 开闭对不上的（开的和闭的个数不同，或先闭后开），返回条目名。 */
+        fun thinkUnbalanced(tuned: Preset): List<String> = tuned.prompts.filter { it.enabled && !it.marker }.filter { item ->
+            var depth = 0
+            var bad = false
+            THINK_TAG.findAll(item.content).forEach { tag -> depth += if (tag.groupValues[1].isEmpty()) 1 else -1; if (depth < 0) bad = true }
+            bad || depth != 0
+        }.map { it.name.ifBlank { it.identifier } }
 
         /** 正则 find 里的思考标签名也换掉（只换标签名，不动正则结构）。 */
         fun unifyThinkRegex(find: String, extra: List<String> = emptyList()): String {
@@ -137,6 +176,36 @@ data class PresetTune(
             val words = (item.name + item.content.take(400)).windowed(2).filter { w -> w.all { it.isLetter() } }.toSet()
             return words.count { it in corpus }
         }
+
+        /**
+         * 预设里像是给别的卡写的条目：开着的条目（名字和内容，已套上改写）里有本卡设定里找不到的专有人名。
+         * 程序只认两种写法，宁漏不错：「{{user}} 不是/并非 X」，和「X 的备忘/日记/手账/笔记/心声/独白」（多半配着 `<xxx_memo>` 这类专属标签）。
+         * 返回条目 id → 认出的名字。
+         */
+        fun foreign(preset: Preset, card: CharacterCard): Map<String, List<String>> {
+            val corpus = corpus(card)
+            return preset.prompts.filter { it.enabled && !it.marker && it.content.isNotBlank() }.mapNotNull { item ->
+                val text = item.name + "\n" + item.content
+                val names = (NOT_USER.findAll(text) + OWNED.findAll(text)).map { it.groupValues[1] }
+                    .mapNotNull { name -> name.takeIf { it !in GENERIC_PEOPLE && name.windowed(2).none { w -> w in GENERIC_PEOPLE } } }
+                    .filter { name -> name.length >= 2 && (2..name.length).none { name.takeLast(it) in corpus } }
+                    .map { it.takeLast(3) }.distinct().toList()
+                names.takeIf { it.isNotEmpty() }?.let { item.identifier to it }
+            }.toMap()
+        }
+
+        /** 本卡所有设定文字（名字、描述、开场白、示例、世界书），找专有名用。 */
+        private fun corpus(card: CharacterCard): String = (
+            listOf(card.name, card.description, card.personality, card.scenario, card.firstMes, card.mesExample, card.systemPrompt, card.postHistoryInstructions, card.creatorNotes) +
+                card.tags + card.alternateGreetings + card.openings.map { it.text } +
+                card.book?.entries.orEmpty().flatMap { listOf(it.comment, it.content) + it.keys + it.secondaryKeys }
+            ).joinToString("\n")
+
+        private val NOT_USER = Regex("""\{\{user\}\}\s*(?:不是|并非|而非|不等于)\s*[「『“"]?([\u4e00-\u9fff]{2,5})""")
+        private val OWNED = Regex("""([\u4e00-\u9fff]{2,4})的(?:备忘|日记|手账|笔记|心声|独白)""")
+
+        /** 「X 的备忘」里不算专有名的泛称。 */
+        private val GENERIC_PEOPLE = setOf("主角", "角色", "玩家", "用户", "作者", "旁白", "叙述", "叙事", "内心", "自己", "人物", "对方", "女主", "男主", "配角", "我们", "你们", "他们", "她们", "大家", "今天", "当前", "本轮", "每轮")
 
         /** 找互斥组：同一前缀下两条以上、前缀带「互斥」之类字样；或者名字里是吐槽、弹幕这类附加内容的两条以上。 */
         fun groups(preset: Preset): List<Pair<String, List<Preset.Item>>> {
@@ -188,7 +257,7 @@ data class PresetTune(
          * 每个互斥组至少两个选项、默认开的在组里，一个条目只进一组；套上之后每组恰好开一个、正则跟着开关。不合格就抛错交回模型。
          * 选项对应的正则沿用字面匹配（[heuristic]）认出来的，新组按 [regexFor] 找。
          */
-        fun decide(element: JsonElement, preset: Preset, heuristic: PresetTune?): PresetTune {
+        fun decide(element: JsonElement, preset: Preset, heuristic: PresetTune?, foreign: Map<String, List<String>> = emptyMap()): PresetTune {
             val obj = element as? JsonObject ?: throw IllegalArgumentException("应是 JSON 对象")
             val items = preset.prompts.filter { !it.marker }.associateBy { it.identifier }
             val errors = mutableListOf<String>()
@@ -227,6 +296,12 @@ data class PresetTune(
             if (person == null) errors += "person 要写「第一人称」「第二人称」「第三人称」之一"
             val think = ids("think").map { it.trim('<', '>', '/', ' ') }.filter { it.isNotEmpty() && !it.equals("think", ignoreCase = true) && it !in THINK_TAGS }
             think.filterNot { TAG_NAME.matches(it) }.forEach { errors += "think 里的「$it」不是标签名" }
+            // 别的卡专属的条目：模型列的 off，加上程序认出来、模型没在 keep 里说留的（[foreign]）。文风和互斥组的选项归它们自己管。
+            val inGroups = groups.flatMap { group -> group.options.map { it.entry } }.toSet()
+            val keep = ids("keep").toSet()
+            val off = (ids("off").filter { known(it, "off") } + foreign.keys.filter { it in items && it !in keep }).distinct()
+            off.filter { it in styles || it in inGroups }.forEach { errors += "「${items[it]?.name}」是文风或互斥组的选项，要关就别选它，不用放进 off" }
+            text("offWhy").takeIf(String::isNotEmpty)?.let { why[FOREIGN] = it }
             if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
 
             val rewrites = preset.prompts.filter { !it.marker }.mapNotNull { item ->
@@ -234,7 +309,7 @@ data class PresetTune(
             }.toMap()
             val regexFind = preset.scripts.mapNotNull { script -> unifyThinkRegex(script.find, think).takeIf { it != script.find }?.let { script.name to it } }.toMap()
             // 字面匹配认成文风、模型没选的，一并关掉：文风只开一个。
-            val entries = (styleItems + styles).distinct().associateWith { it == style }
+            val entries = (styleItems + styles).distinct().associateWith { it == style } + off.associateWith { false }
             val tune = PresetTune(entries, rewrites, emptyMap(), regexFind, listOf(style).filter { it in styles } + (styles - style), groups, person, think, why).linked()
             val broken = problems(tune, preset).filterNot { it.endsWith(NO_REGEX) }
             if (broken.isNotEmpty()) throw IllegalArgumentException("套上之后：" + broken.joinToString("；"))
@@ -328,6 +403,9 @@ data class PresetTune(
         }
 
         private const val NO_REGEX = "没有对应的正则"
+
+        /** [why] 里关掉别的卡专属条目的理由。 */
+        const val FOREIGN = "别的卡"
         /** 标签名：字母或下划线开头；预设里常见 `konatan_planning~` 这种带 ~ 的，也认。 */
         private val TAG_NAME = Regex("""[\p{L}_][\p{L}\p{N}_~-]*""")
 

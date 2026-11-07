@@ -77,7 +77,11 @@ object Recall {
             result.unknown.takeIf { it.isNotEmpty() }?.joinToString("、", "；认不出：").orEmpty()
     }
 
+    /** 从构思的整段回复里取 `<recall>` 再认表格行。 */
     fun of(reply: String?, entries: List<TableLights.Entry>): Result = resolve(parse(reply?.let(::tag)), entries)
+
+    /** [Stages.planned] 已经把 `<recall>` 的内文剥出来了（[Stages.Planned.recall]），直接认，不要再找一次标签。 */
+    fun of(planned: Stages.Planned?, entries: List<TableLights.Entry>): Result = resolve(parse(planned?.recall), entries)
 
     /** 给正文的一段：构思挑出来的记忆全文，按表合并。没有就是 null。 */
     fun note(result: Result): String? = TableLights.render(result.green.map { it.entry })?.let { "【相关记忆】下面这些是构思挑出来的相关记忆，是既定事实，自然地用上，别复述。\n$it" }
