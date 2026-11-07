@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,23 +65,28 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.Speed, contentDescription = null, tint = tones.faint, modifier = Modifier.size(14.dp))
-        Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(start = 6.dp))
+        // 一行放完：窄屏折成两行时像一段工程日志；放不下就省略，明细在点开的面板里。
+        Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false))
+        // 「›」：这行灰字能点开，不加箭头看不出来。
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "用量明细", tint = tones.faint, modifier = Modifier.size(16.dp))
     }
 }
 
 /** 各阶段明细：顶上一条按输入 token 分色的占比条，下面每阶段一行。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyList(), onDismiss: () -> Unit) {
+internal fun RoundSheet(round: Meter.Round, recalled: List<Recall.Item> = emptyList(), title: String = "本轮用量", onDismiss: () -> Unit) {
     val tones = LocalTones.current
     val palette = chartHues()
     val weight: (Meter.Stage) -> Float = { stage -> (if (round.counted) stage.input + stage.output else stage.millis.toInt()).toFloat() }
     val total = round.stages.sumOf { weight(it).toDouble() }.toFloat().coerceAtLeast(1f)
     BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Figure(round.requests.toString(), "请求", Modifier.weight(1f))
                 Figure(if (round.counted) tokens(round.input) else "—", "输入", Modifier.weight(1f))
+                Figure(if (round.counted) tokens(round.output) else "—", "输出", Modifier.weight(1f))
                 Figure(if (round.counted && round.input > 0) percent(round.cached, round.input) else "—", "缓存命中", Modifier.weight(1f))
                 Figure(seconds(round.millis), "总耗时", Modifier.weight(1f))
             }

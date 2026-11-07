@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
@@ -18,6 +18,10 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -75,6 +79,8 @@ import dev.gorp.app.chat.Swipes
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
@@ -321,6 +327,14 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         uri?.let(model::writeExport)
     }
 
+    // 工具箱只放「对上一楼能做的事」：配图、插件面板、剧本进度。页面级的动作（搜索、提示词、阅读排版、
+    // 卡设置、导出）全在顶栏 ⋮ 里——原来两边各七项、六项重复，用户得记住「配图在右下、摘要在右上」。
+    val tools = listOfNotNull(
+        Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { atLatest && generation == null && messages.any { it.role != "user" } },
+        Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
+        Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
+    )
+
     // 输入区的实际高度：脚本层要让开它。写死一个 dp 值永远差一点，改成量出来再给。
     var composerHeight by remember { mutableIntStateOf(0) }
     if (model.scripts.isNotEmpty()) model.scriptData()?.let { initial ->
@@ -338,12 +352,13 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 onBack = onBack,
                 actions = {
                     if (panels.isNotEmpty()) IconButton(onClick = { plugging = true }) { Icon(Icons.Outlined.Extension, contentDescription = "插件") }
+                    // 搜索是高频操作，从 ⋮ 提到顶栏，菜单也短一项。
+                    IconButton(onClick = { finding = true }) { Icon(Icons.Outlined.Search, contentDescription = "搜索正文") }
                     Box {
                         IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
                         // 十三项一列排下来，靠图标分不出类。按「看内容 / 读法 / 排查 / 带走 / 结构」分五段，
                         // 段间压一条发丝线——眼睛先落到段，再落到项，不用逐条念。
                         DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = Radius.md) {
-                            DropdownMenuItem(text = { Text("搜索正文") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { more = false; finding = true })
                             DropdownMenuItem(text = { Text("摘要") }, leadingIcon = { Icon(Icons.Outlined.Summarize, null) }, onClick = { more = false; peeking = "摘要" })
                             DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
                             DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
@@ -352,15 +367,17 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             DropdownMenuItem(text = { Text("阅读排版") }, leadingIcon = { Icon(Icons.Outlined.FormatSize, null) }, onClick = { more = false; readingLayout = true })
                             DropdownMenuItem(
                                 text = { Text(if (immersed) "退出阅读模式" else "阅读模式") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) },
+                                leadingIcon = { Icon(if (immersed) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, null) },
                                 onClick = { more = false; immersed = !immersed },
                             )
-                            if (scripted) DropdownMenuItem(text = { Text("剧本进度") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { more = false; reading = true })
+                            if (scripted) DropdownMenuItem(text = { Text("剧本进度") }, leadingIcon = { Icon(Icons.Outlined.Timeline, null) }, onClick = { more = false; reading = true })
                             MenuRule()
                             (if (atLatest) messages.lastOrNull { it.role != "user" } else null)?.let { last ->
                                 DropdownMenuItem(text = { Text("评审对照") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { more = false; reviewing = last })
-                                DropdownMenuItem(text = { Text("日志") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
+                                DropdownMenuItem(text = { Text("诊断") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
                             }
+                            // 用量原来只能点最新一楼下面那行灰字进；这里给个固定入口（同一个面板）。
+                            if (round != null) DropdownMenuItem(text = { Text("用量") }, leadingIcon = { Icon(Icons.Outlined.Speed, null) }, onClick = { more = false; stats = true })
                             DropdownMenuItem(text = { Text("卡设置") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) }, onClick = { more = false; configuring = true })
                             MenuRule()
                             DropdownMenuItem(text = { Text("导出对话") }, leadingIcon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = { more = false; model.prepareExport(exporter::launch) })
@@ -390,6 +407,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     running = running,
                     onSend = { askNotifications(); model.send() },
                     onStop = model::stop,
+                    tools = tools,
                     onTools = { toolbox = true },
                     onDice = { rolling = true },
                     web = webOn,
@@ -421,7 +439,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             state = list,
             reverseLayout = true,
             // 右侧多留 12dp：楼层导轨贴在屏幕右缘，不然它会压住用户气泡的圆角。
-            contentPadding = PaddingValues(16.dp, 12.dp, 28.dp, 24.dp),
+            // 底部（reverseLayout 下就是 bottom）留够「回到底部」浮钮的高度，末尾一行不被它压住。
+            contentPadding = PaddingValues(16.dp, 12.dp, 28.dp, 72.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             // 回合操作区：紧贴正文末尾，跟着正文滚。它们作用的对象是「上一楼」，所以必须和上一楼挨着，
@@ -433,9 +452,9 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 item(key = "tail") {
                     Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                         if (model.options.isNotEmpty()) Chips(model.options, model.checked, onPick = model::pickOption, onDismiss = model::dismissOptions)
+                        // 「配图」在输入区和楼层长按菜单里都有，这里不再重复；「继续」写明是让 AI 接着往下写。
                         val commands = if (tailQuick) listOf(
-                            "继续" to { model.input = "继续"; model.send() },
-                            "配图" to { model.illustrate(tailLast!!) },
+                            "让 AI 接着写" to { model.input = "继续"; model.send() },
                         ) else emptyList()
                         if (model.scriptButtons.isNotEmpty() || commands.isNotEmpty()) {
                             ScriptButtons(model.scriptButtons, model::clickScriptButton, commands)
@@ -644,17 +663,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             dismissButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
         )
     }
-    if (stats) round?.let { RoundSheet(it, recalled, onDismiss = { stats = false }) } ?: run { stats = false }
-    // 工具箱只放「对上一楼能做的事」：配图、插件面板、剧本进度。页面级的动作（搜索、提示词、阅读排版、
-    // 卡设置、导出）全在顶栏 ⋮ 里——原来两边各七项、六项重复，用户得记住「配图在右下、摘要在右上」。
-    if (toolbox) Toolbox(
-        onDismiss = { toolbox = false },
-        tools = listOfNotNull(
-            Tool("配一张图", Icons.Outlined.Image) { messages.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { atLatest && generation == null && messages.any { it.role != "user" } },
-            Tool("插件", Icons.Outlined.Extension) { plugging = true }.takeIf { panels.isNotEmpty() },
-            Tool("剧本", Icons.AutoMirrored.Outlined.MenuBook) { reading = true }.takeIf { scripted },
-        ),
-    )
+    if (stats) round?.let { RoundSheet(it, recalled, title = "最新一楼用量", onDismiss = { stats = false }) } ?: run { stats = false }
+    if (toolbox && tools.size > 1) Toolbox(onDismiss = { toolbox = false }, tools = tools)
 
     editing?.let { message ->
         var text by remember(message.id) { mutableStateOf(message.content) }
@@ -774,7 +784,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
         AlertDialog(
             onDismissRequest = { rewinding = null },
             title = { Text(if (after > 0) "删除这一楼和之后的 $after 楼？" else "删除这一楼？", style = MaterialTheme.typography.titleMedium) },
-            confirmButton = { TextButton(onClick = { model.rewind(message); rewinding = null }) { Text("删除") } },
+            confirmButton = { TextButton(onClick = { model.rewind(message); rewinding = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { rewinding = null }) { Text("取消") } },
         )
     }
@@ -796,6 +806,7 @@ private fun Composer(
     running: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    tools: List<Tool>,
     onTools: () -> Unit,
     onDice: () -> Unit,
     web: Boolean?,
@@ -843,11 +854,19 @@ private fun Composer(
                 Icon(Icons.Outlined.Language, contentDescription = if (web) "联网：开" else "联网：关", tint = if (web) colors.primary else tones.faint)
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onDice, modifier = Modifier.size(40.dp)) {
+            // 图标按钮按 48dp 点按区给（原来 40，实测 40×48）。
+            IconButton(onClick = onDice, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)
             }
-            IconButton(onClick = onTools, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.AddCircleOutline, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
+            // 只有一个工具就直接放它的图标，省一次弹层；两个以上才收进工具箱（图标用「更多」格子，不用 ⊕——那读作「添加」）。
+            when (tools.size) {
+                0 -> {}
+                1 -> IconButton(onClick = tools[0].onClick, modifier = Modifier.size(48.dp)) {
+                    Icon(tools[0].icon, contentDescription = tools[0].label, tint = colors.onSurfaceVariant)
+                }
+                else -> IconButton(onClick = onTools, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.GridView, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
+                }
             }
             val enabled = running || text.isNotBlank()
             // 发送键是全 App 按得最多的一颗钮：按下要立刻缩一下，不然会怀疑是不是点空了。
@@ -858,14 +877,16 @@ private fun Composer(
                     .size(40.dp)
                     .pressScale(sendPress, depth = 0.94f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (enabled) colors.primary else tones.rule.copy(alpha = 0.5f))
+                    // 禁用态：不填底色、只留一圈描边和箭头轮廓，读作「还不能发」，而不是一块空白。
+                    .background(if (enabled) colors.primary else Color.Transparent)
+                    .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, RoundedCornerShape(10.dp)))
                     .clickable(interactionSource = sendPress, indication = LocalIndication.current, enabled = enabled, onClick = if (running) onStop else onSend),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
                     contentDescription = if (running) "停止" else "发送",
-                    tint = if (enabled) colors.onPrimary else tones.faint,
+                    tint = if (enabled) colors.onPrimary else tones.faint.copy(alpha = 0.6f),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -938,10 +959,8 @@ private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) ->
         // 右上角「×」：只对这一楼关掉候选选项，下一轮新楼自然重新出现。
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("候选行动", style = MaterialTheme.typography.labelSmall.tracked(0.12f), color = tones.faint, modifier = Modifier.weight(1f))
-            // 「×」撑到 36dp 的触控区，别让它在边角上只有几个像素。
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                Text("×", style = MaterialTheme.typography.titleMedium, color = tones.faint)
-            }
+            // 关闭用图标按钮，和别处的关闭一致（原来是文本「×」）。
+            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭候选", tint = tones.faint, modifier = Modifier.size(18.dp)) }
         }
         // 做成编号清单而不是一叠卡片：四条候选占的高度少一半，也不会和正文抢注意力。
         Hairline()
@@ -958,18 +977,20 @@ private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) ->
                     color = tones.faint.copy(alpha = 0.8f),
                     modifier = Modifier.width(26.dp),
                 )
-                if (item.trim() in checked) Icon(Icons.Outlined.Casino, contentDescription = "要检定", tint = tones.faint, modifier = Modifier.padding(end = 6.dp).size(14.dp))
+                // 「要检定」写成文字标签放行尾：原来是行首 14dp 骰子，长得像输入区的检定按钮，还让没骰子的行和其他行错位。
                 Text(item, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (item.trim() in checked) Text("要检定", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(start = 8.dp))
             }
         }
         if (items.size > 4) {
             Hairline()
-            Text(
-                if (all) "收起" else "还有 ${items.size - 4} 条",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clip(CircleShape).clickable { all = !all }.padding(vertical = 8.dp),
-            )
+            Row(
+                Modifier.heightIn(min = 48.dp).clip(Radius.md).clickable { all = !all }.padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (all) "收起" else "还有 ${items.size - 4} 条", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Icon(if (all) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -1113,40 +1134,46 @@ private fun MessageItem(
                     (images.filter { (it.second.block == null && it.second.anchor == null) || (it.second.block != null && shown.none { segment -> segment is CardRegex.Segment.Image && segment.index == it.second.block }) } + loose).forEach { show(it) }
                 }
             }
-            // 菜单十几项，按「文字 / 重写 / 状态表 / 分支」分组，中间加发丝线；不然一屏扫不下来。
+            // 按「文字 / 查看 / 生成 / 分支 / 删除」分组：查看类不花调用，生成类要调模型，分开放；
+            // 删除会连带删掉后面所有楼，单独一组、标红，点了还有确认框（rewinding）。
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
                 DropdownMenuItem(text = { Text("复制") }, onClick = { copy(); menu = false })
                 DropdownMenuItem(text = { Text("选择文字") }, onClick = { onSelectText(); menu = false })
                 DropdownMenuItem(text = { Text("编辑") }, onClick = { onEdit(); menu = false })
                 MenuRule()
-                if (canRegenerate && !user) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
-                onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
-                DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
                 if (!user) DropdownMenuItem(text = { Text("构思原文") }, onClick = { onPlan(); menu = false })
-                DropdownMenuItem(text = { Text("日志") }, onClick = { onDebug(); menu = false })
+                DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
+                DropdownMenuItem(text = { Text("诊断") }, onClick = { onDebug(); menu = false })
+                val rewrite = canRegenerate && !user
+                if (rewrite || onIllustrate != null || !user) MenuRule()
+                if (rewrite) DropdownMenuItem(text = { Text("按要求重写") }, onClick = { onRewrite(); menu = false })
+                onIllustrate?.let { DropdownMenuItem(text = { Text("配图") }, onClick = { it(); menu = false }) }
                 if (!user) {
-                    MenuRule()
                     DropdownMenuItem(text = { Text("重填本楼记录表") }, onClick = { onRefillTables(); menu = false })
                     DropdownMenuItem(text = { Text("重写纪要表") }, onClick = { onRefillPeriodic(); menu = false })
                 }
                 MenuRule()
                 DropdownMenuItem(text = { Text("从这里分支") }, onClick = { onFork(); menu = false })
-                DropdownMenuItem(text = { Text("从这里删除") }, onClick = { onRewind(); menu = false })
+                MenuRule()
+                DropdownMenuItem(text = { Text("从这里删除", color = MaterialTheme.colorScheme.error) }, onClick = { onRewind(); menu = false })
             }
         }
         if (canRegenerate) {
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (!user) Action(Icons.Outlined.ContentCopy, "复制", copy)
-                Action(Icons.Outlined.Refresh, if (user) "重试" else "重新生成", onRegenerate)
-                if (!user) Action(Icons.Outlined.EditNote, "按要求重写", onRewrite)
-                if (!user) {
+                if (user) Action(Icons.Outlined.Refresh, "重试", onRegenerate)
+                else {
+                    Action(Icons.Outlined.ContentCopy, "复制", copy)
+                    Action(Icons.Outlined.EditNote, "按要求重写", onRewrite)
+                    // 「重新生成」和「再生成一版」是同一件事（最后一版往右翻就是再生成），合成一个：
+                    // 有多版时 ‹ n/m › 翻页，翻到最后一版，右边那颗换成刷新图标，点了再生成一版。
                     val count = Swipes.decode(message.swipes).size.coerceAtLeast(1)
                     val current = message.swipeId.coerceIn(0, count - 1)
                     if (count > 1) {
                         Action(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
                         Text("${current + 1}/$count", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.align(Alignment.CenterVertically))
                     }
-                    Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, if (current < count - 1) "下一版" else "再生成一版", { onSwipe(1) })
+                    if (current < count - 1) Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一版", { onSwipe(1) })
+                    else Action(Icons.Outlined.Refresh, "重新生成", { onSwipe(1) })
                 }
             }
         } else if (!user && Swipes.decode(message.swipes).size > 1) {
@@ -1211,8 +1238,8 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
 
 @Composable
 private fun Action(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    // 44dp 是拇指能稳稳点到的下限；原来是 36，一行挤五颗时很容易点错。
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(44.dp)) {
+    // 48dp 是 Material 的最小点按区；原来 44 实测成了 46×48，补齐。
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
         Icon(icon, contentDescription = label, tint = LocalTones.current.faint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(18.dp))
     }
 }
