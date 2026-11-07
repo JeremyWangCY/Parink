@@ -303,29 +303,10 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
 }
 
-/** 索引式搜索行：没有底、没有圆角，只有一条下划线。像书末的索引，不像搜索框。 */
+/** 搜索行：全应用统一用设置页那个胶囊 [dev.gorp.app.ui.settings.SearchBox]（原来这里是下划线样式，提示词页又是描边框，三种）。 */
 @Composable
 private fun SearchPill(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    val tones = LocalTones.current
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
-            Box(Modifier.weight(1f).padding(start = 10.dp)) {
-                if (value.isEmpty()) Text("搜索角色卡", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
-                BasicTextField(
-                    value, onChange, singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (value.isNotEmpty()) Icon(Icons.Outlined.Close, contentDescription = "清空", tint = tones.faint, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") })
-        }
-        Hairline()
-    }
+    dev.gorp.app.ui.settings.SearchBox(value, onChange, "搜索角色卡", modifier)
 }
 
 /** 抽屉：所有卡的对话按今天、昨天、7 天内、30 天内、更早分组，底部是设置。 */

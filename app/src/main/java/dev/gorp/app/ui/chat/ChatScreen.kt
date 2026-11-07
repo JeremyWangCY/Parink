@@ -775,6 +775,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 id?.let { listScope.launch { scrollToMessage(it) } }
             },
             onDismiss = { chatGallery = false; model.reload() },
+            onIllustrate = tools.firstOrNull { it.label == "配一张图" }?.let { tool -> { chatGallery = false; tool.onClick() } },
         )
     }
     tree?.let { nodes -> BranchTree(nodes, onOpen = { tree = null; onOpenChat(it) }) { tree = null } }

@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -17,7 +19,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,13 +80,17 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var applied by remember { mutableStateOf(false) }
     ContentPage(title = "诊断", onClose = { job?.cancel(); onDismiss() }) {
+      // 按钮钉在底部（原来在输入框下面，下方四分之三是空白）；上面的内容自己滚。
+      Column(Modifier.fillMaxSize().imePadding()) {
         Column(
-            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             OutlinedTextField(
                 problem, { problem = it },
                 label = { Text("哪里不对") },
+                // 点了会调模型，在字段下面写明，免得以为只是本地查看。
+                supportingText = { Text("诊断会调用一次模型") },
                 minLines = 2, maxLines = 5, enabled = job == null,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -100,7 +116,8 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
                 report?.regex?.let {
                     TextButton(onClick = { scope.launch { app.debugger.apply(chatId, report!!); applied = true } }, enabled = !applied) {
@@ -123,10 +140,10 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                                 job = null
                             }
                         }
-                    }) { Text(if (report == null) "开始调试" else "重新调试") }
+                    }) { Text(if (report == null) "开始诊断" else "重新诊断") }
                 }
             }
-        }
+      }
     }
 }
 
@@ -139,20 +156,33 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onR
     val entry = reviewed.entry
     val hunks = remember(reviewed) { TextDiff.hunks(TextDiff.lines(entry.original, reviewed.current)) }
     var open by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(false) }
     val low = (entry.score ?: Review.PASS) < Review.PASS
-    Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+    // 这一行是改前改后对照的展开开关，带上箭头才看得出能点。
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.md).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
         Text(
             "评审 ${entry.score?.let { "$it 分" } ?: "—"} · 改 ${entry.applied} 处",
             style = MaterialTheme.typography.labelLarge,
             color = if (low) removed else MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onRestore) { Text("恢复原文") }
-        if (reviewed.last && entry.issues.isNotEmpty()) {
-            TextButton(onClick = { onRewrite(entry.issues.joinToString("；")) }) { Text("按问题重写") }
-        }
+        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = if (open) "收起对照" else "展开对照", tint = tones.faint)
     }
     entry.issues.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = if (low) removed else tones.faint) }
+    // 「按问题重写」是主操作；「恢复原文」会覆盖当前正文，做成次要样式、点了先确认。
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { restoring = true }) { Text("恢复原文", color = tones.faint) }
+        if (reviewed.last && entry.issues.isNotEmpty()) {
+            FilledTonalButton(onClick = { onRewrite(entry.issues.joinToString("；")) }) { Text("按问题重写") }
+        }
+    }
+    if (restoring) AlertDialog(
+        onDismissRequest = { restoring = false },
+        title = { Text("恢复评审前的原文？") },
+        text = { Text("当前正文会被原文覆盖") },
+        confirmButton = { TextButton(onClick = { restoring = false; onRestore() }) { Text("恢复", color = removed) } },
+        dismissButton = { TextButton(onClick = { restoring = false }) { Text("取消") } },
+    )
     if (open) SelectionContainer {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(Radius.md).background(tones.tint).verticalScroll(rememberScrollState()).padding(10.dp),
@@ -196,7 +226,6 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
             if (current == null) {
                 if (!loaded) CircularProgressIndicator() else Text("这一楼没有评审记录", color = tones.faint)
             } else {
-                Text("评审对照", style = MaterialTheme.typography.titleMedium)
                 ReviewDiff(
                     current,
                     onRestore = {
@@ -232,7 +261,20 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
         entry = app.chats.planLog(chatId, messageId)
         loaded = true
     }
-    ContentPage(title = "构思原文", onClose = onDismiss) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    ContentPage(
+        title = "构思原文",
+        onClose = onDismiss,
+        actions = {
+            entry?.let { current ->
+                IconButton(onClick = {
+                    clipboard.setText(AnnotatedString(current.raw))
+                    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "复制原文") }
+            }
+        },
+    ) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -241,8 +283,18 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
             if (current == null) {
                 if (!loaded) CircularProgressIndicator() else Text("这一楼没有构思记录：构思关着，或是更新前的楼", color = tones.faint)
             } else {
-                Text(current.recallLine(), style = MaterialTheme.typography.bodySmall, color = tones.faint)
-                SelectionContainer { Text(current.raw, style = MaterialTheme.typography.bodySmall) }
+                // 召回行原来是 faint 灰，浅色下偏淡；用次级文字色。
+                Text(current.recallLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 原样的 <recall>/<plan> 标签读起来像源码：按块拆开，块名做小标题。
+                val sections = remember(current.raw) { PlanSections.split(current.raw) }
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sections.forEach { section ->
+                            section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp)) }
+                            if (section.text.isNotEmpty()) Text(section.text, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
         }
     }
