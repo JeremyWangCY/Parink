@@ -5,15 +5,14 @@ import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.TableData
 
 /**
- * 检定开关：候选行动固定 [COUNT] 条。开着时 [CHECKED] 条要检定（建议表里写明属性和难度，界面带骰子标记），其余不检定；
- * 关着时全都不检定。卡设置没选过时按卡和预设里有没有检定 / 属性 / 骰子机制定（[detect]）。
+ * 检定开关：候选行动默认 [COUNT] 条。开着时按行动本身判断：结果有悬念的才要检定（建议表里写明属性和难度，界面带骰子标记），
+ * 稳稳能做到的不检定，几条要检定不定数；关着时全都不检定。卡设置没选过时按卡和预设里有没有检定 / 属性 / 骰子机制定（[detect]）。
  *
  * 点带检定的那几条（[checked] 认出来的行，命令不是「无」「必成」「必败」）时由 [CheckRoller] 在本地掷骰，
  * 结果和行动一起填进输入框，正文按 [WRITE_NOTE] 照结果写。
  */
 object Checks {
-    const val COUNT = 6
-    const val CHECKED = 3
+    const val COUNT = 4
 
     private val WORDS = listOf("检定", "骰", "掷", "d20", "d100", "1d", "属性", "dice", "TRPG", "COC", "DND", "跑团")
 
@@ -28,11 +27,15 @@ object Checks {
     /** 这条建议要不要检定：骰子命令不是空的，也不是「无」「必成」「必败」这类直接给结果的。 */
     fun needsCheck(suggestion: CheckSuggestion): Boolean = suggestion.command.isNotBlank() && suggestion.fixed == null
 
-    /** 建议表能放几行：row_id 有上限且小于 [COUNT] 时按上限来（老模板是 5 行）。 */
+    /** 建议表能放几行：row_id 有上限且小于 [COUNT] 时按上限来（玩家自己改小过）。 */
     fun capacity(sheet: Sheet): Int = runCatching { sheet.schema.maxRows }.getOrNull()?.coerceAtMost(COUNT) ?: COUNT
 
-    /** 在 [capacity] 条里要检定的几条。 */
-    fun checkedOf(total: Int, on: Boolean): Int = if (on) minOf(CHECKED, total / 2 + total % 2) else 0
+    /** 检定开时命令怎么写：沿用骰子插件的默认规则（类 COC：属性检定，难度分级，可加奖惩骰；和人相争用对抗）。 */
+    const val COMMAND_FORMAT = "「检定 <角色> <属性> [难度=普通/困难/极难] [奖惩=奖励1/惩罚1]」，和人相争写「对抗 <角色A> <属性> vs <角色B> <属性>」"
+
+    /** 哪些要检定：按结果确不确定来定，不凑数。 */
+    const val WHEN_CHECK = "结果不确定的行动才要检定——有风险、有阻力、要和人相争、靠能力或运气才可能做成的（类似跑团里 KP 让玩家掷骰的场合）；" +
+        "稳稳能做到、没有悬念的日常举动不检定，骰子命令写「无」（剧情上注定成败的写「必成」「必败」）。几条要检定不定数，全要、全不要都可以，按行动本身判断，不要为凑数硬加或硬去。"
 
     /** 建议表 note 里候选行动规则那一段的开头；有它就说明规则已经写在表里了。 */
     const val RULES_HEAD = "【候选行动规则】"
@@ -45,9 +48,8 @@ object Checks {
      * 这样玩家在表格界面就看得到、改得了，不靠每轮临时注入一长段。
      */
     fun note(total: Int = COUNT): String {
-        val checked = checkedOf(total, true)
         return RULES_HEAD + "每轮整表重写（先 DELETE 清空再 INSERT），固定 $total 条，一条一行；几条方向各不相同（行动、对话、探索、战斗、回避之类尽量分散），每条是玩家能直接执行的一句话。\n" +
-            "检定开时：其中 $checked 条要检定，骰子命令那一列写「检定 <角色> <属性> 难度=<难度>」，属性名用表里已有的；另外 ${total - checked} 条写「无」。\n" +
+            "检定开时：$WHEN_CHECK 要检定的，骰子命令那一列写$COMMAND_FORMAT，角色写具体姓名，属性名用表里已有的，难度按这件事本身有多难定。\n" +
             "检定关时：$total 条的骰子命令一律写「无」。本轮开没开看填表提示里的「本轮检定」。\n" +
             "选项不是唯一出路，" + RULES_TAIL
     }
@@ -55,13 +57,16 @@ object Checks {
     /** 建议表的 note 里已经写着候选行动规则。 */
     fun hasRules(sheet: Sheet): Boolean = RULES_HEAD in sheet.note
 
+    /** note 里的规则是当前版本（老卡初始化时写的是「固定 6 条、其中 3 条要检定」，那就不算）。 */
+    private fun hasCurrentRules(sheet: Sheet, total: Int): Boolean = note(COUNT) in sheet.note || note(total) in sheet.note
+
     /**
-     * 初始化时整理建议表：row_id 上限不到 [COUNT] 的改成 [COUNT]，note 开头写上（或换成最新的）候选行动规则，
+     * 初始化时整理建议表：row_id 上限不是 [COUNT] 的改成 [COUNT]，note 开头写上（或换成最新的）候选行动规则，
      * 卡自己的口吻、属性名之类留在后面。不是检定建议表的原样返回。
      */
     fun prepare(sheet: Sheet): Sheet {
         if (DiceTables.kindOf(sheet) != DiceTables.Kind.CHECK) return sheet
-        val ddl = ROW_RANGE.find(sheet.ddl)?.takeIf { it.groupValues[2].toInt() < COUNT }
+        val ddl = ROW_RANGE.find(sheet.ddl)?.takeIf { it.groupValues[2].toInt() != COUNT }
             ?.let { sheet.ddl.replaceRange(it.range, it.groupValues[1] + COUNT + it.groupValues[3]) } ?: sheet.ddl
         val rest = sheet.note.replace(RULES_BLOCK, "").trim()
         val upgraded = sheet.copy(ddl = ddl)
@@ -73,20 +78,20 @@ object Checks {
 
     /**
      * 填表提示词里讲候选行动的那段；[sheet] 是建议表。规则已经写在表的 note 里时只给一句本轮开关（省 token，不和 note 重复）；
-     * 表里放不下 [COUNT] 条（玩家改回 5 行）时补一句按几条写。老卡的 note 里没有规则，照旧给整段。
+     * 表里放不下 [COUNT] 条（玩家改小过）时补一句按几条写。老卡的 note 里没有规则、或者是旧版规则（6 条 3 检定），照旧给整段，并说明以这段为准。
      */
     fun rules(sheet: Sheet, on: Boolean): String {
         val total = capacity(sheet)
-        val checked = checkedOf(total, on)
-        if (hasRules(sheet)) {
+        if (hasCurrentRules(sheet, total)) {
             return "【候选行动】本轮检定：${if (on) "开" else "关"}" +
-                if (total != COUNT) "（「${sheet.name}」只放得下 $total 条：按 $total 条写，其中 $checked 条要检定）" else ""
+                if (total != COUNT) "（「${sheet.name}」只放得下 $total 条：按 $total 条写）" else ""
         }
         return buildString {
             append("【候选行动（「${sheet.name}」）】每轮整表重写，固定 $total 条，一条一行，方向各不相同。")
+            if (hasRules(sheet)) append("表规则里写的候选行动条数和检定分配是旧版的，以这里为准。")
             if (on) {
-                append("其中 $checked 条需要检定：检定那一列写明用哪个属性、难度多少（照表规则里的命令格式，如「检定 <角色> <属性> 难度=<难度>」，属性名用表里已有的）；")
-                append("另外 ${total - checked} 条不需要检定，那一列写「无」。")
+                append(WHEN_CHECK)
+                append("要检定的，检定那一列写$COMMAND_FORMAT，属性名用表里已有的。")
             } else {
                 append("检定已关闭：$total 条都不需要检定，检定那一列一律写「无」。")
             }
@@ -94,17 +99,17 @@ object Checks {
     }
 
     /**
-     * 这一轮填完后建议表对不对：条数和检定条数都要对上，不对就返回交回填表重写的说明。
+     * 这一轮填完后建议表对不对：条数要对上；检定关着时不能有要检定的（开着时几条要检定由模型按行动判断，不查）。不对就返回交回填表重写的说明。
      * 只认 [DiceTables.Kind.CHECK] 的表；没有这张表时不查。
      */
     fun problem(sheets: List<Sheet>, data: TableData, on: Boolean): String? {
         val sheet = sheets.firstOrNull { DiceTables.kindOf(it) == DiceTables.Kind.CHECK } ?: return null
         val rows = DiceTables.suggestions(listOf(sheet), data, limit = Int.MAX_VALUE)
         val total = capacity(sheet)
-        val checked = checkedOf(total, on)
         val have = rows.count(::needsCheck)
-        if (rows.size == total && have == checked) return null
-        return "「${sheet.name}」现在 ${rows.size} 条、其中 $have 条要检定，应是 $total 条、其中 $checked 条要检定。" +
+        if (rows.size == total && (on || have == 0)) return null
+        val want = if (on) "应是 $total 条" else "应是 $total 条、检定已关所以都不检定（骰子命令写「无」）"
+        return "「${sheet.name}」现在 ${rows.size} 条、其中 $have 条要检定，$want。" +
             "先 DELETE 清空这张表，再 INSERT 写满 $total 条；别的表不用重复提交。"
     }
 

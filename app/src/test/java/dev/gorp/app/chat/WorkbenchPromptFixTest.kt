@@ -31,7 +31,7 @@ class WorkbenchPromptFixTest {
         assertTrue(error, "缺：主角信息表" in error)
         val (_, sheets) = Workbench.design(Workbench.parseJson("[" + core.joinToString(",") + "]"), emptyList())
         val suggest = sheets.first { it.name == "检定建议表" }
-        assertEquals("行数上限由程序改成 6", 6, suggest.schema.maxRows)
+        assertEquals("行数上限由程序改成 4", 4, suggest.schema.maxRows)
         assertTrue(suggest.note.startsWith(Checks.RULES_HEAD) && suggest.note.endsWith("按需填"))
     }
 
@@ -39,7 +39,7 @@ class WorkbenchPromptFixTest {
         val template = listOf(Sheet("检定建议表", ddl("suggest", "text", "dice", rows = 5), note = "玩家自己的口吻"))
         val (plan, sheets) = Workbench.design(Workbench.parseJson("""[{"name":"检定建议表","action":"keep","why":"沿用"}]"""), template)
         assertEquals("keep", plan.single().action)
-        assertEquals(6, sheets.single().schema.maxRows)
+        assertEquals(4, sheets.single().schema.maxRows)
         assertTrue(sheets.single().note.endsWith("玩家自己的口吻"))
         // 改动对比拿模板当改前：两边不一样才显示得出来。
         assertTrue(sheets.single() != template.single())
