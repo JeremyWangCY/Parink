@@ -531,7 +531,8 @@ private fun CardTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int)
                 HorizontalDivider(color = tones.rule)
                 // 一张卡不摊开所有字段：六个字段铺满一整屏，翻一次只看得到一个人。
                 // 先露前三个（名字、状态这类最常看的），其余折进「还有 N 项」，要看再点开。
-                val open = remember(index) { mutableStateOf(false) }
+                // 只有一行的表（主角状态这类）没有「翻一屏只看一个人」的问题，直接摊开，省一次点。
+                val open = remember(index, tab.rows.size) { mutableStateOf(tab.rows.size == 1) }
                 val shown = if (open.value) tab.columns.indices.toList() else tab.columns.indices.take(FIELDS_SHOWN)
                 shown.forEach { ci ->
                     val col = tab.columns[ci]
@@ -588,7 +589,8 @@ private fun typedValue(original: JsonElement, text: String): JsonElement {
 
 /** 变量树展开成行：叶子（含 MVU `[值, 说明]`）可点改，分组行只读；缩进保留层级关系。 */
 private fun variableLines(element: JsonElement, path: List<String>, depth: Int, out: MutableList<PanelLine>) {
-    val pad = "  ".repeat(depth)
+    // 每层缩进一个全角空格（约 14dp，原来两个半角空格只有 6dp，看不出层级）。
+    val pad = "\u3000".repeat(depth)
     when (element) {
         is JsonObject -> element.filterValues { !empty(it) }.forEach { (key, value) ->
             val shown = leaf(value)

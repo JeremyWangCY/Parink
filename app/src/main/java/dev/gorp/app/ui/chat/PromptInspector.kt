@@ -90,6 +90,12 @@ class Entry(val book: String, val json: JsonObject, val active: Boolean) {
     val depth = json.obj("position").int("depth") ?: 4
 }
 
+/** 列表里位置的展示名：比编辑器里的短名多带上「角色」「示例对话」，不懂酒馆术语也看得懂插在哪。 */
+private val POSITION_HINTS = mapOf(
+    "定义前" to "角色定义前", "定义后" to "角色定义后",
+    "示例前" to "示例对话前", "示例后" to "示例对话后",
+)
+
 internal val POSITIONS = linkedMapOf(
     "before_character_definition" to "定义前",
     "after_character_definition" to "定义后",
@@ -136,7 +142,8 @@ fun PromptInspector(
     var editing by remember { mutableStateOf<Entry?>(null) }
     ContentPage(title = "提示词与世界书", onClose = onDismiss) {
         Column(Modifier.fillMaxHeight(0.92f)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // 顶上留 8dp：原来紧贴顶栏分隔线，数字上沿被裁掉一截。
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat("玩家", "${state.user.chars.grouped()} 字 · ${state.user.messages} 条")
                 Stat("回复", "${state.reply.chars.grouped()} 字 · ${state.reply.messages} 条")
             }
@@ -178,9 +185,10 @@ private fun PromptTab(state: Inspector) {
     LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp, 12.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Stat("合计", "${(system + history).grouped()} 字")
-                Stat("约", "${tokens.grouped()} token")
-                Stat("系统 / 消息", "${system.grouped()} / ${history.grouped()}")
+                // 一层读完：合计带 token 估算，系统和消息各一格，都带单位（原来「系统 / 消息 555 / 15,379」要猜）。
+                Stat("合计", "${(system + history).grouped()} 字 · 约 ${tokens.grouped()} token")
+                Stat("系统", "${system.grouped()} 字")
+                Stat("消息", "${history.grouped()} 字")
             }
             Text(
                 if (state.at == 0L) "预估 · 未发送" else "实际发送 · " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(state.at)),
@@ -221,13 +229,11 @@ private fun BookTab(state: Inspector, onToggle: (Entry, Boolean) -> Unit, onOpen
     val multi = state.books.size > 1
     LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
         item {
-            OutlinedTextField(
-                query, { query = it }, placeholder = { Text("搜索名称或内容") }, singleLine = true, shape = Radius.md,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            )
+            dev.gorp.app.ui.settings.SearchBox(query, { query = it }, "搜索名称或内容", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 groups.forEachIndexed { index, (label, list) ->
-                    FilterChip(filter == index, onClick = { filter = index }, label = { Text("$label ${list.size} · ${list.sumOf { it.chars }.short()}字", maxLines = 1) })
+                    // 胶囊形，和预设页的筛选一致（默认是 8dp 圆角矩形）。
+                    FilterChip(filter == index, onClick = { filter = index }, shape = androidx.compose.foundation.shape.CircleShape, label = { Text("$label ${list.size} · ${list.sumOf { it.chars }.short()}字", maxLines = 1) })
                 }
             }
             if (state.at == 0L && filter == 0) Text("按当前楼层模拟", style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint, modifier = Modifier.padding(horizontal = 20.dp))
@@ -238,7 +244,8 @@ private fun BookTab(state: Inspector, onToggle: (Entry, Boolean) -> Unit, onOpen
                     Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val meta = listOfNotNull(
                         if (entry.constant) "常驻" else "关键词",
-                        if (entry.position == "指定深度") "@D${entry.depth}" else entry.position,
+                        // 酒馆写法 @D4 / 定义前 换成读得懂的说法。
+                        if (entry.position == "指定深度") "深度 ${entry.depth}" else POSITION_HINTS[entry.position] ?: entry.position,
                         "${entry.chars.grouped()}字",
                         entry.book.takeIf { multi },
                     )

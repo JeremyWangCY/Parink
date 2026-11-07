@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +34,8 @@ fun ChatGallerySheet(
     model: ChatViewModel,
     onNavigateToFloor: (Record) -> Unit,
     onDismiss: () -> Unit,
+    /** 能给最新一楼配图时给；空状态里放这个按钮当下一步。 */
+    onIllustrate: (() -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as GoRPApp
     val records by model.gallery.collectAsStateWithLifecycle()
@@ -44,8 +47,9 @@ fun ChatGallerySheet(
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Text("本对话插图库 · ${items.size} 张", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             if (items.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("还没有插图", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    onIllustrate?.let { FilledTonalButton(onClick = it, modifier = Modifier.padding(top = 12.dp)) { Text("配一张图") } }
                 }
             } else GalleryGrid(
                 items = items,

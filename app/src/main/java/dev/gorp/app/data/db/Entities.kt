@@ -60,6 +60,11 @@ data class MessageEntity(
 )
 
 /** 对话列表的一行：最后一楼的内容做预览。 */
-data class RecentChat(val id: String, val title: String, val updatedAt: Long, val cardId: String, val cardName: String)
+data class RecentChat(
+    val id: String, val title: String, val updatedAt: Long, val cardId: String, val cardName: String,
+    /** 最后一楼正文的前段（列表一行预览用，取前 2000 字够去掉思考块后还剩正文）。 */
+    val preview: String? = null,
+    val floors: Int = 0,
+)
 
 data class ChatSummary(val id: String, val title: String, val updatedAt: Long, val preview: String?, val floors: Int)
