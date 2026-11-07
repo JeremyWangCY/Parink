@@ -202,6 +202,22 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     val pickBooks = { bookPicker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
     LaunchedEffect(home) { if (home == HOME_BOOKS) model.loadBooks() }
 
+    // 上次崩溃过（有没看过的崩溃记录）：首页顶上一行提示，点「导出日志」存一份脱敏的日志，导出后提示消失。
+    val app = LocalContext.current.applicationContext as dev.gorp.app.GoRPApp
+    val context = LocalContext.current
+    var crashed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { crashed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.crashLog.pending() } }
+    val crashExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { app.exportLog(it) } ?: error("写不进去") }
+            }
+            if (result.isSuccess) crashed = false
+            snackbar.showSnackbar(result.fold({ "已导出日志" }, { "导出失败：${it.message}" }))
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawer,
         // 默认的 scrim 几乎看不见，抽屉打开时后面的卡片墙还是清清楚楚，看着像两栏错位。
@@ -212,6 +228,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
         containerColor = Color.Transparent,
         modifier = Modifier.page(),
         topBar = {
+            Column {
             PageHeader(
                 title = HOME[home].first,
                 leading = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "导航") } },
@@ -221,6 +238,15 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                     if (home == HOME_BOOKS) IconButton(onClick = pickBooks) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入世界书") }
                 },
             )
+            if (crashed && home == HOME_CARDS) {
+                dev.gorp.app.ui.theme.Notice(
+                    "上次意外退出了",
+                    action = "导出日志",
+                    onAction = { crashExporter.launch("GoRP-log-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".txt") },
+                    warn = true,
+                )
+            }
+            }
         },
         bottomBar = {
             NavBar(
