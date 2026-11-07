@@ -470,7 +470,7 @@ class ChatEngine(
             // 跳过，绝不用第一个开场白把它覆盖掉（撤销改造按原文恢复，不受此限）。
             if (skipOpeningSync(chat.openingId, first.content, openingTexts, restore != null)) continue
             val raw = if (restore != null) restore[chat.id]?.let { text -> rendered.getOrNull(openingTexts.indexOf(text)) ?: text } ?: continue
-            else card.openings.indexOfFirst { it.id == chat.openingId }.let { if (it >= 0) it else 0 }.let { rendered.getOrNull(it) ?: continue }
+            else rendered.getOrNull(card.openings.indexOfFirst { it.id == chat.openingId }.coerceAtLeast(0)) ?: continue
             val text = if (restore != null) restore.getValue(chat.id) else Mvu.strip(raw)
             if (text == first.content) continue
             messages.updateContent(first.id, text)
