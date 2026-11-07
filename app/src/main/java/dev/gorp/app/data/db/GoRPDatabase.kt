@@ -39,7 +39,9 @@ interface ChatDao {
 
     /** 所有卡的对话，最近的在前；首页抽屉用。 */
     @Query(
-        """SELECT c.id, c.title, c.updatedAt, c.cardId, IFNULL(k.name, c.title) AS cardName
+        """SELECT c.id, c.title, c.updatedAt, c.cardId, IFNULL(k.name, c.title) AS cardName,
+            (SELECT substr(content, 1, 2000) FROM messages m WHERE m.chatId = c.id ORDER BY seq DESC LIMIT 1) AS preview,
+            (SELECT COUNT(*) FROM messages m WHERE m.chatId = c.id) AS floors
         FROM chats c LEFT JOIN cards k ON k.id = c.cardId ORDER BY c.updatedAt DESC LIMIT 200""",
     )
     fun observeRecent(): Flow<List<RecentChat>>

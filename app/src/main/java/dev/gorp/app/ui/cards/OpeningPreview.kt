@@ -35,10 +35,24 @@ object OpeningPreview {
 
     /** 去掉变量协议块、统一标签取正文、把 HTML 标签换成空白、折叠多余空白。 */
     fun plain(raw: String): String {
-        // Mvu.strip 先去掉 <UpdateVariable>/<initvar>/<StatusPlaceHolderImpl/> 协议块（含内容）；
+        // 先解实体：有的楼层把标签存成 &lt;think&gt;，不解开就认不出是思考块，原样漏进预览。
+        // Mvu.strip 去掉 <UpdateVariable>/<initvar>/<StatusPlaceHolderImpl/> 协议块（含内容）；
         // 统一标签（content/think/options/...）交给 Tags.content，不自己写正则。
-        val content = Tags.content(Mvu.strip(raw))
+        val content = Tags.content(Mvu.strip(unescape(raw)))
         return SPACES.replace(HTML_TAG.replace(content, " "), " ").trim()
+    }
+
+    /**
+     * 对话列表的一行预览，和正文同一套处理：解实体 → 宏（{{user}}/{{char}} 等，由 [render] 给）→ 去协议块和标签。
+     * 替换后还剩下的宏（模型照抄的 {{person}} 之类）不显示。
+     */
+    fun line(raw: String, render: (String) -> String = { it }): String =
+        plain(LEFT_MACRO.replace(render(raw), ""))
+
+    /** 常见 HTML 实体解回字符；&amp; 最后解，免得 &amp;lt; 被解两层。 */
+    fun unescape(text: String): String {
+        if ('&' !in text) return text
+        return ENTITY.replace(text) { ENTITIES.getValue(it.value.lowercase()) }.replace("&amp;", "&")
     }
 
     /** 小卡片预览：正文前 [LIMIT] 字 + 「…」，长开场白带摘要标记。 */
@@ -67,6 +81,9 @@ object OpeningPreview {
         // 宏要在显示正则之前跑，和真实开局一致（先 macros.render 再进渲染管线）。
         Tags.content(Mvu.strip(CardRegex.apply(render(raw), scripts, user = false, depth = 0, display = true)))
 
+    private val ENTITIES = mapOf("&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#x27;" to "'", "&nbsp;" to " ")
+    private val ENTITY = Regex("&(?:lt|gt|quot|#39|#x27|nbsp);", RegexOption.IGNORE_CASE)
+    private val LEFT_MACRO = Regex("\\{\\{[^{}]*\\}\\}")
     private val HTML_TAG = Regex("<[^>]*>")
     private val SPACES = Regex("\\s+")
 }

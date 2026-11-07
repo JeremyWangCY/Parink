@@ -75,4 +75,17 @@ class OpeningPreviewTest {
         // 不传 render：不展开，字面量照旧保留，保证既有调用方 / 单测不动。
         assertEquals("{{user}}制服的第二颗扣子", OpeningPreview.renderSource(raw, emptyList()))
     }
+
+    /**
+     * 卡详情对话列表的一行预览（走查 A3）：楼层存的是 &lt;think&gt; 转义标签、正文里留着模型照抄的 {{person}}。
+     * 和正文同一套：解实体、展开宏、去标签；没认出的宏不显示。
+     */
+    @Test
+    fun chatLineDecodesEntitiesRendersMacrosAndDropsLeftovers() {
+        val raw = "&lt;think&gt;先想想&lt;/think&gt;\n&lt;content&gt;{{user}}沿着{{person}}的视线看去，A &amp;amp; B。&lt;/content&gt;"
+        val line = OpeningPreview.line(raw) { it.replace("{{user}}", "阿青") }
+        assertEquals("阿青沿着的视线看去，A &amp; B。", line)
+        assertFalse(line, "think" in line || "content" in line || "{{" in line || "&lt;" in line)
+        assertEquals("<b>", OpeningPreview.unescape("&LT;b&gt;"))
+    }
 }

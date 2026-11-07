@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -86,7 +85,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,7 +123,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -197,7 +194,6 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     val expanded by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
 
     var home by rememberSaveable { mutableIntStateOf(HOME_CARDS) }
-    var menu by remember { mutableStateOf(false) }
     var bench by remember { mutableStateOf<String?>(null) }
     val bookPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.importBooks(uris)
@@ -217,16 +213,11 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
         topBar = {
             PageHeader(
                 title = HOME[home].first,
-                leading = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "设置") } },
-                // ⋮ 只放当前页的操作：角色卡页导入卡，世界书页导入世界书；其余页没有就不显示。
+                leading = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, contentDescription = "导航") } },
+                // 每页只有一个页内操作（角色卡页导入卡，世界书页导入世界书），直接放按钮，不套只有一项的 ⋮。
                 actions = {
-                    if (home == HOME_CARDS || home == HOME_BOOKS) Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
-                            if (home == HOME_CARDS) DropdownMenuItem(text = { Text("导入角色卡") }, leadingIcon = { Icon(Icons.Outlined.FileUpload, null) }, onClick = { menu = false; pick() })
-                            else DropdownMenuItem(text = { Text("导入世界书") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) }, onClick = { menu = false; pickBooks() })
-                        }
-                    }
+                    if (home == HOME_CARDS) IconButton(onClick = pick) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入角色卡") }
+                    if (home == HOME_BOOKS) IconButton(onClick = pickBooks) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入世界书") }
                 },
             )
         },
@@ -287,6 +278,11 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
     opened?.let { (id, card) ->
         val entity = cards.firstOrNull { it.id == id } ?: return@let
+        val userName = (LocalContext.current.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value
+        val render: (String) -> String = remember(userName, card?.name, entity.name) {
+            val macros = dev.gorp.app.chat.Macros(userName, card?.name ?: entity.name)
+            macros::render
+        }
         BottomSheet(onDismiss = model::close) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 CardDetail(
@@ -300,6 +296,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                     onOpen = { chatId -> model.close(); onOpenChat(chatId) },
                     onDelete = model::deleteChat,
                     onImport = { importing.launch(arrayOf("*/*")) },
+                    render = render,
                 )
             }
         }
@@ -396,6 +393,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
 private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, onOpen: (String) -> Unit, onStart: () -> Unit) {
     val tones = LocalTones.current
     val context = LocalContext.current
+    val userName = (context.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value
     val groups = remember(recent) {
         val now = System.currentTimeMillis()
         val day = 24 * 3600 * 1000L
@@ -421,20 +419,13 @@ private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, on
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
         groups.forEach { (label, chats) ->
             item(key = "h:$label") { SectionLabel(label, count = chats.size, indent = 0.dp) }
-            itemsIndexed(chats, key = { _, chat -> chat.id }) { index, chat ->
+            items(chats, key = { chat -> chat.id }) { chat ->
                 val press = remember { MutableInteractionSource() }
                 Column(Modifier.pressScale(press).clickable(interactionSource = press, indication = LocalIndication.current) { onOpen(chat.id) }) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 78.dp).padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 序号是「目录」的锚：一眼知道这一组有几条、现在看到第几条。
-                        Text(
-                            "%02d".format(index + 1),
-                            style = MaterialTheme.typography.labelSmall.tabular().serif(),
-                            color = tones.faint.copy(alpha = 0.7f),
-                            modifier = Modifier.width(26.dp),
-                        )
                         ChatAvatar(chat, model)
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(
@@ -446,10 +437,20 @@ private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, on
                             chat.title.takeIf { it != chat.cardName }?.let {
                                 Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = tones.faint, modifier = Modifier.padding(top = 1.dp))
                             }
+                            // 同一张卡的几段对话靠最后一句区分；和卡详情的对话列表同一套预览处理。
+                            val line = remember(chat.preview, userName, chat.cardName) {
+                                chat.preview?.let { raw -> preview(raw) { dev.gorp.app.chat.Macros(userName, chat.cardName).render(it) } }?.takeIf { it != "…" }
+                            }
+                            line?.let {
+                                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                            }
                         }
-                        Text(whenText(context, chat.updatedAt), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, modifier = Modifier.padding(start = 10.dp))
+                        Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End) {
+                            Text(whenText(context, chat.updatedAt), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
+                            if (chat.floors > 0) Text("${chat.floors} 楼", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, modifier = Modifier.padding(top = 2.dp))
+                        }
                     }
-                    Hairline(start = 26.dp + 44.dp + 14.dp)
+                    Hairline(start = 44.dp + 14.dp)
                 }
             }
         }
@@ -821,20 +822,23 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
                 Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(if (openings.size > 1) "从开场白 ${picked + 1} 开始" else "新对话", modifier = Modifier.padding(start = 8.dp))
             }
-            if (card != null) {
-                FilledTonalIconButton(onClick = { configuring = true }) { Icon(Icons.Outlined.Tune, contentDescription = "卡设置") }
-                Box {
-                    FilledTonalIconButton(onClick = { exporting = true }) { Icon(Icons.Outlined.FileUpload, contentDescription = "导出角色卡") }
-                    DropdownMenu(expanded = exporting, onDismissRequest = { exporting = false }, shape = Radius.md) {
+            if (card != null) FilledTonalIconButton(onClick = { configuring = true }) { Icon(Icons.Outlined.Tune, contentDescription = "卡设置") }
+            // 导出和删除都是低频操作，收进 ⋮；删除单独一组、标红，点了还要确认。
+            Box {
+                FilledTonalIconButton(onClick = { exporting = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
+                DropdownMenu(expanded = exporting, onDismissRequest = { exporting = false }, shape = Radius.md) {
+                    if (card != null) {
                         DropdownMenuItem(text = { Text("导出 PNG") }, leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) }, onClick = { exporting = false; model.prepareCardExport(entity.id, png = true, saver::launch) })
                         DropdownMenuItem(text = { Text("导出 JSON") }, leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) }, onClick = { exporting = false; model.prepareCardExport(entity.id, png = false, saver::launch) })
+                        HorizontalDivider()
                     }
+                    DropdownMenuItem(
+                        text = { Text("删除角色卡", color = scheme.error) },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error) },
+                        onClick = { exporting = false; confirming = true },
+                    )
                 }
             }
-            FilledTonalIconButton(
-                onClick = { confirming = true },
-                colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.errorContainer, contentColor = scheme.error),
-            ) { Icon(Icons.Outlined.Delete, contentDescription = "删除") }
         }
 
         card?.description?.takeIf { it.isNotBlank() }?.let { text ->
@@ -896,17 +900,17 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     }
 }
 
-/** 对话列表的单行预览：去标签走统一的 [OpeningPreview.plain]；整段只有前端标签时退回显示标签名。 */
-private fun preview(text: String): String =
-    OpeningPreview.plain(text).ifEmpty {
+/** 对话列表的单行预览：和正文同一套（解实体、宏、去标签，见 [OpeningPreview.line]）；整段只有前端标签时退回显示标签名。 */
+private fun preview(text: String, render: (String) -> String = { it }): String =
+    OpeningPreview.line(text, render).ifEmpty {
         // 只有一个触发标签（前端界面）时，显示标签名。
-        Regex("</?([\\w-]+)").find(text)?.let { "<${it.groupValues[1]}>" } ?: "…"
+        Regex("</?([\\w-]+)").find(OpeningPreview.unescape(text))?.let { "<${it.groupValues[1]}>" } ?: "…"
     }
 
-/** 一个数字小块：大号数值、灰色小字。 */
+/** 一个数字小块：大号数值、灰色小字。只是读数、点不了，所以不加底色（加了像能点的卡片）。 */
 @Composable
 private fun Stat(value: String, label: String, modifier: Modifier) {
-    Column(modifier.clip(Radius.md).background(LocalTones.current.raised).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleMedium.tabular(), maxLines = 1)
         Text(label, style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint)
     }
@@ -921,6 +925,7 @@ private fun ChatList(
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
     onImport: () -> Unit,
+    render: (String) -> String = { it },
 ) {
     var deleting by remember { mutableStateOf<ChatSummary?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
@@ -953,7 +958,7 @@ private fun ChatList(
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(chat.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            chat.preview?.let(::preview)?.takeIf { it != "…" }?.let {
+                            chat.preview?.let { preview(it, render) }?.takeIf { it != "…" }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
