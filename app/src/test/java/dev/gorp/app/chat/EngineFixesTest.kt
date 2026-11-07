@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -164,6 +165,32 @@ _%>
         assertEquals(listOf("break-C"), dropped)
         // 套不上的一步也算退回。
         assertEquals(listOf("x"), InitFlow.replay(0, listOf("x", "y"), { s, step -> if (step == "x") null else s + 1 }, { emptySet() }, setOf("C")).second)
+    }
+
+    @Test fun fixRoundKeepsPartialFixWhenTheSameItemFailsForANewReason() {
+        val before = listOf(Check("填表段列名", false, "update 用英文列名"), Check("文风", true))
+        // 同一项换了理由，没有新增未过项：部分修复，留。
+        val reworded = listOf(Check("填表段列名", false, "检定建议表缺「属性/难度」列"), Check("文风", true))
+        assertEquals(setOf("填表段列名"), Workbench.reworded(before, reworded))
+        assertTrue(Workbench.keepFix(before, reworded))
+        // 理由一字不差（只差空白）：没变化，撤回。
+        val same = listOf(Check("填表段列名", false, " update 用英文列名 "), Check("文风", true))
+        assertTrue(Workbench.reworded(before, same).isEmpty())
+        assertFalse(Workbench.keepFix(before, same))
+        // 换了理由，但冒出新的未过项：撤回。
+        val worse = listOf(Check("填表段列名", false, "检定建议表缺列"), Check("文风", false, "文风条目没开"))
+        assertFalse(Workbench.keepFix(before, worse))
+        // 修好了一项：留（原来的规则）。
+        assertTrue(Workbench.keepFix(before, listOf(Check("填表段列名", true), Check("文风", true))))
+        // 修好一项又冒出一项（未过数不变）：仍按修好项留，冒出的交给下一轮。
+        assertTrue(Workbench.keepFix(before, listOf(Check("填表段列名", true), Check("文风", false, "x"))))
+    }
+
+    @Test fun partialFixLeavesTheRunFixableForTheNextRound() {
+        val review = listOf(Check("填表段列名", false, "检定建议表缺列"))
+        val partial = Workbench.Fix(1, 1, "部分修复", kept = true)
+        assertTrue(Workbench.Run("m", review = review, fixes = listOf(partial)).fixable)
+        assertFalse(Workbench.Run("m", review = review, fixes = List(Workbench.FIX_ROUNDS) { partial }).fixable)
     }
 
     @Test fun repeatedGuideLabelIsMerged() {

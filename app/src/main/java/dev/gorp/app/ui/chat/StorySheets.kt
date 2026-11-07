@@ -283,10 +283,8 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
             if (current == null) {
                 if (!loaded) CircularProgressIndicator() else Text("这一楼没有构思记录：构思关着，或是更新前的楼", color = tones.faint)
             } else {
-                // 召回行原来是 faint 灰，浅色下偏淡；用次级文字色。
-                Text(current.recallLine(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // 原样的 <recall>/<plan> 标签读起来像源码：按块拆开，块名做小标题。
-                val sections = remember(current.raw) { PlanSections.split(current.raw) }
+                // 原样的 <recall>/<plan> 标签读起来像源码：按块拆开，块名做小标题；召回段放最前，一项一行。
+                val sections = remember(current) { PlanSections.of(current) }
                 SelectionContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         sections.forEach { section ->

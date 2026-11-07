@@ -20,11 +20,14 @@ class PlanLog(private val root: File) {
         val unknown: List<String> = emptyList(),
         val at: Long = 0,
     ) {
-        /** 楼层菜单顶上那一行：召回写没写、认出了什么。 */
+        /**
+         * 构思原文页「召回」一段的正文：召回写没写；写了就一项一行列出来，再写认出了什么、认不出什么。
+         * 存的是 `<recall>` 原文（旧楼也是，如 `; 名字, 名字`），显示时现拆，所以旧楼一样能正确显示。
+         */
         fun recallLine(): String = when {
-            recall == null -> "<recall>：构思没写"
-            recall.isBlank() -> "<recall>：写了空的"
-            else -> "<recall>：$recall\n认出：" + picked.joinToString("、").ifEmpty { "（无）" } +
+            recall == null -> "构思没写"
+            recall.isBlank() || Recall.parse(recall).isEmpty() -> "写了空的"
+            else -> Recall.lines(recall) + "\n认出：" + picked.joinToString("、").ifEmpty { "（无）" } +
                 unknown.takeIf { it.isNotEmpty() }?.joinToString("、", "\n认不出：").orEmpty()
         }
     }

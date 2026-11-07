@@ -320,9 +320,11 @@ class InitFlow(
             }
             val after = review.count { !it.pass }
             val fixedNow = fixedItems(failed, review)
-            val kept = after < failed.size || fixedNow.isNotEmpty()
+            val partial = Workbench.reworded(failed, review).takeIf { fixedNow.isEmpty() && newlyFailing(failed, review).isEmpty() }.orEmpty()
+            val kept = Workbench.keepFix(failed, review)
             val changes = applied.joinToString("；") + note?.let { "\n$it" }.orEmpty() +
                 fixedNow.takeIf { it.isNotEmpty() && after >= failed.size }?.let { "\n修好：" + it.joinToString("、") }.orEmpty() +
+                partial.takeIf { kept && it.isNotEmpty() }?.let { "\n部分修复（同一项换了理由，留下这轮改动）：" + it.joinToString("、") }.orEmpty() +
                 newlyFailing(failed, review).takeIf { it.isNotEmpty() }?.let { "\n新冒出（留给下一轮）：" + it.joinToString("、") }.orEmpty() +
                 reverted.takeIf { it.isNotEmpty() }?.let { "\n退回（引出了新的未过项）：" + it.joinToString("；") }.orEmpty() +
                 rejected.takeIf { it.isNotEmpty() }?.let { list -> "\n丢掉：" + list.joinToString("；") { "${it.part} ${it.name}（${it.error}）" } }.orEmpty()

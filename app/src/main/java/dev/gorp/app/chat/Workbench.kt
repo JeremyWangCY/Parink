@@ -575,6 +575,24 @@ class Workbench(
         internal const val LOG_LIMIT = 60
         /** 最多回修几轮。 */
         const val FIX_ROUNDS = 2
+
+        /** 回修前后都没过、但没过的理由变了的项（按验收项名比，理由按 note 比）。 */
+        fun reworded(before: List<Check>, after: List<Check>): Set<String> {
+            val was = before.filter { !it.pass }.associate { it.item to it.note.trim() }
+            return after.filter { !it.pass && it.item in was && was[it.item] != it.note.trim() }.map { it.item }.toSet()
+        }
+
+        /**
+         * 这一轮回修的改动留不留：未过的少了、或有项修好了，留；
+         * 没修好任何一项，但同一项换了个理由再失败（原来那处改对了，又查出别的毛病）且没有新增未过项，算部分修复，也留。
+         * 其余（没变化、或冒出新的未过项）撤回。
+         */
+        fun keepFix(before: List<Check>, after: List<Check>): Boolean {
+            val failedBefore = before.filter { !it.pass }.map { it.item }.toSet()
+            val failedAfter = after.filter { !it.pass }.map { it.item }.toSet()
+            if (failedAfter.size < failedBefore.size || (failedBefore - failedAfter).isNotEmpty()) return true
+            return (failedAfter - failedBefore).isEmpty() && reworded(before, after).isNotEmpty()
+        }
         /** 回修里没过校验的项交回去重试的次数；重试完还不过的只丢那几项。 */
         const val FIX_ITEM_RETRIES = 2
         const val ISSUE_MESSAGES = 10

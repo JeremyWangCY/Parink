@@ -51,6 +51,9 @@ object Recall {
         }.distinctBy { it.key }
     }
 
+    /** 显示用：一项一行，前面加「· 」，理由放括号里；段首的「：;」之类分隔符残渣自然就没了。 */
+    fun lines(raw: String?): String = parse(raw).joinToString("\n") { "· " + it.key + it.why.takeIf(String::isNotEmpty)?.let { why -> "（$why）" }.orEmpty() }
+
     /** 按表格条目核对：编码索引、名字、别名都行；同一行写了两次只算一次。 */
     fun resolve(picks: List<Pick>, entries: List<TableLights.Entry>): Result {
         val items = mutableListOf<Item>()

@@ -188,7 +188,7 @@ class InitFlowTest {
     }
 
     /** 假模型：按任务认步骤，回修时先调工具（一项改对、一项改坏），再交 note。 */
-    private class Fake(private val failFirst: Boolean) {
+    private class Fake(private val failFirst: Boolean, private val reword: Boolean = false) {
         val tasks = mutableListOf<String>()
         var reviews = 0
 
@@ -214,7 +214,8 @@ class InitFlowTest {
                     ) else text("""{"note":"开场白只能改格式，那一项放下了"}""")
                 "独立的验收人" in task -> {
                     reviews++
-                    if (failFirst && reviews == 1) text("""[{"item":"构思用到纪要","pass":false,"note":"构思没提纪要","target":"阶段要求 plan","quote":"决定这一轮写什么"}]""")
+                    if (reword && reviews >= 2) text("""[{"item":"构思用到纪要","pass":false,"note":"构思没提检定建议表","target":"阶段要求 plan","quote":"决定这一轮写什么"}]""")
+                    else if (failFirst && reviews == 1) text("""[{"item":"构思用到纪要","pass":false,"note":"构思没提纪要","target":"阶段要求 plan","quote":"决定这一轮写什么"}]""")
                     else text("""[{"item":"构思用到纪要","pass":true,"note":""},{"item":"世界书「雾港」的关键词覆盖「码头」","pass":true,"note":""}]""")
                 }
                 else -> error("没认出的任务：" + task.take(80))
@@ -263,6 +264,24 @@ class InitFlowTest {
         assertEquals(listOf("开场白"), fix.rejected.map { it.part })
         assertTrue(run.review!!.all { it.pass })
         assertEquals(emptyMap<String, String>(), run.errors)
+    }
+
+    @Test
+    fun sameItemFailingForANewReasonKeepsTheRound() = runBlocking {
+        // 第 1 轮把「纪要」改对了，复核时同一项换了个理由（检定建议表）再失败、没有新增未过项：算部分修复，这轮改动留着。
+        val fake = Fake(failFirst = true, reword = true)
+        val run = flow(fake).execute(Workbench.Run("m"))
+        val first = run.fixes.first()
+        assertTrue(first.kept)
+        assertEquals(1, first.before)
+        assertEquals(1, first.after)
+        assertTrue(first.changes, "部分修复" in first.changes)
+        assertTrue("纪要" in run.guidance!!.plan)
+        // 第 2 轮再改不出东西（理由没变）就停，第 1 轮的改动不受影响。
+        assertEquals(Workbench.FIX_ROUNDS, run.fixes.size)
+        assertFalse(run.fixes.last().kept)
+        assertTrue(run.fixStopped)
+        assertTrue("纪要" in run.guidance!!.plan)
     }
 
     @Test
