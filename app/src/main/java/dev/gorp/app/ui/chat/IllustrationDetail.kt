@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
+import dev.gorp.app.ui.theme.fullScreenNavigationPadding
+import dev.gorp.app.ui.theme.fullScreenStatusPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -133,7 +134,7 @@ fun IllustrationDetail(
             }
             // 顶栏：半透明底，保证白字落在浅色插图上也能读清。
             Surface(color = scrim, modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
                     Column(Modifier.weight(1f).padding(top = 10.dp)) {
                         PromptText(
@@ -161,27 +162,27 @@ fun IllustrationDetail(
                     }
                 }
             }
-            // 底栏：四格等宽，让开导航栏。
+            // 底栏：四格等宽、每格至少 48dp，让开导航栏（fullScreenNavigationPadding 取宿主 insets 兜底）。
             Surface(color = scrim, modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth().fullScreenNavigationPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
                         Text("重画", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
-                    TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                    TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Text("到对话里看", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     if (isSelected) {
                         // 已生效：占同宽格子但不可点，避免点到自己把自己再选一遍。
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                             Text("当前版本", color = Color.White.copy(alpha = 0.4f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     } else {
-                        TextButton(onClick = { onSelect(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                        TextButton(onClick = { onSelect(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                             Text("设为当前", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
-                    TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f)) {
+                    TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Text("删除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }

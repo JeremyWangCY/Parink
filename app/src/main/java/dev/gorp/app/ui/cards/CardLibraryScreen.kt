@@ -608,16 +608,7 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
                     modifier = Modifier.padding(vertical = 10.dp),
                 )
             }
-            item(key = "import") {
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onImport).padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("导入世界书", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
+            // 导入只留顶栏图标：列表底部再放一行「导入世界书」是重复入口。
         }
         items(books, key = { it.first }) { (name, count) ->
             val press = remember { MutableInteractionSource() }

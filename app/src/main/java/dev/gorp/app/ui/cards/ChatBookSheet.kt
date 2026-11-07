@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import dev.gorp.app.ui.theme.fullScreenNavigationPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import dev.gorp.app.ui.theme.fullScreenStatusPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -487,17 +487,17 @@ private fun EntryPage(
         Surface(color = tones.page, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 if (fullText) {
-                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { fullText = false }) { Icon(Icons.Outlined.Close, contentDescription = "返回表单") }
                         Text("正文 · ${draft.content.length} 字", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
                         Button(onClick = { fullText = false }, shape = CircleShape) { Text("完成") }
                     }
                     FilledField(
                         draft.content, { update(draft.copy(content = it)) }, label = { Text("内容") },
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp).navigationBarsPadding(),
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp).fullScreenNavigationPadding(),
                     )
                 } else {
-                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = requestClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
                         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             Text(if (raw == null) "新增条目" else "编辑条目", style = MaterialTheme.typography.titleMedium.tight(), maxLines = 1)
@@ -508,7 +508,7 @@ private fun EntryPage(
                         }
                         Button(onClick = { onSave(edited(raw, draft)) }, enabled = saveEnabled, shape = CircleShape) { Text("保存") }
                     }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).fullScreenNavigationPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                         FilledField(draft.title, { update(draft.copy(title = it)) }, label = { Text("标题") }, singleLine = true)
                         Faint(
                             if (badPrefix) "条件格式无法识别" else "〔条件〕标题",
