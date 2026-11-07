@@ -205,8 +205,8 @@ class StateBundleTest {
             reviews = mapOf(22L to Review.Log.Entry("原文")),
         )
         val gorp = StateBundle.encode(state)
-        // 只可能是这几类状态（branches 是可扩展位），绝不会出现 illustrations
-        val allowed = setOf("floorIds", "memory", "threads", "reviews", "branches")
+        // 只可能是这几类状态（branches 是可扩展位，version 是格式版本），绝不会出现 illustrations
+        val allowed = setOf("floorIds", "memory", "threads", "reviews", "branches", "version")
         assertTrue("私有段只能含状态类：${gorp.keys}", gorp.keys.all { it in allowed })
         assertTrue("私有段不能含 illustrations 键", !gorp.containsKey("illustrations"))
 
@@ -284,5 +284,13 @@ class StateBundleTest {
         store.put("old", 3, entry("""{"id":3,"comment":"合成","content":"x"}"""))
         StateBundle.forkState(files, "old", "new", emptyMap(), 0)
         assertEquals(store.overrides("old"), store.overrides("new"))
+    }
+
+    @Test fun stateVersion_isWrittenAndLegacyStillDecodes() {
+        val encoded = StateBundle.encode(StateBundle.GorpState())
+        assertEquals("1", encoded["version"].toString())
+        // 老格式没有 version：ignoreUnknownKeys + 默认值，照样读得进来。
+        val legacy = entry("""{"floorIds":[1]}""")
+        assertEquals(1, StateBundle.decode(legacy)!!.version)
     }
 }

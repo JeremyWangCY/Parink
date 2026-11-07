@@ -51,7 +51,11 @@ fun ImageList(settings: ImageSettings) {
                     leading = { Monogram("", Icons.Outlined.Image) },
                     trailing = {
                         Text(
-                            config?.let { "${it.label} · ${it.api.family.label}" } ?: "未配置",
+                            config?.let { c ->
+                                val family = c.api.family.label
+                                // 服务商名可能已经在配置名里（NovelAI · nai-diffusion…），别再拼一次。
+                                if (family in c.label) c.label else "${c.label} · $family"
+                            } ?: "未配置",
                             style = MaterialTheme.typography.bodyMedium, color = LocalTones.current.faint,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp).padding(end = 12.dp),

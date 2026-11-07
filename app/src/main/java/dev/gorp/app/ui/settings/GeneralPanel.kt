@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.foundation.layout.fillMaxSize
 import dev.gorp.app.ui.theme.fullScreenNavigationPadding
@@ -72,18 +73,19 @@ import java.util.Date
 import java.util.Locale
 
 private const val LICENSES = "licenses.txt"
+private const val PRIVACY = "privacy.txt"
 
-/** 开源许可：整页显示 assets/licenses.txt。 */
+/** 整页显示一份 assets 文本：许可清单和隐私说明共用；读不到就是空白页，不报错。 */
 @Composable
-private fun LicensesPage(onClose: () -> Unit) {
+private fun AssetPage(title: String, asset: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    val text by produceState("") { value = withContext(Dispatchers.IO) { runCatching { context.assets.open(LICENSES).bufferedReader().use { it.readText() } }.getOrDefault("") } }
+    val text by produceState("") { value = withContext(Dispatchers.IO) { runCatching { context.assets.open(asset).bufferedReader().use { it.readText() } }.getOrDefault("") } }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(color = LocalTones.current.page, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
-                    Text("开源许可", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
+                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
                 }
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(
@@ -129,9 +131,12 @@ internal fun GeneralPanel(app: GoRPApp) {
             toast(result.fold({ "已导出日志" }, { "导出失败：${it.message}" }))
         }
     }
-    // 开源许可清单由构建放进 assets/licenses.txt；没有这个文件就不显示那一行。
-    val hasLicenses = remember { runCatching { context.assets.list("")?.contains(LICENSES) == true }.getOrDefault(false) }
+    // 两份文本放在 assets 里；缺哪个就不显示对应那一行，避免点了打开空白页。
+    val assets = remember { runCatching { context.assets.list("").orEmpty().toSet() }.getOrDefault(emptySet()) }
+    val hasLicenses = LICENSES in assets
+    val hasPrivacy = PRIVACY in assets
     var licenses by remember { mutableStateOf(false) }
+    var privacy by remember { mutableStateOf(false) }
 
     val tones = LocalTones.current
     var reading by remember { mutableStateOf(false) }
@@ -207,10 +212,18 @@ internal fun GeneralPanel(app: GoRPApp) {
                     onClick = { licenses = true },
                 )
             }
+            if (hasPrivacy) {
+                GroupRow(
+                    "隐私",
+                    leading = { Monogram("", Icons.Outlined.Lock) },
+                    onClick = { privacy = true },
+                )
+            }
         }
     }
 
-    if (licenses) LicensesPage { licenses = false }
+    if (licenses) AssetPage("开源许可", LICENSES) { licenses = false }
+    if (privacy) AssetPage("隐私", PRIVACY) { privacy = false }
 
     if (reading) ReadingSheet(app.appearance) { reading = false }
 

@@ -86,4 +86,16 @@ class ScaleTest {
         val whole = CardFrames.data(emptyList(), JsonObject(emptyMap()), JsonObject(emptyMap()), "我", "卡", "c")
         assertTrue("没截断时不该多出字段", whole["truncatedBefore"] == null)
     }
+
+    @Test fun longChatKeepsLinearCost() {
+        val history = longChat(3000)
+        val start = System.nanoTime()
+        val turns = TurnCache(build = { ChatEngine.turn(it) }).of(history)
+        val millis = (System.nanoTime() - start) / 1_000_000
+        val chars = turns.sumOf { it.text.length }
+        // 数字写进 test-results 的 system-out，供发布审计引用；断言只挡平方级退化，不卡机器快慢。
+        println("SCALE 3000 floors: ${millis}ms, $chars chars")
+        assertEquals(3000, turns.size)
+        assertTrue("3000 楼转换退化成平方级了：${millis}ms", millis < 10_000)
+    }
 }

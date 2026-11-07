@@ -89,7 +89,12 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
                 Pick(who, roster.map { it to it }, Modifier.weight(1f)) { who = it }
                 if (attributes.isNotEmpty()) Pick<String?>(
                     attribute.takeIf { !manual }?.takeIf { key -> key in attributes },
-                    listOf<Pair<String?, String>>(null to "手填…") + attributes.map { (k, v) -> k to "$k $v" },
+                    listOf<Pair<String?, String>>(null to "手填…") + attributes.map { (k, v) ->
+                        // 表里可能是百分制（力量 52），检定掷的却是 d20：把 bonusOf 折算出的加值
+                        // 一并写出来，52 和「难度 12」才看得出在同一套数上。
+                        val bonus = CheckRoller.bonusOf(v)
+                        k to "$k $v ${if (bonus >= 0) "+" else ""}$bonus"
+                    },
                     Modifier.weight(1f),
                 ) { picked ->
                     if (picked == null) manual = true else { manual = false; attribute = picked }

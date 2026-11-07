@@ -19,6 +19,7 @@ import dev.gorp.app.template.SandboxTemplateEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import dev.gorp.app.data.web.Web
 import dev.gorp.app.data.image.ImageSettings
 import dev.gorp.app.data.image.Illustrations
@@ -94,7 +95,12 @@ class GoRPApp : Application() {
         crashLog.note("app", "启动 $versionLabel")
         KeepAlive.watch(this, scope)
         // 上次进程被杀（覆盖安装、系统回收）时没跑完的初始化/改造，接着跑。
-        workbench.resume()
+        // resume() 会触发 workbench → chats → plugins 整套 lazy 构建（读盘、开库、建对象图），
+        // 放主线程会拖慢首帧；它内部只用 scope.launch 起任务，从后台调用一样安全。
+        scope.launch(Dispatchers.Default) {
+            runCatching { workbench.resume() }
+                .onFailure { crashLog.note("resume", "续跑失败：${it.javaClass.simpleName}") }
+        }
     }
 
     /** 导出日志的抬头：版本、系统、机型。 */

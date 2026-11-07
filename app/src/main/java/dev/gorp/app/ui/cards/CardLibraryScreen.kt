@@ -261,11 +261,11 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (home) {
                 HOME_CHATS -> RecentList(recent, model, onOpenChat, onStart = { home = HOME_CARDS })
-                HOME_BENCH -> if (loaded != null) BenchList(cards, model, onImport = pick) { bench = it }
+                HOME_BENCH -> if (loaded != null) BenchList(cards, model, onImport = pick, onSettings = onSettings) { bench = it }
                 HOME_BOOKS -> BookList(cards, recent, model, onImport = pickBooks)
                 else -> if (loaded != null && cards.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Blank("还没有角色卡", action = "导入角色卡", onAction = pick)
+                        Blank("还没有角色卡", action = "导入角色卡", onAction = pick, secondAction = "配置模型", onSecondAction = { onSettings(0) })
                     }
                 } else Column {
                     SearchPill(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -495,7 +495,7 @@ private fun ChatAvatar(chat: RecentChat, model: CardLibraryViewModel) {
 
 /** 工作台页：每张卡一行，带状态，点开工作台。 */
 @Composable
-private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onImport: () -> Unit, onOpen: (String) -> Unit) {
+private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onImport: () -> Unit, onSettings: (Int) -> Unit, onOpen: (String) -> Unit) {
     val tones = LocalTones.current
     val app = LocalContext.current.applicationContext as dev.gorp.app.GoRPApp
     val status by app.workbench.status.collectAsStateWithLifecycle()
@@ -503,7 +503,7 @@ private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onIm
     val initialized = remember(cards, revision) { cards.filter { app.profiles.get(it.id) != null }.map { it.id }.toSet() }
     if (cards.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Blank("还没有角色卡", action = "导入角色卡", onAction = onImport)
+            Blank("还没有角色卡", action = "导入角色卡", onAction = onImport, secondAction = "配置模型", onSecondAction = { onSettings(0) })
         }
         return
     }

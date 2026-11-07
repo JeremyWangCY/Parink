@@ -30,7 +30,10 @@ class KeepAlive : Service() {
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "正在生成"
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         runCatching { ServiceCompat.startForeground(this, ID, notification(this, text), type) }
-            .onFailure { stopSelf() }
+            .onFailure { error ->
+                runCatching { (application as? GoRPApp)?.crashLog?.note("keepalive", "前台通知起不来：${error.javaClass.simpleName}") }
+                stopSelf()
+            }
         return START_NOT_STICKY
     }
 
@@ -55,6 +58,7 @@ class KeepAlive : Service() {
                     val intent = Intent(app, KeepAlive::class.java)
                     if (text == null) app.stopService(intent)
                     else runCatching { ContextCompat.startForegroundService(app, intent.putExtra(EXTRA_TEXT, text)) }
+                        .onFailure { error -> app.crashLog.note("keepalive", "前台服务起不来：${error.javaClass.simpleName}") }
                 }
             }
         }

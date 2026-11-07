@@ -40,6 +40,8 @@ object StateBundle {
         val branches: JsonArray = JsonArray(emptyList()),
         /** 对话世界书（chats/<id>/book/）里改过、新增、删掉的条目，条目号 → 整条；记录表生成的条目不落盘，不在这里。 */
         val book: Map<Int, JsonObject> = emptyMap(),
+        /** 私有段格式版本：字段只加不改名；旧文件没这一项时按 1 版读。 */
+        val version: Int = 1,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -73,8 +75,12 @@ object StateBundle {
     fun rewindThreads(threads: List<Threads.Thread>, floor: Int): List<Threads.Thread> =
         threads.filter { it.opened <= floor }.map { if ((it.closed ?: 0) > floor) it.copy(closed = null) else it }
 
-    fun encode(state: GorpState): JsonObject =
-        json.parseToJsonElement(json.encodeToString(GorpState.serializer(), state)) as JsonObject
+    fun encode(state: GorpState): JsonObject {
+        val obj = (json.parseToJsonElement(json.encodeToString(GorpState.serializer(), state)) as JsonObject).toMutableMap()
+        // encodeDefaults = false 时带默认值的字段不写出；版本号必须显式带上，否则私有段还是没有版本。
+        obj["version"] = JsonPrimitive(state.version)
+        return JsonObject(obj)
+    }
 
     fun decode(obj: JsonObject): GorpState? =
         runCatching { json.decodeFromJsonElement(GorpState.serializer(), obj) }.getOrNull()

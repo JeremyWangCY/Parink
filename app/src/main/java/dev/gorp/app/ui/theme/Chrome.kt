@@ -210,6 +210,8 @@ fun Blank(
     note: String? = null,
     action: String? = null,
     onAction: (() -> Unit)? = null,
+    secondAction: String? = null,
+    onSecondAction: (() -> Unit)? = null,
 ) {
     val tones = LocalTones.current
     Column(
@@ -236,6 +238,15 @@ fun Blank(
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 modifier = Modifier.heightIn(min = 36.dp),
             ) { Text(action, style = MaterialTheme.typography.labelLarge) }
+        }
+        if (secondAction != null && onSecondAction != null) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onSecondAction,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) { Text(secondAction, style = MaterialTheme.typography.labelLarge) }
         }
     }
 }
