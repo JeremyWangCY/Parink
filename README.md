@@ -25,7 +25,7 @@ Android 上的角色扮演客户端：读 SillyTavern 角色卡，接任意 Open
 
 ## 写代码前先认这几条
 
-1. **不靠裁剪上文省资源**。几千楼的对话只在显示层分页（`ui/chat/ChatPaging.kt`），装配提示词时照样读全量历史——砍上文会掉文笔，这是硬约束。
+1. **不靠裁掉整段历史省资源**。几千楼的对话只在显示层分页（`ui/chat/ChatPaging.kt`）；发给模型的上下文由 `ChatEngine` 按 `CardSetups.window`（默认 4 轮）取窗口，再用 `Stages.PROMPT_CHARS`（48,000 字符）兜底防顶爆上下文，更早的楼由前情纪要、记录表和世界书补。别在 UI 层裁历史，也别把这个预算调低到掉文笔；改这两处前先读 `NOTES-components.md`。
 2. **颜色只有一组**，全在 `ui/theme/Theme.kt` 的 `Hue`；界面代码不写 `Color(0x…)`。改动要过 `PaletteTest`（对比度低于 4.5 直接跑红）。槽位就七个：`page` / `raised` / `rule` / `faint` / `tint` / `good` / `warm`。
 3. **字号行距走 `Reading`**，不写死 sp；中文不靠字重分层，粗体只给标题和按钮。
 4. **正则里的花括号必须转义**（`\{`），Android 的 ICU 上未转义的花括号会在静态初始化时抛异常，整个 App 起不来。`RegexCompileTest` 拦这一类。

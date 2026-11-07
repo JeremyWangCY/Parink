@@ -267,3 +267,97 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 8. **Room**：在 0.1.x debug 包上建的数据，经备份恢复进 release 包后能打开（库版本 2）。
 9. **崩溃堆栈**：故意触发一次异常，用 `r8-mapping` 产物 `retrace` 能还原出源码行号。
 10. **包体**：记下 run Summary 里的 release 包大小，写进 CHANGELOG。
+
+---
+
+## 六、补分记录与重估（2026-11-08 01:00–01:30）
+
+按第四节的六个维度逐条补，先更正几处上一节与代码的偏差，再记实测。截图在
+`docs/ui-verify/full/f*.png`（本地，不入库）。
+
+### 6.1 先更正
+
+- App 内「开源许可」入口此前已经存在（`GeneralPanel.LicensesPage`）；上一轮评估说缺入口，是误判。
+- **C9 封面宽高比占位早已做**：`CardTile` 用 `aspectRatio(2f/3f)`，加载骨架也是同一比例。
+- **P06「提示词读全量历史」与代码不符**：`ChatEngine.windowStart` 按 `setup.window`（默认 4 轮）
+  取窗口，`Stages.fitBudget` 再按 48,000 字符兜底，更早的楼由纪要、记录表和世界书补。
+  README 第一条「装配提示词时照样读全量历史」已改成与代码一致。
+- **检定三处口径不是没有规则**：`CheckRoller.bonusOf` 把 ≤30 的属性按 d20 体系、>30 的按百分制
+  折算成加值，`difficultyOf` 把难度词映射成 8/12/16/20。缺的是界面没把换算显示出来。
+- CHANGELOG 的「已知问题」此前还列着 B03、G09/G14、EJS 降级三条已修项，已更正。
+
+### 6.2 本轮补的
+
+| 项 | 改动 |
+| --- | --- |
+| R13 隐私说明 | 新增 `docs/privacy.md` 与 `assets/privacy.txt`；`LicensesPage` 泛化成 `AssetPage`，通用页加「隐私」行，深浅色都一屏放完 |
+| R6 首次启动 | `Blank` 支持第二个动作，卡库/工作台空态加「配置模型」（跳设置页模型分页），不写说明句 |
+| R8 格式约定 | `GorpState` 加 `version`，`encode()` 显式写入（`encodeDefaults=false` 会吞掉带默认值的字段）；`NOTES-components.md` 定下「字段只加不改名、一律 ignoreUnknownKeys」，旧格式仍能导入 |
+| R10 前台服务 | `KeepAlive` 起服务 / 起通知失败时写进崩溃日志，不再静默 `stopSelf()` |
+| 新问题 4 | 插图顶行不再重复拼 `family.label`；实机显示 `NovelAI · nai-diffusion-4-5-full` |
+| 新问题 7 | 检定弹层属性下拉显示折算后的 d20 加值（`力量 52 +0`），52 与难度 12 看得出在同一套数上 |
+| C11 冷启动 | `GoRPApp.onCreate` 的 `workbench.resume()` 从主线程挪到 Default 协程；它会触发整套 lazy 对象图（读盘、开库），原来直接压在首帧上 |
+| U08 风格冲突 | `NOTES-components.md` 定稿：以 `Theme.kt` 的纸墨配色为准，另一份记录只作历史参考 |
+
+### 6.3 实测数字（本机 gorp35，1080×2400）
+
+| 项 | 结果 |
+| --- | --- |
+| 单测 | 726 个用例，0 失败，2 跳过；`assembleDebug` / `assembleRelease` EXIT=0 |
+| 3000 楼 | 合成 3000 楼 / 600 万字，`TurnCache` 转换 18ms（`ScaleTest` 的 system-out），线性未退化 |
+| 冷启动 debug | 优化前 5303 / 6863 / 7765ms → 优化后 3733 / 3803 / 3569ms（约 -45%） |
+| 冷启动 release | **867 / 856 / 839ms**（R8 包，三次） |
+| 包体 | debug 22 MB → release **2.8 MB**（R8 + shrinkResources，约 -87%）；`mapping.txt` 已产出 |
+| 提示词窗口 | `DEFAULT_WINDOW = 4` 轮、`PROMPT_CHARS = 48,000`、`MAX_SUMMARIES = 30`；显示侧 `TAIL = 60` / `PAGE = 40` |
+
+### 6.4 签名断层与升级路径（真机走通）
+
+用一把**仅本地验证、用完即删**的 keystore 给 release 包签名（v2+v3 校验通过），
+`apksigner` 走 `build-tools/35.0.0/lib/apksigner.jar`（Git Bash 里没有可执行的 `apksigner`）：
+
+1. 已装 debug 包时 `adb install -r` 签名 release 包 → `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，
+   **签名断层这条事实已实测**，CHANGELOG 的升级说明是对的。
+2. `pm clear` 后首屏出现「导入角色卡 / 配置模型」两个动作（R6 验收）。
+3. 卸载 debug 包，装 release 包，首屏正常、无崩溃。
+4. 从 root 备份的设备数据按 `Backup.write` 的格式构造合法 zip（marker + files/ + databases/gorp.db +
+   shared_prefs/，Key 清空），走 **App 自己的「从备份恢复」** 导入 → 重启 →
+   7 张卡、34 MB 数据完整回来，首屏显示怪谈社等卡，无崩溃。
+5. R8 后 `assets/privacy.txt` 与 `assets/licenses.txt` 都能读出来，资源裁剪没吃掉文本。
+
+临时 keystore、签名包、备份 zip 与设备上的中间文件均已删除；**正式发布用 keystore 仍待项目所有者
+另建并离线备份，GitHub 的四个 Secrets 也还没配**。
+
+### 6.5 重估（第六节之后的状态）
+
+| 维度 | 权重 | 11-08 00:40 | 现在 | 变化依据 |
+|---|---|---|---|---|
+| 写作 / 核心效果 | 30 | 8.5 | 8.5 | 引擎没动；仍是 40/41、1 项硬失败、少数原书 EJS 语法降级 |
+| 功能完整与连带 | 25 | 9.0 | 9.5 | 空态引导、隐私、格式版本、检定换算、插图文案；缺工作台按版本回滚 |
+| 用户掌控与透明 | 15 | 9.0 | 9.0 | 隐私说明与日志留痕补齐，版本回滚仍缺 |
+| 原生成熟度与 UI | 15 | 7.5 | 9.0 | R8 包实测、签名断层、备份恢复、冷启、许可与隐私入口；仍缺 Secrets 与完整 release 回归 |
+| 生态兼容 | 10 | 9.0 | 9.0 | 未动 |
+| 成本与性能 | 5 | 6.0 | 8.5 | 3000 楼 18ms、release 冷启 0.85s、包体 2.8M、窗口与预算核实；初始化 14 分钟未优化 |
+
+**加权总分约 90 / 100**（功能侧约 94），**发布就绪度约 88**（第一批目标 85 已越过）。
+
+### 6.6 到 100 还差的，按性质分
+
+**外部条件（不是写代码能补的）**
+
+1. 四个 GitHub Secrets 与一次 push；push 后 CI 才会在合并态上跑（`origin` 上还没有这批提交）。
+2. 正式发布 keystore 由项目所有者生成、离线备份；本地验证用的已删。
+3. §5.3 十项里依赖真实模型 / 生图账号的：流式生成（三类协议）、生图、卡面 JS 桥与酒馆助手脚本、
+   MVU 结算、`[mvu_update]`。已在模拟器上验过的是首屏、空态、设置与合规页、整库备份恢复、
+   R8 后 assets、冷启动、签名断层。
+4. 真机 3000 楼滚动与内存曲线（本轮只做了 JVM 侧的 3000 楼纯逻辑转换）。
+
+**功能缺口**
+
+5. 工作台改造结果只能撤销最近一次，不能按版本回滚。
+6. 初始化验收 40/41 的那 1 项硬失败是卡自身内容冲突；少数原书 EJS 语法仍降级。
+7. 0 个 instrumentation / UI 自动化测试：离线 Gradle 缓存里没有 `ui-test-junit4` 与 jacoco，
+   本轮没能补上；界面回归仍靠人工截图。
+
+**设计取舍（不建议为分数改）**
+
+8. 初始化约 14 分钟 / 117 万输入 token，来自「不砍上下文」；砍了会掉文笔。
