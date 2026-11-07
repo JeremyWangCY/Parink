@@ -127,6 +127,7 @@ class ChatEngine(
     private val state = MutableStateFlow<Map<String, Generation>>(emptyMap())
     val generations: StateFlow<Map<String, Generation>> = state
     private val jobs = mutableMapOf<String, Job>()
+    private val variableQueue = VariableQueue()
     private val loaded = mutableMapOf<String, CharacterCard>()
     private val prompts = java.util.concurrent.ConcurrentHashMap<String, PromptRecord>()
     private val meters = java.util.concurrent.ConcurrentHashMap<String, Meter>()
@@ -701,10 +702,39 @@ class ChatEngine(
 
     /**
      * 卡片页面写变量（replaceVariables / Mvu.replaceMvuData）：message 换掉第 [index] 楼的 message 变量，
-     * chat 换掉最新快照的 local，global 换掉全局变量。生成中不写，免得和结算抢同一楼。
+     * chat 换掉最新快照的 local，global 换掉全局变量。
+     * 生成中不直接写（免得和结算抢同一楼），排进 [variableQueue]，这一轮的任务结束（落楼、结算完）后再写；
+     * 不再报错，卡片那边也就不会出「变量没存上」。没给楼层的 message 写入在排队时就定下是哪一楼。
+     * [queue] 为 false 时（状态面板里玩家手改）生成中照旧明确拒绝，免得提示「已保存」其实还没写。
      */
-    suspend fun setVariables(chatId: String, type: String, index: Int?, value: JsonObject) {
-        check(jobs[chatId]?.isActive != true) { "正在生成，稍后再写变量" }
+    suspend fun setVariables(chatId: String, type: String, index: Int?, value: JsonObject, queue: Boolean = true) {
+        if (jobs[chatId]?.isActive == true) {
+            check(queue) { "正在生成，稍后再写变量" }
+            val at = if (type == "message") index ?: messages.all(chatId).lastIndex else index
+            if (variableQueue.put(chatId, VariableQueue.Write(type, at, value))) scope.launch { flushVariables(chatId) }
+            return
+        }
+        writeVariables(chatId, type, index, value)
+    }
+
+    /** 等这一轮的任务（连着起的也等）都结束，把排着的变量按顺序写进去。 */
+    private suspend fun flushVariables(chatId: String) {
+        while (true) {
+            val job = jobs[chatId]?.takeIf { it.isActive } ?: break
+            job.join()
+        }
+        for (write in variableQueue.drain(chatId)) {
+            try {
+                writeVariables(chatId, write.type, write.index, write.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "排队的变量没写进去：${e.message}")
+            }
+        }
+    }
+
+    private suspend fun writeVariables(chatId: String, type: String, index: Int?, value: JsonObject) {
         val history = messages.all(chatId)
         fun floorAt(i: Int) = FloorVariables.decode(history.take(i + 1).lastOrNull { it.variables != null }?.variables)
         when (type) {

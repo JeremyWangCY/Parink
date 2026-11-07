@@ -101,6 +101,24 @@ class TemplateTest {
         assertTrue(WorldBook.hasRenderHooks(hooks.book))
     }
 
+    /** 原书里 try/catch、if/else 分块写（`<% } %>` 换行再 `<% catch (e) { %>`）：不再报错降级成静态文字。合成条目。 */
+    @Test fun splitTryCatchAndElseBlocksCompile() = runBlocking {
+        assumeTrue(nodeAvailable())
+        val split = card(
+            """[
+            {"id":1,"comment":"试","constant":true,"content":"<% try { %>甲<%= 没定义 %><% } %>\n<% catch (e) { %>乙<% } %>"},
+            {"id":2,"comment":"修剪","constant":true,"content":"<%_ try { _%>\n丙\n<%_ } _%>\n<%_ finally { _%>\n丁\n<%_ } _%>"},
+            {"id":3,"comment":"否则","constant":true,"content":"<% if (getvar('好感') > 100) { %>高<% } %>\n<% else { %>低<% } %>"}
+            ]""",
+        )
+        val built = PromptBuilder.compose(split, "小明", listOf(Turn("user", "你好")), node, TemplateVariables())
+        assertEquals(built.errors.joinToString(), 0, built.errors.size)
+        val system = built.prompt.system
+        assertTrue(system, system.contains("乙") && !system.contains("catch"))
+        assertTrue(system, system.contains("丙") && system.contains("丁"))
+        assertTrue(system, system.contains("低") && !system.contains("高"))
+    }
+
     @Test fun skipsSandboxWithoutTemplates() = runBlocking {
         val plain = CharacterCard.from(Json.parseToJsonElement("""{"name":"艾拉","description":"骑士"}""").jsonObject)
         val built = PromptBuilder.compose(plain, "小明", listOf(Turn("user", "你好")), { error("不该调用") }, TemplateVariables())
