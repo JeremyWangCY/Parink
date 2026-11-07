@@ -83,7 +83,8 @@ object OpeningPreview {
 
     private val ENTITIES = mapOf("&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#x27;" to "'", "&nbsp;" to " ")
     private val ENTITY = Regex("&(?:lt|gt|quot|#39|#x27|nbsp);", RegexOption.IGNORE_CASE)
-    private val LEFT_MACRO = Regex("\\{\\{[^{}]*\\}\\}")
+    // 字符类里的花括号也要转义：ICU（Android）不接受裸的 { }，见 RegexPortabilityTest。
+    private val LEFT_MACRO = Regex("\\{\\{[^\\{\\}]*\\}\\}")
     private val HTML_TAG = Regex("<[^>]*>")
     private val SPACES = Regex("\\s+")
 }
