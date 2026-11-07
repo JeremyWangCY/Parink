@@ -868,7 +868,7 @@ class ChatEngine(
                 }
                 if (text.isBlank()) throw IllegalStateException("模型没有返回正文")
                 val reviewed = if (setup.review.enabled) review(chatId, card, setup, turns, plan, guide(setup.write, profile?.write, personOf(setup, profile, card)), guide(setup.review, profile?.reviewGuide, personOf(setup, profile, card)), text, retag = profile != null, world = world,
-                    variables = built.variables ?: TemplateVariables(globals.load(), base.local, base.message),
+                    variables = built.variables ?: TemplateVariables(globals.load(), base.local, base.message), books = tools?.reading.orEmpty(),
                 ) else null
                 reviewed?.let { text = it.text }
                 val story = Illustrator.markers(text.trim()).second
@@ -922,7 +922,7 @@ class ChatEngine(
      */
     private suspend fun review(
         chatId: String, card: CharacterCard, setup: CardSetups.Setup, turns: List<Turn>, plan: String?, rules: String?, guidance: String?, text: String, retag: Boolean,
-        world: PromptBuilder.World = PromptBuilder.World(), variables: TemplateVariables? = null,
+        world: PromptBuilder.World = PromptBuilder.World(), variables: TemplateVariables? = null, books: List<Agent.Tool> = emptyList(),
     ): Review.Outcome {
         val tagged = if (retag) Review.retag(text) else text
         val config = model(setup, setup.review)
@@ -932,7 +932,7 @@ class ChatEngine(
         return try {
             val previous = turns.dropLast(1).takeLast(REVIEW_TURNS).joinToString("\n\n") { it.text }.ifBlank { null }
             val prompt = Review.prompt(context(chatId, card, staged(card, turns, world), turns, emptyList(), variables = variables).copy(history = previous), plan, rules, tagged, stageSkills(StagePresets.REVIEW, setup.review), guidance)
-            val verdict = agent.run(config, prompt, emptyList(), maxCalls = 0) { Review.parse(it) }
+            val verdict = agent.run(config, prompt, books, onCall = { label -> state.update { it + (chatId to Generation(phase = "评审 · $label", draft = text)) } }, onText = {}, maxCalls = 0, localCalls = STAGE_LOCAL_CALLS) { Review.parse(it) }
             val (fixed, applied) = Review.apply(tagged, verdict.fixes)
             Review.Outcome(fixed, text, verdict, applied)
         } catch (e: CancellationException) {
@@ -1009,12 +1009,13 @@ class ChatEngine(
         coroutineScope {
             // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
             val tables = async {
+                val books = if (fill || setup.summary.enabled) books(chatId, card, setup, history.subList(0, index + 1), sheets) else emptyList()
                 if (fill) withContext(StageName("填表")) {
                     phase(chatId, "填表")
-                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase)
+                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase, books = books)
                 }
                 if (setup.summary.enabled) withContext(StageName("总结")) {
-                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary)
+                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary, books)
                 }
             }
             val others = async {
@@ -1095,7 +1096,7 @@ class ChatEngine(
             if (regular.isEmpty()) throw IllegalStateException("这张卡没有可重填的记录表")
             if (!model(setup, setup.update).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
             phase(chatId, "重填表")
-            fillTables(chatId, card, setup, regular, history, index, alive.toSet(), guidance, base = plan.base)
+            fillTables(chatId, card, setup, regular, history, index, alive.toSet(), guidance, base = plan.base, books = books(chatId, card, setup, history.subList(0, index + 1), sheets(chat.cardId)))
             bumpTables()
         }.join()
     }
@@ -1130,6 +1131,7 @@ class ChatEngine(
         alive: Set<Long>,
         guidance: String?,
         base: TableData? = null,
+        books: List<Agent.Tool> = emptyList(),
     ) {
         val replyId = history[index].id
         val config = model(setup, setup.update)
@@ -1145,7 +1147,7 @@ class ChatEngine(
         val round = history.take(index + 1).count { it.role == "user" }
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round)
-            reply = ask(config, prompt)
+            reply = stageAsk(chatId, "填表", config, prompt, books)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
             applied.warnings.forEach { Log.w(TAG, "填表建表：$it") }
@@ -1196,7 +1198,7 @@ class ChatEngine(
                 Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary, personOf(setup, profile(chat.cardId), card)),
                 stageSkills(StagePresets.SUMMARY, setup.summary),
             )
-            val reply = ask(model(setup, setup.summary), prompt)
+            val reply = stageAsk(chatId, "重算纪要表", model(setup, setup.summary), prompt, books(chatId, card, setup, history, sheets(chat.cardId)))
             writePeriodic(chatId, alive.toSet(), target, periodic, data, reply)
             bumpTables()
         }
@@ -1212,6 +1214,7 @@ class ChatEngine(
         index: Int,
         alive: Set<Long>,
         guidance: String?,
+        books: List<Agent.Tool> = emptyList(),
     ) {
         val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
         val covered = remembered.summaries.maxOfOrNull { it.to }?.let { id -> history.indexOfFirst { it.id == id } } ?: -1
@@ -1226,7 +1229,7 @@ class ChatEngine(
             context(chatId, card, staged(card, turns, worldOf(setup, history.take(index + 1))), turns, emptyList(), history.take(index + 1)), remembered.summaries.lastOrNull()?.text,
             Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance, setup.person ?: PresetTune.detectPerson(card)), stageSkills(StagePresets.SUMMARY, setup.summary),
         )
-        val reply = ask(model(setup, setup.summary), prompt)
+        val reply = stageAsk(chatId, "总结", model(setup, setup.summary), prompt, books)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
         withContext(Dispatchers.IO) { memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text)) }
         writePeriodic(chatId, alive, replyId, periodic, data, reply)
@@ -1390,6 +1393,34 @@ class ChatEngine(
 
     /** 常驻世界书（整局不变，进阶段提示词的稳定部分）。 */
     private fun staged(card: CharacterCard, turns: List<Turn>, world: PromptBuilder.World): WorldBook.Activation = PromptBuilder.activation(card, turns, world)
+
+    /**
+     * 评审、填表、总结用的只读查书工具（[StoryTools.reading]）：设置里关了工具、或没有世界书和记录表时为空。
+     * [history] 截到这一楼为止；变量和记录表都取这一楼之前的，和阶段提示词看到的同一份。
+     */
+    private suspend fun books(chatId: String, card: CharacterCard, setup: CardSetups.Setup, history: List<MessageEntity>, sheets: List<Sheet>): List<Agent.Tool> {
+        if (!setup.tools) return emptyList()
+        if (card.book?.entries.isNullOrEmpty() && sheets.isEmpty()) return emptyList()
+        return try {
+            val base = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables)
+            val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
+            storyTools(chatId, card, setup, history, base, remembered, sheets, null).reading
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "查书工具没建起来：${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * 辅助阶段问一次模型：没有工具就和以前一样直接流式请求；有查书工具就走 agent，
+     * 只给查书（maxCalls = 0，只受查书和本地次数上限管），提示词原样不动，稳定前缀和缓存命中不受影响。
+     */
+    private suspend fun stageAsk(chatId: String, label: String, config: ModelConfig, prompt: Prompt, books: List<Agent.Tool>): String {
+        if (books.isEmpty()) return ask(config, prompt)
+        return agent.run(config, prompt, books, onCall = { call -> state.update { it + (chatId to Generation(settlement = true, phase = "$label · $call")) } }, onText = {}, maxCalls = 0, localCalls = STAGE_LOCAL_CALLS) { it }
+    }
 
     private suspend fun ask(config: ModelConfig, prompt: Prompt): String {
         val reply = StringBuilder()
@@ -1622,6 +1653,8 @@ class ChatEngine(
         internal const val WRITE_CALLS = Agent.SAFETY_CALLS
         internal const val PLAN_LOCAL_CALLS = Agent.LOCAL_CALLS
         internal const val WRITE_LOCAL_CALLS = Agent.LOCAL_CALLS
+        /** 评审、填表、总结每次最多查几回书：它们只是对照设定，用不着构思那么多。 */
+        internal const val STAGE_LOCAL_CALLS = 8
         /** 一楼最多照块画几张（对照 z插图 这类写法的 1–4 张）。 */
         /** 文风提炼最多读这么多字样文。 */
         private const val DISTILL_LIMIT = 20_000
