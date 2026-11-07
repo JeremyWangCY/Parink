@@ -7,11 +7,13 @@ Android 上的角色扮演客户端：读 SillyTavern 角色卡，接任意 Open
 需要 JDK 17 与 Android SDK 35。
 
 ```bash
-./gradlew.bat :app:assembleDebug        # 出包：app/build/outputs/apk/debug/
-./gradlew.bat :app:testDebugUnitTest    # 单元测试
+./gradlew.bat :app:assembleDebug                 # 出包：app/build/outputs/apk/debug/
+./gradlew.bat :app:testDebugUnitTest             # JVM 单元测试
+./gradlew.bat :app:assembleDebugAndroidTest      # 只编译 UI 冒烟测试 APK（CI 每次推送都跑）
+./gradlew.bat :app:connectedDebugAndroidTest     # 连着真机 / 模拟器跑 UI 冒烟
 ```
 
-跑测试前先删掉 `app/build/test-results/testDebugUnitTest`。Gradle 的增量在这里不可靠，留着上次的 XML 会把「没跑」当「通过」。结果汇总看该目录下的 `TEST-*.xml`。
+要清掉上一次的单测结果用 `:app:cleanTestDebugUnitTest`，别手删 `app/build/test-results/`：留着旧 XML 会把「没跑」当「通过」。JVM 结果汇总看该目录下的 `TEST-*.xml`，UI 冒烟结果在 `app/build/outputs/androidTest-results/connected/`。UI 冒烟用 UiAutomator 读无障碍节点，不需要给 debug 包塞 `ui-test-manifest`。
 
 ## 代码结构
 

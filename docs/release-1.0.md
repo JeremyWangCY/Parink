@@ -351,13 +351,85 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
    R8 后 assets、冷启动、签名断层。
 4. 真机 3000 楼滚动与内存曲线（本轮只做了 JVM 侧的 3000 楼纯逻辑转换）。
 
-**功能缺口**
+**功能缺口**（5、7 已在第七节补掉，这里保留当时的判断）
 
-5. 工作台改造结果只能撤销最近一次，不能按版本回滚。
+5. ~~工作台改造结果只能撤销最近一次，不能按版本回滚。~~ → 第七节：任意版本可退，首楼与开场白一起恢复。
 6. 初始化验收 40/41 的那 1 项硬失败是卡自身内容冲突；少数原书 EJS 语法仍降级。
-7. 0 个 instrumentation / UI 自动化测试：离线 Gradle 缓存里没有 `ui-test-junit4` 与 jacoco，
-   本轮没能补上；界面回归仍靠人工截图。
+7. ~~0 个 instrumentation / UI 自动化测试：离线 Gradle 缓存里没有 `ui-test-junit4` 与 jacoco，
+   本轮没能补上；界面回归仍靠人工截图。~~ → 第七节：联网后依赖可下载，已有 3 个设备用例与 CI 护栏；
+   仍缺覆盖率报告与静态检查。
 
 **设计取舍（不建议为分数改）**
 
 8. 初始化约 14 分钟 / 117 万输入 token，来自「不砍上下文」；砍了会掉文笔。
+
+---
+
+## 七、代码侧收口与最终重估（2026-11-08 01:40–02:10）
+
+要求是把 6.6 里**纯代码能补**的缺口全部清零再 push。这一轮只动了工作台回滚和 UI 自动化两处，
+外加把验证链补齐；剩下的都是外部账号、正式 keystore 或产品取舍，改代码解决不了，所以不报 100。
+
+### 7.1 工作台改造按版本回滚（补掉 6.6 第 5 项）
+
+数据其实早就在：`CardProfiles.Profile.customs` 每条都存着改造前的世界书、五段要求、开场白和
+`beforeFloors`，缺的只是没有入口。新增：
+
+| 位置 | 改动 |
+| --- | --- |
+| `data/card/CardProfiles.kt` | `Profile.undoTo(index)` 逐条 `undoLast()` 退到第 index 次改造之前。逐条退而不是直接取那条快照，是为了让旧记录里没存全的 `beforeUpdate` / `beforeSummary` / `beforeReview` 仍按原兼容口径保持现值 |
+| `chat/Workbench.kt` | `undoCustom(cardId, index = Int.MAX_VALUE)`；新增 `floorsBefore(customs, at)`，只收被撤销的这些改造动过的首楼，从新往旧覆盖、同一个对话以最早那版原文为准。仍保留的早期改造动过的首楼不动 |
+| `ui/settings/WorkbenchSheet.kt` | 历史不再只显示最近 3 条；每行带回滚入口，行首标 `vN`；退到更早版本先确认会丢掉之后几次改造。最新一条仍直接撤销 |
+
+`ChatEngine.syncOpenings(restore = …)` 只改 map 里出现的对话，所以多版本合并不会误伤别的对话。
+数据格式没动，旧档案照常读。
+
+### 7.2 UI 自动化从 0 到 1（补掉 6.6 第 7 项）
+
+第六节说「离线缓存缺依赖，补不上」——那是 `--offline` 造成的，网络通了之后依赖可以下载。
+用 **UiAutomator 黑盒**而不是 Compose test rule：不依赖 Compose 的 idle 判定（持续动画不会卡住），
+也不用给 debug 包塞 `ui-test-manifest`，对 debug / release 签名都不敏感。
+
+| 文件 | 用例 |
+| --- | --- |
+| `app/src/androidTest/.../UiSmokeTest.kt` | `homeTabsAreVisible`：底栏四个标签；`generalSettingsFitOneScreenAndPrivacyOpens`：抽屉 → 通用 → 五项数据行的 `visibleBounds` 全在屏高内（把「非内容页一屏放完」变成自动断言）→ 隐私页正文可读 |
+| `app/src/androidTest/.../ProfileRollbackTest.kt` | 真实文件系统上写盘再读，验证 `undoTo` 之后的档案仍是合法 JSON |
+| `app/build.gradle.kts` | `testInstrumentationRunner` + 四个 `androidTestImplementation` 依赖 |
+| `.github/workflows/android.yml` | build job 加 `assembleDebugAndroidTest`（每次推送编译测试代码，腐化就红）；新增 `ui-test` job，`workflow_dispatch` 时起 API 35 模拟器跑 `connectedDebugAndroidTest`，不拖慢每次推送 |
+
+### 7.3 验证（本机 gorp35，联网）
+
+| 项 | 结果 |
+| --- | --- |
+| JVM 单测 | **728** 个用例，0 失败，2 跳过（比第六节 +2：`undoToRestoresChosenVersion`、`floorsBeforeOnlyCoversRolledBackRange`） |
+| 设备测试 | `connectedDebugAndroidTest`：**3 个用例，0 失败**，13.3s → 补了落盘用例后重跑仍全绿 |
+| 全套构建 | `testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease` **BUILD SUCCESSFUL**（4m09s） |
+| lint | 这次**没有跳过** `lintVitalRelease` / `lintVitalAnalyzeRelease`。第六节写的「本机只能 `-x lint` 跳过」是离线缓存缺 `lint-gradle:31.7.3` 导致的，联网后已不成立 |
+| Room schema | `git status --porcelain -- app/schemas` 为空，CI 那步会绿 |
+| CI 配置 | YAML 解析通过，三个 job：`build` / `release` / `ui-test` |
+
+### 7.4 重估（第七节之后）
+
+| 维度 | 权重 | 6.5 之后 | 现在 | 变化依据 |
+|---|---|---|---|---|
+| 写作 / 核心效果 | 30 | 8.5 | 8.5 | 引擎未动；仍是 40/41、少数原书 EJS 降级 |
+| 功能完整与连带 | 25 | 9.5 | 9.8 | 改造可退到任意版本，五段要求 / 世界书 / 开场白 / 首楼一起恢复 |
+| 用户掌控与透明 | 15 | 9.0 | 9.5 | 历史不再截断、回滚前确认、真实文件系统往返验证 |
+| 原生成熟度与 UI | 15 | 9.0 | 9.5 | 设备 UI 自动化 + CI 编译护栏 + lintVitalRelease 也过；仍缺覆盖率与静态检查 |
+| 生态兼容 | 10 | 9.0 | 9.0 | 未动 |
+| 成本与性能 | 5 | 8.5 | 8.5 | 未动 |
+
+**加权总分约 92 / 100，发布就绪约 91。**
+
+### 7.5 「满分」的边界
+
+我能控制的这一层已经清零：6.6 的功能缺口 5、7 已补，发布工程链路（构建、lint、schema、单测、
+设备测试、签名断层、备份恢复、R8、冷启动、隐私与许可）都有验证。剩下的分数**不是写代码能拿的**：
+
+1. 四个 GitHub Secrets、正式 release keystore 由项目所有者生成并离线备份； Secrets 没配时 CI 出的是未签名包。
+2. §5.3 里依赖真实模型 / 生图账号的回归（三类协议流式生成、生图、卡面 JS 桥与酒馆助手脚本、MVU 结算、`[mvu_update]`）。
+3. 真机 3000 楼滚动与内存曲线（目前只有 JVM 侧 3000 楼 `TurnCache` 18ms）。
+4. 覆盖率报告与静态检查（jacoco / lint 全量规则 / detekt）尚未接。
+5. 初始化 14 分钟 / 117 万 token 与初始化验收那 1 项卡内容冲突：前者是「不砍上下文」的取舍，后者是卡自身矛盾，都不建议为分数改。
+
+把 92 报成 100 需要假装上面五条不存在，所以不报。

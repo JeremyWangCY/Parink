@@ -284,7 +284,6 @@ ElecKoi 是 AGPL-3.0，只看思路，不搬代码。已采纳：
 
 候选（还没做）：
 
-- 工作台结果命名版本 + 回滚。
 - 渐进式工具披露（先列工具组，按需展开），省 token。
 - 工作台编辑先预览、再校验、再由用户保存。
 - 预设引用插件工具，插件缺失时提示。
@@ -311,3 +310,21 @@ ElecKoi 是 AGPL-3.0，只看思路，不搬代码。已采纳：
 七个颜色槽位、字号行距走 `Reading`、动效走 `Motion`。另一份只作历史参考，不再是目标。
 配套约定：不写教用户怎么操作的说明句、非内容类页面一屏放完、不显示金额、
 控件按语义选型（布尔用开关、二选一用分段、连续值用滑杆）、表格用可单点精修的卡片视图。
+
+## 工作台按版本回滚（2026-11-08）
+
+`CardProfiles.Profile.customs` 本来就把每次改造前的世界书、五段要求、开场白和首楼原文都记了下来，
+只是 UI 只暴露「撤销最近一次」。现在 `Profile.undoTo(index)` 逐条退回，`Workbench.undoCustom(cardId, index)`
+回到第 index 次改造之前，之后历次改造的结果和记录一起丢掉；`Workbench.floorsBefore()` 只收被撤销
+的那些改造动过的首楼，从新往旧覆盖所以同一个对话以最早那版原文为准，仍保留的早期改造不受影响。
+面板里每条历史行都带回滚入口，退到更早的版本会先确认；历史不再只显示最近 3 条。
+
+数据格式没变：旧档案里没记全的 `beforeUpdate` / `beforeSummary` / `beforeReview` 仍按原兼容口径
+保持现值。验证：`WorkbenchTest` 的两个新用例 + 设备上的 `ProfileRollbackTest`（写盘再读）。
+
+## UI 自动化冒烟（2026-11-08）
+
+`app/src/androidTest/` 用 UiAutomator 读无障碍节点，不走 Compose 的 idle 判定，也不给 debug 包塞
+`ui-test-manifest`。断言的是能读到且不用滚动：底栏四个标签、通用页五项都在一屏内、隐私页正文可读。
+CI 每次推送用 `assembleDebugAndroidTest` 编译测试代码；`workflow_dispatch` 触发的 `ui-test` job
+起模拟器跑 `connectedDebugAndroidTest`。黑盒测试对 debug / release 签名无要求，换签名不用改测试。
