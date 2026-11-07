@@ -348,8 +348,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 val key = Objects.hash(text, message.role, depth, scripts, vars[i], name)
                 if (renderedAt[message.id] == key) continue
                 // 卡正则 → 去协议块 → 统一标签的顺序只在 CardRegex.shown 一处定义，别在这里另写一遍。
-                val segments = CardRegex.segments(CardRegex.shown(text, scripts, message.role == "user", depth, macrosAt(i)))
-                    .flatMap { if (it is CardRegex.Segment.Text) dev.gorp.app.chat.ImageBlocks.split(it.text) else listOf(it) }
+                val segments = CardRegex.displaySegments(CardRegex.shown(text, scripts, message.role == "user", depth, macrosAt(i)))
                 renderedAt[message.id] = key
                 if (segments.any { it is CardRegex.Segment.Html }) htmlFloors += message.id else htmlFloors -= message.id
                 out += message.id to segments
@@ -404,8 +403,11 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 点候选行动：要检定的先在本地掷骰，行动和结果一起填进输入框，不直接发。 */
     fun pickOption(text: String) {
         viewModelScope.launch {
-            val result = if (text.trim() in checked) runCatching { engine.rollOption(chatId, text) }.getOrNull() else null
+            val needsCheck = text.trim() in checked
+            val result = if (needsCheck) runCatching { engine.rollOption(chatId, text) }.getOrNull() else null
             input = result?.let { CheckRoller.withResult(text, it) } ?: text
+            // 查不到属性时不拿默认目标值假掷；给一句极短提示，别让玩家以为按钮没反应。
+            if (needsCheck && result == null) android.widget.Toast.makeText(app, "属性表里没有这项", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

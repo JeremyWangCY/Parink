@@ -54,7 +54,8 @@ class DiceCommandsTest {
         assertEquals("艾拉", command.name)
         assertEquals("侦查", command.attribute)
         assertEquals("困难", command.difficulty)
-        assertEquals(-20, DiceCommands.modifierOf(command.difficulty))
+        assertEquals(DiceCommands.Difficulty.HARD, DiceCommands.difficultyOf(command.difficulty))
+        assertEquals(37, DiceCommands.difficultyOf(command.difficulty).threshold(75))
     }
 
     @Test fun characterNamesMayContainSpaces() {
@@ -88,8 +89,8 @@ class DiceCommandsTest {
         }
     }
 
-    @Test fun unknownDifficultyFallsBackToZeroAndIsFlagged() {
-        assertEquals(0, DiceCommands.modifierOf("玄学"))
+    @Test fun unknownDifficultyFallsBackToRegularAndIsFlagged() {
+        assertEquals(DiceCommands.Difficulty.REGULAR, DiceCommands.difficultyOf("玄学"))
         assertTrue(DiceCommands.knows("困难"))
         assertTrue(DiceCommands.knows(null))
         assertTrue(DiceCommands.knows("玄学").not())
@@ -153,6 +154,18 @@ class DiceCommandsTest {
         assertEquals("侦查", result.check!!.attribute)
         assertTrue(result.text, result.text.contains("侦查"))
         assertEquals("只有一条流水", 1, dice.history("c1").size)
+    }
+
+    /** 难度是门槛不是修正：侦查 70 的困难动作要掷 ≤35，成功等级仍按原始 70 算。 */
+    @Test fun aHardCommandUsesHalfTheTargetAsTheRequiredThreshold() {
+        val dice = service()
+        val result = dice.command("c1", DiceBook.of(listOf(hero, npc), tables, null), "检定 艾拉 侦查 难度=困难")
+        assertEquals(70, result.check!!.target)
+        assertEquals(35, result.check!!.required)
+        assertTrue(result.text, result.text.contains("困难"))
+        assertTrue(result.text, result.text.contains("门槛 35"))
+        val normal = dice.command("c1", DiceBook.of(listOf(hero, npc), tables, null), "检定 艾拉 侦查")
+        assertEquals(70, normal.check!!.required)
     }
 
     @Test fun runsAContestCommandBetweenTwoRowsOfTheTable() {

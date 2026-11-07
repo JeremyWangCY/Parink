@@ -107,4 +107,17 @@ class OpeningPreviewTest {
         val line = OpeningPreview.line("<think>想了一下</think><content></content>")
         assertFalse(line, "think" in line || "content" in line || "<" in line)
     }
+
+    /** 卡正则替换文本里也可能带 {{user}}：大预览要和真实楼层一样展开，不能显示字面宏。 */
+    @Test
+    fun fullPreviewExpandsMacrosInsideCardScriptReplacements() {
+        val script = dev.gorp.app.chat.CardRegex.Script(
+            "状态栏", "<StatusPlaceHolderImpl/>", "{{user}}推开门",
+            emptyList(), setOf(2), markdownOnly = false, promptOnly = false, minDepth = null, maxDepth = null,
+        )
+        val render: (String) -> String = { it.replace("{{user}}", "阿青") }
+        val shown = OpeningPreview.renderSource("她站在门外。<StatusPlaceHolderImpl/>", listOf(script), render)
+        assertTrue(shown, "阿青推开门" in shown)
+        assertFalse(shown, "{{user}}" in shown)
+    }
 }

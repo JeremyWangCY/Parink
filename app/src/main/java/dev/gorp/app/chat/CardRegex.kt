@@ -93,6 +93,22 @@ object CardRegex {
         macros: Macros? = null,
     ): String = Tags.display(Mvu.strip(apply(text, scripts, user, depth, display = true, macros)))
 
+    /**
+     * 显示链最后一环：拆段 + 出图块占位。HTML 面板会把正文切成好几个 [Segment.Text]，
+     * 每段各自调 [ImageBlocks.split] 会让图片序号都从 0 开始、和 [ImageBlocks.parse] 对不上，
+     * 所以序号在这里跨段累计。楼层和兜底渲染都走这里。
+     */
+    fun displaySegments(shown: String): List<Segment> {
+        var offset = 0
+        return segments(shown).flatMap { segment ->
+            if (segment !is Segment.Text) return@flatMap listOf(segment)
+            val parts = ImageBlocks.split(segment.text)
+            val shifted = parts.map { if (it is Segment.Image) it.copy(index = it.index + offset) else it }
+            offset += parts.count { it is Segment.Image }
+            shifted
+        }
+    }
+
     /** 编译好的查找式。[literals] 是每个分支都必须出现的字面量之一，文本里一个都没有就不可能匹配。 */
     private class Compiled(val regex: Regex, val global: Boolean, val literals: List<String>?, val ignoreCase: Boolean) {
         private fun possible(text: String, from: Int) = literals == null || literals.any { text.indexOf(it, from, ignoreCase) >= 0 }

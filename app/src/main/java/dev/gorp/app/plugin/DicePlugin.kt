@@ -227,10 +227,10 @@ class DicePlugin(
                 PanelNode.Button(SUGGESTION + index, item.label),
                 PanelNode.Text(item.caption, "caption"),
             )
-            // 难度词认不出时按 +0 算——这一点要让玩家看见，不然"困难"写错字会被当成普通。
+            // 难度词认不出时按普通门槛算——这一点要让玩家看见，不然"困难"写错字会被当成普通。
             val difficulty = (parsed.getOrNull() as? DiceCommand.Check)?.difficulty
             if (difficulty != null && !DiceCommands.knows(difficulty)) {
-                children += PanelNode.Text("难度「" + difficulty + "」看不懂，按普通（+0）算。", "caption")
+                children += PanelNode.Text("难度「" + difficulty + "」看不懂，按普通（≤属性目标值）算。", "caption")
             }
             PanelNode.Column(children)
         } else {

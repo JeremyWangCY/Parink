@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.chat.CheckRoller
 import dev.gorp.app.chat.DiceBook
+import dev.gorp.app.chat.DiceCommands
 import dev.gorp.app.ui.settings.Pick
 import dev.gorp.app.ui.settings.SheetActions
 import dev.gorp.app.ui.settings.SheetPadding
@@ -49,8 +50,8 @@ internal object CheckMarks {
 }
 
 /**
- * 主动检定：对象（主角或表里的任意人物）、属性（表里的或手填）、难度（四档），掷完把结果交给 [onRolled]，
- * 由输入框插到光标处。属性是百分制成功概率，检定掷 1d100，两者本来就是同一套数。
+ * 主动检定：对象（主角或表里的任意人物）、属性（表里的或手填）、难度（三档），掷完把结果交给 [onRolled]，
+ * 由输入框插到光标处。属性是百分制成功概率，检定掷 1d100；难度决定门槛，不是加在骰点上的修正。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,8 +74,9 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
             attributes.keys.none { it == attribute } -> { manual = false; attribute = attributes.keys.first() }
         }
     }
-    // 难度四档直接选词：修正值由 CheckRoller 查 DiceCommands 的表，面板不再自己维护一套数字。
+    // 难度决定门槛（普通 ≤目标、困难 ≤目标/2、极难 ≤目标/5）；选中后直接把门槛数字写出来。
     var difficulty by remember { mutableStateOf(DIFFICULTIES.first()) }
+    val target = book?.value(who, attribute.trim())
     BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding().padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("检定", style = MaterialTheme.typography.titleMedium)
@@ -95,7 +97,13 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
             if (manual) OutlineField(attribute, { attribute = it }, placeholder = "属性", modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("难度", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Pick(difficulty, DIFFICULTIES.map { it to it }, Modifier.weight(1f)) { difficulty = it }
+                Pick(
+                    difficulty,
+                    DIFFICULTIES.map { level ->
+                        level to if (target != null) "${level.label} ≤${level.threshold(CheckRoller.targetOf(target))}" else level.label
+                    },
+                    Modifier.weight(1f),
+                ) { difficulty = it }
             }
             SheetActions(
                 onDismiss = onDismiss,
@@ -103,15 +111,19 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
                 saveLabel = "掷骰",
                 onSave = {
                     val shown = who.takeUnless { CheckRoller.isHero(it, hero) }
-                    onRolled(CheckRoller.roll(shown, attribute, book?.value(who, attribute.trim()), difficulty))
+                    onRolled(CheckRoller.roll(shown, attribute, target, difficulty.label))
                 },
             )
         }
     }
 }
 
-/** 难度四档：默认普通，修正值统一由 [CheckRoller.difficultyModifier] 查表。 */
-private val DIFFICULTIES = listOf("普通", "简单", "困难", "极难")
+/** 难度三档：默认普通，门槛统一由 [DiceCommands.Difficulty.threshold] 算。 */
+private val DIFFICULTIES = listOf(
+    DiceCommands.Difficulty.REGULAR,
+    DiceCommands.Difficulty.HARD,
+    DiceCommands.Difficulty.EXTREME,
+)
 
 /** 和 [dev.gorp.app.ui.settings.Pick] 同样外观的单行输入：页底色、1dp 描边、小圆角。 */
 @Composable

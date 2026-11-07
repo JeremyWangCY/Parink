@@ -14,7 +14,11 @@ import java.util.Locale
 object Format {
     fun number(n: Int): String = when {
         n >= 1_000_000 -> compact(n / 1_000_000.0, "M")
-        n >= 1000 -> compact(n / 1000.0, "k")
+        n >= 1000 -> {
+            // 999999 四舍五入会写成 "1000k"，和 1000000 的 "1M" 断档；这里直接归到 M 档。
+            val thousands = String.format(Locale.ROOT, "%.1f", n / 1000.0).removeSuffix(".0")
+            if (thousands == "1000") "1M" else thousands + "k"
+        }
         else -> n.toString()
     }
 

@@ -88,9 +88,12 @@ object OpeningPreview {
         raw: String,
         scripts: List<CardRegex.Script>,
         render: (String) -> String = { it },
-    ): String =
-        // 宏要在显示正则之前跑，和真实开局一致（先 macros.render 再进渲染管线）。
-        CardRegex.shown(render(raw), scripts)
+    ): String {
+        // 宏要在显示正则之前跑，和真实开局一致；卡正则的替换文本里也可能带 {{user}} 一类宏，
+        // 不展开的话大预览会显示字面 {{user}}，而真实楼层显示主角名。
+        val expanded = scripts.map { it.copy(replace = render(it.replace)) }
+        return CardRegex.shown(render(raw), expanded)
+    }
 
     private val ENTITIES = mapOf("&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#x27;" to "'", "&nbsp;" to " ")
     private val ENTITY = Regex("&(?:lt|gt|quot|#39|#x27|nbsp);", RegexOption.IGNORE_CASE)

@@ -40,6 +40,18 @@ class ChecksTest {
         assertFalse(off, "结果不确定" in off)
     }
 
+    /** 难度由填表模型按动作选，提示词里得把「普通/困难/极难」的门槛和例子写死，别让它一律写普通。 */
+    @Test
+    fun difficultyRuleTellsTheModelHowToPickByAction() {
+        listOf(Checks.rules(suggestTable(), true), Checks.note()).forEach { text ->
+            assertTrue(text, "困难 = ≤ 目标值的一半" in text)
+            assertTrue(text, "极难 = ≤ 目标值的五分之一" in text)
+            assertTrue(text, "侦查 75 → 普通 ≤75、困难 ≤37、极难 ≤15" in text)
+            assertTrue(text, "按行动逐条判断" in text)
+        }
+        assertTrue(Checks.WRITE_NOTE, "困难成功" in Checks.WRITE_NOTE)
+    }
+
     @Test
     fun fillPromptCarriesTheRulesOnlyWhenThereIsASuggestionTable() {
         fun fill(sheets: List<Sheet>, checks: Boolean) =

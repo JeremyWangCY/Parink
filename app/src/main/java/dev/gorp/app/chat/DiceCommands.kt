@@ -113,15 +113,30 @@ object DiceCommands {
     }
 
     /**
-     * 难度词翻译成 Dice.check 的修正值（加在掷骰结果上，不是改目标值）。
-     * 认不出的难度按 0 算，不猜一个惩罚值。
+     * 难度等级（COC）：难度不改掷点，而是收紧「这件事要做到什么程度」的门槛。
+     * 侦查 75：普通 ≤75、困难 ≤37（75/2）、极难 ≤15（75/5）。
+     * 掷点落在哪一档另算成功等级 [gradingOf]，两条路径共用这张表，别再各写一套修正值。
      */
-    fun modifierOf(difficulty: String?): Int = when (difficulty?.trim()?.lowercase()) {
-        null, "" -> 0
-        "简单", "容易", "easy", "普通", "常规", "normal" -> 0
-        "困难", "hard" -> -20
-        "极难", "极限", "extreme", "very hard" -> -40
-        else -> 0
+    enum class Difficulty(val label: String, val divisor: Int) {
+        REGULAR("普通", 1), HARD("困难", 2), EXTREME("极难", 5);
+
+        fun threshold(target: Int): Int = Math.floorDiv(target, divisor).coerceAtLeast(1)
+    }
+
+    /** 难度词认成等级；认不出的按普通算，不猜一个惩罚值。 */
+    fun difficultyOf(raw: String?): Difficulty = when (raw?.trim()?.lowercase()) {
+        null, "", "简单", "容易", "easy", "普通", "常规", "normal" -> Difficulty.REGULAR
+        "困难", "hard" -> Difficulty.HARD
+        "极难", "极限", "extreme", "very hard" -> Difficulty.EXTREME
+        else -> Difficulty.REGULAR
+    }
+
+    /** 成功等级：按掷点落在目标值的哪一档算，与要求的难度无关。 */
+    fun gradingOf(total: Int, target: Int): Difficulty? = when {
+        total <= Math.floorDiv(target, 5) -> Difficulty.EXTREME
+        total <= Math.floorDiv(target, 2) -> Difficulty.HARD
+        total <= target -> Difficulty.REGULAR
+        else -> null
     }
 
     /** 难度认不认得（面板要提示「这个难度看不懂，按普通算」）。 */

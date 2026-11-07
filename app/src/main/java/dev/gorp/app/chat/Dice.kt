@@ -53,6 +53,8 @@ object Dice {
         val attribute: String?,
         val message: String,
         val roll: Roll,
+        /** 这次动作要求的门槛：难度收紧后的目标值；没给难度时等于 [target]。 */
+        val required: Int = target,
     )
 
     /** 对抗检定的一方。 */
@@ -114,10 +116,14 @@ object Dice {
         criteria: String? = null,
         rule: String? = null,
         attribute: String? = null,
+        /** 难度收紧后的门槛；成功等级仍按原始 [target] 算（≤ target/5、≤ target/2、≤ target）。 */
+        requiredTarget: Int? = null,
         random: Random = Random.Default,
     ): Check {
         val type = diceType.trim().ifEmpty { "1d100" }
+        val needed = requiredTarget ?: target
         if (target < -100_000 || target > 100_000) throw DiceException("目标值不合理：$target")
+        if (needed < -100_000 || needed > 100_000) throw DiceException("难度门槛不合理：$needed")
         if (modifier < -10_000 || modifier > 10_000) throw DiceException("修正值不合理：$modifier")
         val compare = criteria?.trim()?.let(::criteriaOf) ?: run {
             val kind = rule?.trim()?.let(::ruleOf)
@@ -137,8 +143,8 @@ object Dice {
         val success = when {
             criticalSuccess -> true
             criticalFailure -> false
-            compare == "gte" -> total >= target
-            else -> total <= target
+            compare == "gte" -> total >= needed
+            else -> total <= needed
         }
         val (outcomeId, rating) = when (kind) {
             "dnd" -> when {
@@ -156,16 +162,16 @@ object Dice {
                 else -> "regular" to "成功"
             }
         }
-        val margin = if (compare == "gte") total - target else target - total
+        val margin = if (compare == "gte") total - needed else needed - total
         val label = attribute?.trim()?.takeIf(String::isNotEmpty)?.let { "$it：" }.orEmpty()
         val mod = if (modifier == 0) "" else if (modifier > 0) "+$modifier" else "$modifier"
         val sign = if (compare == "gte") "≥" else "≤"
-        val targetText = if (kind == "dnd" && compare == "gte") "DC $target" else "$target"
+        val targetText = if (kind == "dnd" && compare == "gte") "DC $needed" else "$needed"
         return Check(
             success = success, die = die, total = total, target = target, margin = margin,
             criticalSuccess = criticalSuccess, criticalFailure = criticalFailure, rating = rating, outcomeId = outcomeId,
             rule = kind, diceType = type, attribute = attribute?.trim()?.ifEmpty { null }, message = "$label$type=$die$mod $sign $targetText，$rating",
-            roll = result,
+            roll = result, required = needed,
         )
     }
 

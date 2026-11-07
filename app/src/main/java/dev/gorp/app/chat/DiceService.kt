@@ -55,6 +55,7 @@ class DiceService(private val log: DiceLog = DiceLog(), private val random: () -
             criteria = criteria,
             rule = rule,
             attribute = wanted,
+            requiredTarget = options.int("requiredTarget"),
             random = random(),
         )
     }
@@ -93,16 +94,22 @@ class DiceService(private val log: DiceLog = DiceLog(), private val random: () -
             is DiceCommand.Check -> {
                 val target = book.value(parsed.name, parsed.attribute)
                     ?: throw DiceException(book.missing(parsed.name, parsed.attribute))
+                val difficulty = DiceCommands.difficultyOf(parsed.difficulty)
+                val needed = difficulty.threshold(target)
                 val check = check(
                     chatId, book,
                     buildJsonObject {
                         put("attribute", parsed.attribute)
                         put("name", parsed.name)
                         put("targetValue", target)
-                        put("modifier", DiceCommands.modifierOf(parsed.difficulty))
+                        put("requiredTarget", needed)
                     },
                 )
-                CommandResult(check.message + "\n目标值 " + target + "（" + book.source(parsed.name, parsed.attribute) + "）", check, null)
+                CommandResult(
+                    check.message + "\n" + difficulty.label + "：目标 " + target + " → 门槛 " + needed +
+                        "（" + book.source(parsed.name, parsed.attribute) + "）",
+                    check, null,
+                )
             }
             is DiceCommand.Contest -> {
                 val leftTarget = book.value(parsed.leftName, parsed.leftAttribute)

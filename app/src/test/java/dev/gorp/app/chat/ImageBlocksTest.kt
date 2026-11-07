@@ -63,6 +63,26 @@ class ImageBlocksTest {
         assertTrue("没写场景的块原文不能凭空消失", ImageBlocks.split(text).filterIsInstance<CardRegex.Segment.Text>().any { "no scene" in it.text })
     }
 
+    /** 配图侧和显示侧必须吃同一份文本：藏在 <think> 里的块不该被画出来却没地方挂。 */
+    @Test fun hiddenThinkBlockDoesNotCreateAnOrphanImage() {
+        val raw = "<think>image###\nScene Composition: 藏在思考里;\n###</think>她把伞递过来。"
+        val shown = CardRegex.shown(raw)
+        assertTrue(ImageBlocks.parse(shown).isEmpty())
+        val segments = CardRegex.displaySegments(shown)
+        assertTrue(segments.none { it is CardRegex.Segment.Image })
+        assertEquals("配图数量要和显示占位一致", ImageBlocks.parse(shown).size, segments.count { it is CardRegex.Segment.Image })
+    }
+
+    /** HTML 面板把正文切成好几段时，图片序号要跨段累计，不能每段都从 0 开始。 */
+    @Test fun imageIndexesContinueAcrossHtmlPanels() {
+        fun block(scene: String) = "image###\nScene Composition: $scene;\n###"
+        val raw = block("first") + "\n```html\n<div>状态栏</div>\n```\n" + block("second")
+        val shown = CardRegex.shown(raw)
+        val segments = CardRegex.displaySegments(shown)
+        assertEquals(listOf(0, 1), segments.filterIsInstance<CardRegex.Segment.Image>().map { it.index })
+        assertEquals(2, ImageBlocks.parse(shown).size)
+    }
+
     @Test fun novelAiV5CarriesCharacterCaptions() {
         val block = ImageBlocks.parse(reply).single()
         val body = ImageFormats.novelAiBody("nai-diffusion-5-full", block.scene, block.sceneUc, 832, 1216, 1, block.characters)

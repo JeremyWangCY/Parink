@@ -1,6 +1,7 @@
 package dev.gorp.app.plugin
 
 import dev.gorp.app.chat.Agent
+import dev.gorp.app.chat.CardRegex
 import dev.gorp.app.chat.ImageBlocks
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.chat.Macros
@@ -45,7 +46,8 @@ class ImagePlugin(
 
     /** 给第 [floor] 楼配图（落楼后自动，或玩家点「配图」）。 */
     suspend fun draw(turn: BuiltinPlugin.Turn, floor: Int) {
-        val blocks = ImageBlocks.parse(turn.history[floor].content)
+        // 和显示侧同一份输入：楼层渲染走 CardRegex.shown，隐藏块里的出图块不该被配图侧算进去。
+        val blocks = ImageBlocks.parse(CardRegex.shown(turn.history[floor].content))
         if (blocks.isNotEmpty()) drawBlocks(turn, floor, blocks)
         else illustrate(turn, floor, Tags.content(Mvu.forPrompt(turn.history[floor].content)))
     }

@@ -5,6 +5,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.em
 import dev.gorp.app.chat.CheckRoller.Tier
 import dev.gorp.app.data.card.CharacterCard
+import dev.gorp.app.data.memory.Sheet
+import dev.gorp.app.data.memory.TableData
 import dev.gorp.app.ui.chat.CheckMarks
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -15,42 +17,80 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
-/** 本地检定（1d100 ≤ 目标值）：档位、填进输入框的格式、发出去之后结果留在上下文里。合成数据。 */
+/** 本地检定（1d100 + 难度门槛）：档位、成功等级、填进输入框的格式、发出去之后结果留在上下文里。合成数据。 */
 class CheckRollerTest {
-    private val result = CheckRoller.Result(null, "潜行", 43, -20, 55, Tier.SUCCESS)
-    private val resultText = "（检定：潜行 d100=43-20 / ≤55 → 成功）"
+    private val hard = DiceCommands.Difficulty.HARD
+    private val regular = DiceCommands.Difficulty.REGULAR
+    private val extreme = DiceCommands.Difficulty.EXTREME
+    private val result = CheckRoller.Result(null, "侦查", 28, 0, 75, hard, Tier.SUCCESS)
+    private val resultText = "（检定：侦查 d100=28 / 困难 ≤37 · 困难成功 → 成功）"
+
+    private fun sheet(table: String, label: String) = Sheet(
+        label,
+        "CREATE TABLE $table ( -- $label\n  row_id TEXT -- 行号,\n  name TEXT -- 姓名,\n  base TEXT -- 基础属性\n);",
+    )
+
+    /** 主角那一行叫「主角」，主角本名是「小明」：别名解析要能查到。 */
+    private val book: DiceBook = DiceBook.of(
+        listOf(sheet("pc", "主角信息"), sheet("npc", "重要角色表")),
+        mapOf<String, List<Map<String, String>>>(
+            "pc" to listOf(mapOf("row_id" to "1", "name" to "主角", "base" to "侦查:75; 力量:55")),
+            "npc" to listOf(mapOf("row_id" to "1", "name" to "林雪", "base" to "力量:52")),
+        ) as TableData,
+        null,
+    )
 
     @Test
     fun tiers() {
-        assertEquals(Tier.CRITICAL_SUCCESS, CheckRoller.tierOf(3, 0, 55))
-        assertEquals(Tier.CRITICAL_FAILURE, CheckRoller.tierOf(96, -20, 55))
-        assertEquals(Tier.SUCCESS, CheckRoller.tierOf(43, -20, 55))
-        assertEquals(Tier.FAILURE, CheckRoller.tierOf(80, 0, 55))
-        // 自然极值优先于修正后的判定。
-        assertEquals(Tier.CRITICAL_SUCCESS, CheckRoller.tierOf(5, 60, 55))
-        assertEquals(Tier.CRITICAL_FAILURE, CheckRoller.tierOf(100, -60, 55))
+        assertEquals(Tier.CRITICAL_SUCCESS, CheckRoller.tierOf(3, 0, 75, hard))
+        assertEquals(Tier.CRITICAL_FAILURE, CheckRoller.tierOf(96, -40, 75, hard))
+        // 28 ≤ 37：达到困难门槛；50 ≤ 75 但 > 37：普通门槛够、困难不够。
+        assertEquals(Tier.SUCCESS, CheckRoller.tierOf(28, 0, 75, hard))
+        assertEquals(Tier.FAILURE, CheckRoller.tierOf(50, 0, 75, hard))
+        assertEquals(Tier.SUCCESS, CheckRoller.tierOf(50, 0, 75, regular))
+        assertEquals(Tier.FAILURE, CheckRoller.tierOf(20, 0, 75, extreme))
+        // 自然极值优先于门槛。
+        assertEquals(Tier.CRITICAL_SUCCESS, CheckRoller.tierOf(5, 60, 75, extreme))
+        assertEquals(Tier.CRITICAL_FAILURE, CheckRoller.tierOf(100, -60, 75, regular))
+    }
+
+    /** 用户给的例子：侦查 75 → 普通 ≤75、困难 ≤37、极难 ≤15。 */
+    @Test
+    fun difficultyThresholdsMatchTheCocTable() {
+        assertEquals(75, regular.threshold(75))
+        assertEquals(37, hard.threshold(75))
+        assertEquals(15, extreme.threshold(75))
+        assertEquals(DiceCommands.Difficulty.EXTREME, DiceCommands.difficultyOf("极难"))
+        assertEquals(DiceCommands.Difficulty.HARD, DiceCommands.difficultyOf("hard"))
+        assertEquals(DiceCommands.Difficulty.REGULAR, DiceCommands.difficultyOf("玄学"))
+        assertEquals(DiceCommands.Difficulty.REGULAR, DiceCommands.difficultyOf(null))
+        // 掷点落在哪一档另算成功等级，和脚本层 Dice.check 同一张表。
+        assertEquals(DiceCommands.Difficulty.EXTREME, DiceCommands.gradingOf(15, 75))
+        assertEquals(DiceCommands.Difficulty.HARD, DiceCommands.gradingOf(28, 75))
+        assertEquals(DiceCommands.Difficulty.REGULAR, DiceCommands.gradingOf(60, 75))
+        assertNull(DiceCommands.gradingOf(90, 75))
     }
 
     @Test
-    fun targetAndDifficultyUseTheScriptRule() {
-        assertEquals(55, CheckRoller.targetOf(55))
+    fun targetUsesThePercentScale() {
+        assertEquals(75, CheckRoller.targetOf(75))
         assertEquals(CheckRoller.DEFAULT_TARGET, CheckRoller.targetOf(null))
         assertEquals(100, CheckRoller.targetOf(200))
         assertEquals(1, CheckRoller.targetOf(0))
-        // 内置检定和骰子插件必须用同一张难度修正表，别再各说一套。
-        listOf(null, "普通", "简单", "困难", "极难", "玄学").forEach {
-            assertEquals(DiceCommands.modifierOf(it), CheckRoller.difficultyModifier(it))
-        }
-        assertEquals(-20, CheckRoller.difficultyModifier("困难"))
-        assertEquals(-40, CheckRoller.difficultyModifier("极难"))
     }
 
     @Test
     fun textFormat() {
         assertEquals(resultText, result.text)
-        assertEquals("（检定：林雪·力量 d100=80 / ≤52 → 失败）", CheckRoller.Result("林雪", "力量", 80, 0, 52, Tier.FAILURE).text)
+        assertEquals(DiceCommands.Difficulty.HARD, result.grading)
+        assertEquals("（检定：林雪·力量 d100=80 / 普通 ≤52 → 失败）", CheckRoller.Result("林雪", "力量", 80, 0, 52, regular, Tier.FAILURE).text)
+        assertEquals("（检定：侦查 d100=10 / 极难 ≤15 · 极难成功 → 成功）", CheckRoller.Result(null, "侦查", 10, 0, 75, extreme, Tier.SUCCESS).text)
         assertEquals("翻过围墙 $resultText", CheckRoller.withResult("翻过围墙", result))
         assertTrue(CheckRoller.PATTERN.matches(result.text))
+        // 角色名 / 属性名里的全角括号会顶掉 PATTERN 的边界；写出来必须仍是「既定事实」。
+        val bracketed = CheckRoller.Result("林雪（玩家）", "侦查\n（暗处）", 28, 0, 75, hard, Tier.SUCCESS)
+        assertTrue(CheckRoller.PATTERN.matches(bracketed.text))
+        assertNotNull(Checks.writeNote("行动 " + bracketed.text, false))
         // 历史楼层里的 d20 格式照样认得出，不能因为换了骰制就当成普通文本。
         val legacy = "（检定：潜行 d20=14+2 / 难度 15 → 成功）"
         assertTrue(CheckRoller.PATTERN.matches(legacy))
@@ -66,24 +106,33 @@ class CheckRollerTest {
 
     @Test
     fun seededRollIsRepeatable() {
-        val a = CheckRoller.roll(null, "潜行", 55, "困难", Random(42))
-        val b = CheckRoller.roll(null, "潜行", 55, "困难", Random(42))
+        val a = CheckRoller.roll(null, "侦查", 75, "困难", random = Random(42))
+        val b = CheckRoller.roll(null, "侦查", 75, "困难", random = Random(42))
         assertEquals(a, b)
         assertTrue(a.roll in 1..100)
-        assertEquals(55, a.target)
-        assertEquals(-20, a.modifier)
-        assertEquals(CheckRoller.tierOf(a.roll, a.modifier, a.target), a.tier)
+        assertEquals(75, a.target)
+        assertEquals(37, a.threshold)
+        assertEquals(0, a.modifier)
+        assertEquals(CheckRoller.tierOf(a.roll, a.modifier, a.target, a.difficulty), a.tier)
     }
 
+    /** 建议表里的难度是填表模型按动作选的，掷点要按那一档的门槛判。 */
     @Test
-    fun suggestionCommandRolls() {
-        val hero = CheckRoller.rollCommand("检定 主角 敏捷 难度=困难", null, "小明", Random(1))!!
+    fun suggestionCommandRollsWithItsOwnDifficulty() {
+        val hero = CheckRoller.rollCommand("检定 主角 侦查 难度=困难", book, "小明", Random(1))!!
         assertNull(hero.who)
-        assertEquals("敏捷", hero.attribute)
-        assertEquals(CheckRoller.DEFAULT_TARGET, hero.target)
-        assertEquals(-20, hero.modifier)
-        assertEquals("林雪", CheckRoller.rollCommand("检定 林雪 力量", null, "小明", Random(1))!!.who)
-        assertNull(CheckRoller.rollCommand("无", null, "小明"))
+        assertEquals("侦查", hero.attribute)
+        assertEquals(75, hero.target)
+        assertEquals(37, hero.threshold)
+        assertEquals(hard, hero.difficulty)
+        val easy = CheckRoller.rollCommand("检定 主角 侦查", book, "小明", Random(1))!!
+        assertEquals(75, easy.threshold)
+        // 主角本名和表里的「主角」是同一行，别退化成默认目标值。
+        assertEquals(75, CheckRoller.rollCommand("检定 小明 侦查", book, "小明", Random(1))!!.target)
+        assertEquals("林雪", CheckRoller.rollCommand("检定 林雪 力量", book, "小明", Random(1))!!.who)
+        assertNull(CheckRoller.rollCommand("无", book, "小明"))
+        // 表里没有这项属性：不拿默认 50 假掷一次。
+        assertNull(CheckRoller.rollCommand("检定 主角 游泳", book, "小明", Random(1)))
     }
 
     @Test
@@ -109,5 +158,6 @@ class CheckRollerTest {
         assertNotNull(Checks.writeNote(input, false))
         assertNull(Checks.writeNote("翻过围墙", false))
         assertTrue("既定事实" in Checks.writeNote("翻过围墙", true)!!)
+        assertTrue("困难成功" in Checks.writeNote("翻过围墙", true)!!)
     }
 }
