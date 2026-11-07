@@ -139,7 +139,7 @@
 - 显示深度改成「最后一楼 seq − 这一楼 seq」，不再依赖列表下标，分页加载多少不影响深度计算。
 - 楼层导航、整局搜索走轻量索引：`observeUserFloors` 每楼只取 id / seq / 前 48 字；`MessageDao.search` 用 `instr` 截 160 字片段，LIKE 的 `% _ \` 一律转义（`chat/FloorSearch.kt`）。
 - 导出、提示词面板、建分支这些必须看全量的入口，改从库直接读，不依赖界面里已加载的窗口。
-- **不改发给 AI 的上下文**：`ChatEngine` 每轮仍按整段历史装配提示词。分页只影响显示与内存，不裁剪上文——裁剪会掉文笔，这条是硬约束。
+- **窗口内原文照给，别在 UI 层再裁**：`ChatEngine.windowStart` 按 `CardSetups.window`（默认 4 轮）取原文，`Stages.PROMPT_CHARS`（48,000 字符）兜底；更早的楼由前情纪要、记录表和世界书补。分页只影响显示与内存。硬约束是「别把预算调低到掉文笔，也别把窗口改回全量历史」，不是「上下文不裁剪」。
 - 渲染路径上的三处平方级开销：`renderDisplay` 原来每楼 `list.take(index+1)` 回扫变量快照，改一遍带位算 + Int 指纹（正文 / 深度 / 规则 / 变量 / 用户名）；`ChatEngine.display` 原来每楼把整段历史重转 `Turn`（每楼一次 `Mvu.forPrompt` 正则），改 `TurnCache`（消息 id + 内容哈希，LRU 4096）；`RichText.inline` 原来每字符 `substring` 尾部，改 `startsWith(token, i)` 索引扫描 + 按行 `remember` 样式。
 
 ## 配色与排版约定（2026-11-05）

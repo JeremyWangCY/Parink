@@ -41,7 +41,7 @@
 | 编号 | 需求 | 11-05 | 现在 | 证据 | 分级 |
 |---|---|---|---|---|---|
 | B03 | 所有 agent 都能查世界书 | 部分 | **部分（没变）** | 只有构思、正文挂了 `StoryTools`（`ChatEngine.kt:966`、`:856`）。评审是 `agent.run(config, prompt, emptyList(), maxCalls = 0)`（`:935`）。填表、总结直接 `ask(...)`（`:1148`、`:1199`、`:1229`）。 | 应修 |
-| P06 | 几千楼长对话性能 | 部分 | **部分** | 显示侧已分页（提交 `4f5afe7`、`13df846`），候选只读末楼（`ChatEngine.options` 用 `messages.tail`）。提示词侧仍按设计读全量历史，真机 3000 楼没测过（11-05 X07）。 | 应修（实测） |
+| P06 | 几千楼长对话性能 | 部分 | **部分** | 显示侧已分页（提交 `4f5afe7`、`13df846`），候选只读末楼（`ChatEngine.options` 用 `messages.tail`）。提示词侧按 `setup.window`（默认 4 轮）取窗口 + 48,000 字符兜底，不读全量历史（见 6.1）；真机 3000 楼滚动 / 内存曲线仍未测。 | 应修（实测） |
 | U08 | Claude 风格统一 | 未实现 | **部分** | 主题已是纸色 + 墨蓝（`ui/theme/Theme.kt:43-49`），动效收成 token（`ui/theme/Motion.kt`）。风格方向有两份记录：一份写 DeepSeek 美学，一份写 Claude 风格，两者不一致，要先定方向。 | 后 |
 | C30 | 三国参考卡 | 暂缓 | 暂缓 | 按既定安排，等明确再做 | 后 |
 | T11 / E17 | 表模板导入导出 / 插件工具缺失提示 | 非需求 | 非需求 | `NOTES-components.md:285` 起的「候选」 | 后 |
@@ -282,8 +282,9 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 - **P06「提示词读全量历史」与代码不符**：`ChatEngine.windowStart` 按 `setup.window`（默认 4 轮）
   取窗口，`Stages.fitBudget` 再按 48,000 字符兜底，更早的楼由纪要、记录表和世界书补。
   README 第一条「装配提示词时照样读全量历史」已改成与代码一致。
-- **检定三处口径不是没有规则**：`CheckRoller.bonusOf` 把 ≤30 的属性按 d20 体系、>30 的按百分制
-  折算成加值，`difficultyOf` 把难度词映射成 8/12/16/20。缺的是界面没把换算显示出来。
+- **检定当时不是没有规则，只是和记录表不是一套**：`CheckRoller` 掷 d20，把 ≤30 的属性按 d20 体系、
+  >30 的按百分制折算成加值，难度词映射成 DC 8/12/16/20；脚本层 `Dice.check` 却是 1d100 ≤ 属性目标值。
+  2026-11-08 已统一成 d100（见 7.6），别再按这段旧描述改代码。
 - CHANGELOG 的「已知问题」此前还列着 B03、G09/G14、EJS 降级三条已修项，已更正。
 
 ### 6.2 本轮补的
@@ -295,7 +296,7 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 | R8 格式约定 | `GorpState` 加 `version`，`encode()` 显式写入（`encodeDefaults=false` 会吞掉带默认值的字段）；`NOTES-components.md` 定下「字段只加不改名、一律 ignoreUnknownKeys」，旧格式仍能导入 |
 | R10 前台服务 | `KeepAlive` 起服务 / 起通知失败时写进崩溃日志，不再静默 `stopSelf()` |
 | 新问题 4 | 插图顶行不再重复拼 `family.label`；实机显示 `NovelAI · nai-diffusion-4-5-full` |
-| 新问题 7 | 检定弹层属性下拉显示折算后的 d20 加值（`力量 52 +0`），52 与难度 12 看得出在同一套数上 |
+| 新问题 7 | （当时）检定弹层属性下拉显示折算后的 d20 加值（`力量 52 +0`）；统一 d100 后属性直接写目标值，折算已移除 |
 | C11 冷启动 | `GoRPApp.onCreate` 的 `workbench.resume()` 从主线程挪到 Default 协程；它会触发整套 lazy 对象图（读盘、开库），原来直接压在首帧上 |
 | U08 风格冲突 | `NOTES-components.md` 定稿：以 `Theme.kt` 的纸墨配色为准，另一份记录只作历史参考 |
 
@@ -433,3 +434,54 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 5. 初始化 14 分钟 / 117 万 token 与初始化验收那 1 项卡内容冲突：前者是「不砍上下文」的取舍，后者是卡自身矛盾，都不建议为分数改。
 
 把 92 报成 100 需要假装上面五条不存在，所以不报。
+
+### 7.6 一致性收口（2026-11-08 只读走查后修的）
+
+同一段文本原来有四条清洗链、检定有两套数值口径；按「会改变行为的先修」处理，没有新增功能：
+
+| 项 | 改动 |
+| --- | --- |
+| 渲染链 | `CardRegex.shown()` 成为显示侧唯一顺序（卡正则 → 去协议块 → 统一标签）；楼层、兜底、工作台两个预览工具、初始化验收、开场白大预览、搜索索引全改走它。工作台原先「先 strip 再 apply」会让脚本看不到变量块、验收假通过 |
+| 预览 / 搜索 | 大预览不再只取 `<content>` 块；`FloorSearch.visible()` 不再把协议块、隐藏块收进索引（脚本注入的可见文字仍不索引，已注明） |
+| 插图 | `ImageBlocks.scan()` 让 `parse` / `split` 共用一份块清单，没写场景的块不占序号；补了多块夹空块的单测 |
+| 检定 | 默认表格属性是百分制成功概率，内置 `CheckRoller` 统一成 1d100 ≤ 目标值，难度修正直接取 `DiceCommands.modifierOf`，与脚本层 `Dice.check` 同口径；旧 `d20=…` 结果文本仍能识别 |
+| 文档 | CHANGELOG / NOTES / P06 三处「上下文不裁剪」改成与代码一致；NOTES 里写着「硬约束」那句最容易让下一位误改窗口 |
+| 冗余 | 15 个死 import、数字格式化、动效裸毫秒、重复 `bearer` 扩展一并清理 |
+
+评分维持 **92 / 100、发布就绪 91**：这些是内部一致性修正，7.5 列的外部门槛一条没变。
+
+### 7.7 验证、口径取舍与刻意保留
+
+**验证**（本机 gorp35 + 联网 Gradle）
+
+- `testDebugUnitTest`：**730 个用例 / 0 失败 / 2 跳过**。新增两条回归：`ImageBlocksTest.invalidBlocksDoNotShiftImageIndexes`
+  （两个出图块中间夹一个没写场景的块，序号仍为 0/1，且该块原文不凭空消失）、
+  `CardRegexTest.shownRunsDisplayScriptsBeforeStrippingProtocols`（先 apply 才能看见脚本注入的面板，
+  兜底路径只删协议块，搜索索引同源）。
+- `connectedDebugAndroidTest`：3 个设备用例全绿（`homeTabsAreVisible`、
+  `generalSettingsFitOneScreenAndPrivacyOpens`、`rollbackSurvivesDiskRoundTrip`）。
+- `testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease`：**BUILD SUCCESSFUL 3m31s**，
+  这次 `lintVitalRelease` / `minifyReleaseWithR8` 都实跑，没有 `-x` 跳过；`app/schemas` 无变动。
+
+**d100 的口径取舍**（用户确认：默认表格属性顶格就是 100）
+
+- 属性数值直接当目标值，不再折算任何加值；查不到属性取 `DEFAULT_TARGET = 50`。
+- 难度修正沿用脚本层 `DiceCommands.modifierOf`（普通/简单 0、困难 -20、极难 -40），
+  判定 `roll + modifier ≤ target`，与 `Dice.check` 逐字一致。
+  「困难是负修正、加在掷点上让结果更小」是脚本层既有约定，本轮只统一口径，**没有改它的语义**；
+  要改就两边一起改，否则又变成两套规则。
+- 内置结果只写四档（大成功 / 成功 / 失败 / 大失败），脚本层 COC 另有「极难成功 / 困难成功」两档；
+  这是输入框里那段短文本的显示简化，判定阈值一致。1–5 / 96–100 的大成功大失败两边共用。
+- `PATTERN` 只认「→ 档位」结尾，历史楼里旧的 `d20=… / DC … → 成功` 仍能识别，不会被当成正文。
+
+**刻意保留，别当冗余再删**
+
+- `undoLast()`：`undoTo()` 逐条退回时复用它，旧记录缺字段才不会丢；5 处测试仍覆盖。
+- `ServiceList.tokens`（上下文窗口只有整千，写 `128k` 不写 `128.0k`）、
+  `PromptInspector.Int.short`（中文「万」）、`Spent.time()` 与 `RoundStats.seconds()`
+  （格子里的 `3m3s` vs 详情里的 `3.2 秒`）：共用 `Format.number()` 之后，剩下这几处是**展示差异**，
+  已在 `Format.kt` 注释里写明，不要合第二次。
+- CI 三个 job 的 setup 步骤重复：Actions 不支持跨 job 共享步骤，平台限制。
+- 全仓库粗筛出 195 条「未引用 import」，其中绝大多数是 `by remember` 隐式使用的 `getValue/setValue`
+  以及页面拆分后留下的历史 import，文本扫描无法判定；本轮只清了 grep 逐字确认零引用的 15 条动画 import，
+  不为凑数扩大改动面。
