@@ -42,12 +42,22 @@ object OpeningPreview {
         return SPACES.replace(HTML_TAG.replace(content, " "), " ").trim()
     }
 
+    /** 整段只有 think / 前端标签时的兜底：标签名是源码，不该给用户看。 */
+    const val NO_BODY = "（无正文）"
+
     /**
      * 对话列表的一行预览，和正文同一套处理：解实体 → 宏（{{user}}/{{char}} 等，由 [render] 给）→ 去协议块和标签。
-     * 替换后还剩下的宏（模型照抄的 {{person}} 之类）不显示。
+     * 替换后还剩下的宏分两种：人称 / 人名类（旧楼里模型照抄的 {{person}}）换成 [name]，没给就写「对方」，
+     * 免得「沿着{{person}}的视线」被删成「沿着的视线」；其它模板语法不显示。
      */
-    fun line(raw: String, render: (String) -> String = { it }): String =
-        plain(LEFT_MACRO.replace(render(raw), ""))
+    fun line(raw: String, name: String = "", render: (String) -> String = { it }): String {
+        val who = name.ifBlank { "对方" }
+        val body = LEFT_MACRO.replace(render(raw)) { match ->
+            val key = match.value.removePrefix("{{").removeSuffix("}}").trim().lowercase()
+            if (key in PERSON_MACROS) who else ""
+        }
+        return plain(body).ifEmpty { NO_BODY }
+    }
 
     /** 常见 HTML 实体解回字符；&amp; 最后解，免得 &amp;lt; 被解两层。 */
     fun unescape(text: String): String {
@@ -85,6 +95,7 @@ object OpeningPreview {
     private val ENTITY = Regex("&(?:lt|gt|quot|#39|#x27|nbsp);", RegexOption.IGNORE_CASE)
     // 字符类里的花括号也要转义：ICU（Android）不接受裸的 { }，见 RegexPortabilityTest。
     private val LEFT_MACRO = Regex("\\{\\{[^\\{\\}]*\\}\\}")
+    private val PERSON_MACROS = setOf("person", "user", "char", "username", "user_name", "name", "persona")
     private val HTML_TAG = Regex("<[^>]*>")
     private val SPACES = Regex("\\s+")
 }

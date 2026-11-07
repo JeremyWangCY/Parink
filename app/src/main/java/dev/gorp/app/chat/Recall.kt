@@ -20,6 +20,8 @@ object Recall {
 
     private val TAG = Regex("""<recall>([\s\S]*?)(?:</recall>|$)""", RegexOption.IGNORE_CASE)
     private val NONE = setOf("无", "没有", "none", "null", "-", "—")
+    /** 模型常在块首留一个「：」再写分号（`<recall>：; 名字</recall>`），这一截不是一项。 */
+    private val LEADING = Regex("""^[\s：；:;，,、]+""")
 
     /** 构思回复里 `<recall>` 的内容；没有就是 null。 */
     fun tag(reply: String): String? = TAG.find(reply)?.groupValues?.get(1)?.trim()
@@ -43,7 +45,7 @@ object Recall {
         }
         parts += current.toString()
         return parts.mapNotNull { part ->
-            val text = part.trim()
+            val text = LEADING.replace(part.trim(), "")
             val open = text.indexOfFirst { it == '（' || it == '(' }
             val key = (if (open >= 0) text.substring(0, open) else text).trim().trim('「', '」', '"', '“', '”', '【', '】')
             val why = if (open >= 0) text.substring(open + 1).trimEnd().removeSuffix("）").removeSuffix(")").trim() else ""

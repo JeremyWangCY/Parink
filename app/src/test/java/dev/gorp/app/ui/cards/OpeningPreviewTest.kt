@@ -84,8 +84,27 @@ class OpeningPreviewTest {
     fun chatLineDecodesEntitiesRendersMacrosAndDropsLeftovers() {
         val raw = "&lt;think&gt;先想想&lt;/think&gt;\n&lt;content&gt;{{user}}沿着{{person}}的视线看去，A &amp;amp; B。&lt;/content&gt;"
         val line = OpeningPreview.line(raw) { it.replace("{{user}}", "阿青") }
-        assertEquals("阿青沿着的视线看去，A &amp; B。", line)
+        assertEquals("阿青沿着对方的视线看去，A &amp; B。", line)
         assertFalse(line, "think" in line || "content" in line || "{{" in line || "&lt;" in line)
         assertEquals("<b>", OpeningPreview.unescape("&LT;b&gt;"))
+    }
+
+    /** 旧楼里模型照抄的 {{person}} 不能删成「沿着的视线」：给得出人名就用人名，给不出写「对方」。 */
+    @Test
+    fun leftoverPersonMacroKeepsTheSentenceReadable() {
+        val raw = "绮罗香的眼睛先沿着{{person}}的视线转向窗户"
+        assertEquals("绮罗香的眼睛先沿着对方的视线转向窗户", OpeningPreview.line(raw))
+        assertEquals("绮罗香的眼睛先沿着阿青的视线转向窗户", OpeningPreview.line(raw, "阿青"))
+        // 别的模板语法照旧不显示。
+        assertEquals("她抬起头。", OpeningPreview.line("她{{setvar::x::1}}抬起头。"))
+    }
+
+    /** 整段只有 think / 前端标签的楼层：不再把标签名当预览，也不留空行。 */
+    @Test
+    fun tagOnlyFloorShowsAReadablePlaceholder() {
+        assertEquals(OpeningPreview.NO_BODY, OpeningPreview.line("&lt;think&gt;想了一下&lt;/think&gt;"))
+        assertEquals(OpeningPreview.NO_BODY, OpeningPreview.line("<content></content>"))
+        val line = OpeningPreview.line("<think>想了一下</think><content></content>")
+        assertFalse(line, "think" in line || "content" in line || "<" in line)
     }
 }
