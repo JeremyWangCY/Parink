@@ -135,6 +135,36 @@ class CheckRollerTest {
         assertNull(CheckRoller.rollCommand("检定 主角 游泳", book, "小明", Random(1)))
     }
 
+    /**
+     * 主角信息表整表蓝灯常驻、行名固定叫「主角」：本名和通用别名都认回那一行，
+     * 面板和判定层不再各写一套别名，也不会拿 NPC 的属性顶上。
+     */
+    @Test
+    fun alwaysOnHeroRowIsResolvedFromTheHeroName() {
+        val rows: TableData = mapOf(
+            "pc" to listOf(mapOf("row_id" to "1", "name" to "主角", "base" to "侦查:75")),
+            "npc" to listOf(
+                mapOf("row_id" to "1", "name" to "林雪", "base" to "力量:52"),
+                mapOf("row_id" to "2", "name" to "我", "base" to "力量:99"),
+            ),
+        )
+        val withHero = DiceBook.of(listOf(sheet("pc", "主角信息"), sheet("npc", "重要角色表")), rows, null, "小明")
+        assertEquals("主角", withHero.resolve("小明"))
+        assertEquals("主角", withHero.resolve("玩家"))
+        assertEquals("主角", withHero.resolve("{{user}}"))
+        assertEquals("我", withHero.resolve("我")) // 表里真有叫「我」的 NPC，不能被认成主角
+        assertEquals("林雪", withHero.resolve("林雪"))
+        assertEquals(75, withHero.value("小明", "侦查"))
+        assertEquals(99, withHero.value("我", "力量"))
+        assertNull(withHero.value("我", "侦查"))
+        // 主动检定面板用主角本名也能列出常驻表里那几个属性，不再退化成手填 + 默认 50。
+        assertEquals(setOf("侦查"), withHero.attributes("小明").keys)
+        val byName = CheckRoller.rollCommand("检定 小明 侦查", withHero, "小明", Random(1))!!
+        assertNull(byName.who)
+        assertEquals(75, byName.target)
+        assertNull(CheckRoller.rollCommand("检定 小明 游泳", withHero, "小明", Random(1)))
+    }
+
     @Test
     fun inputShowsResultSmaller() {
         val text = "翻过围墙 $resultText"

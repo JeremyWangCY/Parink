@@ -24,14 +24,24 @@ object Checks {
         return texts.any { text -> WORDS.any { text.contains(it, ignoreCase = true) } }
     }
 
-    /** 这条建议要不要检定：骰子命令不是空的，也不是「无」「必成」「必败」这类直接给结果的。 */
-    fun needsCheck(suggestion: CheckSuggestion): Boolean = suggestion.command.isNotBlank() && suggestion.fixed == null
+    /** 表里这一行有没有写「要掷骰」的命令（「无」「必成」「必败」不算）。填表验收看这个。 */
+    private fun wantsCheck(suggestion: CheckSuggestion): Boolean = suggestion.command.isNotBlank() && suggestion.fixed == null
+
+    /**
+     * 这条候选行动能不能由内置检定在本地掷出来：只有「检定」命令可以。
+     * 「对抗」和解析不了的命令由骰子面板 / 正文裁定，不带骰子标记，免得点了不掷骰还误报「属性表里没有这项」。
+     */
+    fun needsCheck(suggestion: CheckSuggestion): Boolean = wantsCheck(suggestion) &&
+        runCatching { DiceCommands.parse(suggestion.command) }.getOrNull() is DiceCommand.Check
 
     /** 建议表能放几行：row_id 有上限且小于 [COUNT] 时按上限来（玩家自己改小过）。 */
     fun capacity(sheet: Sheet): Int = runCatching { sheet.schema.maxRows }.getOrNull()?.coerceAtMost(COUNT) ?: COUNT
 
-    /** 检定开时命令怎么写：沿用骰子插件的默认规则（类 COC：属性检定，难度分级，可加奖惩骰；和人相争用对抗）。 */
-    const val COMMAND_FORMAT = "「检定 <角色> <属性> [难度=普通/困难/极难] [奖惩=奖励1/惩罚1]」，和人相争写「对抗 <角色A> <属性> vs <角色B> <属性>」"
+    /** 检定开时命令怎么写：只写内置本地掷得出的那一种。对抗和奖惩骰是骰子面板的能力，不进建议表。 */
+    const val COMMAND_FORMAT = "「检定 <角色> <属性> [难度=普通/困难/极难]」"
+
+    /** 主角信息表整表常驻，行名固定叫「主角」；模型照表里姓名列写，本名由程序认回同一行。 */
+    const val ROLE_RULE = "角色名照记录表里的姓名列写（主角信息表整表常驻，那一行叫「主角」；写玩家本名也认得回来），属性名用表里已有的，不要臆造。"
 
     /** 难度不是形容词，是掷点门槛：填表模型按动作本身的阻力挑，别一律写普通，也别为凑难度硬挑极难。 */
     const val DIFFICULTY_RULE = "难度按这件事本身有多难定：普通 = 掷点 ≤ 属性目标值；困难 = ≤ 目标值的一半；" +
@@ -49,13 +59,16 @@ object Checks {
     private val RULES_BLOCK = Regex(Regex.escape(RULES_HEAD) + "[\\s\\S]*?" + Regex.escape(RULES_TAIL))
     private val ROW_RANGE = Regex("""(CHECK\s*\(\s*row_id\s+BETWEEN\s+1\s+AND\s+)(\d+)(\s*\))""", RegexOption.IGNORE_CASE)
 
+    /** 老卡建议表里那段旧版检定说明（写了奖惩骰 / 对抗 / 「角色写具体姓名」），升级时整段换掉，避免两套规则并存。 */
+    private val LEGACY_RULES = Regex("""检定分配看本请求里的【检定：开/关】：[\s\S]*?(?:若清单为空[^\n]*|(?=\n\n))""")
+
     /**
      * 写进建议表 note 的候选行动规则。检定开关是运行时变的，所以开、关两种都写，每轮另给一句「本轮检定：开/关」。
      * 这样玩家在表格界面就看得到、改得了，不靠每轮临时注入一长段。
      */
     fun note(total: Int = COUNT): String {
         return RULES_HEAD + "每轮整表重写（先 DELETE 清空再 INSERT），固定 $total 条，一条一行；几条方向各不相同（行动、对话、探索、战斗、回避之类尽量分散），每条是玩家能直接执行的一句话。\n" +
-            "检定开时：$WHEN_CHECK 要检定的，骰子命令那一列写$COMMAND_FORMAT，角色写具体姓名，属性名用表里已有的。$DIFFICULTY_RULE\n" +
+            "检定开时：$WHEN_CHECK 要检定的，骰子命令那一列写$COMMAND_FORMAT。$ROLE_RULE $DIFFICULTY_RULE\n" +
             "检定关时：$total 条的骰子命令一律写「无」。本轮开没开看填表提示里的「本轮检定」。\n" +
             "选项不是唯一出路，" + RULES_TAIL
     }
@@ -74,7 +87,7 @@ object Checks {
         if (DiceTables.kindOf(sheet) != DiceTables.Kind.CHECK) return sheet
         val ddl = ROW_RANGE.find(sheet.ddl)?.takeIf { it.groupValues[2].toInt() != COUNT }
             ?.let { sheet.ddl.replaceRange(it.range, it.groupValues[1] + COUNT + it.groupValues[3]) } ?: sheet.ddl
-        val rest = sheet.note.replace(RULES_BLOCK, "").trim()
+        val rest = sheet.note.replace(RULES_BLOCK, "").replace(LEGACY_RULES, "").trim()
         val upgraded = sheet.copy(ddl = ddl)
         val rules = note(capacity(upgraded))
         return upgraded.copy(note = if (rest.isEmpty()) rules else rules + "\n" + rest)
@@ -97,7 +110,7 @@ object Checks {
             if (hasRules(sheet)) append("表规则里写的候选行动条数和检定分配是旧版的，以这里为准。")
             if (on) {
                 append(WHEN_CHECK)
-                append("要检定的，检定那一列写$COMMAND_FORMAT，属性名用表里已有的。$DIFFICULTY_RULE")
+                append("要检定的，检定那一列写$COMMAND_FORMAT。$ROLE_RULE $DIFFICULTY_RULE")
             } else {
                 append("检定已关闭：$total 条都不需要检定，检定那一列一律写「无」。")
             }
@@ -112,7 +125,7 @@ object Checks {
         val sheet = sheets.firstOrNull { DiceTables.kindOf(it) == DiceTables.Kind.CHECK } ?: return null
         val rows = DiceTables.suggestions(listOf(sheet), data, limit = Int.MAX_VALUE)
         val total = capacity(sheet)
-        val have = rows.count(::needsCheck)
+        val have = rows.count(::wantsCheck)
         if (rows.size == total && (on || have == 0)) return null
         val want = if (on) "应是 $total 条" else "应是 $total 条、检定已关所以都不检定（骰子命令写「无」）"
         return "「${sheet.name}」现在 ${rows.size} 条、其中 $have 条要检定，$want。" +

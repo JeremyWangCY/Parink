@@ -49,6 +49,9 @@ sealed interface DiceCommand {
  * - 对抗 <角色A> <属性A> vs <角色B> <属性B>
  * - 无 / 必成 / 必败（不掷骰，直接给结果）
  *
+ * 老卡建议表里写过的「奖惩=奖励1」这类尾巴会被剥掉（当前规则只有三档门槛、没有奖惩骰），
+ * 免得它被当成属性名、整条命令点了不掷骰；「对抗」保留给骰子面板，不进候选行动的建议表格式。
+ *
  * 认不出来的命令抛 [DiceException]，消息直接给玩家看——面板上把这一行显示成错误，
  * 不让整张面板打不开（[dev.gorp.app.plugin.DicePlugin] 逐行兜住）。
  */
@@ -59,8 +62,14 @@ object DiceCommands {
     /** 对抗里的 vs 写法。 */
     private val VERSUS = Regex("""\s*(?:vs\.?|VS|Vs|对|对抗)\s*""")
 
-    /** 难度：难度=困难 / 难度:困难。 */
-    private val DIFFICULTY = Regex("""(?:难度|dc|DC)\s*[=＝:：]\s*(\S+)""")
+    /** 难度：难度=困难 / 难度:困难；词尾的中英文标点不算进难度名。 */
+    private val DIFFICULTY = Regex("""(?:难度|dc)\s*[=＝:：]\s*([^\s,，;；、]+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 老卡表里写过的「奖惩=奖励1/惩罚1」。当前规则只有三档门槛、没有奖惩骰，
+     * 所以解析时剥掉、按门槛判定；不剥的话它会被当成属性名，按钮点了不掷骰还报「属性表里没有这项」。
+     */
+    private val LEGACY_BONUS = Regex("""(?:奖惩|修正|bonus|modifier)\s*[=＝:：]\s*\S+""", RegexOption.IGNORE_CASE)
 
     fun parse(raw: String): DiceCommand {
         val text = raw.trim()
@@ -78,7 +87,7 @@ object DiceCommands {
 
     private fun check(rest: String): DiceCommand.Check {
         if (rest.isEmpty()) throw DiceException("检定命令少了角色和属性：写成 检定 角色 属性 [难度=难度]")
-        var body = rest
+        var body = LEGACY_BONUS.replace(rest, " ").trim()
         var difficulty: String? = null
         DIFFICULTY.find(body)?.let { match ->
             difficulty = match.groupValues[1].trim().ifEmpty { null }

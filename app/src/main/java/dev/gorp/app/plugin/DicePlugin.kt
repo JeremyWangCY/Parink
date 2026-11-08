@@ -41,6 +41,8 @@ class DicePlugin(
     private val bodyOptions: suspend (String) -> List<String> = { emptyList() },
     /** 把一段文字送进对话输入框，走宿主已有的效果通道（[PluginEffect.Input]）。 */
     private val input: (String, String) -> Unit = { _, _ -> },
+    /** 玩家设的主角名：把「检定 小明 …」认回常驻主角表那一行（行名固定叫「主角」）。 */
+    private val hero: () -> String = { "" },
 ) : BuiltinPlugin {
     override val manifest = Builtins.DICE
 
@@ -71,7 +73,7 @@ class DicePlugin(
         val stat = ctx?.full?.get("variables") as? JsonObject
         val sheetList = runCatching { sheets(chatId).orEmpty() }.getOrDefault(emptyList())
         val data = runCatching { tables(chatId) }.getOrDefault(emptyMap())
-        val book = DiceBook.of(sheetList, data, stat)
+        val book = DiceBook.of(sheetList, data, stat, hero())
         val roster = book.roster()
         val name = values.text("character")?.ifBlank { null }?.takeIf { it in roster }
             ?: character?.takeIf { it in roster } ?: roster.firstOrNull().orEmpty()

@@ -106,30 +106,22 @@ object CheckRoller {
 
     /**
      * 建议表里一行的命令（「检定 <角色> <属性> 难度=<难度>」）直接掷；不是检定命令给 null。
-     * [hero] 是主角名：对象是主角时结果里不写名字。查不到属性也返回 null——不拿默认目标值假掷一次，
-     * 和脚本层 [DiceService.command] 一样明确失败。
+     * [hero] 是主角名：对象算主角时结果里不写名字。主角本名 / 别名认回常驻主角表那行由 [DiceBook.resolve]
+     * 统一做，判定层不再逐个猜别名（主角信息表整表常驻，行名固定，见 [DiceBook] 的说明）。
+     * 查不到属性返回 null——不拿默认目标值假掷一次，和脚本层 [DiceService.command] 一样明确失败。
      */
     fun rollCommand(command: String, book: DiceBook?, hero: String?, random: Random = Random.Default): Result? {
         val check = runCatching { DiceCommands.parse(command) }.getOrNull() as? DiceCommand.Check ?: return null
+        val source = book?.forHero(hero) ?: return null
         val who = check.name.trim()
-        val isHero = isHero(who, hero)
-        val value = if (book == null) null else heroNames(book, hero, who)
-            .firstNotNullOfOrNull { book.value(it, check.attribute) } ?: return null
-        return roll(who.takeUnless { isHero }, check.attribute, value, check.difficulty, random = random)
+        val value = source.value(who, check.attribute) ?: return null
+        return roll(who.takeUnless { isHero(it, hero) }, check.attribute, value, check.difficulty, random = random)
     }
 
-    /** 主角那一行在表里可能叫「主角」「玩家」「{{user}}」，也可能直接叫主角本名，逐个试。 */
-    private fun heroNames(book: DiceBook, hero: String?, who: String): List<String> = buildList {
-        add(who)
-        hero?.takeIf(String::isNotBlank)?.let(::add)
-        addAll(HERO_WORDS)
-        addAll(book.roster().filter { name -> HERO_WORDS.any { it.equals(name, ignoreCase = true) } })
-    }.distinct()
-
-    private val HERO_WORDS = listOf("主角", "玩家", "{{user}}", "<user>", "我", "user")
-
-    /** 「主角」「玩家」或主角本名都算主角。 */
-    fun isHero(who: String?, hero: String?): Boolean = who.isNullOrBlank() || who.trim() in HERO_WORDS || who.trim() == hero?.trim()
+    /** 「主角」「玩家」或主角本名都算主角；别名表只有 [DiceBook.HERO_ALIASES] 一份。 */
+    fun isHero(who: String?, hero: String?): Boolean = who.isNullOrBlank() ||
+        DiceBook.isHeroAlias(who) ||
+        (hero != null && who.trim().equals(hero.trim(), ignoreCase = true))
 
     /** 候选行动和检定结果一起填进输入框：行动在前，结果小字跟在后面。 */
     fun withResult(option: String, result: Result): String = option.trim() + " " + result.text

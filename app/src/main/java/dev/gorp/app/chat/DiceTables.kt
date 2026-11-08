@@ -68,6 +68,8 @@ object DiceTables {
         val reads: List<TableRead> = emptyList(),
         /** 这一局导入的表名，查不到时用来告诉玩家「表里有这些」。 */
         val tableNames: List<String> = emptyList(),
+        /** 主角表里读到的行名（默认模板是「主角」）。主角表整表常驻，这一行每轮都在提示词里。 */
+        val heroNames: List<String> = emptyList(),
     ) {
         val isEmpty: Boolean get() = roles.isEmpty()
 
@@ -175,6 +177,7 @@ object DiceTables {
         if (sheets.isEmpty()) return SheetBook()
         val reads = mutableListOf<TableRead>()
         val roles = linkedMapOf<String, LinkedHashMap<String, Int>>()
+        val heroNames = mutableListOf<String>()
         // 稳定排序：主角表整块提到前面，表之间的先后不变。
         val ordered = sheets.map { it to kindOf(it) }.sortedBy { if (it.second == Kind.HERO) 0 else 1 }
         for ((sheet, kind) in ordered) {
@@ -200,11 +203,14 @@ object DiceTables {
             rows.forEach { row ->
                 val name = row[nameColumn.name]?.trim().orEmpty()
                 if (name.isEmpty()) return@forEach
+                // 主角表整表常驻，行名就是提示词里那个名字；记下来供主角别名解析用。
+                if (kind == Kind.HERO && name !in heroNames) heroNames += name
                 val table = roles.getOrPut(name) { linkedMapOf() }
                 readAttributes(row, attributeColumns).forEach { (key, value) -> table.putNew(key, value) }
             }
         }
-        return SheetBook(roles.filterValues { it.isNotEmpty() }, reads, sheets.map { it.name })
+        val live = roles.filterValues { it.isNotEmpty() }
+        return SheetBook(live, reads, sheets.map { it.name }, heroNames.filter { it in live })
     }
 
     /** 列名（或列注释）含「属性」的列；基础属性 排在前面，后面合并时它先写、先赢。 */

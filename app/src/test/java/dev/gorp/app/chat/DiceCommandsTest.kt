@@ -58,6 +58,25 @@ class DiceCommandsTest {
         assertEquals(37, DiceCommands.difficultyOf(command.difficulty).threshold(75))
     }
 
+    /** 老卡表里写过的「奖惩=奖励1」不能把属性名吃掉；剥掉后仍按三档门槛判定。 */
+    @Test fun legacyBonusTailDoesNotEatTheAttribute() {
+        listOf(
+            "检定 主角 侦查 难度=困难 奖惩=奖励1",
+            "检定 主角 侦查 奖惩=奖励1 难度=困难",
+        ).forEach { raw ->
+            val command = DiceCommands.parse(raw) as DiceCommand.Check
+            assertEquals("主角", command.name)
+            assertEquals("侦查", command.attribute)
+            assertEquals("困难", command.difficulty)
+        }
+        // 难度词后面的标点不算进难度名，否则会悄悄退回普通。
+        assertEquals("困难", (DiceCommands.parse("检定 主角 侦查 难度=困难，") as DiceCommand.Check).difficulty)
+        val result = DiceService(DiceLog(), { Random(21) })
+            .command("c1", DiceBook.of(listOf(hero, npc), tables, null), "检定 艾拉 侦查 奖惩=奖励1")
+        assertEquals(70, result.check!!.target)
+        assertEquals(70, result.check!!.required)
+    }
+
     @Test fun characterNamesMayContainSpaces() {
         val command = DiceCommands.parse("检定 白发 的 艾拉 侦查") as DiceCommand.Check
         assertEquals("白发 的 艾拉", command.name)

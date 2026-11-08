@@ -1364,7 +1364,8 @@ class ChatEngine(
         val history = messages.all(chatId)
         val data = memory.load(chatId, history.map { it.id }.toSet()).latestTables
         val stat = FloorVariables.decode(history.lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
-        DiceBook.of(chat?.cardId?.let(::sheets).orEmpty(), data, stat) to settings.userName.value
+        val hero = settings.userName.value
+        DiceBook.of(chat?.cardId?.let(::sheets).orEmpty(), data, stat, hero) to hero
     }
 
     /** 点了带检定的候选行动：在本地按建议表的属性和难度掷一次。不要检定的给 null。 */

@@ -33,7 +33,11 @@ class ChecksTest {
         assertTrue(on, "固定 4 条" in on)
         assertTrue(on, "结果不确定的行动才要检定" in on)
         assertTrue(on, "不要为凑数" in on)
-        assertTrue("命令格式沿用骰子默认规则", "难度=普通/困难/极难" in on && "对抗" in on)
+        assertTrue("命令格式沿用三档门槛", "难度=普通/困难/极难" in on)
+        // 内置本地掷不出对抗 / 奖惩骰，提示词不再教模型往建议表里写，免得按钮点了没反应。
+        assertFalse("对抗" in on)
+        assertFalse("奖惩=" in on)
+        assertTrue(on, "那一行叫「主角」" in on)
         assertFalse("不再写死几条检定", Regex("其中 \\d 条").containsMatchIn(on))
         val off = Checks.rules(suggestTable(), false)
         assertTrue(off, "4 条都不需要检定" in off)
@@ -111,10 +115,38 @@ class ChecksTest {
         assertEquals(4, sheet.schema.maxRows)
         assertEquals(4, Checks.capacity(sheet))
         assertFalse(sheet.note, "恰好" in sheet.note)
-        assertTrue(sheet.note, "固定4行" in sheet.note && "结果不确定的行动才要检定" in sheet.note && "难度=普通/困难/极难" in sheet.note)
-        // 初始化整理后规则段在前，检定条数同样不写死。
+        assertTrue(sheet.note, "固定4行" in sheet.note)
+        // 表自己的 note 不再写第二套检定规则，只引用整理后放在开头的那一段。
+        assertTrue(sheet.note, "候选行动规则段为准" in sheet.note)
+        // 引用语不能带 RULES_HEAD 字面串，否则导入前的表会被误判成「已经写了规则」。
+        assertFalse(sheet.note, Checks.RULES_HEAD in sheet.note)
+        assertFalse(sheet.note, "奖惩=" in sheet.note || "对抗 角色A" in sheet.note || "角色写具体姓名" in sheet.note)
+        // 初始化整理后规则段在前，检定条数同样不写死，命令格式与三档门槛都在这里。
         val ready = Checks.prepare(sheet)
         assertEquals(4, ready.schema.maxRows)
         assertTrue(ready.note.startsWith(Checks.RULES_HEAD) && "固定 4 条" in ready.note)
+        assertTrue(ready.note, "结果不确定的行动才要检定" in ready.note && "难度=普通/困难/极难" in ready.note)
+    }
+
+    /** 只有内置本地掷得出的「检定」命令才带骰子标记；对抗和看不懂的命令点了不该静默失败。 */
+    @Test
+    fun onlyLocallyRollableCommandsAreMarked() {
+        val contest = "对抗 主角 力量 vs 林雪 力量"
+        val broken = "掷骰 3d6"
+        val marked = Checks.checked(listOf(suggestTable()), data(roll, contest, broken, "无"))
+        assertEquals(setOf("行动 1"), marked)
+        // 填表验收不管能不能本地掷：检定关着时写了对抗也照样要打回重写。
+        val off = Checks.problem(listOf(suggestTable()), data("无", "无", contest, "无"), false)!!
+        assertTrue(off, "检定已关" in off)
+    }
+
+    /** 老卡建议表里那段旧版说明（奖惩骰 / 对抗 / 具体姓名）升级时要整段换掉，只留卡自己的口吻。 */
+    @Test
+    fun prepareDropsLegacyCheckRules() {
+        val legacy = "检定分配看本请求里的【检定：开/关】：\n· 开：骰子命令写「检定 角色 属性 [难度=普通/困难/极难] [奖惩=奖励1/惩罚1]」或「对抗 角色A 属性 vs 角色B 属性」。\n· 关：4条都写「无」。\n角色写具体姓名，属性必须来自下方角色清单。若清单为空（角色尚未初始化），本轮4条都不检定。\n\n这张卡的口吻：冷硬派。"
+        val ready = Checks.prepare(suggestTable().copy(note = legacy))
+        assertTrue(ready.note.startsWith(Checks.RULES_HEAD))
+        assertFalse(ready.note, "奖惩=" in ready.note || "对抗 角色A" in ready.note || "角色写具体姓名" in ready.note)
+        assertTrue(ready.note, "这张卡的口吻：冷硬派。" in ready.note)
     }
 }

@@ -75,6 +75,7 @@ class GoRPApp : Application() {
                 tables = { chatId -> chats.latestTables(chatId) },
                 bodyOptions = { chatId -> chats.options(chatId) },
                 input = { chatId, text -> host.notify(chatId, "骰子", dev.gorp.app.plugin.PluginEffect.Input(text)) },
+                hero = { settings.userName.value },
             ),
         )
         host

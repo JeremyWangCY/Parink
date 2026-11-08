@@ -57,10 +57,13 @@ internal object CheckMarks {
 @Composable
 internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: () -> Unit, onRolled: (CheckRoller.Result) -> Unit) {
     val loaded by produceState<Pair<DiceBook, String>?>(null) { value = runCatching { load() }.getOrNull() }
-    val book = loaded?.first
     val hero = loaded?.second.orEmpty()
+    // 主角信息表整表常驻，行名固定叫「主角」；把玩家本名认回那一行由属性书统一做，面板不另写一套别名。
+    val book = loaded?.first?.forHero(hero)
     val roster = remember(loaded) {
-        (listOf(hero.ifBlank { "主角" }) + book?.roster().orEmpty()).map(String::trim).filter(String::isNotEmpty).distinct()
+        (listOf(hero.ifBlank { "主角" }) + book?.roster().orEmpty())
+            .map(String::trim).filter(String::isNotEmpty)
+            .distinctBy { book?.resolve(it) ?: it }
     }
     var who by remember(roster) { mutableStateOf(roster.firstOrNull() ?: "主角") }
     val attributes = remember(book, who) { book?.attributes(who).orEmpty() }
