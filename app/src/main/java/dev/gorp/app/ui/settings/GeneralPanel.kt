@@ -3,6 +3,7 @@ package dev.gorp.app.ui.settings
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import dev.gorp.app.chat.Failures
 import dev.gorp.app.ui.theme.pressScale
 import android.os.Build
 import android.widget.Toast
@@ -118,7 +119,7 @@ internal fun GeneralPanel(app: GoRPApp) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { Backup.export(app, it) } ?: error("写不进去") }
             }
             busy = false
-            toast(result.fold({ "已备份" }, { "备份失败：${it.message}" }))
+            toast(result.fold({ "已备份" }, { Failures.of("备份失败", it) }))
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoring = uri }
@@ -128,7 +129,7 @@ internal fun GeneralPanel(app: GoRPApp) {
             val result = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { app.exportLog(it) } ?: error("写不进去") }
             }
-            toast(result.fold({ "已导出日志" }, { "导出失败：${it.message}" }))
+            toast(result.fold({ "已导出日志" }, { Failures.of("导出失败", it) }))
         }
     }
     // 两份文本放在 assets 里；缺哪个就不显示对应那一行，避免点了打开空白页。

@@ -30,6 +30,27 @@ class CardSetups(private val root: File) {
     /** 正文的叙述人称；null 是没定过（初始化时按卡判断）。 */
     enum class Person(val label: String, val word: String) { FIRST("第一人称", "我"), SECOND("第二人称", "你"), THIRD("第三人称", "他/她") }
 
+    /** 每轮正文的字数区间：下限 [min]、上限 [max]，都在 [LIMITS] 内且 [min] < [max]。null 表示不限制。 */
+    @Serializable
+    data class Words(val min: Int, val max: Int) {
+        val label: String get() = "$min–$max 字"
+
+        /** 写进提示词的一句：只约束正文，不含变量块；明确不许为凑字数注水。 */
+        val note: String get() = "【篇幅】每轮正文 $min–$max 字（不含变量块）。按剧情需要取区间内的长度，不要为凑字数重复描写或拖长对白。"
+
+        companion object {
+            /** 能设的范围。300 以下是两三句话，6000 以上单轮就吃满上下文。 */
+            val LIMITS = 300..6000
+
+            fun of(min: Int?, max: Int?): Words? = if (min != null && max != null && valid(min, max)) Words(min, max) else null
+
+            fun valid(min: Int, max: Int) = min in LIMITS && max in LIMITS && min < max
+
+            /** 设置页的快捷区间。 */
+            val PRESETS = listOf(Words(800, 1200), Words(1200, 1800), Words(1500, 2000), Words(2000, 3000))
+        }
+    }
+
     @Serializable
     data class Setup(
         val plan: Stage = Stage(),
@@ -80,6 +101,8 @@ class CardSetups(private val root: File) {
         val worldConditions: Boolean = true,
         /** 正文用第几人称；null 跟随初始化判断的默认值（[CardProfiles] 里的 tune），都没有就不提。 */
         val person: Person? = null,
+        /** 每轮正文的字数区间；null 跟随初始化的推荐（[CardProfiles] 里的 words），都没有就不限。 */
+        val words: Words? = null,
     )
 
     private val cache = mutableMapOf<String, Setup>()

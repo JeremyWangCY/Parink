@@ -23,7 +23,7 @@ class CheckRollerTest {
     private val regular = DiceCommands.Difficulty.REGULAR
     private val extreme = DiceCommands.Difficulty.EXTREME
     private val result = CheckRoller.Result(null, "侦查", 28, 0, 75, hard, Tier.SUCCESS)
-    private val resultText = "（检定：侦查 d100=28 / 困难 ≤37 · 困难成功 → 成功）"
+    private val resultText = "（检定：侦查 d100=28 / 困难 ≤37 → 困难成功）"
 
     private fun sheet(table: String, label: String) = Sheet(
         label,
@@ -84,7 +84,9 @@ class CheckRollerTest {
         assertEquals(resultText, result.text)
         assertEquals(DiceCommands.Difficulty.HARD, result.grading)
         assertEquals("（检定：林雪·力量 d100=80 / 普通 ≤52 → 失败）", CheckRoller.Result("林雪", "力量", 80, 0, 52, regular, Tier.FAILURE).text)
-        assertEquals("（检定：侦查 d100=10 / 极难 ≤15 · 极难成功 → 成功）", CheckRoller.Result(null, "侦查", 10, 0, 75, extreme, Tier.SUCCESS).text)
+        assertEquals("（检定：侦查 d100=10 / 极难 ≤15 → 极难成功）", CheckRoller.Result(null, "侦查", 10, 0, 75, extreme, Tier.SUCCESS).text)
+        // 普通成功也写明等级：以前写成「→ 成功」，和「困难成功」并排看不出差别。
+        assertEquals("（检定：侦查 d100=60 / 普通 ≤75 → 普通成功）", CheckRoller.Result(null, "侦查", 60, 0, 75, regular, Tier.SUCCESS).text)
         assertEquals("翻过围墙 $resultText", CheckRoller.withResult("翻过围墙", result))
         assertTrue(CheckRoller.PATTERN.matches(result.text))
         // 角色名 / 属性名里的全角括号会顶掉 PATTERN 的边界；写出来必须仍是「既定事实」。

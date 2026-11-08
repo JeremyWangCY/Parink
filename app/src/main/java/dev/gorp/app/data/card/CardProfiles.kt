@@ -45,6 +45,8 @@ class CardProfiles(private val root: File) {
         val reviewGuide: String = "",
         /** 初始化对正文预设的优化（开关覆盖和改写，不写回预设文件）；旧档案没有就是 null，照原样用预设。 */
         val tune: dev.gorp.app.chat.PresetTune? = null,
+        /** 初始化按这张卡定的每轮字数区间；卡设置里改过就以设置为准。旧档案没有就是 null，不限。 */
+        val words: CardSetups.Words? = null,
     ) {
         /** 撤销最近一次改造：五段要求、世界书、开场白恢复成改之前的；旧记录没存的那几段保持现在的。 */
         fun undoLast(): Profile {

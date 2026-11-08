@@ -83,7 +83,9 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val pending = run != null && (!run.saved || run.review?.any { !it.pass } == true)
     var model by remember { mutableStateOf<String?>(null) }
     var viewing by remember { mutableStateOf<Step?>(null) }
-    var online by remember(run?.web) { mutableStateOf(run?.web ?: true) }
+    // 默认不联网：联网时读卡分析会反复搜卡里已有的东西、把卡名和设定送出去，初始化明显变慢（实测 25 请求、177k 输入）。
+    // 要核对改编原作时手动打开。
+    var online by remember(run?.web) { mutableStateOf(run?.web ?: false) }
     var request by remember { mutableStateOf("") }
     var started by remember { mutableStateOf(false) }
     // 步骤格子默认只在没跑完时展开；跑着初始化时总是展开。

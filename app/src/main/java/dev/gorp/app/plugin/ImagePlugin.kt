@@ -2,6 +2,7 @@ package dev.gorp.app.plugin
 
 import dev.gorp.app.chat.Agent
 import dev.gorp.app.chat.CardRegex
+import dev.gorp.app.chat.Failures
 import dev.gorp.app.chat.ImageBlocks
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.chat.Macros
@@ -151,7 +152,8 @@ class ImagePlugin(
         withContext(NonCancellable + Dispatchers.IO) { illustrations.fail(chatId, held.id, "停止了") }
         throw e
     } catch (e: Exception) {
-        val why = e.message ?: e.javaClass.simpleName
+        // 占位上显示一行字，网络层的英文异常要翻过来；服务方自己的话（HTTP 4xx…）原样留着。
+        val why = Failures.human(e)
         withContext(Dispatchers.IO) { illustrations.fail(chatId, held.id, why) }
         why
     }

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.chat.ChatEngine
 import dev.gorp.app.chat.Debugger
+import dev.gorp.app.chat.Failures
 import dev.gorp.app.chat.PlanLog
 import dev.gorp.app.chat.Review
 import dev.gorp.app.chat.TextDiff
@@ -135,7 +136,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                error = e.message ?: e.javaClass.simpleName
+                                error = Failures.of("诊断失败", e)
                             } finally {
                                 job = null
                             }

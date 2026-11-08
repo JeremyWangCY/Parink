@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,6 +96,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     var bench by remember { mutableStateOf(false) }
     var staging by remember { mutableStateOf(false) }
     var looks by remember { mutableStateOf(false) }
+    var sizing by remember { mutableStateOf(false) }
     val app = LocalContext.current.applicationContext as GoRPApp
     val scope = rememberCoroutineScope()
     val revision by app.setups.revision.collectAsStateWithLifecycle()
@@ -133,6 +136,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     canMinus = setup.window > CardSetups.WINDOWS.first, canPlus = setup.window < CardSetups.WINDOWS.last,
                     onMinus = { save(setup.copy(window = setup.window - 1)) }, onPlus = { save(setup.copy(window = setup.window + 1)) },
                 )
+                // 跟随初始化的推荐值；「改造版」关掉时推荐值不生效，显示也不该是它。
+                NavRow("篇幅", (setup.words ?: profile?.takeIf { setup.profile }?.words)?.label ?: "不限") { sizing = true }
                 ValueRow(
                     "表格",
                     if (profile?.sheets != null && setup.profile && setup.sheets != "") "改造" else setup.sheets,
@@ -227,6 +232,46 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         onDismiss = { staging = false },
     ) { save(it) }
     if (looks) AppearanceSheet(setup.appearances, onDismiss = { looks = false }) { save(app.setups.get(cardId).copy(appearances = it)) }
+    if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { save(app.setups.get(cardId).copy(words = it)) }
+}
+
+/** 每轮正文的字数区间：上下限各填一个数，或点一个常用区间；不填就是不限。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun WordsSheet(saved: CardSetups.Words?, recommended: CardSetups.Words?, onDismiss: () -> Unit, onSave: (CardSetups.Words?) -> Unit) {
+    val start = saved ?: recommended
+    var min by remember { mutableStateOf(start?.min?.toString().orEmpty()) }
+    var max by remember { mutableStateOf(start?.max?.toString().orEmpty()) }
+    val low = min.toIntOrNull()
+    val high = max.toIntOrNull()
+    fun pick(words: CardSetups.Words) { min = words.min.toString(); max = words.max.toString() }
+    BottomSheet(onDismiss = onDismiss) {
+        Column(
+            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledField(min, { min = it.filter(Char::isDigit).take(4) }, label = { Text("下限") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                Text("–", color = LocalTones.current.faint)
+                FilledField(max, { max = it.filter(Char::isDigit).take(4) }, label = { Text("上限") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardSetups.Words.PRESETS.forEach { preset ->
+                    FilterChip(selected = low == preset.min && high == preset.max, onClick = { pick(preset) }, label = { Text(preset.label) })
+                }
+            }
+            if (low != null && high != null && !CardSetups.Words.valid(low, high)) {
+                Faint("下限要小于上限，范围 ${CardSetups.Words.LIMITS.first}–${CardSetups.Words.LIMITS.last}")
+            }
+            // 自定义是覆盖，清掉就回到初始化的推荐（没有推荐就是不限）。
+            TextButton(onClick = { onSave(null); onDismiss() }) { Text(if (recommended != null) "跟随初始化" else "不限") }
+            SheetActions(
+                onDismiss = onDismiss,
+                saveEnabled = low != null && high != null && CardSetups.Words.valid(low, high),
+                onSave = { onSave(CardSetups.Words(low!!, high!!)); onDismiss() },
+            )
+        }
+    }
 }
 
 /** 角色外貌库：一行一个人物，名字和外貌词。插图时自动记新人物，这里可以改、删、补。 */

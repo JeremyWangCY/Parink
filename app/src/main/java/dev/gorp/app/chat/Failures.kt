@@ -24,7 +24,9 @@ object Failures {
         is SocketTimeoutException -> "等太久没有回应：网络慢，或服务方在排队"
         is InterruptedIOException -> "连接超时：网络不稳定"
         is SSLException -> "安全连接失败：检查代理或证书"
-        is SocketException, is EOFException -> "连接中断了：重试一次"
+        // 不写「重试一次」：出错的地方都有「重试 / 继续 / 再发一次」的入口，
+        // 再加上外层前缀就成了「生成失败：连接中断了：重试一次」，两个冒号读着绕。
+        is SocketException, is EOFException -> "连接中断了"
         is LlmException -> error.message?.takeIf(String::isNotBlank) ?: "模型没有返回正文"
         is IOException -> "网络出错（${error.message ?: error.javaClass.simpleName.ifBlank { "IO" }}）"
         // 匿名异常没有 simpleName，不能落成空字符串让红框一片空白。

@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.cards
 
+import dev.gorp.app.chat.Failures
 import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
@@ -215,7 +216,7 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { app.exportLog(it) } ?: error("写不进去") }
             }
             if (result.isSuccess) crashed = false
-            snackbar.showSnackbar(result.fold({ "已导出日志" }, { "导出失败：${it.message}" }))
+            snackbar.showSnackbar(result.fold({ "已导出日志" }, { Failures.of("导出失败", it) }))
         }
     }
 

@@ -136,7 +136,7 @@ class Workbench(
      */
     @Serializable
     data class Active(
-        val custom: Boolean = false, val modelId: String? = null, val online: Boolean = true, val request: String = "",
+        val custom: Boolean = false, val modelId: String? = null, val online: Boolean = false, val request: String = "",
         val fresh: Boolean = false, val resumes: Int = 0,
     )
 
@@ -144,8 +144,8 @@ class Workbench(
     @Serializable
     data class Run(
         val model: String,
-        /** agent 能不能联网。 */
-        val web: Boolean = true,
+        /** agent 能不能联网；默认不联，要核对改编原作时手动开。 */
+        val web: Boolean = false,
         /** 用户写的额外要求，每步都带着。 */
         val request: String = "",
         val inventory: Inventory? = null,
@@ -157,6 +157,8 @@ class Workbench(
         val readEntries: Set<Int> = emptySet(),
         val analysis: String? = null,
         val contract: Contract? = null,
+        /** 读卡时按这张卡定的每轮字数区间，落进 [CardProfiles.Profile.words]。 */
+        val words: CardSetups.Words? = null,
         /** 模型追加、被程序丢掉的验收项（越界、一条塞几件事、没点名对象、超出条数）。 */
         val dropped: List<Dropped> = emptyList(),
         val guidance: Guidance? = null,
@@ -273,7 +275,7 @@ class Workbench(
         .also { run -> runs.update { it + (cardId to run) } }
 
     /** 开始或接着跑；[fresh] 时丢掉之前的进度。换了模型也接着跑，后面的步骤用新模型。 */
-    fun start(cardId: String, modelId: String?, fresh: Boolean, online: Boolean = true, request: String? = null, resumes: Int = 0) {
+    fun start(cardId: String, modelId: String?, fresh: Boolean, online: Boolean = false, request: String? = null, resumes: Int = 0) {
         val previous = jobs[cardId]
         if (previous?.isActive == true) return
         val config = settings.resolve(modelId)
@@ -328,7 +330,7 @@ class Workbench(
                         cardId,
                         CardProfiles.Profile(
                             run.analysis!!, guidance.plan, guidance.write, guidance.update, guidance.summary, run.sheets, run.regex, run.model, System.currentTimeMillis(),
-                            run.contract, run.review, run.book?.ifEmpty { null }, openings = run.openings, reviewGuide = guidance.review, tune = run.tune,
+                            run.contract, run.review, run.book?.ifEmpty { null }, openings = run.openings, reviewGuide = guidance.review, tune = run.tune, words = run.words ?: old?.words,
                         ),
                     )
                     // 已有对话的首楼跟着换；记下最早的原文（重新初始化也不丢上一次之前的），重置时恢复。
@@ -341,7 +343,9 @@ class Workbench(
                 state.update { it - cardId }
             } catch (e: Exception) {
                 Log.w(TAG, "工作台：${e.message}")
-                state.update { it + (cardId to Status(step = it[cardId]?.step, error = e.message ?: e.javaClass.simpleName)) }
+                // 网络层的英文异常在这里会直接铺到步骤条上（"Failed to connect to api.openai.com/…"），
+                // 和对话页一样走 Failures 翻一道，服务方自己的错误原文照旧。
+                state.update { it + (cardId to Status(step = it[cardId]?.step, error = Failures.of("初始化失败", e))) }
             } finally {
                 meter.onChange = null
                 logLast(meter)
@@ -362,7 +366,7 @@ class Workbench(
      * 初始化之后按用户的要求改卡：加世界观、加人物之类。和初始化一样是 agent（能查卡、联网、试世界书触发），
      * 改动叠在初始化结果上（世界书改动合并、阶段要求追加），原卡不动，每次都能撤销。
      */
-    fun customize(cardId: String, modelId: String?, request: String, online: Boolean = true, resumes: Int = 0) {
+    fun customize(cardId: String, modelId: String?, request: String, online: Boolean = false, resumes: Int = 0) {
         val running = jobs[cardId]
         if (running?.isActive == true || request.isBlank()) return
         val profile = profiles.get(cardId) ?: run { state.update { it + (cardId to Status(error = "先初始化")) }; return }
@@ -441,7 +445,7 @@ class Workbench(
                 state.update { it - cardId }
             } catch (e: Exception) {
                 Log.w(TAG, "改造：${e.message}")
-                state.update { it + (cardId to Status(step = Step.CUSTOM, error = e.message ?: e.javaClass.simpleName)) }
+                state.update { it + (cardId to Status(step = Step.CUSTOM, error = Failures.of("改造失败", e))) }
             } finally {
                 logLast(meter)
                 mark(cardId, null)
@@ -642,13 +646,16 @@ class Workbench(
         internal const val TRUST_NOTES = "精读笔记和结构分析已覆盖全文，不要逐部分重读整卡；只在要核对或要改的具体原文时，用 search_card、read_entries 或 read_part 读那几处"
         /**
          * 每步一次 agent 调用的输入 token 预算（多轮工具调用累计）；到了就不再给工具，让它凭已有资料作答。
-         * 按 18 万字的卡实测：分析、契约、阶段要求各自把整卡重读一遍，每步 20 万上下；记录表逐张跑 6 个 agent 共 55 万。
+         * 读卡分析这一步要通读全卡：18 万字的卡正常在 18 万输入内完成；预算给到 30 万时会反复读同一批条目不收口，
+         * 所以降到 18 万，配合 [READ_CALLS] 和任务里的收口要求。记录表逐张跑 6 个 agent 共 55 万。
          */
         val STEP_BUDGET = mapOf(
-            Step.READ to 300_000, Step.SHEETS to 150_000, Step.BOOK to 150_000, Step.REGEX to 150_000, Step.VERIFY to 100_000,
+            Step.READ to 180_000, Step.SHEETS to 150_000, Step.BOOK to 150_000, Step.REGEX to 150_000, Step.VERIFY to 100_000,
         )
         /** 验收里回修一轮的输入预算，和评审分开算。 */
         const val FIX_BUDGET = 80_000
+        /** 读卡这一步最多几次普通工具调用：材料一次全给时基本不用工具，按目录读时十次批量读也够。实测放开到 24 会反复查卡不收敛。 */
+        const val READ_CALLS = 10
         /** 回修一轮最多几次工具（逐项改的工具也算）：只改未过项，用不着默认的 24 次。 */
         const val FIX_CALLS = 16
         private const val REPLACE_PREVIEW = 600
@@ -849,8 +856,8 @@ test_regex 试正则，render_opening 看开场白的显示效果，check_sheet 
             append("为「${card.name}」写五个阶段的本卡要求：plan、write 各 80-600 字，update、summary、review 各 80-300 字。只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
             preset?.let { append("- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条）：它已经覆盖的文风、思维链、格式规范不重复；它用的旧标签（<game>、<choice> 之类）在 write 里一句话写明以统一标签为准；\n") }
             append("- plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；\n")
-            append("- write：写正文的要求（篇幅、节奏、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
-            append("人称写 ${PresetTune.PERSON_MACRO}（程序换成卡设置的人称），不要写死第几人称；文风已经由预设调整选好、开着，不用再写文风；")
+            append("- write：写正文的要求（节奏、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
+            append("人称写 ${PresetTune.PERSON_MACRO}（程序换成卡设置的人称），不要写死第几人称；篇幅也不用写——每轮字数区间由程序按卡设置注入（初始化时定，玩家可改），写死字数会和它打架；文风已经由预设调整选好、开着，不用再写文风；")
             if (options.isNotEmpty()) {
                 append("候选行动整段由填表写进记录表、界面直接显示成按钮，正文不要再输出选项块；")
             } else {

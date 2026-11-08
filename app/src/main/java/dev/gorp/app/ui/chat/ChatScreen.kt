@@ -606,8 +606,9 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                 Text("回到最新", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
             }
         }
-        // 阅读模式里唯一的入口：一颗「退出阅读」，始终在右上角。
-        androidx.compose.animation.AnimatedVisibility(immersed, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), enter = fadeIn(fade(Motion.Small)), exit = fadeOut(fade(Motion.Exit))) {
+        // 阅读模式里唯一的入口：一颗「退出阅读」。放右下角——右上角会压住正文第一段，
+        // 底下有 72dp 的内容留白兜着，滚动时也只擦到末尾一行的边。
+        androidx.compose.animation.AnimatedVisibility(immersed, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(12.dp), enter = fadeIn(fade(Motion.Small)), exit = fadeOut(fade(Motion.Exit))) {
             ExtendedFloatingActionButton(
                 onClick = { immersed = false },
                 containerColor = MaterialTheme.colorScheme.surface,

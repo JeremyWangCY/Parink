@@ -14,6 +14,7 @@ import dev.gorp.app.chat.Workbench.Rejected
 import dev.gorp.app.chat.Workbench.Run
 import dev.gorp.app.chat.Workbench.SheetPlan
 import dev.gorp.app.chat.Workbench.Step
+import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CardProfiles.Check
 import dev.gorp.app.data.card.CardProfiles.Contract
 import dev.gorp.app.data.card.CharacterCard
@@ -24,6 +25,7 @@ import dev.gorp.app.data.web.Web
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -132,12 +134,12 @@ class InitFlow(
             val fixed = fixedAccept(card, preset, template)
             val task = if (whole) readTask(card, inventory, template, fixed, material = parts.joinToString("\n\n"))
             else readTask(card, inventory, template, fixed, catalog = Workbench.catalog(card, preset, parts, spans), given = Workbench.given(card, parts).joinToString("\n\n") { parts[it] })
-            val result = work(Step.READ, task, kit.readCard + kit.webTools, system) { reply -> read(reply, fixed) }
+            val result = work(Step.READ, task, kit.readCard + kit.webTools, system, maxCalls = Workbench.READ_CALLS) { reply -> read(reply, fixed) }
             val givenEntries = entries.indices.filter { entries[it].constant && entries[it].enabled }
             run = run.copy(
                 total = 1, notes = emptyList(), readMode = if (whole) Workbench.READ_WHOLE else Workbench.READ_INDEX,
                 readEntries = if (whole) entries.indices.toSet() else run.readEntries + givenEntries,
-                analysis = result.analysis, contract = result.contract, dropped = result.dropped,
+                analysis = result.analysis, contract = result.contract, dropped = result.dropped, words = result.words,
             )
             save()
         }
@@ -384,7 +386,7 @@ class InitFlow(
     }
 
     /** 读卡分析的产出：结构分析全文、契约、被程序丢掉的额外验收项。 */
-    data class Reading(val analysis: String, val contract: Contract, val dropped: List<Dropped>)
+    data class Reading(val analysis: String, val contract: Contract, val dropped: List<Dropped>, val words: CardSetups.Words? = null)
 
     /** 正则一步的产出；没要做的那块是 null。 */
     data class Finish(val regex: JsonArray?, val tune: PresetTune?, val openings: Map<String, String>?)
@@ -485,6 +487,13 @@ class InitFlow(
             fun list(key: String) = (obj[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.ifEmpty { null } }
             val goal = (obj["goal"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             val keep = list("keep")
+            // words 可以不写（不限）；写了就得是 [min, max] 两个整数、在范围内且 min < max，不然交回改。
+            val wordsRaw = obj["words"] as? JsonArray
+            val wordsGiven = obj["words"] != null && obj["words"] !is JsonNull
+            val wordsPair = wordsRaw?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
+            val words = wordsPair?.let { pair ->
+                pair.takeIf { it.size == 2 && CardSetups.Words.valid(it[0], it[1]) }?.let { CardSetups.Words(it[0], it[1]) }
+            }
             val errors = listOfNotNull(
                 "结构分析写在 json 代码块前面，现在只有 ${analysis.length} 字".takeIf { analysis.length < ANALYSIS_MIN },
                 "goal 是空的".takeIf { goal.isEmpty() },
@@ -492,7 +501,10 @@ class InitFlow(
             )
             if (errors.isNotEmpty()) throw IllegalArgumentException(errors.joinToString("；"))
             val (extra, dropped) = extras(list("accept"), fixed)
-            return Reading(analysis, Contract(goal, keep.take(EXTRA_LIMIT), fixed + extra), dropped)
+            // 字数区间写坏了不拦整次初始化：丢掉这一段（按不限处理）并记下来，玩家在卡设置里随时能改。
+            val wordsProblem = Dropped("每轮字数区间", "words 格式不对，已按不限处理；要写成 [下限, 上限] 两个整数，下限 < 上限，各在 ${CardSetups.Words.LIMITS.first}–${CardSetups.Words.LIMITS.last} 之间")
+                .takeIf { wordsGiven && words == null }
+            return Reading(analysis, Contract(goal, keep.take(EXTRA_LIMIT), fixed + extra), dropped + listOfNotNull(wordsProblem), words)
         }
 
         internal fun readTask(
@@ -505,18 +517,21 @@ class InitFlow(
                 append("按目录挑要紧的用工具读：read_entries 按世界书序号（如 \"3,5-8\"）或关键词批量读条目，read_part 读开场白、正则、预设条目，search_card 搜原文。")
                 append("机制相关的（变量规则、状态栏、输出格式、正则涉及的）、之后要改的、撑起世界观和主要人物的条目必须读到原文；标了「关闭」「重复」的可以跳过。先把要读的列全，用 read_entries 批量读，同一轮可以并排发多个工具调用。\n")
             }
-            append("读完一次交出两样：结构分析（后续改造的依据）和改造目标。卡改编自已有作品时可以联网核对原作的人物和设定。\n\n")
+            // 收口：实测联网开着时不加这句会反复查卡读卡（25 请求 / 54 次工具），分析迟迟不写。
+            append("材料已经在这里，不要为了核对再逐部分重读；列全清单后最多两轮工具调用、一次批量读完，然后直接写分析和 json。读不下的用目录里的字数判断取舍，不要反复搜索同一个词。\n")
+            append("读完一次交出两样：结构分析（后续改造的依据）和改造目标。\n\n")
             append("先写结构分析（3000 字以内，只写结论，不复述原文），分节：\n")
             append("1. 卡的类型与玩法；2. 世界观与人物要点；3. 输出格式约定（正文里要有哪些标记、状态栏/选项怎么出；列出旧标签到统一标签的改写表，以及卡里哪些地方用到它们）；\n")
             append("4. 变量系统（有无 MVU、结构、更新规则要点）；5. 正则与显示（每条正则的作用，哪些在新流程里多余或需要调整）；\n")
             append("6. 适合跟踪的状态（记录表）与纪要重点；7. EJS 模板盘点：`<% … %>` 出现在哪些条目、开场白或正则里，各自做什么，依赖哪些变量和条目，哪些必须保留；8. 改造建议。\n")
             append("世界书按序号点出关键条目。\n\n")
-            append("分析写完，最后单独给一个 ```json 代码块：{\"goal\":\"…\",\"keep\":[\"…\"],\"accept\":[\"…\"]}\n")
+            append("分析写完，最后单独给一个 ```json 代码块：{\"goal\":\"…\",\"keep\":[\"…\"],\"accept\":[\"…\"],\"words\":[1500,2000]}\n")
             append("- goal：一两句话，这次改造要达成什么、明确不做什么；\n")
             append("- keep：红线 3-8 条，改造中绝不能破坏的东西（核心设定、人设锚点、关键的格式标记和显示效果、作者的明确要求），写出具体名字；\n")
             append("- accept：额外验收项，最多 $EXTRA_LIMIT 条，可以不写。下面【固定验收项】程序已经定好、会逐项验收，不用重复；只补本卡特有、固定项没覆盖的。")
             append("每条只管一件事，点名具体对象（世界书条目「名字」或 #序号、表名、正则「名字」）。")
             append("越界的会被程序直接丢掉：给开场白补剧情或叙事（开场白只改标签格式）；改卡的描述或系统提示；给已有变量改名、删字段；改聊天预设文件本身（条目原文、预设正则）。\n")
+            append("- words：按这张卡的节奏、场景密度和开场白篇幅，定每轮正文的字数区间 [下限, 上限]，两个整数，各在 ${CardSetups.Words.LIMITS.first}–${CardSetups.Words.LIMITS.last} 之间，区间宽度 300–1500。慢节奏、重氛围的卡偏短，事件密集、多角色交锋的卡偏长；不写就按不限。这个区间会写进卡设置，玩家之后可以改。\n")
             append("\n【固定验收项】\n").append(fixed.joinToString("\n") { "- $it" })
             append("\n\n【盘点】\n").append(Workbench.describe(inventory))
             if (template.isNotEmpty()) {

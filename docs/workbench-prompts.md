@@ -793,3 +793,11 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
 
 - 阶段要求（guide）这一步没有包在 `attempt()` 里：本批已改（见上）。
 - 以上提示词改动还没有用真卡重跑初始化验证。按约定本会话不碰模拟器，需要实测的会话再跑一次。
+
+## 本轮（2026-11-09）：字数区间进卡设置，读卡收口
+
+- `readTask` 的 json 多一项 `words:[下限,上限]`：按卡的节奏和开场白篇幅定每轮正文的长度，两个整数、各在 300–6000、下限 < 上限。程序校验，写坏了丢掉这一段（按不限处理）并记进「没采纳的额外项」，不拦整次初始化。落进 `CardProfiles.Profile.words`；卡设置里改过的 `CardSetups.Setup.words` 优先。
+- `guideTask` 的 write 不再要求写篇幅（写死字数和卡设置打架），改由 `ChatEngine.writeLead` 每轮注入 `【篇幅】每轮正文 min–max 字（不含变量块）…`，位置在本卡要求之后、人称之前，所以老卡要求里遗留的「两三段即可」会被设置压过。
+- `readTask` 加收口句：材料已给全，列全清单后最多两轮工具调用、一次批量读完就写分析，不再逐部分重读；`Workbench.READ_CALLS = 10`，`STEP_BUDGET[READ]` 从 30 万降到 18 万。
+- 初始化默认不联网：`WorkbenchSheet` 的开关、`Workbench.start` / `customize` 的 `online`、`Run.web`、`Active.online` 默认都改成 false。要核对改编原作时手动打开。
+- 实测（模拟器 + deepseek-v4.1-flash-1017）：见 `docs/release-1.0.md` 7.14。

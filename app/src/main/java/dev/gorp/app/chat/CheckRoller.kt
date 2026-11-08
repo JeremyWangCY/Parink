@@ -56,13 +56,16 @@ object CheckRoller {
                 modifier < 0 -> "$modifier"
                 else -> ""
             }
-            val grade = grading?.let { " · " + when (it) {
-                DiceCommands.Difficulty.REGULAR -> "普通成功"
-                DiceCommands.Difficulty.HARD -> "困难成功"
+            // 结尾直接写成功等级：成功按掷点落在哪一档写「普通成功 / 困难成功 / 极难成功」。
+            // 以前是「· 困难成功 → 成功」，同一件事说两遍，读起来还像前后矛盾。
+            val outcome = when (grading) {
                 DiceCommands.Difficulty.EXTREME -> "极难成功"
-            } }.orEmpty()
+                DiceCommands.Difficulty.HARD -> "困难成功"
+                DiceCommands.Difficulty.REGULAR -> "普通成功"
+                null -> tier.label
+            }
             // 角色名 / 属性名里的括号、换行会顶掉 PATTERN 的边界，写出来就不是「既定事实」了。
-            return "$OPEN$name${safe(attribute)} d$SIDES=$roll$mod / ${difficulty.label} ≤$threshold$grade → ${tier.label}$CLOSE"
+            return "$OPEN$name${safe(attribute)} d$SIDES=$roll$mod / ${difficulty.label} ≤$threshold → $outcome$CLOSE"
         }
     }
 
@@ -73,8 +76,8 @@ object CheckRoller {
     /** 结果文本里只留一行、不带括号的名字，保证 [PATTERN] 一定认得出自己写出来的东西。 */
     fun safe(text: String): String = UNSAFE.replace(text, " ").trim()
 
-    /** 输入框和消息里认检定结果用；只认「→ 档位」的结尾，旧 d20 格式的历史楼层也照样认。 */
-    val PATTERN = Regex("""（检定：[^（）\n]*→\s*(?:大成功|成功|失败|大失败)）""")
+    /** 输入框和消息里认检定结果用；只认「→ 成功等级」的结尾，旧格式（「→ 成功」，以及等级写在 → 前面的）历史楼层也照样认。 */
+    val PATTERN = Regex("""（检定：[^（）\n]*→\s*(?:极难成功|困难成功|普通成功|大成功|成功|失败|大失败)）""")
 
     /** 属性值就是目标值，收敛到骰面范围；查不到用 [DEFAULT_TARGET]，不再折算成别的骰制加值。 */
     fun targetOf(value: Int?): Int = (value ?: DEFAULT_TARGET).coerceIn(1, SIDES)

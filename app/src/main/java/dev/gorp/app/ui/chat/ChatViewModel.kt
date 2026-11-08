@@ -516,13 +516,25 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         val packed = runCatching { withContext(Dispatchers.IO) { file.writeText(text) } }
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录"), android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(app, packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录", android.widget.Toast.LENGTH_SHORT).show()
             return@launch
         }
         pendingExport = file
         pendingNovel = false
         onName(name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
     }
+
+    /**
+     * 导出用的纯文字：走和楼层同一条显示链（卡正则 → 去协议块 → 去标签），HTML 面板整段不进正文。
+     * 直接拿 [MessageEntity.content] 的话，电子书里会冒出 `<avra_status>` 这类卡内标签和面板原文。
+     */
+    private fun plainText(message: MessageEntity, scripts: List<dev.gorp.app.chat.CardRegex.Script>): String =
+        dev.gorp.app.chat.CardRegex.displaySegments(
+            dev.gorp.app.chat.CardRegex.shown(message.content, scripts, message.role == "user", 0),
+        ).filterIsInstance<dev.gorp.app.chat.CardRegex.Segment.Text>()
+            .joinToString("\n\n") { it.text.trim() }
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
 
     /** 导出成 EPUB 小说：去掉变量块，只把选中版本的插图按 messageId 关联、按锚点插回原处。 */
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
@@ -539,12 +551,13 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         val packed = runCatching {
             withContext(Dispatchers.IO) {
                 val records = engine.selectedByMessage(chatId, list.map { it.id })
+                val cardScripts = dev.gorp.app.chat.CardRegex.scripts(card, engine.writePreset(chat.cardId, engine.profile(chat.cardId)))
                 val floors = list.map { message ->
                     // 图片只带文件引用，写 zip 时才按需读单张，避免上百张插图同时驻留内存。
                     val pictures = records[message.id].orEmpty().sortedBy { it.slot }.mapNotNull { record ->
                         app.illustrationFile(chatId, record.id).takeIf { it.exists() }?.let { dev.gorp.app.chat.NovelExport.Picture(record.anchor, file = it) }
                     }
-                    dev.gorp.app.chat.NovelExport.Floor(message.role == "user", Mvu.forPrompt(message.content), pictures)
+                    dev.gorp.app.chat.NovelExport.Floor(message.role == "user", plainText(message, cardScripts), pictures)
                 }
                 java.io.FileOutputStream(file).use { dev.gorp.app.chat.NovelExport.writeEpub(it, chat.title.ifBlank { card.name }, app.settings.userName.value, floors) }
             }
@@ -552,7 +565,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         packing.cancel()
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, "导出失败：" + (packed.exceptionOrNull()?.message ?: "写不进缓存目录"), android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(app, packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录", android.widget.Toast.LENGTH_SHORT).show()
             return@launch
         }
         pendingExport = file

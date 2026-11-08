@@ -1,5 +1,6 @@
 package dev.gorp.app.chat
 
+import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.llm.ModelConfig
 import dev.gorp.app.data.llm.ToolCall
@@ -94,6 +95,20 @@ class InitFlowTest {
         assertThrows(IllegalArgumentException::class.java) { InitFlow.read("太短\n```json\n{\"goal\":\"g\",\"keep\":[\"k\"]}\n```", emptyList()) }
         assertThrows(IllegalArgumentException::class.java) { InitFlow.read(analysis, emptyList()) }
         assertThrows(IllegalArgumentException::class.java) { InitFlow.read("$analysis\n```json\n{\"goal\":\"\",\"keep\":[]}\n```", emptyList()) }
+    }
+
+    /** 读卡时顺带定的字数区间：不写是不限；写坏了丢掉这一段（按不限）并记下来，不拦整次初始化。 */
+    @Test
+    fun readTakesWordsRange() {
+        val analysis = "结构分析：雾港是一张纯文本卡，世界书只有一条设定。".repeat(12)
+        fun reply(extra: String) = "$analysis\n```json\n{\"goal\":\"g\",\"keep\":[\"k\"]$extra}\n```"
+        assertEquals(CardSetups.Words(1500, 2000), InitFlow.read(reply(",\"words\":[1500,2000]"), emptyList()).words)
+        assertNull(InitFlow.read(reply(""), emptyList()).words)
+        listOf(",\"words\":[2000,1500]", ",\"words\":[1500]", ",\"words\":[100,200]", ",\"words\":\"1500-2000\"").forEach { bad ->
+            val reading = InitFlow.read(reply(bad), emptyList())
+            assertNull(reading.words)
+            assertEquals(listOf("每轮字数区间"), reading.dropped.map { it.item })
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -37,6 +38,14 @@ class FailuresTest {
 
         val empty = Failures.of("生成失败", LlmException("模型没有返回正文（结束原因：length）"))
         assertEquals("模型没有返回正文（结束原因：length）", empty)
+    }
+
+    /** 断开不说「重试一次」：出错的地方都有重试入口，写进去就成了两个冒号加一句废话。 */
+    @Test fun disconnectLeavesTheRetryWordToTheButton() {
+        val cut = Failures.of("生成失败", SocketException("Connection reset"))
+        assertEquals("生成失败：连接中断了", cut)
+        val alone = Failures.of("初始化失败", IOException("broken pipe"))
+        assertTrue(alone, alone.startsWith("初始化失败："))
     }
 
     /** 没有 message 的异常不能只显示「null」。 */

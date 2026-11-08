@@ -224,10 +224,12 @@ class ChatEngine(
     private fun personOf(setup: CardSetups.Setup, profile: CardProfiles.Profile?, card: CharacterCard): CardSetups.Person =
         setup.person ?: profile?.tune?.person ?: PresetTune.detectPerson(card)
 
-    /** 正文的常驻部分：开着的条目、本卡要求、人称。放在提示词最前面（没预设时进 system，有预设时作为 system 打头）。 */
+    /** 正文的常驻部分：开着的条目、本卡要求、篇幅、人称。放在提示词最前面（没预设时进 system，有预设时作为 system 打头）。 */
     private fun writeLead(setup: CardSetups.Setup, profile: CardProfiles.Profile?, card: CharacterCard): String? = listOfNotNull(
         StagePresets.block(stageSkills(StagePresets.WRITE, setup.write)),
         guide(setup.write, profile?.write, personOf(setup, profile, card))?.let { "【本卡要求】\n" + it.trim() },
+        // 篇幅放在本卡要求之后：老卡的要求里可能写死了字数，这里的设置要压过它。
+        (setup.words ?: profile?.words)?.note,
         PresetTune.personNote(setup.person ?: profile?.tune?.person),
     ).joinToString("\n\n").ifBlank { null }
 
