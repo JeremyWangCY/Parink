@@ -506,7 +506,7 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 | `Result.text` 把含全角括号的角色名原样拼进去，`PATTERN` 匹配失败 → `Checks.writeNote` 丢掉「既定事实」 | `safe()` 清理括号与换行，补回归用例 |
 | 配图侧 `parse` 吃楼层原文、显示侧 `split` 吃清洗后文本；`<think>` 里的块会被画出来却没占位 | `ImagePlugin.draw` 改吃 `CardRegex.shown()`；新增 `CardRegex.displaySegments()` 跨多个 Text 段累计图片序号（HTML 面板分隔时不再每段从 0 开始） |
 | 大预览 `renderSource` 没把宏应用到卡正则的 `replace`，面板里显示字面 `{{user}}` | 用现有的 `render` lambda 展开脚本替换文本，补用例 |
-| `rollCommand` 主角行叫「主角」、主角本名是「小明」时查不到属性，静默按 50 掷 | `heroNames()` 逐个试主角别名；查不到**不掷**（`rollOption` 返回 null，界面给一句「属性表里没有这项」），与脚本层抛 `DiceException` 一致 |
+| `rollCommand` 主角行叫「主角」、主角本名是「小明」时查不到属性，静默按 50 掷 | **当时「`heroNames()` 逐个试别名」的处置已被 7.9 取代**：主角表整表常驻、行名固定，别名解析收口到 `DiceBook.resolve`。「查不到**不掷**」这一条仍成立 |
 | `Format.number(999999)` 写成 `1000k`，与 `1000000 → 1M` 断档 | 四舍五入到 1000 时直接归 M 档，新增 `FormatTest` |
 | 大预览从 `Tags.content` 改成 `Tags.display` 后，`<content>` 块外文字和 `<status>` 会显示 | **刻意不改**：真实楼层走 `display`，大预览要的就是「和楼层一致」；小卡片预览仍用 `content` 只取正文，两者用途不同 |
 
@@ -516,3 +516,40 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 
 评分维持 **92 / 100、发布就绪 91**：这一轮是规则正确性修复，7.5 列的外部门槛（四个 Secrets、正式 keystore、
 真实模型/生图回归、真机 3000 楼内存曲线、覆盖率与静态检查）一条没变。
+
+### 7.9 主角常驻口径收口与三轮 bug 走查（2026-11-08 10:39 之后）
+
+用户指出「主角不是常驻激活的吗？」——默认模板的主角信息表 `splitByRow=false` / `entryType=constant`，
+`TableLights.entries()` 对不拆行的表整表给蓝灯，主角那行每轮都在提示词里，姓名列固定写「主角」。
+所以问题从来不是「数据不在上下文」，而是提示词和程序都拿主角本名去对这张常驻表；
+7.8 把「逐个试主角别名」塞进判定层是方向错了。本节以常驻表为准，一并修掉三轮走查里其它真 bug。
+
+**改动**
+
+| 处 | 现在的行为 |
+| --- | --- |
+| `DiceTables.SheetBook.heroNames` | 读主角表时记下行名；`DiceBook.resolve()` 把主角本名与 `HERO_ALIASES` 认回那一行，表里精确命中（包括真叫「我」的 NPC）优先 |
+| `DiceBook` | `attributes / value / sheetValue / source` 统一过 `resolve`；`forHero()` 每次现取主角名。判定层、主动检定面板、脚本层共用一份解析 |
+| `CheckRoller` | 删掉 `heroNames()` 逐个试；`isHero` 改用 `DiceBook.isHeroAlias`；别名表只有 `DiceBook.HERO_ALIASES` 一份 |
+| `CheckPanel` | 用 `book.forHero(hero)`，选本名也能列出常驻主角表的属性；roster 按 `resolve` 去重，不再出现本名与「主角」两个指向同一行的选项 |
+| `Checks` | `COMMAND_FORMAT` 只写「检定 + 三档难度」；新增 `ROLE_RULE` 让模型照表里姓名列写；`needsCheck` 只给本地能掷的 `DiceCommand.Check` 加骰子标记；`prepare` 清掉老卡 note 里的旧规则段 |
+| `DiceCommands` | 剥掉老卡的 `奖惩=…` 尾巴；难度词尾标点不进难度名；`对抗` 保留给骰子面板 |
+| `default.json` | 建议表 note 不再自带第二套检定规则（旧格式含奖惩 / 对抗 /「角色写具体姓名」），改为引用整理后放在开头的【候选行动规则】 |
+| `DicePlugin` / `GoRPApp` / `ChatEngine` | 构造属性书时传入设置里的主角名，骰子插件的建议表按钮同样认得主角本名 |
+
+**三轮走查修的真 bug**
+
+| 问题 | 处置 |
+| --- | --- |
+| 主动检定面板用主角本名查常驻主角表，属性列表空、目标值退化成默认 50 | `book.forHero(hero)` + `resolve`，面板与本名共用一行数据 |
+| 建议表提示词教模型写 `奖惩=奖励1`，解析器把「奖惩=…」当成属性名 → 点了不掷骰，还弹「属性表里没有这项」 | 提示词去掉；`DiceCommands.check` 剥掉老尾巴，按三档门槛正常掷 |
+| 建议表提示词教模型写 `对抗`，内置本地掷不出来 → 按钮点了没结果、提示同样误报 | 提示词去掉；`Checks.needsCheck` 只标记本地能掷的命令，对抗留在骰子面板（填表验收仍按「不是 无/必成/必败」统计） |
+| 默认表 note 里的旧检定说明与 `Checks.prepare` 前置的新规则并存，模型一轮看到两套 | 默认表改成引用；`prepare` 用 `LEGACY_RULES` 清掉旧卡那段，保留卡自己的口吻 |
+| 主角别名逐个试可能盖过 NPC 同名行，并把命名问题藏在判定层 | 收口到 `DiceBook.resolve`，精确命中优先，补 NPC 叫「我」的回归用例 |
+
+**验证**：`testDebugUnitTest` **742 用例 / 0 失败 / 2 跳过**（新增主角常驻解析、老命令剥奖惩、骰子标记收敛、旧规则清理 4 条）；
+模拟器 `connectedDebugAndroidTest` 3 个用例全绿；`testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease`
+**BUILD SUCCESSFUL 2m48s**（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动。
+
+评分维持 **92 / 100、发布就绪 91**：仍是内部正确性修复，7.5 的外部门槛一条没变。
+**AI 是否真的按动作挑对难度仍需真实模型跑一轮建议表**（依赖模型账号的回归，未跑）。这些提交同样**未 push**。
