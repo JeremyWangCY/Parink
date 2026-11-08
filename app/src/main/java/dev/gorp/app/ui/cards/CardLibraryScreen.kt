@@ -306,7 +306,8 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
     }
     opened?.let { (id, card) ->
         val entity = cards.firstOrNull { it.id == id } ?: return@let
-        val userName = (LocalContext.current.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value
+        // 用户名改了要跟着重组，不能直接读 StateFlow.value。
+        val userName by (LocalContext.current.applicationContext as dev.gorp.app.GoRPApp).settings.userName.collectAsStateWithLifecycle()
         val render: (String) -> String = remember(userName, card?.name, entity.name) {
             val macros = dev.gorp.app.chat.Macros(userName, card?.name ?: entity.name)
             macros::render
@@ -403,7 +404,7 @@ private fun SettingsDrawer(onPick: (Int) -> Unit) {
 private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, onOpen: (String) -> Unit, onStart: () -> Unit) {
     val tones = LocalTones.current
     val context = LocalContext.current
-    val userName = (context.applicationContext as dev.gorp.app.GoRPApp).settings.userName.value
+    val userName by (context.applicationContext as dev.gorp.app.GoRPApp).settings.userName.collectAsStateWithLifecycle()
     // 对话多了只能按日期翻；按卡名、标题、最后一句搜（和角色卡页同一个搜索框）。
     var query by rememberSaveable { mutableStateOf("") }
     val matched = remember(recent, query) {

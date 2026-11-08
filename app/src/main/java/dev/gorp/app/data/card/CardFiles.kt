@@ -26,7 +26,7 @@ object CardFiles {
     fun read(bytes: ByteArray): CardFile = when {
         isPng(bytes) -> readPng(bytes)
         bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> readCharx(bytes)
-        else -> parseCard(bytes.toString(Charsets.UTF_8).removePrefix("﻿"), cover = null)
+        else -> parseCard(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"), cover = null)
     }
 
     fun isPng(bytes: ByteArray) = bytes.size > 8 && bytes.copyOfRange(0, 8).contentEquals(PNG_SIGNATURE)
@@ -48,7 +48,7 @@ object CardFiles {
             generateSequence { zip.nextEntry }.filterNot { it.isDirectory }.forEach { entries[it.name] = zip.readBytes() }
         }
         val cardJson = entries["card.json"] ?: throw CardFormatException("CHARX 里没有 card.json")
-        val text = cardJson.toString(Charsets.UTF_8).removePrefix("﻿")
+        val text = cardJson.toString(Charsets.UTF_8).removePrefix("\uFEFF")
         val raw = parseObject(text)
         val data = raw["data"] as? JsonObject ?: raw
         // 封面是 type=icon、name=main 的资产；embeded:// 指向包内文件，ccdefault: 表示没有。

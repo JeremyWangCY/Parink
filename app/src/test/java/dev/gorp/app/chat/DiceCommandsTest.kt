@@ -80,6 +80,19 @@ class DiceCommandsTest {
         assertEquals("极难", npc.difficulty)
     }
 
+    /** 难度重复写了两遍时全部剥掉、第一个算数，剩下那截不能被当成属性名。 */
+    @Test fun repeatedDifficultyDoesNotBecomeTheAttribute() {
+        val twice = DiceCommands.parse("检定 力量 难度=困难 难度=极难") as DiceCommand.Check
+        assertEquals("力量", twice.attribute)
+        assertEquals("困难", twice.difficulty)
+        assertEquals("", twice.name)
+        // 带角色名的写法同样只留属性。
+        val npc = DiceCommands.parse("检定 艾拉 侦查 难度=困难 难度=困难") as DiceCommand.Check
+        assertEquals("艾拉", npc.name)
+        assertEquals("侦查", npc.attribute)
+        assertEquals("困难", npc.difficulty)
+    }
+
     /** 老卡表里写过的「奖惩=奖励1」不能把属性名吃掉；剥掉后仍按三档门槛判定。 */
     @Test fun legacyBonusTailDoesNotEatTheAttribute() {
         listOf(

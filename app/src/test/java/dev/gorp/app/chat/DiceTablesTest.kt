@@ -234,6 +234,40 @@ class DiceTablesTest {
         assertEquals("MVU 变量", book.source("莉娜", "敏捷"))
     }
 
+    /**
+     * MVU 卡（没有记录表）的主角属性多半直接写在 `stat_data` 顶层，不是 `角色.主角` 下面：
+     * 写了「主角」或玩家本名，要和完全不写名字走同一条路，否则按钮点了查不到属性。
+     */
+    @Test fun heroAliasFallsBackToTheMvuView() {
+        val flat = Json.parseToJsonElement("""{"力量":55,"角色":{"莉娜":{"敏捷":80}}}""").jsonObject
+        val book = DiceBook.of(emptyList(), emptyMap(), flat, "小明")
+        assertEquals("不写名字", 55, book.value("", "力量"))
+        assertEquals("写「主角」", 55, book.value("主角", "力量"))
+        assertEquals("写本名", 55, book.value("小明", "力量"))
+        assertEquals("不分角色视图里只有一个角色带敏捷", 80, book.value("主角", "敏捷"))
+        assertEquals("MVU 变量", book.source("主角", "力量"))
+        // NPC 名字不做这个回退：查不到就是查不到，不拿别人的数据顶上。
+        assertNull(book.value("守夜人", "力量"))
+    }
+
+    /** 查不到属性时的报错写玩家的名字，不写表里那一行的「主角」。 */
+    @Test fun missingUsesTheHeroNameInsteadOfTheRowLabel() {
+        val sheet = Sheet(
+            "主角信息",
+            """CREATE TABLE pc ( -- 主角信息
+  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号
+  name TEXT, -- 姓名
+  base TEXT -- 基础属性
+);""",
+        )
+        val rows: TableData = mapOf("pc" to listOf(row("row_id" to "1", "name" to "主角", "base" to "力量:55")))
+        val book = DiceBook.of(listOf(sheet), rows, null, "小明")
+        assertEquals("属性还是从那一行读", 55, book.value("", "力量"))
+        val message = book.missing("", "游泳")
+        assertTrue(message, message.contains("小明"))
+        assertTrue(message, message.contains("游泳"))
+    }
+
     @Test fun withoutAnythingTheBookIsEmptyButUsable() {
         val book = DiceBook.of(emptyList(), emptyMap(), null)
         assertTrue(book.roster().isEmpty())

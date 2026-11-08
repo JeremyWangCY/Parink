@@ -50,7 +50,7 @@ class StoryScripts(private val root: File) {
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             return runCatching { utf8.decode(java.nio.ByteBuffer.wrap(bytes)).toString() }
                 .getOrElse { String(bytes, charset("GB18030")) }
-                .removePrefix("﻿")
+                .removePrefix("\uFEFF")
         }
 
         fun normalize(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n').replace(Regex("\n{3,}"), "\n\n").trim()

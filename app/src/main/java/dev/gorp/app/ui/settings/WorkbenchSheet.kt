@@ -75,6 +75,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val run = progress[cardId]
     val profile = remember(revision) { app.profiles.get(cardId) }
     // 标题带卡名：几张卡的面板长得一样，不写卡名容易点错了卡还不知道。
+    @Suppress("ProduceStateDoesNotAssignValue") // 误报：lambda 里确实赋了 value
     val cardName by produceState<String?>(null, cardId) { value = withContext(Dispatchers.IO) { runCatching { app.cards.load(cardId).name }.getOrNull() } }
     val initialized = profile != null
     val customs = profile?.customs.orEmpty()
@@ -278,6 +279,7 @@ private fun StepOutput(
     var step by remember { mutableStateOf(first) }
     var draft by remember { mutableStateOf<List<String>?>(null) }
     // 原卡和建表时用的模板，和工作台取法一样；读不到就只列产出。
+    @Suppress("ProduceStateDoesNotAssignValue") // 误报：lambda 里确实赋了 value
     val origin by produceState(Origin(null, emptyList()), cardId) {
         value = withContext(Dispatchers.IO) {
             Origin(

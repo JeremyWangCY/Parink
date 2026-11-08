@@ -113,6 +113,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val skillList by app.skills.all.collectAsStateWithLifecycle()
     fun save(next: CardSetups.Setup) = app.setups.put(cardId, next)
     // 检定没选过时显示按卡和预设猜的默认值，点了才写进设置。
+    // lint 的 ProduceStateDoesNotAssignValue 在这里是误报（lambda 里确实赋了 value），下面几处同理。
+    @Suppress("ProduceStateDoesNotAssignValue")
     val checks by produceState(setup.checks ?: false, cardId, revision) { value = setup.checks ?: app.chats.checksOn(cardId) }
 
     val writer = app.settings.resolve(setup.write.model)

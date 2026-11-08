@@ -68,7 +68,18 @@ fun PluginPanel(app: GoRPApp) {
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         load {
-            val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readNBytes(Plugins.MAX_SOURCE + 1) }
+            // readNBytes 是 API 33 才有的，minSdk 26 上会 NoSuchMethodError；自己按块读，读到上限就停。
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    if (out.size() > Plugins.MAX_SOURCE) break
+                }
+                out.toByteArray()
+            } ?: throw IllegalStateException("打不开这个文件")
             require(bytes.size <= Plugins.MAX_SOURCE) { "插件太大（上限 1MB）" }
             bytes.toString(Charsets.UTF_8)
         }

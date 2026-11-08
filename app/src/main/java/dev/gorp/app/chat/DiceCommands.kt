@@ -94,9 +94,12 @@ object DiceCommands {
         if (rest.isEmpty()) throw DiceException("检定命令少了属性：写成 检定 <属性> [难度=难度]，判别人时写 检定 <角色> <属性>")
         var body = LEGACY_BONUS.replace(rest, " ").trim()
         var difficulty: String? = null
-        DIFFICULTY.find(body)?.let { match ->
-            difficulty = match.groupValues[1].trim().ifEmpty { null }
-            body = body.removeRange(match.range).trim()
+        // 难度写了两遍（模型顺手补一个、老卡残留）时全部剥掉，第一个算数；
+        // 只删第一处的话，剩下那截「难度=极难」会被当成属性名，点了就查不到属性。
+        val marks = DIFFICULTY.findAll(body).toList()
+        if (marks.isNotEmpty()) {
+            difficulty = marks.first().groupValues[1].trim().ifEmpty { null }
+            body = marks.foldRight(body) { match, acc -> acc.removeRange(match.range) }.trim()
         }
         var parts = body.split(Regex("""\s+""")).filter { it.isNotBlank() }
         if (difficulty == null && parts.size >= 2 && BARE_DIFFICULTY.matches(parts.last())) {
