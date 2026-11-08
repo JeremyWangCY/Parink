@@ -105,9 +105,9 @@ object CheckRoller {
     }
 
     /**
-     * 建议表里一行的命令（「检定 <角色> <属性> 难度=<难度>」）直接掷；不是检定命令给 null。
-     * [hero] 是主角名：对象算主角时结果里不写名字。主角本名 / 别名认回常驻主角表那行由 [DiceBook.resolve]
-     * 统一做，判定层不再逐个猜别名（主角信息表整表常驻，行名固定，见 [DiceBook] 的说明）。
+     * 建议表里一行的命令（「检定 <属性> 难度=<难度>」，判别人时再带角色名）直接掷；不是检定命令给 null。
+     * 不写角色名就是主角，[DiceBook.resolve] 落到常驻主角表那一行；[hero] 是主角名：对象算主角时结果里不写名字。
+     * 主角本名 / 别名认回同一行也由 [DiceBook.resolve] 统一做，判定层不再逐个猜别名。
      * 查不到属性返回 null——不拿默认目标值假掷一次，和脚本层 [DiceService.command] 一样明确失败。
      */
     fun rollCommand(command: String, book: DiceBook?, hero: String?, random: Random = Random.Default): Result? {

@@ -41,7 +41,7 @@ class DicePlugin(
     private val bodyOptions: suspend (String) -> List<String> = { emptyList() },
     /** 把一段文字送进对话输入框，走宿主已有的效果通道（[PluginEffect.Input]）。 */
     private val input: (String, String) -> Unit = { _, _ -> },
-    /** 玩家设的主角名：把「检定 小明 …」认回常驻主角表那一行（行名固定叫「主角」）。 */
+    /** 玩家设的主角名：命令不写角色名时默认查常驻主角表那一行，写了本名也认回来。 */
     private val hero: () -> String = { "" },
 ) : BuiltinPlugin {
     override val manifest = Builtins.DICE

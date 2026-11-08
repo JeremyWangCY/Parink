@@ -135,6 +135,27 @@ class CheckRollerTest {
         assertNull(CheckRoller.rollCommand("检定 主角 游泳", book, "小明", Random(1)))
     }
 
+    /** RP 里绝大多数只判主角：命令不写角色名，直接取常驻主角表那一行的数值算门槛。 */
+    @Test
+    fun commandWithoutRoleUsesTheAlwaysOnHeroRow() {
+        assertEquals("主角", book.resolve(""))
+        val rolled = CheckRoller.rollCommand("检定 力量 难度=困难", book, "小明", Random(1))!!
+        assertNull(rolled.who)
+        assertEquals("力量", rolled.attribute)
+        assertEquals(55, rolled.target)
+        assertEquals(27, rolled.threshold)
+        assertEquals(hard, rolled.difficulty)
+        assertEquals(55, CheckRoller.rollCommand("检定 力量 困难", book, "小明", Random(1))!!.target)
+        assertEquals(75, CheckRoller.rollCommand("检定 侦查", book, "小明", Random(1))!!.target)
+        // 判文中出现的人时照旧带姓名，别把主角数值顶上去。
+        val npc = CheckRoller.rollCommand("检定 林雪 力量", book, "小明", Random(1))!!
+        assertEquals("林雪", npc.who)
+        assertEquals(52, npc.target)
+        // 没有记录表时，不写角色名仍按「不分角色」读 MVU 变量，不退化成默认 50。
+        val statOnly = DiceBook.of(Json.parseToJsonElement("""{"体力":40}""").jsonObject)
+        assertEquals(40, statOnly.value("", "体力"))
+    }
+
     /**
      * 主角信息表整表蓝灯常驻、行名固定叫「主角」：本名和通用别名都认回那一行，
      * 面板和判定层不再各写一套别名，也不会拿 NPC 的属性顶上。

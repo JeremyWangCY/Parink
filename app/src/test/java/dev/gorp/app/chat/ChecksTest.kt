@@ -25,7 +25,7 @@ class ChecksTest {
         "t_suggest" to commands.mapIndexed { i, c -> mapOf("row_id" to "${i + 1}", "text" to "行动 ${i + 1}", "dice" to c) },
     )
 
-    private val roll = "检定 主角 敏捷 难度=困难"
+    private val roll = "检定 敏捷 难度=困难"
 
     @Test
     fun promptFollowsTheSwitch() {
@@ -37,7 +37,10 @@ class ChecksTest {
         // 内置本地掷不出对抗 / 奖惩骰，提示词不再教模型往建议表里写，免得按钮点了没反应。
         assertFalse("对抗" in on)
         assertFalse("奖惩=" in on)
-        assertTrue(on, "那一行叫「主角」" in on)
+        // 绝大多数只判主角，提示词让模型别多写角色名；判别人时才带姓名。
+        assertTrue(on, "默认主角" in on)
+        assertTrue(on, "检定 <属性>" in on)
+        assertTrue(on, "判文中出现的人" in on)
         assertFalse("不再写死几条检定", Regex("其中 \\d 条").containsMatchIn(on))
         val off = Checks.rules(suggestTable(), false)
         assertTrue(off, "4 条都不需要检定" in off)
@@ -92,6 +95,23 @@ class ChecksTest {
         assertNull(Checks.problem(listOf(three), data(roll, "无", "无"), true))
     }
 
+    /**
+     * 候选行动里可以有一条是外界撞上来的事（突如其来的敲门、意外的来信）：它不是主角起意的动作，
+     * 没有可判定的能力对抗，所以不检定、不带骰子标记；这条规则在表 note 和填表提示里都要有。
+     */
+    @Test
+    fun outsideEventsAreAnOptionButNeedNoCheck() {
+        listOf(Checks.note(), Checks.rules(suggestTable(), true), Checks.rules(suggestTable(), false)).forEach { text ->
+            assertTrue(text, "外界撞上来" in text)
+            assertTrue(text, "骰子命令写「无」" in text)
+        }
+        val outside = CheckSuggestion("走廊里忽然传来急促的脚步声，有人在门外低声念出你的名字。", "无")
+        assertFalse(Checks.needsCheck(outside))
+        // 三条检定 + 一条外界，照样是满 4 条、检定开着，不因为有一条不带骰子就退回重写。
+        assertNull(Checks.problem(listOf(suggestTable()), data(roll, roll, "无", "无"), true))
+        assertEquals(setOf("行动 1", "行动 2"), Checks.checked(listOf(suggestTable()), data(roll, roll, "无", "无")))
+    }
+
     @Test
     fun checkedOptionsAreMarked() {
         val marked = Checks.checked(listOf(suggestTable()), data(roll, "无", roll, "必败"))
@@ -116,8 +136,13 @@ class ChecksTest {
         assertEquals(4, Checks.capacity(sheet))
         assertFalse(sheet.note, "恰好" in sheet.note)
         assertTrue(sheet.note, "固定4行" in sheet.note)
+        // 类型列允许「外界」：候选行动里可以有一条是外面撞上来的事。
+        assertTrue("建表语句允许「外界」", "外界" in sheet.ddl)
+        // SQL 示例按「不写角色名就是主角」写，别再教模型多写一格。
+        assertFalse("示例里不写角色名", "检定 主角" in sheet.examples)
         // 表自己的 note 不再写第二套检定规则，只引用整理后放在开头的那一段。
         assertTrue(sheet.note, "候选行动规则段为准" in sheet.note)
+        assertTrue(sheet.note, "不写角色名" in sheet.note)
         // 引用语不能带 RULES_HEAD 字面串，否则导入前的表会被误判成「已经写了规则」。
         assertFalse(sheet.note, Checks.RULES_HEAD in sheet.note)
         assertFalse(sheet.note, "奖惩=" in sheet.note || "对抗 角色A" in sheet.note || "角色写具体姓名" in sheet.note)
@@ -126,6 +151,7 @@ class ChecksTest {
         assertEquals(4, ready.schema.maxRows)
         assertTrue(ready.note.startsWith(Checks.RULES_HEAD) && "固定 4 条" in ready.note)
         assertTrue(ready.note, "结果不确定的行动才要检定" in ready.note && "难度=普通/困难/极难" in ready.note)
+        assertTrue(ready.note, Checks.OUTSIDE_RULE in ready.note)
     }
 
     /** 只有内置本地掷得出的「检定」命令才带骰子标记；对抗和看不懂的命令点了不该静默失败。 */

@@ -18,7 +18,7 @@ data class CheckSuggestion(val display: String, val command: String) {
 
 /** 一条解析好的骰子命令。 */
 sealed interface DiceCommand {
-    /** 检定 <角色> <属性> [难度=<难度>]。 */
+    /** 检定 [角色] <属性> [难度=<难度>]；[name] 为空表示主角。 */
     data class Check(val name: String, val attribute: String, val difficulty: String? = null) : DiceCommand
 
     /** 对抗 <角色A> <属性A> vs <角色B> <属性B>。 */
@@ -45,10 +45,12 @@ sealed interface DiceCommand {
 /**
  * 解析 骰子命令 列。语法照上游「表格模板兼容说明」：
  *
- * - 检定 <角色> <属性> [难度=<难度>]
+ * - 检定 <属性> [难度=<难度>]（角色名可省，省了就是主角；RP 里绝大多数只判主角）
+ * - 检定 <角色> <属性> [难度=<难度>]（判文中出现的人时带上记录表那一行的姓名）
  * - 对抗 <角色A> <属性A> vs <角色B> <属性B>
  * - 无 / 必成 / 必败（不掷骰，直接给结果）
  *
+ * 只给一段时那一段就是属性名，不再要求先写角色；难度词单独占一段（「检定 力量 困难」）也认。
  * 老卡建议表里写过的「奖惩=奖励1」这类尾巴会被剥掉（当前规则只有三档门槛、没有奖惩骰），
  * 免得它被当成属性名、整条命令点了不掷骰；「对抗」保留给骰子面板，不进候选行动的建议表格式。
  *
@@ -71,6 +73,9 @@ object DiceCommands {
      */
     private val LEGACY_BONUS = Regex("""(?:奖惩|修正|bonus|modifier)\s*[=＝:：]\s*\S+""", RegexOption.IGNORE_CASE)
 
+    /** 「检定 力量 困难」：难度词没写「难度=」，单独占一段时从尾巴上摘下来。 */
+    private val BARE_DIFFICULTY = Regex("""^(?:普通|常规|困难|极难|极限|简单|容易|normal|hard|extreme|easy)$""", RegexOption.IGNORE_CASE)
+
     fun parse(raw: String): DiceCommand {
         val text = raw.trim()
         if (text.isEmpty()) throw DiceException("骰子命令是空的")
@@ -86,18 +91,20 @@ object DiceCommands {
     }
 
     private fun check(rest: String): DiceCommand.Check {
-        if (rest.isEmpty()) throw DiceException("检定命令少了角色和属性：写成 检定 角色 属性 [难度=难度]")
+        if (rest.isEmpty()) throw DiceException("检定命令少了属性：写成 检定 <属性> [难度=难度]，判别人时写 检定 <角色> <属性>")
         var body = LEGACY_BONUS.replace(rest, " ").trim()
         var difficulty: String? = null
         DIFFICULTY.find(body)?.let { match ->
             difficulty = match.groupValues[1].trim().ifEmpty { null }
             body = body.removeRange(match.range).trim()
         }
-        val parts = body.split(Regex("""\s+""")).filter { it.isNotBlank() }
-        if (parts.size < 2) {
-            throw DiceException("检定命令少了属性：写成 检定 角色 属性，现在是「" + rest + "」")
+        var parts = body.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (difficulty == null && parts.size >= 2 && BARE_DIFFICULTY.matches(parts.last())) {
+            difficulty = parts.last()
+            parts = parts.dropLast(1)
         }
-        // 角色名里可能有空格；最后一段一定是属性名，前面的是角色名，所以从后往前切。
+        if (parts.isEmpty()) throw DiceException("检定命令少了属性：写成 检定 <属性> [难度=难度]，现在是「" + rest + "」")
+        // 角色名可选：只给一段就是主角 + 属性；两段以上，最后一段是属性，前面是角色名（可以有空格）。
         val attribute = parts.last()
         val name = parts.dropLast(1).joinToString(" ")
         return DiceCommand.Check(name, attribute, difficulty)

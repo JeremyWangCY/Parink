@@ -58,6 +58,28 @@ class DiceCommandsTest {
         assertEquals(37, DiceCommands.difficultyOf(command.difficulty).threshold(75))
     }
 
+    /** RP 里绝大多数只判主角：角色名可省，只给属性名那一格；判文中出现的人时才带姓名。 */
+    @Test fun aHeroCheckNeedsNoRoleName() {
+        val plain = DiceCommands.parse("检定 力量 难度=困难") as DiceCommand.Check
+        assertEquals("", plain.name)
+        assertEquals("力量", plain.attribute)
+        assertEquals("困难", plain.difficulty)
+        // 「检定 力量 困难」这种不带「难度=」的写法也认。
+        val bare = DiceCommands.parse("检定 力量 困难") as DiceCommand.Check
+        assertEquals("", bare.name)
+        assertEquals("力量", bare.attribute)
+        assertEquals("困难", bare.difficulty)
+        // 只给一段时那一段就是属性名；写错的会在取值时报「属性表里没有这项」，不再当成语法错误。
+        val one = DiceCommands.parse("检定 艾拉") as DiceCommand.Check
+        assertEquals("", one.name)
+        assertEquals("艾拉", one.attribute)
+        // 判别人时照旧带姓名，角色名里还能有空格。
+        val npc = DiceCommands.parse("检定 白发 的 守夜人 力量 极难") as DiceCommand.Check
+        assertEquals("白发 的 守夜人", npc.name)
+        assertEquals("力量", npc.attribute)
+        assertEquals("极难", npc.difficulty)
+    }
+
     /** 老卡表里写过的「奖惩=奖励1」不能把属性名吃掉；剥掉后仍按三档门槛判定。 */
     @Test fun legacyBonusTailDoesNotEatTheAttribute() {
         listOf(
@@ -101,7 +123,7 @@ class DiceCommandsTest {
     }
 
     @Test fun rejectsCommandsItCannotUnderstand() {
-        listOf("", "   ", "掷骰 3d6", "检定", "检定 艾拉", "对抗 艾拉 力量", "对抗 艾拉 力量 vs 守夜人").forEach { raw ->
+        listOf("", "   ", "掷骰 3d6", "检定", "检定 难度=困难", "对抗 艾拉 力量", "对抗 艾拉 力量 vs 守夜人").forEach { raw ->
             val error = runCatching { DiceCommands.parse(raw) }.exceptionOrNull()
             assertNotNull("「" + raw + "」应该报错", error)
             assertTrue("「" + raw + "」要说明原因", error is DiceException && !error.message.isNullOrBlank())
@@ -173,6 +195,16 @@ class DiceCommandsTest {
         assertEquals("侦查", result.check!!.attribute)
         assertTrue(result.text, result.text.contains("侦查"))
         assertEquals("只有一条流水", 1, dice.history("c1").size)
+    }
+
+    /** 不写角色名时落到常驻主角表那一行：脚本层和本地掷骰取的是同一个数值。 */
+    @Test fun aCommandWithoutRoleUsesTheAlwaysOnHeroRow() {
+        val dice = service()
+        val result = dice.command("c1", DiceBook.of(listOf(hero, npc), tables, null), "检定 侦查 难度=困难")
+        assertEquals(70, result.check!!.target)
+        assertEquals(35, result.check!!.required)
+        assertTrue(result.text, "记录表" in result.text)
+        assertEquals(1, dice.history("c1").size)
     }
 
     /** 难度是门槛不是修正：侦查 70 的困难动作要掷 ≤35，成功等级仍按原始 70 算。 */

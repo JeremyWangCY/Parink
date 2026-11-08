@@ -14,8 +14,9 @@ import kotlinx.serialization.json.JsonObject
  * 两边都没有就明确失败（[missing]），并把"找的是哪些表名、哪些列名"说清楚，
  * 不猜、不给默认值、不拿别人的数据顶上。没导入记录表也不会报错——这本属性书退化成只有 MVU 的那一层。
  *
- * 主角信息表整表蓝灯常驻（默认模板 `splitByRow=false` / `entryType=constant`），行名固定叫「主角」，
- * 所以玩家或模型用主角本名、「玩家」这类叫法时，由 [resolve] 认回那一行；判定层、面板和脚本层共用，不再各写一套别名。
+ * 主角信息表整表蓝灯常驻（默认模板 `splitByRow=false` / `entryType=constant`），行名固定叫「主角」。
+ * 检定命令不写角色名就是主角，[resolve] 直接落到那一行；玩家或模型写了主角本名、「玩家」这类叫法也认回来。
+ * 判定层、面板和脚本层共用这一份解析，不再各写一套别名。
  */
 class DiceBook private constructor(
     /** 记录表读出来的角色属性。 */
@@ -34,7 +35,9 @@ class DiceBook private constructor(
      */
     fun resolve(name: String): String {
         val clean = name.trim()
-        if (clean.isEmpty() || clean in sheet.roles) return clean
+        // 命令里不写角色名就是主角：直接落到常驻主角表那一行，不再要求模型或玩家补一个名字。
+        if (clean.isEmpty()) return sheet.heroNames.firstOrNull() ?: clean
+        if (clean in sheet.roles) return clean
         val mvuHit = mvuNames.firstOrNull { it.equals(clean, ignoreCase = true) }
         if (mvuHit != null) return mvuHit
         if (!isHeroAlias(clean) && !hero.equals(clean, ignoreCase = true)) return clean
@@ -56,11 +59,12 @@ class DiceBook private constructor(
     /** 面板上的角色：记录表的角色在前，MVU 里能查到属性的角色在后。 */
     fun roster(): List<String> = (sheet.roster() + mvuNames).distinct()
 
-    /** 某个角色的全部属性：MVU 打底，记录表的同名项覆盖它。 */
+    /** 某个角色的全部属性：MVU 打底，记录表的同名项覆盖它。不写角色名时仍按「不分角色」读 MVU。 */
     fun attributes(name: String): Map<String, Int> {
+        val blank = name.isBlank()
         val who = resolve(name)
         val out = linkedMapOf<String, Int>()
-        out.putAll(mvu.attributes(who))
+        out.putAll(mvu.attributes(if (blank) DiceStats.GROUP else who))
         sheet.attributes(who).forEach { (key, value) -> out[key] = value }
         return out
     }
@@ -68,16 +72,17 @@ class DiceBook private constructor(
     /** 只在记录表里查（面板上要标"这条来自记录表"时用）。 */
     fun sheetValue(name: String, attribute: String): Int? = sheet.value(resolve(name), attribute)
 
-    /** 查值：记录表优先，查不到再用 MVU。 */
+    /** 查值：记录表优先（不写角色名查常驻主角表那行），查不到再用 MVU。 */
     fun value(name: String, attribute: String): Int? {
+        val blank = name.isBlank()
         val who = resolve(name)
-        return sheet.value(who, attribute) ?: mvu.value(who.ifBlank { DiceStats.GROUP }, attribute)
+        return sheet.value(who, attribute) ?: mvu.value(if (blank) DiceStats.GROUP else who, attribute)
     }
 
     /** 这个属性是从哪来的：记录表 / MVU 变量 / 都没有。 */
     fun source(name: String, attribute: String): String = when {
         sheetValue(name, attribute) != null -> "记录表"
-        mvu.value(resolve(name).ifBlank { DiceStats.GROUP }, attribute) != null -> "MVU 变量"
+        mvu.value(if (name.isBlank()) DiceStats.GROUP else resolve(name), attribute) != null -> "MVU 变量"
         else -> "无"
     }
 
@@ -92,7 +97,7 @@ class DiceBook private constructor(
      * 这一局实际导入了哪些表、表里有哪些角色。面板和脚本层共用这一句。
      */
     fun missing(name: String, attribute: String): String {
-        val who = name.ifBlank { DiceStats.GROUP }
+        val who = name.ifBlank { sheet.heroNames.firstOrNull() ?: DiceStats.GROUP }
         val head = if (tableNames.isEmpty()) "这一局没有记录表" else "记录表里没有「$who」的「$attribute」"
         return buildString {
             append(head)
