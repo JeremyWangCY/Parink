@@ -154,7 +154,9 @@ private fun SettingsRoot(app: GoRPApp, onOpen: (Int) -> Unit) {
     val sheets by app.sheets.active.collectAsStateWithLifecycle()
     val models by app.settings.profiles.collectAsStateWithLifecycle()
     val values = mapOf(
-        0 to remember(models) { app.settings.config.label },
+        // 一个模型都没配时 config 是空配置，label 会回落到厂商默认模型名（deepseek-chat），
+        // 看起来像「已经配好了」，和对话页的「模型未配置」自相矛盾。
+        0 to remember(models) { if (models.isEmpty()) "未配置" else app.settings.config.label },
         1 to (preset?.name ?: "不用"),
         2 to sheets.ifEmpty { "不填" },
         8 to "全部对话的插图",

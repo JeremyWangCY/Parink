@@ -135,7 +135,8 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
 
     fun import(uris: List<Uri>) = viewModelScope.launch {
         val resolver = getApplication<Application>().contentResolver
-        val names = mutableListOf<String>()
+        val added = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
         for (uri in uris) {
             try {
                 val bytes = withContext(Dispatchers.IO) {
@@ -146,14 +147,16 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
                     } ?: throw CardFormatException("读不到文件")
                 }
                 val result = library.import(bytes)
-                names += if (result.duplicate) "${result.card.name}（已存在）" else result.card.name
+                if (result.duplicate) skipped += result.card.name else added += result.card.name
             } catch (error: CardFormatException) {
                 messageChannel.send("导入失败：${error.message}")
             } catch (error: Exception) {
                 messageChannel.send("导入失败：${error.message ?: error.javaClass.simpleName}")
             }
         }
-        if (names.isNotEmpty()) messageChannel.send("已导入：${names.joinToString("、")}")
+        // 同一张卡再导入一次不会覆盖，「已导入」会让人以为库里的旧卡被换掉了。
+        if (added.isNotEmpty()) messageChannel.send("已导入：${added.joinToString("、")}")
+        if (skipped.isNotEmpty()) messageChannel.send("库里已有，没有覆盖：${skipped.joinToString("、")}")
     }
 
     fun open(id: String) = viewModelScope.launch {
@@ -227,7 +230,13 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
     fun delete(id: String) = viewModelScope.launch {
         close()
         library.delete(id)
-        withContext(Dispatchers.IO) { (getApplication<GoRPApp>()).setups.delete(id) }
+        withContext(Dispatchers.IO) {
+            val app = getApplication<GoRPApp>()
+            // 卡的设置、工作台档案（记录表状态、自定义表、回滚快照）都按卡 id 存在别处，
+            // 只删卡文件和设置会留下孤儿档案——重新导入同一张卡还会把旧状态带回来。
+            runCatching { app.profiles.delete(id) }
+            app.setups.delete(id)
+        }
     }
 
     private companion object {

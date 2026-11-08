@@ -74,7 +74,9 @@ object CardFrames {
             append("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
             // 酒馆页面全局带 Font Awesome，卡片的面板直接写 fa- 图标类名；异步加载，网络不通时不挡渲染。
             append("<link rel=\"stylesheet\" href=\"$FONT_AWESOME\" media=\"print\" onload=\"this.media='all'\">")
-            append("<style>html,body{margin:0;background:transparent}</style>")
+            // body 建 BFC：卡片面板常带上下 margin，body 不建 BFC 时这些外边距会和 body 折叠，
+            // 既量不进 scrollHeight（底部被裁一截），也不会真的留出上间距。
+            append("<style>html,body{margin:0;background:transparent}body{display:flow-root}</style>")
             append("<script>window.__gorp=").append(scriptSafe(data)).append(";</script>")
             scripts.forEach { append("<script>").append(scriptSafe(it)).append("</script>") }
         }

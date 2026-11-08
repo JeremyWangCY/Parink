@@ -78,8 +78,12 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
         }
     }
     // 难度决定门槛（普通 ≤目标、困难 ≤目标/2、极难 ≤目标/5）；选中后直接把门槛数字写出来。
+    // 手填的属性不在表里也照样要掷，所以门槛一律按查到的值算，查不到就是手填的 50，
+    // 和 [CheckRoller.roll] 用的同一个数——不能上面只写「普通」、下面按 50 掷。
     var difficulty by remember { mutableStateOf(DIFFICULTIES.first()) }
     val target = book?.value(who, attribute.trim())
+    val basis = CheckRoller.targetOf(target)
+    val manualTarget = target == null && attribute.isNotBlank()
     BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding().padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("检定", style = MaterialTheme.typography.titleMedium)
@@ -103,11 +107,16 @@ internal fun CheckPanel(load: suspend () -> Pair<DiceBook, String>, onDismiss: (
                 Pick(
                     difficulty,
                     DIFFICULTIES.map { level ->
-                        level to if (target != null) "${level.label} ≤${level.threshold(CheckRoller.targetOf(target))}" else level.label
+                        level to "${level.label} ≤${level.threshold(basis)}"
                     },
                     Modifier.weight(1f),
                 ) { difficulty = it }
             }
+            if (manualTarget) Text(
+                "表里没有这项，按 ${CheckRoller.DEFAULT_TARGET} 算",
+                style = MaterialTheme.typography.labelMedium,
+                color = LocalTones.current.faint,
+            )
             SheetActions(
                 onDismiss = onDismiss,
                 saveEnabled = attribute.isNotBlank(),

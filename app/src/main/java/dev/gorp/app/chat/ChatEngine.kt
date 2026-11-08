@@ -926,8 +926,9 @@ class ChatEngine(
                 }
                 state.update { it - chatId }
             } catch (e: Exception) {
-                val message = e.message ?: e.javaClass.simpleName
-                state.update { it + (chatId to if (replied != null) Generation(error = "${state.value[chatId]?.phase ?: "结算"}失败：$message", settlement = true) else Generation(error = message)) }
+                Log.w(TAG, "生成失败", e)
+                val message = Failures.of("生成失败", e)
+                state.update { it + (chatId to if (replied != null) Generation(error = Failures.of("${state.value[chatId]?.phase ?: "结算"}失败", e), settlement = true) else Generation(error = message)) }
             } finally {
                 if (meters[chatId] === meter) meters.remove(chatId)
                 meter.round().takeIf { it.requests > 0 }?.let { round -> rounds.update { it + (chatId to round) } }
@@ -1477,7 +1478,7 @@ class ChatEngine(
             } catch (e: CancellationException) {
                 state.update { it - chatId }
             } catch (e: Exception) {
-                state.update { it + (chatId to Generation(error = "${state.value[chatId]?.phase ?: "结算"}失败：${e.message ?: e.javaClass.simpleName}", settlement = true)) }
+                state.update { it + (chatId to Generation(error = Failures.of("${state.value[chatId]?.phase ?: "结算"}失败", e), settlement = true)) }
             }
         }
     }
@@ -1620,7 +1621,7 @@ class ChatEngine(
             } catch (e: CancellationException) {
                 state.update { it - chatId }
             } catch (e: Exception) {
-                state.update { it + (chatId to Generation(error = "${label}失败：${e.message ?: e.javaClass.simpleName}", side = true)) }
+                state.update { it + (chatId to Generation(error = Failures.of("${label}失败", e), side = true)) }
             }
         }
     }
@@ -1640,7 +1641,8 @@ class ChatEngine(
             } catch (e: CancellationException) {
                 state.update { it - chatId }
             } catch (e: Exception) {
-                state.update { it + (chatId to Generation(error = e.message ?: "${label}失败：${e.javaClass.simpleName}", side = true)) }
+                // 原来这里没有前缀，失败原因直接顶在对话底部，看不出是哪一步断的。
+                state.update { it + (chatId to Generation(error = Failures.of("${label}失败", e), side = true)) }
             } finally {
                 if (meters[chatId] === meter) meters.remove(chatId)
                 meter.round().takeIf { it.requests > 0 }?.let { round -> rounds.update { it + (chatId to round) } }

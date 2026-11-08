@@ -428,7 +428,19 @@
     var body = document.body
     if (!body) return
     if (observer && body !== watched) { observer.disconnect(); observer.observe(body); observer.observe(document.documentElement); watched = body }
-    var height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height))
+    var box = body.getBoundingClientRect()
+    var height = Math.max(body.scrollHeight, box.height)
+    // 卡片面板普遍用 margin 隔开，最后一块的下外边距可能没算进 scrollHeight（老 WebView 不支持 flow-root 时会折叠掉），
+    // 少算十几像素就会把面板底部连圆角切掉。按每个块的实际下边缘 + 下外边距兜一次。
+    for (var i = 0; i < body.children.length; i++) {
+      var child = body.children[i]
+      var style = window.getComputedStyle(child)
+      // 只算正常流的块：绝对定位的装饰可能故意探出面板，按它兜高度会多出一大片空白。
+      if (style.display === 'none' || style.position !== 'static' && style.position !== 'relative') continue
+      var bottom = child.getBoundingClientRect().bottom - box.top + (parseFloat(style.marginBottom) || 0)
+      if (bottom > height) height = bottom
+    }
+    height = Math.ceil(height)
     if (Math.abs(height - reported) > 1) { reported = height; post('resize', { height: height }) }
   }
   document.addEventListener('DOMContentLoaded', function () {

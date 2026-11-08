@@ -240,7 +240,8 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         if (!summaries || !state) {
             val what = when {
                 summaries && !state -> "无纪要"
-                state && !summaries -> "无数据"
+                // 「无数据」看不出是什么没有；这里是记录表，说清楚是哪一样空了。
+                state && !summaries -> "还没有记录表"
                 else -> "无内容"
             }
             Text(what, style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))

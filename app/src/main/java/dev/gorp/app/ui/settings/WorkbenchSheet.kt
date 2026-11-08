@@ -557,13 +557,15 @@ private fun ChatPresetPick(cardId: String, enabled: Boolean) {
     val active by app.presets.active.collectAsStateWithLifecycle()
     val revision by app.setups.revision.collectAsStateWithLifecycle()
     val setup = remember(cardId, revision) { app.setups.get(cardId) }
-    val none = setup.write.preset == "" || (setup.write.preset == null && active == null)
+    // 选「不用」是明确的选择，不能当成没选；只有「跟设置」而又没有全局预设时才没东西可用。
+    val none = setup.write.preset == null && active == null
     Pick(
         setup.write.preset,
-        listOf<Pair<String?, String>>(null to "聊天预设：默认（${active?.name ?: "未选"}）", "" to "聊天预设：不用") + names.map { it to "聊天预设：$it" },
+        listOf<Pair<String?, String>>(null to "聊天预设：跟设置（${active?.name ?: "没有"}）", "" to "聊天预设：不用") + names.map { it to "聊天预设：$it" },
         Modifier.fillMaxWidth(), enabled,
     ) { app.setups.put(cardId, setup.copy(write = setup.write.copy(preset = it))) }
-    if (none) Text("未选聊天预设", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+    // 提示不是错误：没有预设也能初始化，只是正文按内置提示词写。
+    if (none) Text("还没有聊天预设，正文按内置提示词写", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint)
 }
 
 @Composable
