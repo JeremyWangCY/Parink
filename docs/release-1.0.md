@@ -608,3 +608,28 @@ NPC 表是绿灯 / 索引注入，模型只在文中提到时看得到那一行�
 模拟器 `connectedDebugAndroidTest` 3 个用例全绿；`assembleDebug assembleDebugAndroidTest assembleRelease`
 BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动。
 评分维持 **92 / 100、发布就绪 91**，外部门槛未变。这些提交同样**未 push**。
+
+### 7.12 四轮走查：MVU 卡的主角别名、难度重复、API 越界与两处界面刷新（2026-11-08 18:05 之后）
+
+继续修上一轮留下的实际问题，并第一次把 `lintDebug`（不是只在 release 跑 `lintVitalRelease`）拉通。
+
+| 处 | 症状 | 现在的行为 |
+| --- | --- | --- |
+| `DiceBook` | 没有记录表的 MVU 卡上，`检定 主角 力量` 或写玩家本名都查不到属性，反而 `检定 力量` 能查到——MVU 里没有名为「主角」的分支就返回空表 | 新增 `mvuName()`：不写角色名走不分角色的视图；主角别名在 MVU 里没有同名分支时同样退回去，跟不写名字走同一条路。NPC 名字不做这个回退，查不到就是查不到 |
+| `DiceBook.missing` | 查不到属性时提示「记录表里没有「主角」的「游泳」」，玩家看不到自己的名字 | `displayName()`：别名换成设置里的主角名，没设才叫「主角」 |
+| `DiceCommands.check` | 难度写了两遍（模型顺手补一个、老卡残留）时，`DIFFICULTY` 只删第一处，剩下那截「难度=极难」被当成属性名 → 点了查不到属性 | 所有 `难度=` 片段全部剥掉，第一个算数 |
+| `PluginPanel` | 导入外部插件在 Android 12L 及以下必崩：`InputStream.readNBytes` 是 **API 33** 才有的，minSdk 是 26 | 自己按 8KB 分块读到上限；流打不开时抛一句「打不开这个文件」，不再 `!!` 空指针 |
+| `CardLibraryScreen` | 组合里直接读 `settings.userName.value`（`StateFlow`），改了名字不会重组 | 改成 `collectAsStateWithLifecycle()`（两处） |
+| `CardFiles` / `StoryScripts` | 3 处 `removePrefix("﻿")` 里的 BOM 字面量被 lint 判为 `ByteOrderMark` | 改成 `\uFEFF` 转义，行为不变 |
+
+**lint 现状**：`lintDebug` 从 **8 errors / 10 warnings** 变成 **0 errors / 10 warnings**。
+剩下 3 个 `ProduceStateDoesNotAssignValue` 是 Compose lint 的误报（三处 producer lambda 里都确实赋了 `value`，
+界面上卡名和产出照常显示），已在源码里逐个加了带说明的 `@Suppress`，别的 lint 问题不再被它们淹没。
+其余 10 条警告是既有的修改建议（Modifier 参数顺序、`allowBackup` 弃用、未用资源等），不影响运行。
+
+**验证**：`testDebugUnitTest` **749 用例 / 0 失败 / 2 跳过**（新增「MVU 卡上的主角别名」「报错写主角名」
+「难度重复不吞属性名」3 条）；`lintDebug` 0 error；模拟器 `connectedDebugAndroidTest` 3 个用例全绿；
+`assembleDebug assembleDebugAndroidTest assembleRelease` BUILD SUCCESSFUL 2m19s（`lintVitalRelease`、R8 实跑）；
+`app/schemas` 无变动。中途把 R8 和设备测试塞进同一条 Gradle 命令时守护进程又被系统内存不足杀掉
+（`hs_err_pid*.log`），拆开重跑全绿，不是代码问题。
+评分维持 **92 / 100、发布就绪 91**。这些提交同样**未 push**。
