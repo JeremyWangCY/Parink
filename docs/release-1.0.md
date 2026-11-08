@@ -532,7 +532,7 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 | `DiceBook` | `attributes / value / sheetValue / source` 统一过 `resolve`；`forHero()` 每次现取主角名。判定层、主动检定面板、脚本层共用一份解析 |
 | `CheckRoller` | 删掉 `heroNames()` 逐个试；`isHero` 改用 `DiceBook.isHeroAlias`；别名表只有 `DiceBook.HERO_ALIASES` 一份 |
 | `CheckPanel` | 用 `book.forHero(hero)`，选本名也能列出常驻主角表的属性；roster 按 `resolve` 去重，不再出现本名与「主角」两个指向同一行的选项 |
-| `Checks` | `COMMAND_FORMAT` 只写「检定 + 三档难度」；新增 `ROLE_RULE` 让模型照表里姓名列写；`needsCheck` 只给本地能掷的 `DiceCommand.Check` 加骰子标记；`prepare` 清掉老卡 note 里的旧规则段 |
+| `Checks` | `COMMAND_FORMAT` 只写「检定 + 三档难度」；新增 `ROLE_RULE` 让模型照表里姓名列写；`needsCheck` 只给本地能掷的 `DiceCommand.Check` 加骰子标记；`prepare` 清掉老卡 note 里的旧规则段。**「照姓名列写」已被 7.10 取代**（角色名改为可选），其余仍成立 |
 | `DiceCommands` | 剥掉老卡的 `奖惩=…` 尾巴；难度词尾标点不进难度名；`对抗` 保留给骰子面板 |
 | `default.json` | 建议表 note 不再自带第二套检定规则（旧格式含奖惩 / 对抗 /「角色写具体姓名」），改为引用整理后放在开头的【候选行动规则】 |
 | `DicePlugin` / `GoRPApp` / `ChatEngine` | 构造属性书时传入设置里的主角名，骰子插件的建议表按钮同样认得主角本名 |
@@ -553,3 +553,58 @@ CI 只证明 release 包打得出来，下面这些要装 release 包实测。R8
 
 评分维持 **92 / 100、发布就绪 91**：仍是内部正确性修复，7.5 的外部门槛一条没变。
 **AI 是否真的按动作挑对难度仍需真实模型跑一轮建议表**（依赖模型账号的回归，未跑）。这些提交同样**未 push**。
+
+### 7.10 检定命令角色名改为可选（2026-11-08 15:40 之后）
+
+用户指出 RP 里绝大多数只判主角，偶尔才拿文中出现的人的属性做比拼，而且那些人的属性本来就在同一份表里。
+7.9 之前的格式 `检定 <角色> <属性>` 强制多写一格角色名，于是才引出「写主角还是写主角本名」的解析问题
+（7.9 把解析收口到 `DiceBook.resolve` 是对的，但格式本身的这一格是多余的）。本轮把格式改成
+`检定 [角色] <属性> [难度=…]`：不写角色就是主角，程序直接落到常驻主角表那一行。
+
+**改动**
+
+| 处 | 现在的行为 |
+| --- | --- |
+| `DiceCommands.check` | 只给一段时那一段就是属性名、角色名为空；两段以上仍按「角色名（可含空格）+ 属性」从后往前切；难度词单独占一段（`检定 力量 困难`）也认 |
+| `DiceBook` | `resolve("")` 落到 `SheetBook.heroNames` 的主角行；`value / attributes / source` 空名仍按「不分角色」读 MVU 兜底；`missing` 报「主角」而不是「角色」组 |
+| `Checks` | `COMMAND_FORMAT` 与 `ROLE_RULE` 改成「只判主角不写角色名，判文中出现的人才带姓名」 |
+| `default.json` / `Workbench` | 建议表 note 与建表说明同步；老卡带角色名、主角本名或别名的命令照旧能掷 |
+| `CheckRoller` / `DiceService` | 空角色名走主角行取目标值，结果文本仍不写名字；NPC 命令不受影响 |
+
+**没有变的**：数值仍由程序从 `latestTables` 结构化读取，模型只给「属性 + 难度」。
+常驻注入给模型的是文本，用来写剧情和挑难度；让它把数值或算好的门槛写进命令，等于把判定权交出去——
+同一轮上下文里还混着旧楼数值和剧情描述，模型报数没有校验，玩家也无从察觉。
+NPC 表是绿灯 / 索引注入，模型只在文中提到时看得到那一行；程序侧读的是同一份表的全量数据、不依赖触发，
+所以比模型那侧更全，不需要额外加载机制。
+
+**验证**：`testDebugUnitTest` **745 用例 / 0 失败 / 2 跳过**（新增「不写角色名解析」「脚本层空名取主角行」
+「本地掷骰空名取主角行 + MVU 兜底」3 条）；模拟器 `connectedDebugAndroidTest` 3 个用例全绿；
+`assembleDebug assembleDebugAndroidTest assembleRelease` **BUILD SUCCESSFUL 2m35s**（`lintVitalRelease`、R8 实跑）；
+`app/schemas` 无变动。评分维持 **92 / 100、发布就绪 91**，7.5 的外部门槛一条没变。
+这些提交同样**未 push**。
+
+### 7.11 候选行动可以有一条来自外界（2026-11-08 16:50 之后）
+
+用户提出：四条候选里可以有一种不从主角动机出发的推进，而是外界造成的（突如其来、意外之喜），这种也不需要判定。
+这类选项不是玩家主动要做的动作，没有可判定的能力对抗，所以不检定。
+
+**改动**
+
+| 处 | 现在的行为 |
+| --- | --- |
+| `Checks.OUTSIDE_RULE` | 新增一条：可以有一条不是主角主动去做、而是外界撞上来的（有人敲门、意外的来信、旁人捎来的传话、突如其来的变故或好事），写成「突然发生什么」，玩家点它就是让它发生；这条不检定，骰子命令写「无」 |
+| `Checks.note` / `Checks.rules` | 同一条常量同时进建议表 note 和填表提示（老卡没有当前规则时走整段兜底），不各写一套 |
+| `default.json` | 建议表 `action_type` 的 CHECK 加上「外界」；SQL 示例改成三条不带角色名的检定 + 一条外界事件（命令「无」）；note 里「下一步可选的行动」改成「下一步可以怎么走」 |
+| `Workbench` | 建表说明的展示文本改成「每行一条下一步的可能：自己做，或者外面突然发生的事」 |
+| 判定链路 | 不用改：外界那行命令是「无」，`Checks.needsCheck` 只认 `DiceCommand.Check`，本来就不带骰子标记、不进掷骰；`problem` 也只数要检定的行，所以三条检定 + 一条外界仍是满 4 条 |
+
+**为什么不做成新命令**：外界事件没有可判定的对象，写成 `检定` 反而得给它编一个属性；
+写「无」既不用掷骰，也复用「稳稳能做到」那条既有路径——按钮渲染、点击送字、掷骰流水都不用动。
+
+**兼容**：`action_type` 的枚举只写在各自卡片的建表语句里，老卡仍是旧的六个值。
+规则本身没有要求模型非写「外界」不可，所以老卡照旧能填；新建的卡多出这一个值可用。
+
+**验证**：`testDebugUnitTest` **746 用例 / 0 失败 / 2 跳过**（新增「外界事件是一条选项但不检定」1 条）；
+模拟器 `connectedDebugAndroidTest` 3 个用例全绿；`assembleDebug assembleDebugAndroidTest assembleRelease`
+BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动。
+评分维持 **92 / 100、发布就绪 91**，外部门槛未变。这些提交同样**未 push**。
