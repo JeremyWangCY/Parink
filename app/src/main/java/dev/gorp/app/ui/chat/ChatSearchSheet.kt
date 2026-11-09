@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.dp
 import dev.gorp.app.chat.FloorSearch
 import dev.gorp.app.data.db.FloorHit
 import dev.gorp.app.ui.theme.ContentPage
+import dev.gorp.app.ui.theme.IconAction
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.coroutines.delay
 
@@ -93,7 +95,8 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
                     .fillMaxWidth()
                     .clip(CircleShape)
                     .background(tones.raised)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .heightIn(min = MinTouchTarget)
+                    .padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
@@ -112,12 +115,7 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
                         modifier = Modifier.fillMaxWidth().focusRequester(field),
                     )
                 }
-                if (query.isNotEmpty()) {
-                    Box(
-                        Modifier.size(30.dp).clip(CircleShape).clickable { query = "" },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Outlined.Close, contentDescription = "清空", tint = tones.faint, modifier = Modifier.size(18.dp)) }
-                }
+                if (query.isNotEmpty()) IconAction(Icons.Outlined.Close, "清空", { query = "" }, tint = tones.faint)
             }
 
             val list = hits

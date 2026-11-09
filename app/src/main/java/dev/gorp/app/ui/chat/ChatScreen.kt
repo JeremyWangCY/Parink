@@ -159,6 +159,7 @@ import dev.gorp.app.ui.theme.fade
 import dev.gorp.app.ui.theme.pressScale
 import dev.gorp.app.ui.theme.Hairline
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.Notice
 import dev.gorp.app.ui.theme.PageHeader
@@ -851,45 +852,52 @@ private fun Composer(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (web != null) IconToggleButton(checked = web, onCheckedChange = onWeb, modifier = Modifier.size(40.dp)) {
+            if (web != null) IconToggleButton(checked = web, onCheckedChange = onWeb, modifier = Modifier.size(MinTouchTarget)) {
                 Icon(Icons.Outlined.Language, contentDescription = if (web) "联网：开" else "联网：关", tint = if (web) colors.primary else tones.faint)
             }
             Spacer(Modifier.weight(1f))
-            // 图标按钮按 48dp 点按区给（原来 40，实测 40×48）。
-            IconButton(onClick = onDice, modifier = Modifier.size(48.dp)) {
+            // 底栏这三颗钮挨得最近，一律 48dp 热区、彼此留 8dp：挤在一起时手指会连带按到隔壁。
+            IconButton(onClick = onDice, modifier = Modifier.size(MinTouchTarget)) {
                 Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)
             }
             // 只有一个工具就直接放它的图标，省一次弹层；两个以上才收进工具箱（图标用「更多」格子，不用 ⊕——那读作「添加」）。
             when (tools.size) {
                 0 -> {}
-                1 -> IconButton(onClick = tools[0].onClick, modifier = Modifier.size(48.dp)) {
+                1 -> IconButton(onClick = tools[0].onClick, modifier = Modifier.padding(start = 8.dp).size(MinTouchTarget)) {
                     Icon(tools[0].icon, contentDescription = tools[0].label, tint = colors.onSurfaceVariant)
                 }
-                else -> IconButton(onClick = onTools, modifier = Modifier.size(48.dp)) {
+                else -> IconButton(onClick = onTools, modifier = Modifier.padding(start = 8.dp).size(MinTouchTarget)) {
                     Icon(Icons.Outlined.GridView, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
                 }
             }
             val enabled = running || text.isNotBlank()
-            // 发送键是全 App 按得最多的一颗钮：按下要立刻缩一下，不然会怀疑是不是点空了。
+            // 发送键是全 App 按得最多的一颗钮：热区 48，视觉仍是 40，按下要立刻缩一下，不然会怀疑是不是点空了。
             val sendPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             Box(
                 Modifier
-                    .padding(start = 6.dp)
-                    .size(40.dp)
+                    .padding(start = 8.dp)
+                    .size(MinTouchTarget)
                     .pressScale(sendPress, depth = 0.94f)
                     .clip(RoundedCornerShape(10.dp))
-                    // 禁用态：不填底色、只留一圈描边和箭头轮廓，读作「还不能发」，而不是一块空白。
-                    .background(if (enabled) colors.primary else Color.Transparent)
-                    .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, RoundedCornerShape(10.dp)))
                     .clickable(interactionSource = sendPress, indication = LocalIndication.current, enabled = enabled, onClick = if (running) onStop else onSend),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
-                    contentDescription = if (running) "停止" else "发送",
-                    tint = if (enabled) colors.onPrimary else tones.faint.copy(alpha = 0.6f),
-                    modifier = Modifier.size(20.dp),
-                )
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        // 禁用态：不填底色、只留一圈描边和箭头轮廓，读作「还不能发」，而不是一块空白。
+                        .background(if (enabled) colors.primary else Color.Transparent)
+                        .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, RoundedCornerShape(10.dp))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
+                        contentDescription = if (running) "停止" else "发送",
+                        tint = if (enabled) colors.onPrimary else tones.faint.copy(alpha = 0.6f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }

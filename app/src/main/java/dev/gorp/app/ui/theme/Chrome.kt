@@ -157,6 +157,33 @@ fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
 }
 
 /**
+ * 贴着输入框的小图标键（清空、关闭）：热区按 48dp 给，图标只画 [iconSize]。
+ *
+ * 不给 Icon 直接挂 clickable——18dp 的图标就是 18dp 的命中面，手指按空一半。
+ * 也不给 IconButton：它自带 48dp 内边距，塞进 48dp 高的搜索框里会把框撑高。
+ * 这里热区是方的 48×48，图标居中，视觉尺寸和原来一样。
+ */
+@Composable
+fun IconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalTones.current.faint,
+    iconSize: Dp = 18.dp,
+) {
+    Box(
+        modifier.size(MinTouchTarget).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** Android 最小触控热区。图标键、步进器、发送键都按它兜底。 */
+val MinTouchTarget = 48.dp
+
+/**
  * 横向滚动的标签条：切换同一层的内容（记录表、产出阶段）。
  *
  * 这类切换以前一律用 FilterChip。但 chip 的语气是「从一堆里筛出一些」，而这些标签不改变任何值，
@@ -175,9 +202,12 @@ fun ScrollTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
         LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(items) { index, label ->
                 val on = index == selected
+                // 热区撑到 48dp：标签条是斜着划过来点的，40dp 高的字框经常按空。下划线仍压在下缘贴着分隔线。
                 Column(
-                    Modifier.clip(Radius.sm).clickable { onSelect(index) }.padding(horizontal = 10.dp),
+                    Modifier.clip(Radius.sm).clickable { onSelect(index) }
+                        .heightIn(min = MinTouchTarget).padding(horizontal = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         label,

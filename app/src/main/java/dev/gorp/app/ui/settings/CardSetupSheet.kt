@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Slider
 import kotlin.math.roundToInt
@@ -387,7 +388,10 @@ private fun residentTokens(on: List<StagePresets.Entry>, guide: Guide, stage: Ca
 private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(guide.text) }
     var showBase by remember { mutableStateOf(false) }
-    BottomSheet(onDismiss = onDismiss) {
+    var discarding by remember { mutableStateOf(false) }
+    val dirty = text != guide.text
+    // 十行起步的正文，点一下遮罩或往下一滑就丢稿太狠：改脏了先问一句再关。
+    BottomSheet(onDismiss = { if (dirty) discarding = true else onDismiss() }) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -401,8 +405,16 @@ private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
                 }
             }
             FilledField(text, { text = it }, label = { Text("本卡要求") }, minLines = 10, maxLines = 24, textStyle = MaterialTheme.typography.bodySmall)
-            SheetActions(onDismiss = onDismiss, saveEnabled = text != guide.text, onSave = { guide.onSave(text.trim()); onDismiss() })
+            SheetActions(onDismiss = onDismiss, saveEnabled = dirty, onSave = { guide.onSave(text.trim()); onDismiss() })
         }
+    }
+    if (discarding) {
+        AlertDialog(
+            onDismissRequest = { discarding = false },
+            title = { Text("放弃修改？") },
+            confirmButton = { TextButton(onClick = { discarding = false; onDismiss() }) { Text("放弃", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { discarding = false }) { Text("继续编辑") } },
+        )
     }
 }
 

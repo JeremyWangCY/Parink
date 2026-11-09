@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -57,6 +58,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.gorp.app.ui.theme.LocalTones
+import dev.gorp.app.ui.theme.MinTouchTarget
+import dev.gorp.app.ui.theme.IconAction
 import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.Radius
 import androidx.compose.animation.AnimatedVisibility
@@ -143,13 +147,15 @@ internal fun GroupRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
+    // 行内控件比 36dp 高时（步进器要 48dp 热区）由调用方压上下内边距，行高仍是 54。
+    verticalPad: Dp = 9.dp,
     onClick: (() -> Unit)? = null,
 ) {
     val tones = LocalTones.current
     if (!first) Box(Modifier.fillMaxWidth().padding(start = if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
     Row(
         modifier.fillMaxWidth().heightIn(min = 54.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = 0.dp, end = if (trailing != null) 2.dp else 0.dp, top = 9.dp, bottom = 9.dp),
+            .padding(start = 0.dp, end = if (trailing != null) 2.dp else 0.dp, top = verticalPad, bottom = verticalPad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {
@@ -433,7 +439,8 @@ internal fun FilledField(
 internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val tones = LocalTones.current
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(tones.raised).padding(horizontal = 14.dp, vertical = 10.dp),
+        // 尾端的清空键自己带 48dp 热区，所以右侧只留 4dp：框高仍由 heightIn 兜在 48，不会被撑高。
+        modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(CircleShape).background(tones.raised).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
@@ -446,7 +453,7 @@ internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, 
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (value.isNotEmpty()) Icon(Icons.Outlined.Close, contentDescription = "清空", tint = tones.faint, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") })
+        if (value.isNotEmpty()) IconAction(Icons.Outlined.Close, "清空", { onChange("") }, tint = tones.faint)
     }
 }
 
@@ -533,15 +540,39 @@ internal fun StepperRow(title: String, value: String, canMinus: Boolean, canPlus
     val tones = LocalTones.current
     GroupRow(
         title, first = first,
+        // 热区 48，胶囊只画 36：上下各留 6dp 透明带，行高和别的行一样是 54。
+        verticalPad = 3.dp,
         trailing = {
-            Row(Modifier.clip(RoundedCornerShape(6.dp)).background(tones.rule.copy(alpha = 0.45f)), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Remove, contentDescription = "减少", modifier = Modifier.size(18.dp)) }
-                Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.widthIn(min = 52.dp), textAlign = TextAlign.Center)
-                IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Add, contentDescription = "增加", modifier = Modifier.size(18.dp)) }
+            Box(Modifier.width(MinTouchTarget * 2 + 52.dp).height(MinTouchTarget)) {
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxWidth().height(36.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(tones.rule.copy(alpha = 0.45f)),
+                )
+                Row(Modifier.matchParentSize(), verticalAlignment = Alignment.CenterVertically) {
+                    StepKey(Icons.Filled.Remove, "减少", canMinus, onMinus)
+                    Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                    StepKey(Icons.Filled.Add, "增加", canPlus, onPlus)
+                }
             }
             Spacer(Modifier.width(10.dp))
         },
     )
+}
+
+/** 步进器的一端：48dp 见方的热区，图标 18dp。 */
+@Composable
+private fun StepKey(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.width(MinTouchTarget).fillMaxHeight().clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.38f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
 }
 
 /** 进下一层的行：右边灰字摘要加 ›。 */
