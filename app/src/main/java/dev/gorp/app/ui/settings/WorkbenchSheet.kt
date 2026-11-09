@@ -69,6 +69,9 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val statuses by bench.status.collectAsStateWithLifecycle()
     val progress by bench.progress.collectAsStateWithLifecycle()
     val models by app.settings.profiles.collectAsStateWithLifecycle()
+    // 联网入口跟着插件页的总闸走：插件里没开「联网搜索」，这里就不给这个按钮（和输入框的图标同一个规矩）。
+    val installed by app.plugins.store.all.collectAsStateWithLifecycle()
+    val webOpen = installed.any { it.manifest.id == dev.gorp.app.plugin.Builtins.WEB.id && it.enabled }
     val revision by app.profiles.revision.collectAsStateWithLifecycle()
     LaunchedEffect(cardId) { withContext(Dispatchers.IO) { bench.load(cardId) } }
     val status = statuses[cardId] ?: Workbench.Status()
@@ -85,7 +88,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     var viewing by remember { mutableStateOf<Step?>(null) }
     // 默认不联网：联网时读卡分析会反复搜卡里已有的东西、把卡名和设定送出去，初始化明显变慢（实测 25 请求、177k 输入）。
     // 要核对改编原作时手动打开。
-    var online by remember(run?.web) { mutableStateOf(run?.web ?: false) }
+    var online by remember(run?.web, webOpen) { mutableStateOf((run?.web ?: false) && webOpen) }
     var request by remember { mutableStateOf("") }
     var started by remember { mutableStateOf(false) }
     // 步骤格子默认只在没跑完时展开；跑着初始化时总是展开。
@@ -97,7 +100,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     val viewable = run?.let { r -> STEPS.filter { it != Step.SAVE && done(r, it) } }.orEmpty()
     // 跑完了清掉输入框。
     LaunchedEffect(status.running, status.error) { if (started && !status.running && status.error == null) { request = ""; started = false } }
-    fun initialize(fresh: Boolean) { started = true; bench.start(cardId, model, fresh = fresh, online = online, request = request.takeIf { fresh || it.isNotBlank() }) }
+    fun initialize(fresh: Boolean) { started = true; bench.start(cardId, model, fresh = fresh, online = online && webOpen, request = request.takeIf { fresh || it.isNotBlank() }) }
 
     CappedSheet(
         onDismiss,
@@ -119,7 +122,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
         },
         bar = {
             // 开没开靠勾看：只靠浅蓝底，看不出是按钮还是开关。
-            FilterChip(
+            if (webOpen) FilterChip(
                 selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip(),
                 leadingIcon = if (online) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
             )
@@ -127,7 +130,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
             if (viewable.isNotEmpty()) SecondaryAction("查看产出") { viewing = viewable.last() }
             when {
                 status.running -> PrimaryAction("停止") { bench.stop(cardId) }
-                initialized -> PrimaryAction("改造", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online) }
+                initialized -> PrimaryAction("改造", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online && webOpen) }
                 pending -> PrimaryAction(if (run?.saved == true) "回修" else "继续") { initialize(fresh = false) }
                 else -> PrimaryAction("初始化") { initialize(fresh = true) }
             }

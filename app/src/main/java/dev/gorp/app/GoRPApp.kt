@@ -62,6 +62,13 @@ class GoRPApp : Application() {
     /** 联网搜索插件：每局的开关记在 plugins/web-chats.json，没拨过的局沿用卡设置的「联网」。 */
     val webSearch by lazy { dev.gorp.app.plugin.WebPlugin(web, File(filesDir, "plugins/web-chats.json")) }
 
+    /**
+     * 联网总闸：插件页把「联网搜索」停用后返回 false。
+     * 前台本来就走插件通道（停用就不叫 [webSearch]），工作台原来绕过它、自己认「联网」按钮，
+     * 现在两边都问这一个判断：关着就是真关，不是只藏图标。
+     */
+    fun webGateOn(): Boolean = plugins.store.isEnabled(dev.gorp.app.plugin.Builtins.WEB.id)
+
     val plugins: dev.gorp.app.plugin.PluginHost by lazy {
         val host = dev.gorp.app.plugin.PluginHost(this, dev.gorp.app.plugin.PluginStore(File(filesDir, "plugins"), dev.gorp.app.plugin.Builtins.ALL), client, settings)
         // 骰子的属性从这一局的记录表读（和正文填表同一份），读不到才退回 MVU 变量；
@@ -82,7 +89,7 @@ class GoRPApp : Application() {
     }
     private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches, filesDir).also { engine -> plugins.bind(pictures) } }
-    val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope) }
+    val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope, webGate = ::webGateOn) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
     // 卡片脚本的 AcuDice.* 要看骰子插件开没开：关掉之后脚本也掷不出骰子（不是只藏面板）。
     val frameCalls by lazy {

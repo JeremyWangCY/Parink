@@ -694,3 +694,17 @@ BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动�
 **验证**：`testDebugUnitTest` 全绿（新增 `CardWordsTest` 5 条、`InitFlowTest.readTakesWordsRange`、检定文本 3 条断言）；
 `lintDebug` 0 error；`assembleDebug` 成功；模拟器上逐屏看过篇幅设置、保存、跟随初始化、提示词里的 `【篇幅】`。
 这些提交同样**未 push**。
+
+### 7.15 联网总闸：插件里关掉后工作台也拿不到联网工具（2026-11-09 08:45）
+
+界面上联网一直是"插件页打开才出现"：`ChatScreen` 的 `webOn` 要求插件启用且卡开了查资料，`CardSetupSheet` 的「联网」行也只在插件启用时渲染。但**执行侧有一处绕过**：`Workbench.start` / `customize` 只认自己的「联网」按钮，插件停用后工作台照样搜网页、读网页，模型也能拿到 `web_search / fetch_url`。
+
+| 位置 | 原来 | 现在 |
+| --- | --- | --- |
+| `GoRPApp.webGateOn()` | 无 | 总闸唯一判断：`plugins.store.isEnabled(Builtins.WEB.id)` |
+| `Workbench` 构造 | 无 | 多一个 `webGate: () -> Boolean`，`start` / `customize` 里 `online && webGate()`；续跑同样过这一道，不看上次存的 `online` |
+| `Workbench.system()` | 工具说明写死 `web_search / fetch_url` | `%TOOLS%` 占位，`toolLine(web)` 按开关拼；关着时提示词里连工具名都没有 |
+| `Workbench.customTask()` | 写死「涉及现实或原作的设定可以联网核对」 | 同上，按 `web` 插值 |
+| `WorkbenchSheet` 底栏 | 无条件显示「联网」chip | 插件启用后才显示（和输入框的地球图标同一个规矩） |
+
+验证：`testDebugUnitTest` 762 条 0 失败（新增 `WorkbenchPromptTest` 2 条：关时提示词不含 `web_search`、开时含）；`lintDebug` 0 error / 10 warnings；`assembleDebug` 成功。未 push。
