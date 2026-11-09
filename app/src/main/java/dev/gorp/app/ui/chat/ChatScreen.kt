@@ -88,6 +88,7 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.TableChart
@@ -194,6 +195,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var debugging by remember { mutableStateOf<MessageEntity?>(null) }
     /** 独立打开的评审对照（不再藏在「日志」里）。 */
     var reviewing by remember { mutableStateOf<MessageEntity?>(null) }
+    /** 验收：核对这一楼的正文、变量、记录表和插图，只报告。 */
+    var auditing by remember { mutableStateOf<MessageEntity?>(null) }
     var planning by remember { mutableStateOf<MessageEntity?>(null) }
     var reading by remember { mutableStateOf(false) }
     /** 阅读模式：收起顶栏和输入区，只留正文。 */
@@ -293,6 +296,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
 
     debugging?.let { DebugSheet(chatId, it.id) { debugging = null } }
     reviewing?.let { ReviewSheet(chatId, it.id) { reviewing = null } }
+    auditing?.let { audit -> AuditSheet(chatId, audit.id, last = audit.id == messages.lastOrNull()?.id) { auditing = null } }
     planning?.let { PlanSheet(chatId, it.id) { planning = null } }
     peeking?.let { section ->
         // 要看很多行的主内容用统一整页壳：没有小横条、不会下滑误退，表格有整屏宽度。
@@ -374,6 +378,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                             MenuRule()
                             (if (atLatest) messages.lastOrNull { it.role != "user" } else null)?.let { last ->
                                 DropdownMenuItem(text = { Text("评审对照") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { more = false; reviewing = last })
+                                // 楼层长按在 WebView 卡片上会被吃掉，最新一楼的验收在这里也留一个入口。
+                                DropdownMenuItem(text = { Text("验收") }, leadingIcon = { Icon(Icons.Outlined.Rule, null) }, onClick = { more = false; auditing = last })
                                 DropdownMenuItem(text = { Text("诊断") }, leadingIcon = { Icon(Icons.Outlined.BugReport, null) }, onClick = { more = false; debugging = last })
                             }
                             // 用量原来只能点最新一楼下面那行灰字进；这里给个固定入口（同一个面板）。
@@ -531,6 +537,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                     onIllustrate = if (message.role == "user" || generation != null) null else { { model.illustrate(message) } },
                     onDebug = { debugging = message },
                     onReview = { reviewing = message },
+                    onAudit = { auditing = message },
                     onPlan = { planning = message },
                     images = images[message.id].orEmpty().map { (application as GoRPApp).illustrationFile(chatId, it.id) to it },
                     onImage = { image -> model.openDetail(image.second) },
@@ -1080,6 +1087,8 @@ private fun MessageItem(
     onDebug: () -> Unit,
     /** 独立打开的评审对照。 */
     onReview: () -> Unit,
+    /** 验收：核对正文、变量、记录表、插图对不对得上，只报告。 */
+    onAudit: () -> Unit,
     /** 这一楼构思回了什么、召回写了什么。 */
     onPlan: () -> Unit,
     onImage: (Pair<java.io.File, Record>) -> Unit,
@@ -1145,6 +1154,7 @@ private fun MessageItem(
                 MenuRule()
                 if (!user) DropdownMenuItem(text = { Text("构思原文") }, onClick = { onPlan(); menu = false })
                 DropdownMenuItem(text = { Text("评审对照") }, onClick = { onReview(); menu = false })
+                if (!user) DropdownMenuItem(text = { Text("验收") }, onClick = { onAudit(); menu = false })
                 DropdownMenuItem(text = { Text("诊断") }, onClick = { onDebug(); menu = false })
                 val rewrite = canRegenerate && !user
                 if (rewrite || onIllustrate != null || !user) MenuRule()

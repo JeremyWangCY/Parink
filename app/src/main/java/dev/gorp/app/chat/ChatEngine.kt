@@ -1218,6 +1218,31 @@ class ChatEngine(
     }
 
     /**
+     * 验收：这一楼的正文、变量、记录表、插图都产出之后，单独读一遍，看四样对不对得上。
+     * 只读，不给写工具；报告里的动作由玩家自己点（[refillTables] / [recomputeAfterEdit] / [redraw]），
+     * 自动修容易一趟趟来回改，所以这里只报告。用评审那套模型：同一双眼睛，不再多开一个阶段设置。
+     */
+    suspend fun audit(chatId: String, messageId: Long): Audit.Report {
+        val chat = chats.get(chatId) ?: throw IllegalStateException("对话不存在")
+        val card = chatCard(chat.id, chat.cardId)
+        val setup = setups.get(chat.cardId)
+        val config = model(setup, setup.review)
+        check(config.ready) { "先在设置里填好模型和 API Key" }
+        val history = messages.all(chatId)
+        val index = history.indexOfFirst { it.id == messageId }
+        check(index >= 0) { "这一楼已经删了" }
+        val story = Tags.content(Mvu.forPrompt(history[index].content))
+        val floor = FloorVariables.decode(history.take(index + 1).lastOrNull { it.variables != null }?.variables)
+        val stat = if (Mvu.enabled(card)) floor.message[Mvu.STAT] as? JsonObject else null
+        val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
+        // 这一楼填过表就用它的结果；没填过（填表关着，或这一楼没跑成）就看填之前那份。
+        val data = remembered.tables.lastOrNull { it.at <= messageId }?.data ?: remembered.tablesBefore(messageId)
+        val images = imagesAt(chatId, messageId).filter { it.done }
+            .map { "锚在「${it.anchor.orEmpty().take(30)}」：${it.prompt.take(160)}" }
+        return Audit.parse(ask(config, Audit.prompt(story, stat, Sheets.forUpdate(sheets(chat.cardId), data), images)))
+    }
+
+    /**
      * 重算纪要类周期表（填得不准时让 AI 重新看一遍）：重新跑一次最后一次总结的「表写入」部分，
      * 只重写记录表，不重复加摘要文字。结果写到最后一楼成为 latestTables，
      * 避免覆盖中间楼导致后面每一楼的表都对不上。挂 [Meter] 计用量、切 [phase]。
@@ -1563,6 +1588,12 @@ class ChatEngine(
     /** 按楼的消息 id 归档的选中插图（旧数据 floor 回退）：正文渲染 / 小说导出共用，且不依赖 Android，便于 JVM 单测。 */
     fun selectedByMessage(chatId: String, messageIds: List<Long>): Map<Long, List<Record>> =
         dev.gorp.app.data.image.associateSelectedByMessage(illustrator.list(chatId), messageIds)
+
+    /** 某一楼当前生效的插图（只认选中版本）：验收读它、一键重画也读它，两边看到的是同一批图。 */
+    suspend fun imagesAt(chatId: String, messageId: Long): List<Record> {
+        val ids = messages.all(chatId).map { it.id }
+        return dev.gorp.app.data.image.recordsAt(illustrator.list(chatId), messageId, ids.indexOf(messageId))
+    }
 
     /**
      * 手动「配图 / 重画」也要过插件页总开关：这两条路直接调 [ImagePlugin]，本来绕过了

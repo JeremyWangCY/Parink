@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
+import dev.gorp.app.chat.Audit
 import dev.gorp.app.chat.ChatEngine
 import dev.gorp.app.chat.Debugger
 import dev.gorp.app.chat.Failures
@@ -145,6 +146,118 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                 }
             }
       }
+    }
+}
+
+/**
+ * 验收：正文、变量、记录表、插图都产出之后单独读一遍，找出四样对不上的地方。
+ * 只报告，重做由玩家点（重填表 / 重算状态 / 重画插图）——自动修容易一趟趟来回改。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AuditSheet(chatId: String, messageId: Long, last: Boolean, onDismiss: () -> Unit) {
+    val app = LocalContext.current.applicationContext as GoRPApp
+    val scope = rememberCoroutineScope()
+    val tones = LocalTones.current
+    var report by remember { mutableStateOf<Audit.Report?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var running by remember { mutableStateOf(true) }
+    var fixing by remember { mutableStateOf<Int?>(null) }
+    var submitted by remember { mutableStateOf(emptySet<Int>()) }
+    var attempt by remember { mutableStateOf(0) }
+    // 打开就跑一次：点「验收」本来就是要看结果，不再让人多点一下。
+    LaunchedEffect(attempt) {
+        running = true
+        error = null
+        try {
+            report = app.chats.audit(chatId, messageId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = Failures.of("验收失败", e)
+        } finally {
+            running = false
+        }
+    }
+    val fix: (Int, Audit.Fix) -> Unit = { index, kind ->
+        scope.launch {
+            fixing = index
+            error = null
+            try {
+                when (kind) {
+                    Audit.Fix.Tables -> app.chats.refillTables(chatId, messageId)
+                    Audit.Fix.Variables -> app.chats.recomputeAfterEdit(chatId, messageId)
+                    Audit.Fix.Image -> {
+                        val records = app.chats.imagesAt(chatId, messageId)
+                        if (records.isEmpty()) {
+                            error = "这一楼还没有画好的插图"
+                            return@launch
+                        }
+                        records.forEach { app.chats.redraw(chatId, it, null) }
+                    }
+                }
+                // 重填 / 重算在后台任务里跑完才返回，但失败只写进对话底部；重画更是异步的。
+                // 所以这里只记「已提交」，不自动再验一遍——立刻验看到的多半还是旧结果，还白烧一次请求。
+                submitted = submitted + index
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = Failures.of("重做失败", e)
+            } finally {
+                fixing = null
+            }
+        }
+    }
+    ContentPage(title = "验收", onClose = onDismiss) {
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (running) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("读一遍正文、变量、记录表和插图", style = MaterialTheme.typography.labelSmall, color = tones.faint)
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                report?.let { found ->
+                    val low = found.score < Audit.HEALTHY
+                    Text(
+                        "验收 ${found.score} 分 · " + if (found.issues.isEmpty()) "没发现不一致" else "${found.issues.size} 处",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                    SelectionContainer {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            found.issues.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                    if (found.actions.isNotEmpty()) {
+                        Text("建议重做", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                        found.actions.forEachIndexed { index, action ->
+                            val kind = action.fix
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    action.target.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    action.why.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = tones.faint) }
+                                }
+                                kind?.let {
+                                    TextButton(
+                                        onClick = { fix(index, it) },
+                                        enabled = fixing == null && index !in submitted && (it == Audit.Fix.Image || last),
+                                    ) { Text(if (fixing == index) "重做中…" else if (index in submitted) "已提交" else Audit.label(it, last)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { report = null; submitted = emptySet(); attempt++ }, enabled = !running && fixing == null) {
+                    Text(if (report == null) "重试" else "重新验收")
+                }
+            }
+        }
     }
 }
 

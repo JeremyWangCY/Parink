@@ -722,3 +722,32 @@ BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动�
 **顺带纠正一处旧结论**：B03「只有构思和正文能查书」在清单里一直挂着，实际 `fillTables` / `summarize` / `review` 早就通过 `books()` 拿到了只读查书工具（`ChatEngine.kt:1053`、`:1189`、`:974`），漏掉的只有变量结算。清单没跟上，以本条为准。
 
 验证：`testDebugUnitTest` 764 条 0 失败 / 2 跳过（`WorkbenchPromptTest` 从 2 条加到 4 条：填表要求含「哪张表 / 哪一列」、验收提示含「不点名的空话」）；`lintDebug` 0 error / 10 warnings；`assembleDebug` 成功。真实模型跑一轮初始化验收还没做，需要可用 Key。未 push。
+
+### 7.17 填表看结算后的变量（2026-11-09 09:05）
+
+用户问「填表和变量不应该是同一个 agent 吗」。查下来两者本来就共用 `setup.update` 那一个模型槽和 `books()` 那套只读查书工具，只是输出协议不同（`<tableEdit>` SQL / `<JSONPatch>`），分成两次请求；合并只会让一次回复里混两套协议、出错时说不清是哪半边。真正不对的是顺序：
+
+| 处 | 之前 | 现在 |
+| --- | --- | --- |
+| `Stages.update` | 只有表格规则、当前表格、新正文 | 多一个 `stat: JsonObject? = null`，任务段在【当前表格】和【新正文】之间插【当前变量】，走 `Mvu.withoutMeta` 去掉 `$meta`。非 MVU 卡整段不出现，提示词不变 |
+| `ChatEngine.afterReply` | `history` 在结算**之前**取，结算写回变量后填表和总结仍用旧列表，EJS 的 `getvar` 看到旧值 | 结算完按 `replyId` 重读楼层、重算 `index`，填表和总结都用新快照 |
+| `fillTables` | 不传变量 | `Mvu.enabled(card)` 时取这一楼结算后的 `stat_data` 传进去；手动「重填表」走同一函数 |
+
+验证：`testDebugUnitTest` 765 条 0 失败 / 2 跳过（新增 `StagesTest.fillSeesTheSettledVariables`）。提交 `4c51bd3`。未 push。
+
+### 7.18 新增「验收」：只读核对四样，重做由玩家点（2026-11-09 09:40）
+
+用户提出评审应该在最后，理由是插图也要看表格里的外貌衣着。先把两处事实对上：**插图 agent 现在不读记录表**（`ImagePlugin.illustrate` 只有卡设定、本楼正文段落和 `setup.appearances` 外貌库，衣着来自外貌库和正文）；**评审是改正文而不是验收**（`Review.apply` 用 find/replace 替换后落楼，结算、填表、插图都从落稿派生），挪到最后就得把三样全部重算。所以新增的是另一条线：一个只读的验收阶段，天然放最后。
+
+| 处 | 内容 |
+| --- | --- |
+| `chat/Audit.kt` | 提示词把正文、变量（去 `$meta`）、`Sheets.forUpdate` 的表快照、本楼选中插图一起给模型，只报确凿的不一致，输出 `score / issues / actions`；`parse` 宽松解析 JSON，三类动作映射成 `Fix.Tables / Variables / Image`，认不出的 kind 只显示文字不给按钮 |
+| `ChatEngine.audit` | 用评审那一个模型槽（不再多开阶段设置），只读、不挂任何工具；`imagesAt` 只认选中版本，验收和一键重画看到同一批图 |
+| `StorySheets.AuditSheet` | 打开就跑；分数、逐条问题、建议重做；按钮分别是「重填本楼记录表」「重算本楼状态」「重画本楼插图」。重填/重算只支持最后一楼，重画哪楼都行。提交后标「已提交」，不自动再验一遍——立刻验看到的多半还是旧结果，还白烧一次请求；要复核点底部「重新验收」 |
+| 入口 | 楼层长按菜单（非玩家楼）+ 顶栏「更多」里最新一楼也留一个：楼层的 WebView 卡片会吃掉长按 |
+
+**为什么不做自动修**：验收只读，发现问题后由玩家点按钮，避免它来回改、越改越偏。评审仍然在落楼前，负责改字；验收在全部产出之后，负责查一致性。
+
+模拟器实测（gorp35，真实模型）：顶栏「验收」→ 约 40 秒出报告「5 分 · 4 处」，逐条点名地图元素表的列名和 `avra_status` 与正文的矛盾，给出 3 个重填表 + 1 个重算状态；点第一个重填表按钮显示「重做中…」，约 20 秒后变「已提交」，其余按钮和「重新验收」恢复可用，候选行动随表格刷新而变，用量行显示 `1 次请求 · 入 9.8k（命中 98%）· 出 1.9k`。
+
+验证：`testDebugUnitTest` 769 条 0 失败 / 2 跳过（新增 `AuditTest` 4 条）；`compileDebugKotlin`、`assembleDebug` 成功。未 push。
