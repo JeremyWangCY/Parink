@@ -28,6 +28,20 @@ class StagesTest {
         assertTrue(prompt.system.contains("检定建议表的展示文本"))
     }
 
+    /** 变量结算先跑，填表后跑：填表提示词里要能看到这一楼结算后的变量，否则表按猜的写、变量按正文算，两边就对不上。 */
+    @Test
+    fun fillSeesTheSettledVariables() {
+        val stat = kotlinx.serialization.json.buildJsonObject {
+            put("体力", kotlinx.serialization.json.JsonPrimitive(3))
+            put("\$meta", kotlinx.serialization.json.buildJsonObject { put("strictSet", kotlinx.serialization.json.JsonPrimitive(true)) })
+        }
+        val prompt = Stages.update(context, emptyList(), emptyMap(), "他推开门。", null, null, stat = stat)
+        assertTrue(prompt.messages.last().text.contains("【当前变量】"))
+        assertTrue(prompt.messages.last().text.contains("体力"))
+        assertFalse("元数据不给模型", prompt.messages.last().text.contains("strictSet"))
+        assertFalse("没有变量就不出现这一段", text(null).contains("【当前变量】"))
+    }
+
     @Test
     fun entriesGoIntoTheSystemInFull() {
         val entry = StagePresets.Entry("填表只记确凿", "填表阶段用", "只写正文里写出来的事。", builtin = true)

@@ -9,6 +9,7 @@ import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.Sheets
 import dev.gorp.app.data.memory.TableData
 import dev.gorp.app.data.story.StagePresets
+import kotlinx.serialization.json.JsonObject
 
 /**
  * 正文前后的辅助阶段：构思、评审、填表、总结。每个阶段可以单独选模型，提示词都按同一个顺序拼（前缀稳定，缓存好命中）：
@@ -113,10 +114,12 @@ object Stages {
     /**
      * [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。
      * [round] 是开场白之后的第几轮（0 表示不知道）：表规则里「首轮」「开局」这类按轮次的要求靠它才知道这一轮该不该照做。
+     * [stat] 是这一楼结算后的变量快照，MVU 卡才给：填表和结算看同一份状态，表里的数和变量不会是两套。
      */
     fun update(
         context: Context, sheets: List<Sheet>, data: TableData, story: String, guide: String?, feedback: String?,
         entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false, round: Int = 0,
+        stat: JsonObject? = null,
     ): Prompt = stage(
         UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
@@ -129,6 +132,8 @@ object Stages {
             append("【任务：根据新正文更新记录表】\n")
             roundNote(round)?.let { append(it).append('\n') }
             append("\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
+            // 变量和记录表常常是同一份状态的两份投影（体力既在变量里又在状态表里）：不看变量就只能从表里猜，两边容易对不上。
+            stat?.takeIf { it.isNotEmpty() }?.let { append("\n\n【当前变量】\n").append(Mvu.withoutMeta(it)) }
             append("\n\n【新正文】\n").append(story.trim())
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
         },

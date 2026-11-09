@@ -1033,8 +1033,8 @@ class ChatEngine(
         val setup = setups.get(cardId)
         val sheets = sheets(cardId)
         val profile = profile(cardId)
-        val history = messages.all(chatId)
-        val index = history.indexOfFirst { it.id == replyId }
+        var history = messages.all(chatId)
+        var index = history.indexOfFirst { it.id == replyId }
         if (index < 0) return
         val alive = history.map { it.id }.toSet()
         val regular = sheets.filterNot { it.periodic }
@@ -1044,6 +1044,14 @@ class ChatEngine(
             phase(chatId, "变量结算")
             settle(chatId, cardId, card, replyId)
             settled += replyId
+            // 结算改的是这一楼的消息变量：重新读一遍。填表和总结的模板、提示词都要看结算后的状态，
+            // 拿结算前的列表填空表，等于表按旧变量写、变量按新正文算，两边对不上。
+            val fresh = messages.all(chatId)
+            val at = fresh.indexOfFirst { it.id == replyId }
+            if (at >= 0) {
+                history = fresh
+                index = at
+            }
         }
         coroutineScope {
             // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
@@ -1175,6 +1183,12 @@ class ChatEngine(
         val replyId = history[index].id
         val config = model(setup, setup.update)
         val story = Tags.content(Mvu.forPrompt(history[index].content))
+        // 结算已经先跑过，这里的快照是这一楼结算后的变量：填表和结算对同一份状态，表里的数和变量才不会是两套。
+        val stat = if (Mvu.enabled(card)) {
+            FloorVariables.decode(history.take(index + 1).lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
+        } else {
+            null
+        }
         val recent = history.take(index + 1).takeLast(STAGE_TURNS).map(::turn)
         val context = context(chatId, card, staged(card, recent, worldOf(setup, history.take(index + 1))), recent, recent.dropLast(1), history.take(index + 1))
         // 重填时显式传 plan.base；正常落楼则用 load 之后的 tablesBefore（两者都不含该楼旧数据）。
@@ -1185,7 +1199,7 @@ class ChatEngine(
         // 第几轮：到这一楼为止玩家发过几次话（开场白不算）。
         val round = history.take(index + 1).count { it.role == "user" }
         for (attempt in 1..SETTLE_ATTEMPTS) {
-            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round)
+            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round, stat)
             reply = stageAsk(chatId, "填表", config, prompt, books)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
