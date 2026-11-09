@@ -1500,17 +1500,20 @@ class ChatEngine(
         val applied = if (inline != null) {
             Mvu.apply(stat, inline)
         } else {
-            val config = setups.get(cardId).let { model(it, it.update) }
+            val setup = setups.get(cardId)
+            val config = model(setup, setup.update)
             val macros = Macros(settings.userName.value, card.name)
             val rules = Mvu.rules(card).map(macros::render)
             if (rules.isEmpty()) return
+            // 结算也要能查书：这一楼提到了谁、该动哪个变量、动多少，卡里常写在世界书或记录表里，[mvu_update] 规则未必写全。
+            // 查不到就还是照规则结算，和以前一样。
+            val books = books(chatId, card, setup, history.subList(0, index + 1), sheets(cardId))
             var feedback: String? = null
             var result: Mvu.Applied? = null
             for (attempt in 1..SETTLE_ATTEMPTS) {
-                val reply = StringBuilder()
-                client.stream(config, Mvu.request(rules, stat, Tags.content(Mvu.forPrompt(message.content)), feedback)).collect { reply.append(it) }
+                val reply = stageAsk(chatId, "变量结算", config, Mvu.request(rules, stat, Tags.content(Mvu.forPrompt(message.content)), feedback), books)
                 val ops = try {
-                    Mvu.parseReply(reply.toString())
+                    Mvu.parseReply(reply)
                 } catch (e: IllegalArgumentException) {
                     feedback = "回复里没有可解析的 <JSONPatch> JSON 数组。"
                     continue

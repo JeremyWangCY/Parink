@@ -708,3 +708,17 @@ BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动�
 | `WorkbenchSheet` 底栏 | 无条件显示「联网」chip | 插件启用后才显示（和输入框的地球图标同一个规矩） |
 
 验证：`testDebugUnitTest` 762 条 0 失败（新增 `WorkbenchPromptTest` 2 条：关时提示词不含 `web_search`、开时含）；`lintDebug` 0 error / 10 warnings；`assembleDebug` 成功。未 push。
+
+### 7.16 变量结算也能查书；填表要求必须点名表和列（2026-11-09 08:55）
+
+两条都是用户点出来的：结算不知道该增减什么、也不知道幅度；初始化时模型把填表要求写成了「更新进度」这种不点名的空话，验收判它不过。
+
+| 处 | 之前 | 现在 |
+| --- | --- | --- |
+| `ChatEngine.settle` | 直接 `client.stream`，一个工具都没有 | 和填表 / 总结 / 评审一样走 `stageAsk` + `books()`：能翻世界书、看记录表当前行；卡设置关掉「查资料」时 `books()` 返回空，仍旧是纯文本请求 |
+| `Workbench.guideTask` 的 update | 「具体到表里的列」 | 一条一个规则，必须写成「哪张表 · 哪一列 ← 写什么」；明令禁止「更新进度」「记录当前状态」这类不点名的说法；新增行要写清往哪张表加；该累加还是覆盖、什么时候清零要写明 |
+| `Workbench.reviewTask` | 固定验收项只有一句「点名具体的表和列」 | 加判法：逐句看填表那段，有一句不点名、或点了表没点列，判不通过；表名列名要和【记录表】一致，用错名字也不通过 |
+
+**顺带纠正一处旧结论**：B03「只有构思和正文能查书」在清单里一直挂着，实际 `fillTables` / `summarize` / `review` 早就通过 `books()` 拿到了只读查书工具（`ChatEngine.kt:1053`、`:1189`、`:974`），漏掉的只有变量结算。清单没跟上，以本条为准。
+
+验证：`testDebugUnitTest` 764 条 0 失败 / 2 跳过（`WorkbenchPromptTest` 从 2 条加到 4 条：填表要求含「哪张表 / 哪一列」、验收提示含「不点名的空话」）；`lintDebug` 0 error / 10 warnings；`assembleDebug` 成功。真实模型跑一轮初始化验收还没做，需要可用 Key。未 push。
