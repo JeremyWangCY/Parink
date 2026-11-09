@@ -1446,9 +1446,9 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 val foreign = PresetTune.foreign(PresetTune.apply(preset, tune), card)
                 val names = preset.prompts.associate { it.identifier to it.name }
                 add(Check("预设里没开着别的卡专属的条目", foreign.isEmpty(), foreign.entries.joinToString("；") { (id, who) -> "「${names[id] ?: id}」提到 ${who.joinToString("、")}" }))
-                // 并层没并干净（外层和内层之间隔着文字之类）时开闭会对不上：逐条数。
+                // 并层没并干净（外层和内层之间隔着文字之类）时开闭会对不上：按注入顺序整体数，末尾留一个开标签算预填充。
                 val unbalanced = PresetTune.thinkUnbalanced(PresetTune.apply(preset, tune))
-                add(Check("每个预设条目 <think> 开闭配对", unbalanced.isEmpty(), unbalanced.joinToString("、", "对不上：").takeIf { unbalanced.isNotEmpty() }.orEmpty()))
+                add(Check("预设的思考块开闭配对", unbalanced.isEmpty(), unbalanced.joinToString("、", "对不上：").takeIf { unbalanced.isNotEmpty() }.orEmpty()))
             }
             val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))

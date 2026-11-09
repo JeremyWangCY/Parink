@@ -124,6 +124,23 @@ _%>
         assertEquals(listOf("思考步骤"), PresetTune.thinkUnbalanced(p))
     }
 
+    // 预设把开标签写在「思维链」那条、闭合交给模型续写，是预填充，逐条数会全判成错。
+    @Test fun thinkMayOpenInOneEntryAndCloseInAnother() {
+        val p = preset(
+            Triple("a", "思维链开始", ""),
+            Triple("b", "卡思维链", "小此准备好啦。<think>{{getvar::lan2}}\n"),
+            Triple("c", "正文要求", "思考结束</think>后紧跟正文"),
+        )
+        assertEquals(emptyList<String>(), PresetTune.thinkUnbalanced(p))
+        // 末尾留一个没闭合的开标签也是合法的起点。
+        assertEquals(emptyList<String>(), PresetTune.thinkUnbalanced(preset(Triple("d", "只有开", "<think>开始想"))))
+    }
+
+    @Test fun thinkExtraCloseIsReported() {
+        val p = preset(Triple("a", "正文", "先写正文</think>再继续"), Triple("b", "正常", "<think>好</think>"))
+        assertEquals(listOf("正文"), PresetTune.thinkUnbalanced(p))
+    }
+
     // ---- 4. 别的卡专属条目 ----
 
     private val foreignPreset = preset(

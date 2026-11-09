@@ -137,13 +137,26 @@ data class PresetTune(
             }
         }
 
-        /** 启用的条目里 `<think>` 开闭对不上的（开的和闭的个数不同，或先闭后开），返回条目名。 */
-        fun thinkUnbalanced(tuned: Preset): List<String> = tuned.prompts.filter { it.enabled && !it.marker }.filter { item ->
+        /**
+         * 启用条目按注入顺序拼起来后，`<think>` 结构坏掉的条目名：多出闭标签（正文会漏进思考块），或两层同时开着（并层没并干净）。
+         * 不逐条数：预设常把开标签写在「思维链开始」那条、闭合交给别处，末尾留一个没闭合的开标签正是预填充起点，逐条数会把这种写法全判成错。
+         */
+        fun thinkUnbalanced(tuned: Preset): List<String> {
             var depth = 0
-            var bad = false
-            THINK_TAG.findAll(item.content).forEach { tag -> depth += if (tag.groupValues[1].isEmpty()) 1 else -1; if (depth < 0) bad = true }
-            bad || depth != 0
-        }.map { it.name.ifBlank { it.identifier } }
+            val bad = LinkedHashSet<String>()
+            tuned.prompts.filter { it.enabled && !it.marker }.forEach { item ->
+                val name = item.name.ifBlank { item.identifier }
+                val base = depth
+                var broke = false
+                THINK_TAG.findAll(item.content).forEach { tag ->
+                    depth += if (tag.groupValues[1].isEmpty()) 1 else -1
+                    // 多出闭标签，或本条里又开了一层（并层没并干净）：算这条的错，深度收回本条入口的样子，别传染给后面的条目。
+                    if (depth < 0 || depth > base + 1) broke = true
+                }
+                if (broke) { bad += name; depth = base }
+            }
+            return bad.toList()
+        }
 
         /** 正则 find 里的思考标签名也换掉（只换标签名，不动正则结构）。 */
         fun unifyThinkRegex(find: String, extra: List<String> = emptyList()): String {

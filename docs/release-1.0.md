@@ -785,3 +785,37 @@ BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动�
 | 单测 | `WorkbenchPromptTest` 两条分别锁住无预设 / 有预设分支；`WorkbenchFixTest.reworkCannotAddTablesOrRewriteCoreSheets` 补上真实流程里 `run.sheets != null` 时回修拒绝加表、拒绝整张改写核心表的路径（上次实测模型没尝试改表，这条路径没被跑到） |
 
 验证：`testDebugUnitTest` 778 条 0 失败 / 2 跳过；`compileDebugKotlin`、`lintDebug` 成功。模拟器（gorp35）装包后世界书页实测只剩「对话世界书」一行和「独立世界书 0」，点开仍能列出全部对话。覆盖安装后冷启动出现过一次系统「无响应」对话框，冷启动完成后界面正常，logcat 无应用崩溃堆栈，未为此改代码。未 push。
+
+### 7.21 触控热区补到 48dp（2026-11-09 23:00）
+
+按 `mobile-design-system` 的 16 项门禁走查全 App：安全区（`enableEdgeToEdge` + `fullScreenStatus/NavigationPadding`，独立 Dialog 窗口另做 insets 兜底）、底部抽屉（统一 `BottomSheet` + `FlingGuard` 防滚动穿透）、键盘避让（`imePadding` 覆盖输入区）、主 CTA 唯一、空态带出口、底栏 4 槽位，都合格。不合格的只有两项：最小触控热区和相邻按键间距。
+
+| 处 | 之前 | 现在 |
+| --- | --- | --- |
+| 输入区发送键 | 40dp | 48dp 热区包 40dp 视觉，样子不变 |
+| 联网开关 | 40dp | 48dp |
+| 搜索框清空 × | 18dp | 48dp（`Chrome.IconAction`） |
+| 正文搜索清空 × | 30dp | 48dp |
+| 字号等步进器 −/+ | 36dp | 48dp（胶囊视觉仍 36，`GroupRow` 加 `verticalPad`，行高仍 54） |
+| 检定 / 工具 / 发送 | 紧贴 | 各让 8dp |
+| 卡设置「本卡要求」 | 点遮罩静默丢稿 | 改脏后先问「放弃修改？」 |
+
+新增 `TouchTargetTest` 在源码层扫：`IconButton` 被 `size()` 压到 48dp 以下、可点节点小于 48dp，直接失败。没有套用这套规范里偏 Web 的部分（`env(safe-area-inset-*)`、`inputmode`、`position:fixed`）——Compose 用 insets、`imePadding`、`ModalBottomSheet` 已经覆盖。
+
+验证：`testDebugUnitTest` 781 条 0 失败；`lintDebug` 0 error。模拟器实测：在字号胶囊**视觉外 20dp** 处点 −，字号从 16 sp 掉到 15 sp，48dp 热区确实生效；加清空键后搜索框高度未变。
+
+### 7.22 带预设跑一轮初始化：表只做减法成立，think 配对改成按整体看（2026-11-09 23:22）
+
+用 Claude 那边同款的「怪谈社」卡 + `Izumi` 预设（213 条、180 条在注入顺序里、50 条启用），真实模型 `TokenRhythm · deepseek-v4.1-flash` 跑完整初始化。这是 7.19「默认表格只做减法」和 7.18「验收不伪造」第一次在有预设的卡上实测。
+
+**表：只做减法成立。** `sheetPlan` 10 条全是 `keep`，没有一条 `new`、没有 `drop`，理由是逐张说明「MVU 哪个变量覆盖不了这张表的哪一列」；核心表（全局数据 / 主角信息 / 重要角色 / 纪要 / 检定建议）整张没动。回修两轮改的都是提示词段和 2 条正则，没碰表。
+
+**验收 40 项过 37。** 三条不过里两条是验收自己的粒度问题：
+
+`thinkUnbalanced` 原本**逐条**数 `<think>` 开闭。但预设的常规写法是把开标签写在「思维链」那条、闭合交给模型续写（预填充起点），`卡思维链（K）` 正是 1 开 0 闭。逐条数会把这种写法全判成错，任何用预填充的预设都永远过不了这条。
+
+改成按注入顺序整体看，并且允许末尾留一个没闭合的开标签——那是给模型续写的开口。只报两种真坏：多出闭标签（先闭后开，正文会漏进思考块），或一条里又套了一层（并层没并干净）。条内出错时深度收回本条入口的样子，不把多出来的开标签传染给后面每一条。验收文案也跟着从「每个预设条目 `<think>` 开闭配对」改成「预设的思考块开闭配对」。
+
+**剩下那条是真的，不是误判。** `思维链-龙` 在 `prompt_order` 里是 `enabled: true`（条目对象自己写的是 false，ST 以顺序表为准），改写后 3 开 4 闭、出现先闭后开——它本来就是龙族卡的思维链，不该开着。这条验收如实报出来了，符合 7.18「验收只报告、重做由玩家点」的设计；要自动关得扩充 `foreign` 的识别（现在只认 `{{user}} 不是 X` 和「X 的备忘」两种写法），属于另一个改动。
+
+验证：`testDebugUnitTest` 783 条 0 失败 / 2 跳过（新增 `EngineFixesTest.thinkMayOpenInOneEntryAndCloseInAnother`、`thinkExtraCloseIsReported`）；`lintDebug` 0 error。未 push。
