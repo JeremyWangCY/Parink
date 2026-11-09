@@ -971,7 +971,13 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
         internal fun reviewTask(card: CharacterCard, contract: Contract, run: Run, checks: List<Check>, preset: Preset? = null) = buildString {
             append("你是独立的验收人，对「${card.name}」的改造结果挑错。逐条对照契约的 ${contract.accept.size} 条验收项和 ${contract.keep.size} 条红线判断，没把握就判不通过，note 写依据或问题（一句话）。\n")
             append("产出是阶段要求、记录表、世界书改动、卡的正则、改写后的开场白，以及对聊天预设的调整（下面【预设调整】：文风、互斥组、人称、思考块，存成本卡的开关覆盖，预设文件不改）。")
-            append("预设调整逐项核对：文风只开一个、每个互斥组恰好开一个且对应正则开关一致、人称已设置、思考块已统一成 <think>；要求改预设条目原文的验收项判通过并在 note 注明不在范围，预设里其余旧标签由 GoRP 运行时统一。")
+            if (preset == null) {
+                // 没选聊天预设的卡根本没有这四样开关，模型照着固定清单会凭空造四条「未过」，
+                // 回修又调不了 edit_tune，于是一直卡着判不完。
+                append("这张卡没有聊天预设，【预设调整】的文风、互斥组、人称、思考块四项不适用：不要把它们列成验收项，也不要因为缺这些判不通过。")
+            } else {
+                append("预设调整逐项核对：文风只开一个、每个互斥组恰好开一个且对应正则开关一致、人称已设置、思考块已统一成 <think>；要求改预设条目原文的验收项判通过并在 note 注明不在范围，预设里其余旧标签由 GoRP 运行时统一。")
+            }
             append("文字里说明性地提到旧标签（如「把 <game> 改写为 <content>」）不算残留。\n")
             append("下面的记录表填表规则、正则是截断的预览：判不通过之前先用 read_part、check_display、check_sheet 看全文，别因为截断误判。\n")
             append("开场白已按统一标签改写（剧情不动），涉及开场白的验收项（标签统一、每个开场白都要改之类）照下面【开场白】逐个判，没列出的开场白是原样没动；render_opening 看显示效果。")

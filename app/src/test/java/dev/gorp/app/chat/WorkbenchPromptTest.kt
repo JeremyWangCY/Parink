@@ -2,7 +2,9 @@ package dev.gorp.app.chat
 
 import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CharacterCard
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,6 +41,22 @@ class WorkbenchPromptTest {
     @Test fun reviewTaskRejectsVagueUpdate() {
         val text = Workbench.reviewTask(card(), CardProfiles.Contract("目标", emptyList(), emptyList()), Workbench.Run(model = "m"), emptyList())
         assertTrue(text, text.contains("不点名的空话"))
+    }
+
+    /** 没选聊天预设时，验收不能再拿文风/人称那四项逼模型判不通过。 */
+    @Test fun reviewTaskSkipsPresetChecksWithoutAPreset() {
+        val text = Workbench.reviewTask(card(), CardProfiles.Contract("目标", emptyList(), emptyList()), Workbench.Run(model = "m"), emptyList())
+        assertTrue(text, text.contains("没有聊天预设"))
+        assertTrue(text, text.contains("四项不适用"))
+        assertFalse(text, text.contains("预设调整逐项核对"))
+    }
+
+    /** 有预设的卡仍要逐项核对文风、互斥组、人称、思考块。 */
+    @Test fun reviewTaskChecksPresetWhenThereIsOne() {
+        val preset = Preset.parse("测试预设", Json.parseToJsonElement("{}").jsonObject)
+        val text = Workbench.reviewTask(card(), CardProfiles.Contract("目标", emptyList(), emptyList()), Workbench.Run(model = "m"), emptyList(), preset)
+        assertTrue(text, text.contains("预设调整逐项核对"))
+        assertFalse(text, text.contains("四项不适用"))
     }
 
     private fun card() = CharacterCard.from(buildJsonObject { put("name", "测试卡") })

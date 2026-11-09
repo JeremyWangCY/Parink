@@ -549,7 +549,7 @@ private fun BenchList(cards: List<CardEntity>, model: CardLibraryViewModel, onIm
     }
 }
 
-/** 世界书页：全局世界书，点开勾选挂到哪些卡上，长按删除。 */
+/** 世界书页：对话自己的一本，加独立世界书（点开勾选挂到哪些卡上，长按删除）。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: CardLibraryViewModel, onImport: () -> Unit) {
@@ -559,18 +559,16 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
     val chatBook by model.chatBook.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
-    // 选对话：null 是没在选，"" 是从全部对话里选，否则只列这张卡的对话。
-    var picking by remember { mutableStateOf<String?>(null) }
+    // 选对话：卡名已经显示在每一行，不用再按卡多走一层。
+    var picking by remember { mutableStateOf(false) }
     var chatTitle by remember { mutableStateOf("") }
-    val cardBooks by model.cardBooks.collectAsStateWithLifecycle()
-    LaunchedEffect(cards) { model.loadCardBooks(cards.map { it.id }) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
         item(key = "h:chat") { SectionLabel("对话", indent = 0.dp) }
         // 每个对话自己的一本：原书加对话里的改动和记录表。
         item(key = "chat-book") {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().clickable { picking = "" }.padding(vertical = 16.dp),
+                    Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -579,27 +577,6 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                 }
                 Hairline()
-            }
-        }
-        // 卡自带的世界书：每个对话各有一份副本（改动只落在那个对话里），点开先选这张卡的哪个对话。
-        if (cardBooks.isNotEmpty()) {
-            item(key = "h:cardbooks") { SectionLabel("角色卡世界书", count = cardBooks.size, indent = 0.dp) }
-            items(cardBooks, key = { "cb:" + it.first }) { (id, count) ->
-                val card = cards.firstOrNull { it.id == id } ?: return@items
-                Column(Modifier.clickable { picking = id }) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            card.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("$count 条", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 6.dp).size(18.dp))
-                    }
-                    Hairline()
-                }
             }
         }
         item(key = "h:books") { SectionLabel("独立世界书", count = books.size, indent = 0.dp) }
@@ -637,11 +614,11 @@ private fun BookList(cards: List<CardEntity>, recent: List<RecentChat>, model: C
             }
         }
     }
-    picking?.let { only ->
+    if (picking) {
         ChatPickSheet(
-            if (only.isEmpty()) recent else recent.filter { it.cardId == only },
-            onPick = { chat -> picking = null; chatTitle = chat.title.ifBlank { chat.cardName }; model.openChatBook(chat.id) },
-            onDismiss = { picking = null },
+            recent,
+            onPick = { chat -> picking = false; chatTitle = chat.title.ifBlank { chat.cardName }; model.openChatBook(chat.id) },
+            onDismiss = { picking = false },
         )
     }
     chatBook?.let { (chatId, view) ->

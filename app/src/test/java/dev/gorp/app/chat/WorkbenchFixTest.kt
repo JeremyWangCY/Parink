@@ -2,6 +2,7 @@ package dev.gorp.app.chat
 
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.memory.Schema
+import dev.gorp.app.data.memory.Sheet
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -65,6 +66,28 @@ class WorkbenchFixTest {
         assertEquals(1, names.size)
         assertTrue(names.single().contains("/<t>/g"))
         assertEquals("前一次的改动还在", listOf("里程碑"), retry.run.sheets!!.map { it.name })
+    }
+
+    @Test
+    fun reworkCannotAddTablesOrRewriteCoreSheets() {
+        // 真实流程里回修在「记录表与阶段要求」之后，run.sheets 一定非空：
+        // 这时新表一律退回、核心表整张冻结，只有非核心表可以按 name 替换。
+        val core = Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true)
+        val plain = Sheet("任务表", "CREATE TABLE quests (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  title TEXT NOT NULL -- 任务名称\n);")
+        val run = Workbench.Run("m", sheets = listOf(core, plain))
+        val patch = Workbench.fix(
+            Workbench.parseJson(
+                """{"sheets":[${sheetJson("场景天候", "weather", rowId = true)},
+                ${sheetJson("纪要表", "chronicle2", rowId = true)},
+                ${sheetJson("任务表", "quests2", rowId = true)}],"note":"回修"}""",
+            ),
+            run, emptyList(), null,
+        )
+        assertEquals(listOf("纪要表", "任务表"), patch.run.sheets!!.map { it.name })
+        assertEquals(core.ddl, patch.run.sheets!!.first().ddl)
+        assertEquals("quests2", patch.run.sheets!!.last().schema.table)
+        assertTrue(patch.rejected.any { it.name == "场景天候" && "不能新增表" in it.error })
+        assertTrue(patch.rejected.any { it.name == "纪要表" && "核心表只能 keep" in it.error })
     }
 
     @Test
