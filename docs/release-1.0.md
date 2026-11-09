@@ -847,3 +847,26 @@ BUILD SUCCESSFUL（`lintVitalRelease`、R8 实跑）；`app/schemas` 无变动�
 
 三条状态已在本文件改正；分数没动，这一维扣的是其他「已做未复测」的存量。
 
+
+### 7.24 整库备份恢复实测：R9 重构后第一次跑通（2026-11-09 23:45）
+
+R9 的实现改过（先解到 `cacheDir/restore` 校验、再把现有数据挪到 `cacheDir/rollback`、失败挪回），但只在 `BackupTest` 里用临时目录验过，没在真机上走过一遍。这轮补上。
+
+**导出。** 设置 → 通用 → 备份全部数据 → `Downloads/GoRP-20261109-1537.zip`，10.77 MB。包内 36 个条目：`gorp-backup.json`（`{"version":2,"dbVersion":2}`）、4 张卡的 `card.json` 与 3 个 `cover`、世界书 / 记录表 / 记忆 / 笔记 / 预设（`Izumi.json` 679 KB）/ 插件、`databases/gorp.db`（81 KB，导出前做过 `wal_checkpoint(FULL)`）、6 个 `shared_prefs`。`model.xml` 里 `apiKey` 是空串——密钥确实没进备份。
+
+**造变更。** 用 `run-as rm` 删掉 `files/profiles/3052ed79-….json`（怪谈社 186 KB 的改造档案）。
+
+**恢复。** 从备份恢复 → 选 zip → 确认「用备份替换现有的全部数据？」→ 恢复并重启。
+
+| 项 | 备份前 | 删档后 | 恢复后 |
+|---|---|---|---|
+| `cards` | 4 | 4 | 4 |
+| `chats` | 3 | 3 | 3 |
+| `messages` / 总字数 | 18 / 7481 | 18 / 7481 | 18 / 7481 |
+| 怪谈社改造档案 | 有 | 删了 | 回来了 |
+
+App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、阿芙拉 13 楼、阿芙拉 2 楼。
+
+**暂存目录清干净了**：`cacheDir` 只剩 `WebView`、`gorp.db.lck`、`oat_primary`，`restore` 与 `rollback` 都没留下。滚动失败回滚那条路只有 `BackupTest` 的注入用例覆盖，真机没造过失败。
+
+未验的两支：高版本备份恢复到低版本（`dbVersion` 比本机大时拒绝，只有单测）、恢复中途断电。`导出日志` 也没点过。
