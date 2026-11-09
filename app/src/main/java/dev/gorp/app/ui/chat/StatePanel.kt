@@ -102,7 +102,8 @@ private val CELL_WIDTH: Dp = 200.dp
  * 短字段还能切成双列网格；只有列少且值短的表才适合行列网格。GoRP 两种都给，顶部可切换。
  */
 private enum class TableMode(val label: String) {
-    GRID("表格"), CARD("卡片"),
+    // 顺序就是顶部切换段从左到右的顺序：默认视图（卡片）排在最前，不用往右找。
+    CARD("卡片"), GRID("表格"),
 }
 
 /** 卡片标题取名称类列（姓名 / 地点 / 展示文本…），没有就退到第一个非空单元格。 */
@@ -116,9 +117,9 @@ private fun cardTitle(tab: PanelTab.Grid, cells: List<String>): String {
     return if (text.length > 42) text.take(42) + "…" else text
 }
 
-/** 平板右栏 / 对话页 ⋮：最后一楼的 MVU 变量和记录表，跟着楼层实时更新。顶部一行切换页签，记录表按行列显示，行可点开手改，纪要按条编辑/删除。 */
+/** 平板右栏 / 对话页 ⋮：摘要、变量和记录表在同一页里切页签，跟着楼层实时更新。记录表按行列显示，行可点开手改，摘要按条编辑（不给删）。 */
 @Composable
-fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean = true, state: Boolean = true) {
+fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean = false) {
     val app = LocalContext.current.applicationContext as GoRPApp
     val tones = LocalTones.current
     val messages by remember(chatId) { app.chats.observeMessages(chatId) }.collectAsStateWithLifecycle(emptyList())
@@ -129,9 +130,8 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
     var sheetDefs by remember(chatId) { mutableStateOf<List<Sheet>>(emptyList()) }
     var editing by remember(chatId) { mutableStateOf<PanelLine.Editable?>(null) }
     var editingNote by remember(chatId) { mutableStateOf<PanelLine.Note?>(null) }
-    var confirmDeleteNote by remember(chatId) { mutableStateOf(false) }
-    /** 挂起的纪要写操作：(纪要, 新文本)；新文本为 null 表示删除。null 表示没有待办。 */
-    var pendingNote by remember(chatId) { mutableStateOf<Pair<PanelLine.Note, String?>?>(null) }
+    /** 挂起的纪要写操作：(纪要, 新文本)。摘要只改不删：删掉一段回忆会连着影响后面的召回。 */
+    var pendingNote by remember(chatId) { mutableStateOf<Pair<PanelLine.Note, String>?>(null) }
     var editingVariable by remember(chatId) { mutableStateOf<PanelLine.Variable?>(null) }
     /** 挂起的变量写操作：(要改的那行, 新值文本)；null 表示没有待办。 */
     var pendingVariable by remember(chatId) { mutableStateOf<Pair<PanelLine.Variable, String>?>(null) }
@@ -145,17 +145,15 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         notes = memory.summaries
         sheetDefs = defs
     }
-    // 纪要写盘在后台做，做完重新读一遍（编辑/删除都不改消息，没法靠 messages 触发刷新）。
+    // 纪要写盘在后台做，做完重新读一遍（改纪要不动消息，没法靠 messages 触发刷新）。
     LaunchedEffect(pendingNote) {
         val job = pendingNote ?: return@LaunchedEffect
         val refreshed = withContext(Dispatchers.IO) {
-            if (job.second == null) app.memory.removeSummary(chatId, alive, job.first.from)
-            else app.memory.putSummary(chatId, alive, job.first.from, job.first.to, job.second!!)
+            app.memory.putSummary(chatId, alive, job.first.from, job.first.to, job.second)
             app.memory.load(chatId, alive).summaries
         }
         notes = refreshed
         editingNote = null
-        confirmDeleteNote = false
         pendingNote = null
     }
     // 楼层 id → 第几楼（1 起）。纪要按楼 id 记，转成序号给玩家定位「第 N–M 楼」。
@@ -193,10 +191,10 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         editingVariable = null
         pendingVariable = null
     }
-    val tabs = remember(variables, tables, notes, messages, sheetDefs, summaries, state) {
+    val tabs = remember(variables, tables, notes, messages, sheetDefs) {
         buildList<PanelTab> {
-            if (summaries && notes.isNotEmpty()) {
-                // 每条纪要一个「第 N–M 楼」标题行（点它编辑/删除），后面跟全文，条与条之间空一行。
+            if (notes.isNotEmpty()) {
+                // 每条纪要一个「第 N–M 楼」标题行（点它编辑），后面跟全文，条与条之间空一行。
                 val body = notes.flatMap { summary ->
                     val label = "第 ${floorNo(summary.from)}–${floorNo(summary.to)} 楼"
                     val paras = paragraphs(summary.text.trim())
@@ -206,7 +204,6 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
                 }.dropLast(1)
                 add(PanelTab.Text("摘要", body))
             }
-            if (!state) return@buildList
             // 变量树的所有叶子都可点改：stat_data 常是嵌套对象（角色状态.某人.好感度），
             // 只把顶层标量做成可编辑会让整页一个入口都没有。按路径写回，嵌套结构原样保留。
             val varLines = buildList<PanelLine> {
@@ -236,16 +233,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         }
     }
     if (tabs.isEmpty()) {
-        // 单独打开某一块（对话页 ⋮ 里）时给个空状态，侧栏里就整块不显示。
-        if (!summaries || !state) {
-            val what = when {
-                summaries && !state -> "无纪要"
-                // 「无数据」看不出是什么没有；这里是记录表，说清楚是哪一样空了。
-                state && !summaries -> "还没有记录表"
-                else -> "无内容"
-            }
-            Text(what, style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))
-        }
+        Text("还没有记录表", style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))
         return
     }
     // 默认落在第一张表：玩家点「变量与表格」是想看表，不是看摘要 / 变量。
@@ -254,7 +242,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         .coerceIn(0, tabs.lastIndex)
     /** 视图覆盖：null = 按表自动选（列多或长文本 → 卡片），玩家切过就记住。 */
     var modeOverride by remember(chatId) { mutableStateOf<TableMode?>(null) }
-    SelectionContainer(if (summaries && state) modifier.page().statusBarsPadding() else modifier) {
+    SelectionContainer(if (embedded) modifier else modifier.page().statusBarsPadding()) {
         Column(Modifier.fillMaxWidth()) {
             if (tabs.size > 1) {
                 // 一张表一个标签：切换看哪张表，不是筛内容。
@@ -270,7 +258,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
                     tab.lines.forEach { line ->
                         val click = when (line) {
                             is PanelLine.Editable -> Modifier.clickable { editing = line }
-                            is PanelLine.Note -> Modifier.clickable { editingNote = line; confirmDeleteNote = false }
+                            is PanelLine.Note -> Modifier.clickable { editingNote = line }
                             is PanelLine.Variable -> Modifier.clickable { editingVariable = line }
                             else -> Modifier
                         }
@@ -371,42 +359,23 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, summaries: Boolean
         }
     }
 
-    // 纪要按条编辑 / 删除：先确认删除，避免误删不可恢复的一段回忆。
+    // 摘要按条编辑，不给删：删掉一段回忆会连着影响后面的召回。
     editingNote?.let { note ->
         var text by remember(note) { mutableStateOf(note.body) }
-        if (!confirmDeleteNote) {
-            AlertDialog(
-                onDismissRequest = { editingNote = null },
-                title = { Text("第 ${floorNo(note.from)}–${floorNo(note.to)} 楼") },
-                text = {
-                    OutlinedTextField(
-                        text, { text = it },
-                        label = { Text("纪要内容") },
-                        minLines = 4, maxLines = 10,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { pendingNote = Pair<PanelLine.Note, String?>(note, text.trim()) }) { Text("保存") }
-                },
-                dismissButton = {
-                    androidx.compose.foundation.layout.Row {
-                        TextButton(onClick = { editingNote = null }) { Text("取消") }
-                        TextButton(onClick = { confirmDeleteNote = true }) { Text("删除") }
-                    }
-                },
-            )
-        } else {
-            AlertDialog(
-                onDismissRequest = { confirmDeleteNote = false },
-                title = { Text("删除这一条纪要？") },
-                text = { Text("删除后不能恢复。") },
-                confirmButton = {
-                    TextButton(onClick = { pendingNote = Pair<PanelLine.Note, String?>(note, null) }) { Text("删除") }
-                },
-                dismissButton = { TextButton(onClick = { confirmDeleteNote = false }) { Text("返回") } },
-            )
-        }
+        AlertDialog(
+            onDismissRequest = { editingNote = null },
+            title = { Text("第 ${floorNo(note.from)}–${floorNo(note.to)} 楼") },
+            text = {
+                OutlinedTextField(
+                    text, { text = it },
+                    label = { Text("纪要内容") },
+                    minLines = 4, maxLines = 10,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                )
+            },
+            confirmButton = { TextButton(onClick = { pendingNote = note to text.trim() }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editingNote = null }) { Text("取消") } },
+        )
     }
 
     // 变量区：点值 → 输入 → 保存。走 ChatEngine.setVariables（type=message, queue = false），生成中会明确拒绝。
@@ -488,9 +457,6 @@ private fun paragraphs(text: String, size: Int = 110): List<String> = text.lines
     }
 }
 
-/** 卡片视图先露几个字段；其余折起来。 */
-private const val FIELDS_SHOWN = 3
-
 @Composable
 private fun CardTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int) -> Unit) {
     val tones = LocalTones.current
@@ -530,12 +496,8 @@ private fun CardTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int)
                     )
                 }
                 HorizontalDivider(color = tones.rule)
-                // 一张卡不摊开所有字段：六个字段铺满一整屏，翻一次只看得到一个人。
-                // 先露前三个（名字、状态这类最常看的），其余折进「还有 N 项」，要看再点开。
-                // 只有一行的表（主角状态这类）没有「翻一屏只看一个人」的问题，直接摊开，省一次点。
-                val open = remember(index, tab.rows.size) { mutableStateOf(tab.rows.size == 1) }
-                val shown = if (open.value) tab.columns.indices.toList() else tab.columns.indices.take(FIELDS_SHOWN)
-                shown.forEach { ci ->
+                // 所有字段一次摊开：折起来就看不到后半张卡，也不好逐列点改。
+                tab.columns.indices.forEach { ci ->
                     val col = tab.columns[ci]
                     val value = cells.getOrElse(ci) { "" }
                     Column(
@@ -548,13 +510,6 @@ private fun CardTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int)
                         Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
-                val rest = tab.columns.size - FIELDS_SHOWN
-                if (rest > 0) Text(
-                    if (open.value) "收起" else "还有 $rest 项",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open.value = !open.value }.padding(vertical = 4.dp, horizontal = 4.dp),
-                )
             }
         }
     }

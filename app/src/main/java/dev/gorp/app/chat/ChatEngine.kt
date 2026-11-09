@@ -51,6 +51,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -920,6 +922,13 @@ class ChatEngine(
                 }
                 afterReply(chatId, chat.cardId, card, replied)
                 state.update { it - chatId }
+                // 一轮的正文、变量、表、插图都齐了再自动验收：报告不弹给人看，查出不一致就自己重做。
+                // 另起一个兄弟任务等主任务收尾——修复要占用同一个对话任务槽，在还活着的主任务里跑会 join 自己。
+                val self = currentCoroutineContext()[Job]
+                scope.launch {
+                    self?.join()
+                    autoAudit(chatId, replied)
+                }
             } catch (e: CancellationException) {
                 // 停止：已经写出来的部分照样落楼（不结算变量，下一轮沿用之前的状态）。
                 withContext(NonCancellable) {
@@ -1218,9 +1227,17 @@ class ChatEngine(
     }
 
     /**
+     * 最近一次验收报告（按楼记）：一轮结束后自动验收会写进来，手动打开面板先看它，不再白烧一次请求。
+     * 只留最后一楼：更早的报告跟不上后来的重填 / 重算，看了反而误导。
+     */
+    @Volatile
+    private var lastAudit: Pair<Long, Audit.Report>? = null
+
+    fun cachedAudit(messageId: Long): Audit.Report? = lastAudit?.takeIf { it.first == messageId }?.second
+
+    /**
      * 验收：这一楼的正文、变量、记录表、插图都产出之后，单独读一遍，看四样对不对得上。
-     * 只读，不给写工具；报告里的动作由玩家自己点（[refillTables] / [recomputeAfterEdit] / [redraw]），
-     * 自动修容易一趟趟来回改，所以这里只报告。用评审那套模型：同一双眼睛，不再多开一个阶段设置。
+     * 只读，不给写工具；报告交给 [autoAudit] 自动执行，面板只是回看。用评审那套模型：同一双眼睛，不再多开一个阶段设置。
      */
     suspend fun audit(chatId: String, messageId: Long): Audit.Report {
         val chat = chats.get(chatId) ?: throw IllegalStateException("对话不存在")
@@ -1239,7 +1256,40 @@ class ChatEngine(
         val data = remembered.tables.lastOrNull { it.at <= messageId }?.data ?: remembered.tablesBefore(messageId)
         val images = imagesAt(chatId, messageId).filter { it.done }
             .map { "锚在「${it.anchor.orEmpty().take(30)}」：${it.prompt.take(160)}" }
-        return Audit.parse(ask(config, Audit.prompt(story, stat, Sheets.forUpdate(sheets(chat.cardId), data), images)))
+        val report = Audit.parse(ask(config, Audit.prompt(story, stat, Sheets.forUpdate(sheets(chat.cardId), data), images)))
+        lastAudit = messageId to report
+        return report
+    }
+
+    /**
+     * 一轮结束后的自动验收：不弹面板、不给人看，读完报告就按里面的动作自己重做。
+     * 只做一轮、不再验第二次——来回修容易越改越偏；失败只记日志，正文和已落楼的表都不动。
+     * 重跑的是已经验证过的 [refillTables] / [recomputeAfterEdit] / [redraw]，不让验收模型直接握写工具。
+     */
+    private suspend fun autoAudit(chatId: String, replyId: Long) {
+        try {
+            // 插图是异步画的：等它落定再读，最多等 45 秒；等不到就按「没有图」跳过这一段。
+            for (i in 0 until 15) {
+                if (imagesAt(chatId, replyId).none { it.status == Record.PENDING }) break
+                delay(3000)
+            }
+            val report = audit(chatId, replyId)
+            val fixes = report.actions.mapNotNull { it.fix }.toSet()
+            Log.i(TAG, "自动验收：${report.score} 分，${report.issues.size} 处，重做 $fixes")
+            if (fixes.isEmpty()) return
+            val last = messages.all(chatId).lastOrNull()?.id == replyId
+            // 重画先提交：后面的重填 / 重算会占用对话任务槽，之后再调 redraw 会被 launchSide 挡掉。
+            if (Audit.Fix.Image in fixes) imagesAt(chatId, replyId).filter { it.done }.forEach { redraw(chatId, it, null) }
+            // 重算状态会连带重填表，别再单独重填一次；两者都只允许最后一楼（中间楼会被明确拒绝）。
+            if (last && Audit.Fix.Variables in fixes) recomputeAfterEdit(chatId, replyId)
+            else if (last && Audit.Fix.Tables in fixes) {
+                refillTables(chatId, replyId, report.issues.take(3).joinToString("；").ifBlank { null })
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "自动验收失败", e)
+        }
     }
 
     /**
@@ -1277,7 +1327,7 @@ class ChatEngine(
                 stageSkills(StagePresets.SUMMARY, setup.summary),
             )
             val reply = stageAsk(chatId, "重算纪要表", model(setup, setup.summary), prompt, books(chatId, card, setup, history, sheets(chat.cardId)))
-            writePeriodic(chatId, alive.toSet(), target, periodic, data, reply)
+            writePeriodic(chatId, alive.toSet(), target, periodic, data, reply, last.text)
             bumpTables()
         }
     }
@@ -1310,17 +1360,65 @@ class ChatEngine(
         val reply = stageAsk(chatId, "总结", model(setup, setup.summary), prompt, books)
         val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
         withContext(Dispatchers.IO) { memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text)) }
-        writePeriodic(chatId, alive, replyId, periodic, data, reply)
+        writePeriodic(chatId, alive, replyId, periodic, data, reply, text)
     }
 
-    /** 把回复里的 <tableEdit> SQL 只应用到周期表并存成 [replyId] 楼的快照；不写摘要文字。 */
-    private suspend fun writePeriodic(chatId: String, alive: Set<Long>, replyId: Long, periodic: List<Sheet>, data: TableData, reply: String) {
+    /**
+     * 把总结结果应用到期表并存成 [replyId] 楼的快照。摘要文字另存 [MemoryStore.Summary]，这里只写表。
+     * 纪要表四列的功能是定式（编码索引 / 时间跨度 / 概览 / 纪要），不能改列或放宽约束来迁就模型：
+     * 模型给的 SQL 没写、或没过 CHECK 时，程序按这四列各自的功能补一行，保证「摘要」在表格里看得到。
+     */
+    private suspend fun writePeriodic(chatId: String, alive: Set<Long>, replyId: Long, periodic: List<Sheet>, data: TableData, reply: String, text: String) {
         if (periodic.isEmpty()) return
-        val sql = Sheets.extract(reply) ?: return
-        val applied = TableSql.apply(periodic, data, sql)
+        var applied = TableSql.apply(periodic, data, Sheets.extract(reply).orEmpty())
+        val table = periodic.firstOrNull { sheet ->
+            runCatching { sheet.schema.columns.map { it.name }.containsAll(ChronicleRow.COLUMNS) }.getOrDefault(false)
+        }
+        if (table != null) {
+            val name = table.schema.table
+            if (applied.data[name].orEmpty().size <= data[name].orEmpty().size) {
+                ChronicleRow.sql(table, applied.data, text)?.let { fallback ->
+                    applied = TableSql.apply(periodic, applied.data, fallback)
+                }
+            }
+        }
         applied.failures.forEach { Log.w(TAG, "纪要表：$it") }
         applied.warnings.forEach { Log.w(TAG, "纪要表建表：$it") }
         withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data)) }
+    }
+
+    /** 纪要表一行该怎么填：只认默认模板那四列，按列的固定功能造 SQL，不碰列定义和 CHECK。 */
+    internal object ChronicleRow {
+        val COLUMNS = listOf("code_index", "time_span", "summary", "chronicle_text")
+        private val TIME = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")
+        private val CODE = Regex("""AM(\d{4})""")
+
+        fun sql(sheet: Sheet, data: TableData, text: String): String? {
+            if (!sheet.schema.columns.map { it.name }.containsAll(COLUMNS)) return null
+            val table = sheet.schema.table
+            val rows = data[table].orEmpty()
+            val now = data["global_state"]?.firstOrNull()?.get("cur_time")?.trim()?.takeIf(TIME::matches) ?: return null
+            // 起点接上一条纪要的结束时间；没有上一条就用当前时间，格式仍按列约束。
+            val from = rows.lastOrNull()?.get("time_span")?.substringAfter("~")?.trim()?.takeIf(TIME::matches) ?: now
+            val body = if (text.length <= 500) text else {
+                val cut = text.take(500)
+                val end = cut.lastIndexOfAny(charArrayOf('。', '！', '？', '…'))
+                if (end >= 100) cut.take(end + 1) else cut
+            }
+            if (body.length < 100) return null // 纪要列要求 100-500 字，不编字凑数
+            // 概览是常驻索引：30 字要断在句读上，硬切会把「雨水漫过旧」这种半句话注进索引。
+            val cut = body.take(30)
+            val stop = cut.lastIndexOfAny(charArrayOf('。', '！', '？', '…', '，', '；', '：'))
+            val summary = (if (stop >= 10) cut.take(stop).trimEnd('，', '；', '：') else cut.trimEnd())
+                .ifBlank { cut }
+            val number = rows.mapNotNull { CODE.find(it["code_index"].orEmpty())?.groupValues?.get(1)?.toIntOrNull() }
+                .maxOrNull()?.plus(1) ?: 1
+            if (number > 9999) return null
+            fun esc(value: String) = value.replace("'", "''")
+            val code = "AM" + number.toString().padStart(4, '0')
+            val columns = listOf(code, "$from ~ $now", summary, body).joinToString(", ") { "'${esc(it)}'" }
+            return "INSERT INTO $table (code_index, time_span, summary, chronicle_text) VALUES ($columns);"
+        }
     }
 
     /** 剧本进度面板：剧本名、全文和当前位置。 */

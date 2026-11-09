@@ -356,7 +356,7 @@ class InitFlow(
                 describe = { "改阶段要求：${it.optString("field")}" }, cached = false,
             ) { args -> apply("阶段要求 ${args.string("field")}", JsonObject(mapOf("guidance" to JsonObject(mapOf(args.string("field") to JsonPrimitive(args.string("text"))))))) },
             tool(
-                "edit_sheet", "改一张记录表或新增一张：给整张表的 JSON（name、ddl、note、examples、periodic、keyed、index，同记录表那步），按 name 替换或新增。",
+                "edit_sheet", "只改已有的非核心表，不能新增，也不能改主角/角色/全局/纪要/建议表：给整张表的 JSON（name、ddl、note、examples、periodic、keyed、index，同记录表那步），按 name 替换。",
                 mapOf("sheet" to ("string" to "整张表的 JSON 对象")),
                 describe = { "改记录表" }, cached = false,
             ) { args -> val sheet = single(payload(args, "sheet")); apply("记录表 " + ((sheet["name"] as? JsonPrimitive)?.contentOrNull ?: "?"), JsonObject(mapOf("sheets" to JsonArray(listOf(sheet))))) },

@@ -31,18 +31,45 @@ class WorkbenchTest {
 
     @Test
     fun sheetsPlanThenEachTable() {
-        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力"}]"""), base)
-        assertThrows(IllegalArgumentException::class.java) { Workbench.sheetPlan(Workbench.parseJson("""[{"name":"地点","action":"edit"}]"""), base) }
+        // 有模板时只能 keep / edit / drop：初始化不许凭空加表。
+        val noNew = assertThrows(IllegalArgumentException::class.java) {
+            Workbench.sheetPlan(Workbench.parseJson("""[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力"}]"""), base)
+        }
+        assertTrue("不许 new" in noNew.message!!)
+        // 核心表（人物）连 edit 都不给；换成非核心表测 edit 的解析与替换。
+        val frozen = assertThrows(IllegalArgumentException::class.java) {
+            Workbench.sheetPlan(Workbench.parseJson("""[{"name":"人物","action":"edit"}]"""), base)
+        }
+        assertTrue("只能 keep 原样" in frozen.message!!)
+        val editable = listOf(Sheet("任务表", "CREATE TABLE quests (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT NOT NULL -- 任务名称\n);"))
+        val plan = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"任务表","action":"edit"}]"""), editable)
+        assertThrows(IllegalArgumentException::class.java) { Workbench.sheetPlan(Workbench.parseJson("""[{"name":"地点","action":"edit"}]"""), editable) }
         val state = Workbench.sheet(
             Workbench.parseJson("""{"name":"别名","ddl":"CREATE TABLE state (\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号\n  hp INTEGER NOT NULL -- 体力\n);","note":"一行"}"""),
-            "状态",
+            "任务表",
         )
-        assertEquals("状态", state.name)
+        assertEquals("任务表", state.name)
         assertEquals(1, state.schema.maxRows)
         assertThrows(IllegalArgumentException::class.java) { Workbench.sheet(Workbench.parseJson("""{"name":"坏表","ddl":"随便写"}"""), "坏表") }
-        val sheets = Workbench.assemble(plan, base, mapOf("状态" to state))
-        assertEquals(listOf("人物", "状态"), sheets.map { it.name })
-        assertThrows(IllegalArgumentException::class.java) { Workbench.assemble(plan, base, mapOf("状态" to base[0].copy(name = "状态"))) }
+        val sheets = Workbench.assemble(plan, editable, mapOf("任务表" to state))
+        assertEquals(listOf("任务表"), sheets.map { it.name })
+        assertEquals(1, sheets[0].schema.maxRows)
+    }
+
+    @Test
+    fun templateOnlyShrinksAndSummaryStaysFrozen() {
+        // 没模板才允许 new 从零建；纪要表四列的功能、约束、note、periodic 一律冻结，连 edit 都不给。
+        val fromScratch = Workbench.sheetPlan(Workbench.parseJson("""[{"name":"人物","action":"new","why":"体力"}]"""), emptyList())
+        assertEquals(listOf("new"), fromScratch.map { it.action })
+        val summary = Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  summary TEXT NOT NULL -- 概览\n);", periodic = true)
+        val ddl = """{"name":"纪要表","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), summary.ddl)},"note":"按时间追加"}"""
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            Workbench.design(Workbench.parseJson("""[{"name":"纪要表","action":"edit","sheet":$ddl}]"""), listOf(summary))
+        }
+        assertTrue("只能 keep 原样" in error.message!!)
+        val kept = Workbench.design(Workbench.parseJson("""[{"name":"纪要表","action":"keep"}]"""), listOf(summary))
+        assertEquals(summary.ddl, kept.second.single().ddl)
+        assertTrue(kept.second.single().periodic)
     }
 
     @Test
@@ -240,15 +267,28 @@ class WorkbenchTest {
 
     @Test
     fun sheetsDesignedInOneReply() {
-        val reply = """[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力","sheet":{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}}]"""
+        val reply = """[{"name":"人物","action":"keep"}]"""
         val (plan, sheets) = Workbench.design(Workbench.parseJson(reply), base)
-        assertEquals(listOf("keep", "new"), plan.map { it.action })
-        assertEquals(listOf("人物", "状态"), sheets.map { it.name })
-        // 建表语句不合法、漏了 sheet：错误一起交回去改。
-        val bad = """[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":"people 表：名字"}},{"name":"状态","action":"new"}]"""
-        val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), base) }
+        assertEquals(listOf("keep"), plan.map { it.action })
+        assertEquals(listOf("人物"), sheets.map { it.name })
+        // 有模板时 new 会被挡回去。
+        val noNew = assertThrows(IllegalArgumentException::class.java) {
+            Workbench.design(Workbench.parseJson("""[{"name":"人物","action":"keep"},{"name":"状态","action":"new","why":"体力","sheet":{"name":"状态","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}}]"""), base)
+        }
+        assertTrue("不许 new" in noNew.message!!)
+        // 核心表 edit 也被挡回去。
+        val frozen = assertThrows(IllegalArgumentException::class.java) {
+            Workbench.design(Workbench.parseJson("""[{"name":"人物","action":"edit","sheet":{"name":"人物","ddl":${Json.encodeToString(kotlinx.serialization.serializer<String>(), ddl)},"note":"一行"}}]"""), base)
+        }
+        assertTrue("只能 keep 原样" in frozen.message!!)
+        // 非核心表：建表语句不合法、漏了 sheet，错误一起交回去改。
+        val editable = listOf(Sheet("任务表", "CREATE TABLE quests (\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT NOT NULL -- 任务名称\n);"))
+        val bad = """[{"name":"任务表","action":"edit","sheet":{"name":"任务表","ddl":"people 表：名字"}}]"""
+        val error = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson(bad), editable) }
         // 缺 row_id 由程序补，不再算错（见 WorkbenchFixTest）；不是建表语句照样报。
-        assertTrue(error.message, "建表语句" in error.message!! && "要带 sheet" in error.message!!)
+        assertTrue(error.message, "建表语句" in error.message!!)
+        val missing = assertThrows(IllegalArgumentException::class.java) { Workbench.design(Workbench.parseJson("""[{"name":"任务表","action":"edit"}]"""), editable) }
+        assertTrue("要带 sheet" in missing.message!!)
     }
 
     @Test

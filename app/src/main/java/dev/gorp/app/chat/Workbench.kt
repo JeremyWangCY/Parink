@@ -943,12 +943,12 @@ class Workbench(
             append("一次设计好这张卡的全部记录表。记录表由后台每轮用 SQL 更新，用来跟踪正文里会变的状态。\n")
             if (base.isNotEmpty()) {
                 append(
-                    "下面是用户选用的模板（比如一整套大表格预设）。这些表是他自己调过的，优先级最高：逐张默认 keep 原样保留，一般不删。只有下面两种情况才动：\n" +
+                    "下面是用户选用的模板（比如一整套大表格预设）。这些表是他自己调过的，优先级最高，**只能做减法**：逐张默认 keep 原样保留，不许 new 加表，也不许给任何表加列。只有下面两种情况才动：\n" +
                         "- 这张卡自带变量系统（MVU 之类）或别的机制，已经跟踪了这张表的一部分状态（比如变量里已经有技能）：用 edit 只删掉被覆盖的那几列，其余列原样留着；整张都被覆盖了才 drop，why 写明被哪个变量或机制覆盖；\n" +
                         "- 两张表记的其实是同一件事：edit 合并成一张，另一张 drop，why 写明合并进了哪张。\n" +
-                        "主角信息表、重要角色表（以及其他记人物的表）、全局数据表、纪要表、建议表（检定建议、选项）绝对不能 drop：就算变量覆盖了一部分，也只能 edit 删掉那几列。\n" +
+                        "主角信息表、重要角色表（以及其他记人物的表）、全局数据表、纪要表、建议表（检定建议、选项）一律 keep 原样：一张都不能 drop，也不能 edit。纪要表那几列各有固定用途——编码索引供 <recall> 按 AM0001 回查、时间跨度按格式校验、概览做常驻索引、纪要正文有字数约束，改列名、改 CHECK、改 note、改 periodic / keyed / index 都会让召回和总结接不上；候选行动表的列和行数也由程序写。变量覆盖了其中一部分也不许改这几张表。\n" +
                         "其他表 drop 的 why 不说明被变量或别的表覆盖会被退回；一次最多 drop 模板的三分之一。\n" +
-                        "除此之外不要 drop，也不要顺手改列名或整张重写：改了接不上已经按模板填进去的内容，玩家的表也就白调了。缺的状态用 new 加表。\n\n【模板】\n",
+                        "除此之外不要 drop，也不要顺手改列名或整张重写：改了接不上已经按模板填进去的内容，玩家的表也就白调了。缺的状态也不加表，就在现有的表里记。\n\n【模板】\n",
                 )
                 base.forEach { sheet -> append(json.encodeToString(Sheet.serializer(), sheet)).append('\n') }
             } else {
@@ -958,13 +958,12 @@ class Workbench(
                 """
 edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则（纯文字，不要放 EJS 或 `{[sql …]}` 之外的脚本；需要按变量判断时用一句话写清变量路径）；examples 写 1-3 条 SQL 示例；
 periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
-模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表永远保留，不能 drop；候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；本卡要改就 edit 它的 note，只补本卡的口吻和属性名，列不要动。
+模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表一律 keep，不能 drop 也不能 edit：候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；纪要表四列的功能、约束和 note 都是定式，改一处就断召回。
 候选行动的条数、方向、检定分配是程序写在检定建议表 note 开头的${Checks.RULES_HEAD}一段，行数上限也由程序改成 ${Checks.COUNT}，这些你都不用写，也不要改。
-模板里没有这两张时才补：检定建议表 ${Checks.COUNT} 行（CHECK(row_id BETWEEN 1 AND ${Checks.COUNT})），一列 12-60 字的展示文本（每行一条下一步的可能：自己做，或者外面突然发生的事）、一列骰子命令（只判主角写「检定 <属性> 难度=<难度>」，判别人时写「检定 <角色> <属性> 难度=<难度>」，不需要检定的写「无」）；
-纪要表 periodic=true、按时间追加、一条 100-500 字。
+模板里没有的表一律不补：不许 new，也不许把缺的检定建议表、纪要表另建一张。
 拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
-只输出 JSON 数组，每张表一项，why 一句话：
-[{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"new","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
+只输出 JSON 数组，模板里每张表一项，why 一句话；有模板时 action 只能是 keep / edit / drop：
+[{"name":"人物","action":"keep","why":"…"},{"name":"状态","action":"edit","why":"…","sheet":{"name":"状态","ddl":"…","note":"…","examples":"…","periodic":false,"keyed":false,"index":[]}}]
 """,
             )
         }
@@ -1038,7 +1037,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
                 """
 用工具逐项改，每次调用只改一项，程序当场校验：过了就套上，不过只把这一项的原因交回来，改好再调。
 - edit_guide：改一段阶段要求（plan / write / update / summary / review，给整段）；
-- edit_sheet：改一张表或新增一张（给整张表的 JSON，同记录表那步的格式，按 name 替换或新增）；
+- edit_sheet：只改已有的非核心表，不能新增表，也不能改主角/角色/全局/纪要/建议表（给整张表的 JSON，按 name 替换）；
 - edit_entry：改、关或新增一条世界书（同世界书那步的一条决定；序号按改后的书算，同一条的字段会和之前的改动合并）；
 - edit_regex：改、删或新增一条正则（同正则那步的一条决定；序号按回修前的正则算）；
 - edit_tune：改预设调整（文风、互斥组、人称、思考块，只写要改的项；id 见可选项，程序会让每组恰好开一个、正则跟着开关）；
@@ -1115,7 +1114,16 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
                         rejected += Rejected("记录表", name, "表名 ${sheet.schema.table} 和别的表重复"); return@forEachIndexed
                     }
                     val at = sheets.indexOfFirst { it.name == name }
-                    if (at >= 0) sheets[at] = sheet else sheets += sheet
+                    // 初始化不许加表：已经定下表的那些回修只能改已有的表，新增的一律退回。
+                    // run.sheets 为 null 表示还沿用模板（模板内容不在这里），这时按 name 覆盖，不算凭空加表。
+                    if (at < 0 && run.sheets != null) { rejected += Rejected("记录表", name, "没有这张表，初始化不能新增表"); return@forEachIndexed }
+                    if (at >= 0) {
+                        // 核心表整张冻结，回修也不给改：纪要表四列的功能是定式，改一处就断召回。
+                        if (mustKeep(sheets[at])) {
+                            rejected += Rejected("记录表", name, "核心表只能 keep 原样，不能改"); return@forEachIndexed
+                        }
+                        sheets[at] = sheet
+                    } else sheets += sheet
                     done += name
                 }
                 if (done.isNotEmpty()) {
@@ -1617,7 +1625,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
         fun describe(contract: Contract) = "【改造契约】\n目标：${contract.goal}\n红线：\n" +
             contract.keep.joinToString("\n") { "- $it" } + "\n验收：\n" + contract.accept.joinToString("\n") { "- $it" }
 
-        /** 规划：keep / edit / drop 只能指模板里有的表，new 不能和模板重名；至少留一张。 */
+        /** 规划：有模板时只能 keep / edit / drop（不许 new 加表）；没模板才允许 new 从零建。至少留一张。 */
         fun sheetPlan(element: JsonElement, base: List<Sheet>): List<SheetPlan> {
             val items = element as? JsonArray ?: throw IllegalArgumentException("应是 JSON 数组")
             val plan = items.map { json.decodeFromJsonElement(SheetPlan.serializer(), it) }
@@ -1627,11 +1635,16 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 val kept = base.firstOrNull { it.name == item.name }?.let(::mustKeep) == true
                 when (item.action) {
                     "keep", "edit", "drop" -> if (item.name !in names) errors += "模板里没有表「${item.name}」，新表用 new"
-                    "new" -> if (item.name in names) errors += "「${item.name}」模板里已有，用 keep 或 edit"
+                    "new" -> when {
+                        base.isNotEmpty() -> errors += "有模板时不许 new 加表：缺的状态在现有表里记"
+                        item.name in names -> errors += "「${item.name}」模板里已有，用 keep 或 edit"
+                    }
                     else -> errors += "「${item.name}」的 action 只能是 keep/edit/drop/new"
                 }
-                if (item.action == "drop" && kept) {
-                    errors += "「${item.name}」是主角/重要角色、全局数据、纪要或建议表，不能 drop；被变量覆盖的部分用 edit 删掉那几列"
+                // 核心表整张冻结：纪要表那几列（编码索引 / 时间跨度 / 概览 / 纪要）和 note、periodic、keyed、index
+                // 都被召回、总结、候选行动按名字和约束读，改任何一处都会接不上。连 edit 都不给。
+                if (kept && item.action != "keep") {
+                    errors += "「${item.name}」是主角/重要角色、全局数据、纪要或建议表，只能 keep 原样，不能 ${item.action}"
                 } else if (item.action == "drop" && item.name in names && !coveredReason(item.why)) {
                     errors += "「${item.name}」是用户模板里的表，drop 要在 why 里写明被哪个变量或哪张表覆盖了；没被覆盖就 keep"
                 }

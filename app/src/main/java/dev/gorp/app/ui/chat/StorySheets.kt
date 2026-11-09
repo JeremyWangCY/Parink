@@ -150,8 +150,8 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
 }
 
 /**
- * 验收：正文、变量、记录表、插图都产出之后单独读一遍，找出四样对不上的地方。
- * 只报告，重做由玩家点（重填表 / 重算状态 / 重画插图）——自动修容易一趟趟来回改。
+ * 验收回看：一轮结束后引擎已经自动验过并按报告重做，这里直接显示那份报告，不再弹给玩家打断。
+ * 想复核点「重新验收」；面板里的重做按钮是手动补一次，不是主流程。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -165,12 +165,13 @@ fun AuditSheet(chatId: String, messageId: Long, last: Boolean, onDismiss: () -> 
     var fixing by remember { mutableStateOf<Int?>(null) }
     var submitted by remember { mutableStateOf(emptySet<Int>()) }
     var attempt by remember { mutableStateOf(0) }
-    // 打开就跑一次：点「验收」本来就是要看结果，不再让人多点一下。
+    // 一轮结束后已经自动验过：先看那份报告，不重复烧一次请求；「重新验收」才再跑。
     LaunchedEffect(attempt) {
         running = true
         error = null
         try {
-            report = app.chats.audit(chatId, messageId)
+            report = (if (attempt == 0) app.chats.cachedAudit(messageId) else null)
+                ?: app.chats.audit(chatId, messageId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

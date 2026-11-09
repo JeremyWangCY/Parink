@@ -129,10 +129,15 @@ class StageGuideTest {
             }
             assertTrue(error.message!!, "不能 drop" in error.message!!)
         }
-        // 被变量覆盖的那几列用 edit 删掉是允许的。
-        val edited = plan("""[{"name":"主角表","action":"edit","why":"MVU 里已有技能，删掉技能列"}]""")
-        assertEquals("edit", edited.first { it.name == "主角表" }.action)
-        assertEquals(template.size, edited.size)
+        // 核心表整张冻结：连「被变量覆盖，删掉那几列」的 edit 也不给——纪要表几列的功能是定式。
+        val edited = assertThrows(IllegalArgumentException::class.java) {
+            plan("""[{"name":"主角表","action":"edit","why":"MVU 里已有技能，删掉技能列"}]""")
+        }
+        assertTrue("只能 keep 原样" in edited.message!!)
+        // 非核心表照旧可以 edit 删列、drop，模板里没提到的按 keep 补齐。
+        val normal = plan("""[{"name":"天气","action":"edit","why":"MVU 里已有天气"}]""")
+        assertEquals("edit", normal.first { it.name == "天气" }.action)
+        assertEquals(template.size, normal.size)
     }
 
     @Test
@@ -153,7 +158,10 @@ class StageGuideTest {
         assertTrue("主角信息表、重要角色表" in task)
         assertTrue("全局数据表" in task)
         assertTrue("三分之一" in task)
-        assertTrue("edit 删掉那几列" in task)
+        // 核心表一律 keep 原样，连 edit 都不给（纪要表几列功能固定）。
+        assertTrue("一律 keep 原样" in task)
+        assertTrue("不能 edit" in task)
+        assertTrue("不许 new 加表" in task)
     }
 
     private val card = CharacterCard.from(

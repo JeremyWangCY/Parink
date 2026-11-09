@@ -92,7 +92,6 @@ import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.TipsAndUpdates
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
@@ -217,8 +216,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     var more by remember { mutableStateOf(false) }
     var toolbox by remember { mutableStateOf(false) }
     var rolling by remember { mutableStateOf(false) }
-    /** ⋮ 里打开的状态面板：摘要，或变量和表格。内容型面板走整页，不再塞底部弹层。 */
-    var peeking by remember { mutableStateOf<String?>(null) }
+    /** ⋮ 里打开的状态面板：摘要、变量、记录表都在同一页里切页签。内容型面板走整页，不塞底部弹层。 */
+    var peeking by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val listScope = rememberCoroutineScope()
     // 新的一楼、开始生成时滚到底（反向列表的 0 号）。
@@ -298,15 +297,10 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
     reviewing?.let { ReviewSheet(chatId, it.id) { reviewing = null } }
     auditing?.let { audit -> AuditSheet(chatId, audit.id, last = audit.id == messages.lastOrNull()?.id) { auditing = null } }
     planning?.let { PlanSheet(chatId, it.id) { planning = null } }
-    peeking?.let { section ->
+    if (peeking) {
         // 要看很多行的主内容用统一整页壳：没有小横条、不会下滑误退，表格有整屏宽度。
-        ContentPage(title = section, onClose = { peeking = null }) {
-            StatePanel(
-                chatId,
-                Modifier.fillMaxWidth().weight(1f),
-                summaries = section == "摘要",
-                state = section != "摘要",
-            )
+        ContentPage(title = "变量与表格", onClose = { peeking = false }) {
+            StatePanel(chatId, Modifier.fillMaxWidth().weight(1f), embedded = true)
         }
     }
     if (reading) ScriptSheet(chatId) { reading = false }
@@ -363,8 +357,7 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
                         // 十三项一列排下来，靠图标分不出类。按「看内容 / 读法 / 排查 / 带走 / 结构」分五段，
                         // 段间压一条发丝线——眼睛先落到段，再落到项，不用逐条念。
                         DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = Radius.md) {
-                            DropdownMenuItem(text = { Text("摘要") }, leadingIcon = { Icon(Icons.Outlined.Summarize, null) }, onClick = { more = false; peeking = "摘要" })
-                            DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = "变量与表格" })
+                            DropdownMenuItem(text = { Text("变量与表格") }, leadingIcon = { Icon(Icons.Outlined.TableChart, null) }, onClick = { more = false; peeking = true })
                             DropdownMenuItem(text = { Text("提示词") }, leadingIcon = { Icon(Icons.Outlined.Insights, null) }, onClick = { more = false; model.openInspector() })
                             DropdownMenuItem(text = { Text("插图库") }, leadingIcon = { Icon(Icons.Outlined.Image, null) }, onClick = { more = false; chatGallery = true })
                             MenuRule()
