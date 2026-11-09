@@ -151,4 +151,19 @@ class BackupTest {
         val error = assertThrows(IOException::class.java) { Backup.unpack(ByteArrayInputStream(zip), temp.newFolder("cache3"), 2) }
         assertTrue(error.message!!.contains("不是 GoRP 的备份"))
     }
+
+    /** 传到一半断掉：报中文「不完整」，不是 `unexpected end of stream`。 */
+    @Test fun truncatedBackupIsRefusedInChinese() {
+        val full = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("gorp-backup.json")); z.write("""{"version":2,"dbVersion":2}""".toByteArray()); z.closeEntry()
+                z.putNextEntry(ZipEntry("databases/gorp.db")); z.write(sqlite(2, "x".repeat(4096))); z.closeEntry()
+            }
+        }.toByteArray()
+        val cut = full.copyOf(full.size / 2)
+        val cache = temp.newFolder("cache4")
+        val error = assertThrows(IOException::class.java) { Backup.unpack(ByteArrayInputStream(cut), cache, 2) }
+        assertTrue(error.message!!.contains("不完整"))
+        assertFalse(File(cache, "restore").exists())
+    }
 }

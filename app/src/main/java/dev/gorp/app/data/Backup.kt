@@ -7,12 +7,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -90,10 +92,22 @@ object Backup {
         try {
             val root = staging.canonicalPath + File.separator
             ZipInputStream(input.buffered()).use { zip ->
-                generateSequence { zip.nextEntry }.forEach { entry ->
-                    val target = File(staging, entry.name)
-                    if (!target.canonicalPath.startsWith(root)) throw IOException("备份文件不对：里面有跑出目录的路径")
-                    if (entry.isDirectory) target.mkdirs() else { target.parentFile?.mkdirs(); target.outputStream().use { zip.copyTo(it) } }
+                try {
+                    generateSequence { zip.nextEntry }.forEach { entry ->
+                        val target = File(staging, entry.name)
+                        if (!target.canonicalPath.startsWith(root)) throw IOException("备份文件不对：里面有跑出目录的路径")
+                        if (entry.isDirectory) target.mkdirs() else { target.parentFile?.mkdirs(); target.outputStream().use { zip.copyTo(it) } }
+                    }
+                } catch (e: ZipException) {
+                    // 真机上 `../` 这类条目在解压时就被系统拒掉（SafeZipPathValidatorCallback），
+                    // 抛的是英文 ZipException，上面那条中文判断轮不到；其它解压错误（包坏了、没传完）也从这走。
+                    throw IOException(
+                        if (e.message?.contains("zip entry path") == true) "备份文件不对：里面有跑出目录的路径"
+                        else "备份文件坏了，重新导出一份再试",
+                    )
+                } catch (e: EOFException) {
+                    // 传到一半断掉：条目头在，内容不够。
+                    throw IOException("备份文件不完整（可能没传完），重新导出一份再试")
                 }
             }
             val markerFile = File(staging, MARKER)
