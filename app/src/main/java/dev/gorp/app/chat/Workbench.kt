@@ -532,6 +532,14 @@ class Workbench(
         state.update { it - cardId }
     }
 
+    /** 卡被删了：停掉还在跑的改造，清掉这份档案。对话跟着卡一起没了，不用再恢复首楼。 */
+    suspend fun forget(cardId: String) {
+        jobs.remove(cardId)?.cancelAndJoin()
+        withContext(Dispatchers.IO) { file(cardId).delete() }
+        runs.update { it - cardId }
+        state.update { it - cardId }
+    }
+
     private suspend fun step(cardId: String, step: Step) {
         currentCoroutineContext()[Meter]?.let { meter ->
             // 换步骤就把上一步的用量记一笔（同一步再进来时记的是累计值），不等整轮结束：中途被杀也留得下各步的数。

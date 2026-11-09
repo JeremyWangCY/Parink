@@ -219,6 +219,9 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
 
     fun delete(id: String) = viewModelScope.launch {
         close()
+        // 对话会跟着卡在库里级联删掉，可每一局自己的纪要、记忆、分支、插图是按对话 id 存的文件，
+        // 不跟着走。先按对话删一遍，再删卡，否则这些文件就没人认领了。
+        runCatching { engine.chatIds(id).forEach { engine.deleteChat(it) } }
         library.delete(id)
         withContext(Dispatchers.IO) {
             val app = getApplication<GoRPApp>()
@@ -226,6 +229,7 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
             // 只删卡文件和设置会留下孤儿档案——重新导入同一张卡还会把旧状态带回来。
             runCatching { app.profiles.delete(id) }
             app.setups.delete(id)
+            runCatching { app.workbench.forget(id) }
         }
     }
 

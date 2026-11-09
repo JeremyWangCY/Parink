@@ -157,6 +157,9 @@ class ChatEngine(
 
     fun observeChats(cardId: String) = chats.observeForCard(cardId)
     fun observeRecent() = chats.observeRecent()
+
+    /** 这张卡的对话 id。删卡要先按对话删各自的纪要、记忆、分支，光靠外层级联只会留下没人认领的文件。 */
+    suspend fun chatIds(cardId: String): List<String> = withContext(Dispatchers.IO) { chats.forCard(cardId).map { it.id } }
     fun observeMessages(chatId: String) = messages.observe(chatId)
 
     /** 界面只订阅尾巴：几千楼不再整表进内存。 */
