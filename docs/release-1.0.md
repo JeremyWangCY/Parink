@@ -24,7 +24,7 @@
 - 备份恢复的安全性
 - debug 包升级到 release 包时的签名断层
 
-前四件在基线之后已经落地：签名读 `GORP_KEYSTORE_*`、R8 与 `shrinkResources` 开、`proguard-rules.pro` 就位、`app/schemas/` 与 `DbMigrationTest` 入库、`CrashLog` 兜住未捕获异常、`Backup` 改成先解到 `cacheDir/restore` 校验再整体换入并比对库版本。**真正还挡着的只有签名断层（R3：老用户必须卸载重装，得靠整库备份过渡）和 R16 那次 release 包全流程回归。**
+前四件在基线之后已经落地：签名读 `GORP_KEYSTORE_*`、R8 与 `shrinkResources` 开、`proguard-rules.pro` 就位、`app/schemas/` 与 `DbMigrationTest` 入库、`CrashLog` 兜住未捕获异常、`Backup` 改成先解到 `cacheDir/restore` 校验再整体换入并比对库版本。**第五件（R3 签名断层）和 R16 那次 release 包全流程回归，11-10 上午也补完了**：自建了一个 RSA 4096 的 release keystore，出了一份签名包，卸载 debug 包 → 装 release → 恢复整库备份的过渡路径实测走通；release 包上的冷启动、卡片、对话、MVU 脚本、工作台、世界书、备份 / 日志 / 对话导出全部正常。细节见 7.25，剩下没覆盖的只有真实模型生成（`apiKey` 不进备份，要重填）和生图。
 
 ---
 
@@ -113,7 +113,7 @@ C 类剩下的：
 |---|---|---|---|---|
 | R1 | 版本号 | `app/build.gradle.kts:18-19`：`versionCode = 1`、`versionName = "0.1.0"` | 改 `1.0.0`，定 versionCode 规则（建议 `major*10000 + minor*100 + patch`，即 `10000`），之后只增不减 | 阻塞 → 已修 |
 | R2 | release 签名 | `build.gradle.kts:22-26` 的 release 块只有 `isMinifyEnabled = false`，没有 `signingConfigs`。CI 只出 debug 包（`.github/workflows/android.yml` 的 `assembleDebug`） | 加 `signingConfigs.release`，从环境变量或 CI Secrets 读 keystore（不入库），CI 加 `assembleRelease` 任务和产物 | 阻塞 → 已修 |
-| R3 | **debug → release 签名断层** | 现有安装都是 debug 签名，release 签名不同，系统不允许覆盖安装 | 升级只能卸载重装，会丢数据。要在更新日志和 README 写明「先在 设置 → 通用 导出整库备份，装 1.0 后恢复」，并实测这条路径（见 R8） | 阻塞 |
+| R3 | **debug → release 签名断层** | 现有安装都是 debug 签名，release 签名不同，系统不允许覆盖安装 | 升级只能卸载重装，会丢数据。要在更新日志和 README 写明「先在 设置 → 通用 导出整库备份，装 1.0 后恢复」，并实测这条路径（见 R8） | 阻塞 → 路径已实测走通（7.25），CHANGELOG 待补说明 |
 | R4 | R8 / minify | 关着。根目录 `build.gradle.kts` 用 AGP 8.7.3，模块里没有 `proguard-rules.pro` | 开 `isMinifyEnabled` + `isShrinkResources`，新建 `app/proguard-rules.pro`。至少 keep 三类：`ui/chat/CardFrame.kt:155` 的 `@JavascriptInterface` 方法（被混淆后卡页面的 JS 桥会整个失效）；kotlinx.serialization 的 `@Serializable` 类（插件已带规则，但 `chat/StateBundle.kt` 的私有段和各 Store 的 JSON 要回归一遍）；`androidx.javascriptengine` 的反射入口 | 阻塞 → 已修 |
 | R5 | 崩溃兜底与日志导出 | 全仓没有 `setDefaultUncaughtExceptionHandler`；日志只走 `Log.w`（例如 `ChatEngine.kt:735,941,972`）；没有导出入口。诊断（`chat/Debugger.kt`）只分析单楼 | 加崩溃记录：异常写进 `filesDir/crash/`，下次启动用 `Notice` 显示一行，带「复制」「导出」。另加一个环形日志缓冲（只留 GoRP 自己的 tag、脱敏），在 设置 → 通用 导出 | 阻塞 → 已修 |
 | R6 | 首次启动引导 | 对话页没配模型时有常驻提示（`ui/chat/ChatScreen.kt:391`，`Notice("模型未配置", "去设置")`）。卡库空时没有入口指引 | 卡库空态放两行动作：「导入角色卡」「配置模型」。不写教学文案，和 UI 约定一致 | 应修 → 已修 |
@@ -126,7 +126,7 @@ C 类剩下的：
 | R13 | 隐私说明 / Key 存储 | **Key 已本地加密**：`data/llm/ModelSettings.kt:351-378` 用 AndroidKeyStore 的 AES/GCM 存密钥，`:210` 存密文，`:339` 读时解密。生图 Key 也走 `ModelSettings`（`data/image/ImageSettings.kt:64-72`）。备份不含 Key。联网搜索免 Key，只发 GET，不碰内网（`data/web/Web.kt:12`） | 缺一份隐私说明（`docs/privacy.md` + App 内入口）：数据全在本机；网络只发往用户填的模型和生图地址，以及搜索时的 DuckDuckGo / Bing；卡片页面 WebView 跑卡自带脚本；不收集统计 | 应修 → 已修 |
 | R14 | 包体 | debug APK 21.3 MB（zip 后，run `42374574633`）。`material-icons-extended` 未裁剪是大头；assets 965 KB，zod 596 KB 最大 | 开 R8 + `shrinkResources` 后应明显下降。1.0 前在 CI 产物里记下 release 包体，写进更新日志 | 应修 |
 | R15 | 更新日志 | 没有 `CHANGELOG.md` | 新建，1.0.0 一节按「对话 / 初始化 / 世界书与记录表 / 插件 / 界面 / 已知问题」整理，写明 R3 的升级方式 | 阻塞 → 已修 |
-| R16 | 发布前回归 | 三次 e2e 都在模拟器上跑 debug 包；`70f39e2` 之后没再实测 | release 包（R8 开）跑第 1 组全流程：初始化 → 2 轮对话 → 分支 → 导出导入 → 整库备份恢复 → 升级覆盖安装（同签名） | 阻塞 |
+| R16 | 发布前回归 | 三次 e2e 都在模拟器上跑 debug 包；`70f39e2` 之后没再实测 | release 包（R8 开）跑第 1 组全流程：初始化 → 2 轮对话 → 分支 → 导出导入 → 整库备份恢复 → 升级覆盖安装（同签名） | 阻塞 → release 包已跑（7.25）：冷启动 / 卡片 / 对话 / MVU 脚本 / 工作台 / 世界书 / 备份 / 日志 / 对话导出全过；真实生成与同签名覆盖升级仍未跑 |
 
 ---
 
@@ -878,3 +878,19 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
 未验：恢复中途断电，以及 `install` 中途失败的回滚（只有 `BackupTest` 的注入用例）。
 
 **测试卡清理**（11-10 00:20）：上一版留的「场景天候」旧表没法就地改，直接删了阿芙拉这张旧卡（连两局对话），现在库里是 3 张卡 / 1 局 3 楼。删卡时发现按对话存的文件（纪要、记忆、分支、插图）和工作台档案没跟着走，另修（见 `CHANGELOG`）。
+
+### 7.25 release 签名落地，R3 断层与 R16 回归实测（2026-11-10 08:20–08:35）
+
+前几轮一直卡在两件事上：这台机器没有 keystore，`assembleRelease` 只能出 unsigned 包，装不上设备，于是 release 包的全流程回归和「debug → release 卸载重装」这条路都没法验。这轮自己建了一个。
+
+**密钥。** `rsa4096`、`validity 10000`（≈27 年，满足 Google 的 2033 线）、`PKCS12`、alias `gorp`，存放在仓库外的 `C:/Users/Laptop/.gorp-signing/gorp-release.jks`，密码与四个环境变量名写在同目录 `signing.env`。证书 `SHA-256: 77:46:7F:80:27:C9:1F:E2:56:C6:A0:08:0F:82:9A:EA:D1:E8:40:E2:D0:AC:05:B0:39:97:9A:CE:B1:EF:23:B1`，`apksigner verify` 与 `keytool -list` 两边一致。`canSign` 的四个变量一配齐，`:app:assembleRelease` 直接出签名包，2.9 MB。**这个文件丢了就再也签不出同一身份**，得单独备份。
+
+**断层过渡。** 卸载 debug 包前先导出整库备份（`GoRP-20261110-0019.zip`，10.68 MB / 29 条目 / 3 张卡），然后 `pm uninstall` → 装签名 release 包 → 冷启动（空库，正确显示「还没有角色卡 / 导入角色卡 / 配置模型」）→ 从备份恢复 → App 自己重启。3 张卡连封面、怪谈社 3 楼、工作台「已初始化」与上次初始化记录（7 步、用时 25m48s、验收修正 3 项未过重试 1 次）、世界书 37 条、预设 Izumi 47/168 全回来了。**R3 的路子走通了，代价是一次卸载重装 + 一份备份包。**
+
+**`apiKey` 是导备份时就抹掉的**，不是恢复时才清的（`shared_prefs/model.xml` 里就是空串），恢复后模型条目、服务商 `TokenRhythm`、上下文 1000k / 输出 16384 都在，标签显示「未填 Key」，要重填一次。这个设计是对的，只是每次换机都得重新输入。
+
+**R16 在 release 包（R8 + `shrinkResources` 开）上过的项目**：冷启动建库、卡库与封面、对话正文 / 候选行动 / 楼内工具栏、MVU 脚本（logcat 里 `[怪谈社监护脚本] ----- Turn Start -----` / `Turn End`，WebView 与 JS 桥没被裁）、工作台档案与初始化记录、世界书 37 条与过滤器、预设页、表格页、插件页（`smoke-test.js` 注册成「冒烟测试插件 1.0.0」）、整库备份导出（10.68 MB，与 debug 版差 3 字节）、日志导出（`0.2.0 (200)` / Android 15 / 无崩溃记录 / 无敏感字样）、对话导出 `怪谈社.jsonl`（5 条，SillyTavern 兼容格式，含 `gorp_state.floorIds`）、空 key 下点发送的失败提示「生成失败：先在设置里填好模型和 API Key」。设备 `adb reboot` 之后冷启动同样正常，数据完整。
+
+**没覆盖的**：真实模型生成（`apiKey` 被抹，没有可用 key）、生图（缺账号）、同签名覆盖升级（要另打一个 1.0.1 版本号）。
+
+**顺带记住一条**：release 包不可调试，`run-as` 直接报 `package not debuggable`，私有目录读不了。以后在设备上核对数据只有两条路——装 debug 包，或者让 App 自己导出备份再解开看。
