@@ -220,9 +220,4 @@ fun Modifier.fullScreenStatusPadding(): Modifier = composed {
     )
 }
 
-/** 旧的空状态，转调 [Blank]（compact）。新代码直接用 [Blank]；剩下的调用方改完后删掉这个函数。 */
-@Deprecated("空状态统一用 Blank", ReplaceWith("Blank(text, modifier, compact = true)"))
-@Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    Blank(text, modifier, compact = true)
-}
+

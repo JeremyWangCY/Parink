@@ -47,7 +47,11 @@ import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.memory.ROW_ID
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.TableData
-import dev.gorp.app.ui.theme.EmptyState
+import dev.gorp.app.ui.theme.Blank
+import dev.gorp.app.ui.theme.Feedback
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.gorp.app.ui.settings.InlineSegments
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.ScrollTabs
@@ -122,7 +126,13 @@ private fun cardTitle(tab: PanelTab.Grid, cells: List<String>): String {
 fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean = false) {
     val app = LocalContext.current.applicationContext as GoRPApp
     val tones = LocalTones.current
-    val messages by remember(chatId) { app.chats.observeMessages(chatId) }.collectAsStateWithLifecycle(emptyList())
+    // 只订阅楼号索引和最新一份变量快照：几千楼的对话不再整局读进内存，落一楼也不用整表重算。
+    val ids by remember(chatId) { app.chats.observeFloorIds(chatId) }.collectAsStateWithLifecycle(emptyList())
+    val snapshot by remember(chatId) { app.chats.observeLatestVariables(chatId) }.collectAsStateWithLifecycle(null)
+    // 填表、写纪要不改消息：跟着本局生成的阶段变化再读一次（「正文 · 1.2k 字」这类进度只认前缀，免得每几个字读一遍盘）。
+    val phase by remember(chatId) {
+        app.chats.generations.map { all -> all[chatId]?.let { it.phase?.substringBefore(" · ") ?: "" } }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(null)
     // 手改 / 重填都不改消息，靠这个版本号重新读表刷新面板。
     val revision by app.chats.tableRevision.collectAsStateWithLifecycle()
     var tables by remember(chatId) { mutableStateOf<TableData>(emptyMap()) }
@@ -135,17 +145,17 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
     var editingVariable by remember(chatId) { mutableStateOf<PanelLine.Variable?>(null) }
     /** 挂起的变量写操作：(要改的那行, 新值文本)；null 表示没有待办。 */
     var pendingVariable by remember(chatId) { mutableStateOf<Pair<PanelLine.Variable, String>?>(null) }
-    val alive = remember(messages) { messages.map { it.id }.toSet() }
-    LaunchedEffect(messages, revision) {
+    val alive = remember(ids) { ids.toSet() }
+    LaunchedEffect(alive, revision, snapshot, phase) {
         val (memory, defs) = withContext(Dispatchers.IO) {
             val cardId = app.chats.chat(chatId)?.cardId
-            app.memory.load(chatId, messages.map { it.id }.toSet()) to (cardId?.let { app.chats.sheets(it) } ?: emptyList())
+            app.memory.load(chatId, alive) to (cardId?.let { app.chats.sheets(it) } ?: emptyList())
         }
         tables = memory.latestTables
         notes = memory.summaries
         sheetDefs = defs
     }
-    // 纪要写盘在后台做，做完重新读一遍（改纪要不动消息，没法靠 messages 触发刷新）。
+    // 纪要写盘在后台做，做完重新读一遍（改纪要不动消息，没法靠楼层变化触发刷新）。
     LaunchedEffect(pendingNote) {
         val job = pendingNote ?: return@LaunchedEffect
         val refreshed = withContext(Dispatchers.IO) {
@@ -158,19 +168,19 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
     }
     // 楼层 id → 第几楼（1 起）。纪要按楼 id 记，转成序号给玩家定位「第 N–M 楼」。
     fun floorNo(id: Long): String {
-        val index = messages.indexOfFirst { it.id == id }
+        val index = ids.indexOf(id)
         return if (index >= 0) "${index + 1}" else "?"
     }
     // 变量快照所在的楼：改变量要写回这一楼，不能默认写最后一楼（最后一楼可能是没结算的玩家消息）。
-    val variableAt = remember(messages) { messages.indexOfLast { it.variables != null } }
+    val variableAt = snapshot?.seq ?: -1
     // 写回用的外壳：FloorVariables.message（没有「message」壳时退回整份变量）。
-    val messageVariables = remember(messages) {
-        messages.getOrNull(variableAt)?.variables
+    val messageVariables = remember(snapshot) {
+        snapshot?.variables
             ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
             ?.let { (it["message"] as? JsonObject) ?: it }
     }
-    val variables = remember(messages) {
-        messages.lastOrNull { it.variables != null }?.variables?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
+    val variables = remember(snapshot) {
+        snapshot?.variables?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
             ?.let { all -> (all as? JsonObject)?.let { (it["message"] as? JsonObject)?.get("stat_data") ?: it["stat_data"] } ?: all }
     }
     // 点值 → 输入 → setVariables：在后台写回，写完提示「记录表不会自动跟着重算」。
@@ -183,15 +193,17 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
             val nextMessage = if ("stat_data" in base) JsonObject(base + ("stat_data" to edited)) else edited
             try {
                 app.chats.setVariables(chatId, "message", variableAt, nextMessage, queue = false)
-                android.widget.Toast.makeText(app, "已保存", android.widget.Toast.LENGTH_SHORT).show()
+                Feedback.show("已保存")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.widget.Toast.makeText(app, "没保存：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                Feedback.failure("保存变量", e)
             }
         }
         editingVariable = null
         pendingVariable = null
     }
-    val tabs = remember(variables, tables, notes, messages, sheetDefs) {
+    val tabs = remember(variables, tables, notes, ids, sheetDefs) {
         buildList<PanelTab> {
             if (notes.isNotEmpty()) {
                 // 每条纪要一个「第 N–M 楼」标题行（点它编辑），后面跟全文，条与条之间空一行。
@@ -233,7 +245,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
         }
     }
     if (tabs.isEmpty()) {
-        Text("还没有记录表", style = MaterialTheme.typography.bodyMedium, color = tones.faint, modifier = modifier.padding(24.dp))
+        Blank("还没有记录表", modifier, compact = true)
         return
     }
     // 默认落在第一张表：玩家点「变量与表格」是想看表，不是看摘要 / 变量。
@@ -349,7 +361,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
                             }
                             rows[line.index] = newRow
                             val newData = tables.toMutableMap().also { it[line.table] = rows }
-                            app.chats.editTables(chatId, messages.lastOrNull()?.id ?: 0L, newData)
+                            app.chats.editTables(chatId, ids.lastOrNull() ?: 0L, newData)
                         }
                         editing = null
                     }) { Text("保存") }
@@ -428,7 +440,7 @@ private fun GridTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int)
             }
             HorizontalDivider(Modifier.width(fullWidth), color = tones.rule)
         }
-        if (tab.rows.isEmpty()) EmptyState("无记录")
+        if (tab.rows.isEmpty()) Blank("无记录", compact = true)
     }
 }
 
@@ -461,7 +473,7 @@ private fun paragraphs(text: String, size: Int = 110): List<String> = text.lines
 private fun CardTable(tab: PanelTab.Grid, onCell: (rowIndex: Int, colIndex: Int) -> Unit) {
     val tones = LocalTones.current
     if (tab.rows.isEmpty()) {
-        EmptyState("无记录")
+        Blank("无记录", compact = true)
         return
     }
     LazyColumn(

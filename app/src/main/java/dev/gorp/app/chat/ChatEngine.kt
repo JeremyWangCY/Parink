@@ -162,6 +162,12 @@ class ChatEngine(
     suspend fun chatIds(cardId: String): List<String> = withContext(Dispatchers.IO) { chats.forCard(cardId).map { it.id } }
     fun observeMessages(chatId: String) = messages.observe(chatId)
 
+    /** 状态面板用的楼号索引：楼 id 按楼号排，不读正文。 */
+    fun observeFloorIds(chatId: String) = messages.observeIds(chatId)
+
+    /** 状态面板用的最新变量快照（楼号 + 原文）；几千楼的对话不用为了最后一份变量把整局读进来。 */
+    fun observeLatestVariables(chatId: String) = messages.observeLatestVariables(chatId)
+
     /** 界面只订阅尾巴：几千楼不再整表进内存。 */
     fun observeTail(chatId: String, limit: Int) = messages.observeTail(chatId, limit)
 

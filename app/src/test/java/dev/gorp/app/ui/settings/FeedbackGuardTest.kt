@@ -39,9 +39,8 @@ class FeedbackGuardTest {
             "cards/CardLibraryScreen.kt" to 3,
             "chat/ChatScreen.kt" to 8,
             "chat/IllustrationDetail.kt" to 2,
-            "chat/PromptInspector.kt" to 2,
+            "chat/PromptInspector.kt" to 1,
             "chat/StatePanel.kt" to 3,
-            "chat/StorySheets.kt" to 1,
             "settings/CardSetupSheet.kt" to 1,
             "settings/GeneralPanel.kt" to 1,
             "settings/PluginPanel.kt" to 3,
@@ -59,8 +58,6 @@ class FeedbackGuardTest {
             "chat/ChatViewModel.kt" to 10,
             "chat/IllustrationDetail.kt" to 1,
             "chat/MaskCanvas.kt" to 2,
-            "chat/StatePanel.kt" to 2,
-            "chat/StorySheets.kt" to 2,
             "settings/GeneralPanel.kt" to 1,
             "settings/ImageList.kt" to 4,
             "settings/PluginPanel.kt" to 2,
@@ -73,8 +70,8 @@ class FeedbackGuardTest {
 
     @Test
     fun emptyStateIsBlank() {
-        // EmptyState 只剩一个转调 Blank 的过渡壳；不许有新的调用方。
-        val callers = counts("EmptyState(").keys - "theme/ContentPage.kt"
-        assertTrue("新代码请用 Blank：$callers", callers.all { it == "chat/StatePanel.kt" })
+        // EmptyState 已删除：空状态一律用 Blank。
+        val callers = counts("EmptyState(").keys
+        assertTrue("新代码请用 Blank：$callers", callers.isEmpty())
     }
 }

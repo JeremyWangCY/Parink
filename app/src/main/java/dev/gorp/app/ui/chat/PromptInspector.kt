@@ -51,6 +51,7 @@ import dev.gorp.app.data.db.MessageEntity
 import dev.gorp.app.data.llm.Prompt
 import dev.gorp.app.ui.theme.ContentPage
 import dev.gorp.app.ui.settings.GorpSwitch
+import dev.gorp.app.ui.settings.Confirm
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.serialization.json.JsonArray
@@ -196,7 +197,8 @@ private fun PromptTab(state: Inspector) {
                 color = LocalTones.current.faint,
             )
         }
-        items(blocks.size) { index -> PromptBlock(blocks[index].first, blocks[index].second) }
+        // 同名的块（几段「世界书」）会重复：键带上下标。
+        items(blocks.size, key = { index -> "$index:${blocks[index].first}" }) { index -> PromptBlock(blocks[index].first, blocks[index].second) }
     }
 }
 
@@ -327,12 +329,7 @@ private fun EntryEditor(entry: Entry, onDismiss: () -> Unit, onSave: (JsonObject
             }
         },
     )
-    if (deleting) AlertDialog(
-        onDismissRequest = { deleting = false },
-        text = { Text("删除「${entry.name}」？") },
-        confirmButton = { TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
-    )
+    if (deleting) Confirm("删除「${entry.name}」？", onConfirm = onDelete, onDismiss = { deleting = false })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

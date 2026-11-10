@@ -72,6 +72,9 @@ interface ChatDao {
 data class UserFloor(val id: Long, val seq: Int, val preview: String)
 
 /** 正文搜索的轻量命中：楼号、谁说的、命中位置前后一小段。正文不整段读进来。 */
+/** 一局里最新的一份变量快照：所在楼号（seq 连续，等于下标）和快照原文。 */
+data class VariableSnapshot(val seq: Int, val variables: String)
+
 data class FloorHit(val id: Long, val seq: Int, val role: String, val preview: String)
 
 @Dao
@@ -116,6 +119,14 @@ interface MessageDao {
     /** 只要楼号，不要正文：几千楼时省掉整表正文的读取和字符串分配。 */
     @Query("SELECT id FROM messages WHERE chatId = :chatId ORDER BY seq")
     suspend fun ids(chatId: String): List<Long>
+
+    /** [ids] 的订阅版：状态面板只要楼号索引（换算「第 N 楼」、认活着的楼），不读正文。 */
+    @Query("SELECT id FROM messages WHERE chatId = :chatId ORDER BY seq")
+    fun observeIds(chatId: String): Flow<List<Long>>
+
+    /** 最新一份变量快照（只读那一楼的 seq 和 variables 两列）；没有就是 null。 */
+    @Query("SELECT seq, variables FROM messages WHERE chatId = :chatId AND variables IS NOT NULL ORDER BY seq DESC LIMIT 1")
+    fun observeLatestVariables(chatId: String): Flow<VariableSnapshot?>
 
     /** 最近 [limit] 楼的窗口（按 seq 正序返回，含 [swipes]）；几千楼的对话只读尾巴，不再整表读一遍。 */
     @Query("SELECT * FROM (SELECT * FROM messages WHERE chatId = :chatId ORDER BY seq DESC LIMIT :limit) ORDER BY seq")

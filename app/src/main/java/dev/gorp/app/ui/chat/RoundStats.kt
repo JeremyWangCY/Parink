@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -138,6 +139,7 @@ private fun RecallList(recalled: List<Recall.Item>) {
         Faint("构思召回的记忆 · ${recalled.size}")
         Group(Modifier) {
             recalled.forEachIndexed { index, item ->
+                key(item.entry.sheet, item.entry.title) {
                 GroupRow(
                     "${item.entry.sheet} · ${item.entry.title}",
                     subtitle = listOfNotNull(
@@ -150,6 +152,7 @@ private fun RecallList(recalled: List<Recall.Item>) {
                     ruleInset = 0.dp,
                     onClick = { open = item },
                 )
+                }
             }
         }
     }

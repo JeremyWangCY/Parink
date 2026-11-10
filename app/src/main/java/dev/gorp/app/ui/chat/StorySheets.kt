@@ -38,6 +38,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import dev.gorp.app.ui.settings.Confirm
+import dev.gorp.app.ui.theme.Feedback
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -291,12 +294,12 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onR
             FilledTonalButton(onClick = { onRewrite(entry.issues.joinToString("；")) }) { Text("按问题重写") }
         }
     }
-    if (restoring) AlertDialog(
-        onDismissRequest = { restoring = false },
-        title = { Text("恢复评审前的原文？") },
-        text = { Text("当前正文会被原文覆盖") },
-        confirmButton = { TextButton(onClick = { restoring = false; onRestore() }) { Text("恢复", color = removed) } },
-        dismissButton = { TextButton(onClick = { restoring = false }) { Text("取消") } },
+    if (restoring) Confirm(
+        "恢复评审前的原文？",
+        action = "恢复",
+        onConfirm = { restoring = false; onRestore() },
+        onDismiss = { restoring = false },
+        note = "当前正文会被原文覆盖",
     )
     if (open) SelectionContainer {
         Column(
@@ -349,7 +352,7 @@ fun ReviewSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                             scope.launch {
                                 try {
                                     val ok = app.chats.restoreReview(chatId, messageId)
-                                    android.widget.Toast.makeText(app, if (ok) "已恢复" else "无记录", android.widget.Toast.LENGTH_SHORT).show()
+                                    Feedback.show(if (ok) "已恢复" else "这一楼没有评审记录")
                                     onDismiss()
                                 } finally {
                                     busy = false
@@ -385,7 +388,7 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
             entry?.let { current ->
                 IconButton(onClick = {
                     clipboard.setText(AnnotatedString(current.raw))
-                    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                    Feedback.show("已复制")
                 }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "复制原文") }
             }
         },
@@ -402,9 +405,11 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                 val sections = remember(current) { PlanSections.of(current) }
                 SelectionContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        sections.forEach { section ->
+                        sections.forEachIndexed { index, section ->
+                            key(index, section.title) {
                             section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp)) }
                             if (section.text.isNotEmpty()) Text(section.text, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -443,7 +448,7 @@ fun ScriptSheet(chatId: String, onDismiss: () -> Unit) {
             modifier = Modifier.padding(start = 20.dp, bottom = 8.dp),
         )
         LazyColumn(Modifier.heightIn(max = 560.dp), state = list) {
-            itemsIndexed(starts) { index, start ->
+            itemsIndexed(starts, key = { _, start -> start }) { index, start ->
                 val end = starts.getOrNull(index + 1) ?: current.text.length
                 val text = current.text.substring(start, end).trim()
                 val expanded = open == index
