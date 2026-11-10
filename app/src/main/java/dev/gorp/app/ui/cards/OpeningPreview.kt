@@ -47,7 +47,7 @@ object OpeningPreview {
      * 替换后还剩下的宏（模型照抄的 {{person}} 之类）不删：像在指玩家的换成 [user]，其余换成 [char]，句子才读得通；
      * 带参数的函数宏（{{getvar::x}} 之类）本来就不出字，去掉。
      */
-    fun line(raw: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String =
+    fun line(raw: String, user: String = "", char: String = "", render: (String) -> String = { it }): String =
         plain(LEFT_MACRO.replace(render(raw)) { leftover(it.value, user, char) })
 
     private fun leftover(macro: String, user: String, char: String): String {
@@ -70,9 +70,9 @@ object OpeningPreview {
      * 对话列表的一行：从最近一楼往前找第一条有正文的楼层（只有思考 / 前端标签的楼跳过）。
      * 都没有正文时退回最近一楼的标签名，再没有就是「…」。
      */
-    fun chatLine(joined: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String {
+    fun chatLine(joined: String, user: String = "", char: String = "", render: (String) -> String = { it }): String {
         val list = floors(joined)
-        list.forEach { floor -> line(floor, render, user, char).takeIf { it.isNotEmpty() }?.let { return it } }
+        list.forEach { floor -> line(floor, user, char, render).takeIf { it.isNotEmpty() }?.let { return it } }
         return list.firstOrNull()?.let { TAG_NAME.find(unescape(it))?.let { m -> "<${m.groupValues[1]}>" } } ?: "…"
     }
 

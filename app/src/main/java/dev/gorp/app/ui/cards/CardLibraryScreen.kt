@@ -943,7 +943,7 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
 
 /** 对话列表的单行预览：最近几楼里第一条有正文的（见 [OpeningPreview.chatLine]），剩下的宏换成人名。 */
 private fun preview(text: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String =
-    OpeningPreview.chatLine(text, render, user, char)
+    OpeningPreview.chatLine(text, user, char, render)
 
 /** 一个数字小块：大号数值、灰色小字。只是读数、点不了，所以不加底色（加了像能点的卡片）。 */
 @Composable

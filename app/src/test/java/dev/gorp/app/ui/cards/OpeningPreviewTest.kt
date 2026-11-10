@@ -108,7 +108,7 @@ class OpeningPreviewTest {
             floor(2, "<content>第二楼：{{user}}推开门</content>"),
             floor(4, "<StatusBlock></StatusBlock>"),
         ).joinToString(OpeningPreview.FLOOR_SEP.toString())
-        assertEquals("第二楼：阿青推开门", OpeningPreview.chatLine(joined, { it.replace("{{user}}", "阿青") }))
+        assertEquals("第二楼：阿青推开门", OpeningPreview.chatLine(joined) { it.replace("{{user}}", "阿青") })
         // 全是标签：退回最近一楼的标签名。
         assertEquals("<StatusBlock>", OpeningPreview.chatLine(listOf(floor(1, "<think>x</think>"), floor(2, "<StatusBlock></StatusBlock>")).joinToString(OpeningPreview.FLOOR_SEP.toString())))
         assertEquals("…", OpeningPreview.chatLine(""))
