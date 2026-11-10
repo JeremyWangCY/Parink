@@ -63,7 +63,10 @@ data class ImageConfig(
     val label get() = name.ifBlank { model.ifBlank { api.label } }
 }
 
-/** 插图：模型来自 [ModelSettings] 里各服务的生图模型，这里只管默认用哪个和画风模板。 */
+/**
+ * 插图设置：生图模型来自 [ModelSettings] 里各服务的生图模型，这里只管默认用哪个、画风模板，
+ * 以及不分卡的出图参数（分镜模型、尺寸、种子、间隔）。
+ */
 class ImageSettings(context: Context, private val models: ModelSettings) {
     private val prefs = context.getSharedPreferences("image", Context.MODE_PRIVATE)
 
@@ -96,6 +99,42 @@ class ImageSettings(context: Context, private val models: ModelSettings) {
         .orEmpty()
     val defaultId: StateFlow<String?> = fallback
 
+    /** 写提示词的分镜模型（[ModelSettings] 里的 id）；null 同正文。 */
+    private val storyboard = MutableStateFlow(prefs.getString(STORYBOARD, null))
+    val storyboardId: StateFlow<String?> = storyboard
+
+    /** 出图尺寸；空着按生图模型自己的尺寸。 */
+    private val pictureSize = MutableStateFlow(prefs.getString(SIZE, "").orEmpty())
+    val size: StateFlow<String> = pictureSize
+
+    /** 固定种子；0 交给生图服务随机。 */
+    private val pictureSeed = MutableStateFlow(prefs.getLong(SEED, 0L))
+    val seed: StateFlow<Long> = pictureSeed
+
+    /** 上一张画完后至少等几秒才开下一张。 */
+    private val gap = MutableStateFlow(prefs.getInt(INTERVAL, 0))
+    val interval: StateFlow<Int> = gap
+
+    fun setStoryboard(id: String?) {
+        prefs.edit().putString(STORYBOARD, id).apply()
+        storyboard.value = id
+    }
+
+    fun setSize(size: String) {
+        prefs.edit().putString(SIZE, size.trim()).apply()
+        pictureSize.value = size.trim()
+    }
+
+    fun setSeed(seed: Long) {
+        prefs.edit().putLong(SEED, seed).apply()
+        pictureSeed.value = seed
+    }
+
+    fun setInterval(seconds: Int) {
+        prefs.edit().putInt(INTERVAL, seconds.coerceAtLeast(0)).apply()
+        gap.value = seconds.coerceAtLeast(0)
+    }
+
     /** 默认插图配置；没配过时是空配置（ready 为 false）。 */
     val config: ImageConfig get() = byId(fallback.value) ?: profiles.value.firstOrNull() ?: ImageConfig()
 
@@ -111,5 +150,9 @@ class ImageSettings(context: Context, private val models: ModelSettings) {
     private companion object {
         const val DEFAULT = "default"
         const val STYLES = "styles"
+        const val STORYBOARD = "storyboard"
+        const val SIZE = "size"
+        const val SEED = "seed"
+        const val INTERVAL = "interval"
     }
 }

@@ -46,21 +46,19 @@ class IllustratorTest {
 
     @Test fun composeAdaptsToImageModel() {
         val shot = Illustrator.Shot(1, "2girls, doorway, night", listOf(Illustrator.Figure("白鸟", "black hair"), Illustrator.Figure("新人", "blonde, maid")))
-        val library = mapOf("白鸟" to "silver hair, red eyes")
 
-        val nai = Illustrator.compose(shot, style, ImageApi.NOVELAI, library)
+        val nai = Illustrator.compose(shot, style, ImageApi.NOVELAI)
         assertFalse(nai.positive.contains("masterpiece"))
         assertTrue(nai.positive.contains("2girls, doorway, night"))
-        assertFalse(nai.positive.contains("silver hair"))
+        assertFalse(nai.positive.contains("black hair"))
         assertFalse(nai.positive.contains("{{"))
-        assertEquals(listOf("silver hair, red eyes", "blonde, maid"), nai.captions.map { it.prompt })
-        assertEquals(mapOf("新人" to "blonde, maid"), nai.learned)
+        assertEquals(listOf("black hair", "blonde, maid"), nai.captions.map { it.prompt })
 
-        val sd = Illustrator.compose(shot, style, ImageApi.SD_WEBUI, library)
-        assertTrue(sd.positive.contains("silver hair, red eyes"))
+        val sd = Illustrator.compose(shot, style, ImageApi.SD_WEBUI)
+        assertTrue(sd.positive.contains("black hair"))
         assertTrue(sd.captions.isEmpty())
 
-        val natural = Illustrator.compose(shot.copy(scene = "Two girls stand in a doorway at night."), style, ImageApi.OPENAI, library)
+        val natural = Illustrator.compose(shot.copy(scene = "Two girls stand in a doorway at night."), style, ImageApi.OPENAI)
         assertTrue(natural.positive.startsWith("An image in this style: illustration"))
         assertTrue(natural.positive.contains("Two girls stand in a doorway at night."))
         assertFalse(natural.positive.contains("masterpiece"))
@@ -84,7 +82,7 @@ class IllustratorTest {
     @Test fun naturalComposeUsesTheStyleSentenceAndNamesPeople() {
         val sketch = Illustrator.Style("测试", variants = mapOf(PromptFamily.NATURAL.name to Illustrator.Variant("A rough ink sketch. {{scene}} {{characters}}", "color")))
         val shot = Illustrator.Shot(1, "A girl waits at a bus stop in the rain.", listOf(Illustrator.Figure("甲", "short black hair, yellow raincoat")))
-        val composed = Illustrator.compose(shot, sketch, ImageApi.GEMINI, emptyMap())
+        val composed = Illustrator.compose(shot, sketch, ImageApi.GEMINI)
         assertEquals("A rough ink sketch. A girl waits at a bus stop in the rain. 甲: short black hair, yellow raincoat.", composed.positive)
         assertEquals("color", composed.negative)
         assertTrue(composed.captions.isEmpty())
@@ -104,7 +102,7 @@ class IllustratorTest {
         val shot = Illustrator.Shot(1, "2girls, doorway, night", listOf(Illustrator.Figure("甲", "black hair")))
         assertEquals(
             "masterpiece, ink sketch, black hair, 2girls, doorway, night, paper texture",
-            Illustrator.compose(shot, style, ImageApi.SD_WEBUI, emptyMap()).positive,
+            Illustrator.compose(shot, style, ImageApi.SD_WEBUI).positive,
         )
         val natural = Illustrator.Style(
             "测试", "x", suffix = "y",
@@ -112,7 +110,7 @@ class IllustratorTest {
         )
         assertEquals(
             "An ink sketch. A girl waits. 甲: black hair. Soft paper texture.",
-            Illustrator.compose(shot.copy(scene = "A girl waits."), natural, ImageApi.GEMINI, emptyMap()).positive,
+            Illustrator.compose(shot.copy(scene = "A girl waits."), natural, ImageApi.GEMINI).positive,
         )
     }
 
@@ -122,7 +120,7 @@ class IllustratorTest {
         val shot = Illustrator.Shot(1, "2girls, doorway", listOf(Illustrator.Figure("甲", "black hair")))
         assertEquals(
             "black hair, ink sketch, 2girls, doorway, paper texture",
-            Illustrator.compose(shot, style, ImageApi.SD_WEBUI, emptyMap()).positive,
+            Illustrator.compose(shot, style, ImageApi.SD_WEBUI).positive,
         )
     }
 

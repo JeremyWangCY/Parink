@@ -97,7 +97,6 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     var bench by remember { mutableStateOf(false) }
     var staging by remember { mutableStateOf(false) }
     var sizing by remember { mutableStateOf(false) }
-    var seed by remember { mutableStateOf(false) }
     var editingStyle by remember { mutableStateOf<Illustrator.Style?>(null) }
     val app = LocalContext.current.applicationContext as GoRPApp
     val scope = rememberCoroutineScope()
@@ -190,14 +189,11 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 SwitchRow("插图", setup.image, first = true) { save(setup.copy(image = it)) }
                 AnimatedVisibility(setup.image, enter = FoldIn, exit = FoldOut) {
                     Column {
-                        // 预设里绑了生图模型，所以这里只选预设；服务本身去「插图」页改。
+                        // 预设里绑了生图模型，所以这里只选预设；尺寸、种子、间隔、分镜模型都在「插图」页。
                         val presets = Illustrator.Styles.all(customStyles)
                         val current = presets.firstOrNull { it.name == (setup.imageStyle ?: Illustrator.Style().name) } ?: presets.first()
                         ValueRow("绘画预设", current.name, presets.map { it.name to it.name }) { save(setup.copy(imageStyle = it)) }
                         NavRow("编辑预设") { editingStyle = current }
-                        ValueRow("分镜模型", setup.imageModel, listOf<Pair<String?, String>>(null to "同正文") + modelChoices) { save(setup.copy(imageModel = it)) }
-                        ValueRow("间隔", setup.imageInterval, listOf(0 to "不等") + listOf(5, 10, 20, 30, 60).map { it to "$it 秒" }) { save(setup.copy(imageInterval = it)) }
-                        NavRow("种子", if (setup.imageSeed == 0L) "0（随机）" else "${setup.imageSeed}") { seed = true }
                     }
                 }
             }
@@ -232,7 +228,6 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
         onDismiss = { staging = false },
     ) { save(it) }
-    if (seed) SeedSheet(setup.imageSeed, onDismiss = { seed = false }) { save(app.setups.get(cardId).copy(imageSeed = it)) }
     // 卡里只选预设，改内容还是在同一个编辑器里改；内置的改完会另存一份同名的。
     editingStyle?.let { style ->
         val own = app.images.styles.value.any { it.name == style.name }
@@ -300,28 +295,6 @@ private fun WordsSheet(saved: CardSetups.Words?, recommended: CardSetups.Words?,
         }
     }
 }
-
-/** 种子：填一个数就固定用它，留空或 0 交给生图服务随机。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SeedSheet(saved: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
-    var text by remember { mutableStateOf(if (saved == 0L) "" else saved.toString()) }
-    BottomSheet(onDismiss = onDismiss) {
-        Column(
-            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            FilledField(
-                text, { text = it.filter(Char::isDigit).take(10) },
-                label = { Text("种子") }, placeholder = { Text("0 = 随机") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
-            Faint("留空或 0 就是随机。填同一个数会反复出同一个构图和人物，只换提示词时脸和画面更接近。")
-            SheetActions(onDismiss = onDismiss, onSave = { onSave(text.toLongOrNull() ?: 0L); onDismiss() })
-        }
-    }
-}
-
 
 /**
  * 卡的模型页：每个阶段一组，名称行带开关，下面模型、预设、写作 Skill 各一行。

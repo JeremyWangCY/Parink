@@ -894,3 +894,15 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
 **没覆盖的**：真实模型生成（`apiKey` 被抹，没有可用 key）、生图（缺账号）、同签名覆盖升级（要另打一个 1.0.1 版本号）。
 
 **顺带记住一条**：release 包不可调试，`run-as` 直接报 `package not debuggable`，私有目录读不了。以后在设备上核对数据只有两条路——装 debug 包，或者让 App 自己导出备份再解开看。
+
+### 7.26 出图参数收进「插图」页，角色外貌库整个删掉（2026-11-10 09:40–10:10）
+
+**分层定了**：卡设置只管「开不开插图、用哪套预设、进预设去改」；分镜模型、尺寸、种子、间隔是全局一份，放在 **设置 → 插图** 页最上面那组。原来这四个挤在卡设置里，每开一张卡都要重配一遍，和「预设才是画风」的说法也对不上。
+
+- `data/image/ImageSettings.kt`：新增 `storyboardId` / `size` / `seed` / `interval` 四个 `StateFlow`，存 `image` prefs；`plugin/ImagePlugin.kt` 改从这儿读，`CardSetups.Setup` 里的 `imageModel` / `imageSeed` / `imageInterval` 三个字段连 `SeedField` 序列化器一起删掉（老 json 里的键会被 `ignoreUnknownKeys` 忽略）。
+- 尺寸的语义是「覆盖」：选「跟模型」就空着，用生图模型自己那一档（`image.config.size`），选了值就把 `config.size` 换成它，各家接口的取整 / 宽高比换算照旧在 `ImageFormats` 里做。选项列表按当前生图模型给（OpenAI 三档、NovelAI 竖横方、其余四档），模型没配时这一行不可点。
+- 种子从「按卡」变成「一份」：填 0 随机，填了数每张图都照它来（重画时脸和构图更稳，重抽仍强制换 seed）。
+
+**角色外貌库删了**（用户 09:57 定：表格会记主要角色）。`Setup.appearances`、`Illustrator.compose` 的 `library` 参数、`Composed.learned`、`agentTask` 里的「角色外貌库」段全部移除；插图 agent 提示词改成「人物外观以卡设定和记录表为准」。语义变化：同一个人物跨楼不再被固定成第一张图写的样子——一致性交给记录表的角色列。`ImagePlugin` 因此不再需要 `CardSetups` 注入，构造参数由 5 个减到 4 个。
+
+**设备实测**（模拟器，release 签名的 debug 包）：插图页五行 + 五套预设 + 新建行一屏放下；种子填 `123456` → 返回再进仍是 `123456`，清空保存回到「随机」；间隔选 `10 秒` 生效、改回「不等」；分镜模型下拉列出「同正文 / TokenRhythm · deepseek-v4.1-flash-1017」；卡设置插图组只剩「插图 / 绘画预设 / 编辑预设」三行。单测 785 条 0 失败（删 3 条种子序列化用例、改 1 条插图拼接用例），`lintDebug` 无 error。

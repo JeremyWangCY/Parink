@@ -183,7 +183,7 @@ object Illustrator {
     // ── 插图 agent：正文写完后单独跑，挑精彩的瞬间、按生图模型的写法写提示词、调 draw_image 画，图按锚点拼回正文。
     // 图只存在插图库里，不进楼层原文，所以不会发给任何文字模型。
 
-    /** 一个人物：名字（外貌库的键）、提示词、负面词、画面中心。 */
+    /** 一个人物：名字、提示词、负面词、画面中心。 */
     data class Figure(val name: String, val prompt: String, val uc: String = "", val x: Double? = null, val y: Double? = null)
 
     /** agent 要画的一张：插在第 [after] 段（从 1 数）后面。 */
@@ -232,7 +232,7 @@ object Illustrator {
         |- 英文 danbooru 标签，逗号分隔，越靠前权重越高：人数和主体 → 外貌服装 → 动作表情 → 场景 → 光照 → 镜头。
         |- 人物没有单独的栏：characters 里每人一行照写，会按顺序拼进正向；两人以上时每人的特征写全，避免串色。
         |- 强调写 (tag:1.2)，减弱写 (tag:0.8)，范围 0.5~1.5；(tag) 等于 ×1.1。花括号对 SD 无效，不要用。
-        |- 想用 LoRA 就写 <lora:文件名:权重>，例如 <lora:detail_tweaker:0.6>，权重 0.3~1.0；只写玩家在卡设定或外貌库里给过的 LoRA，不要编文件名。
+        |- 想用 LoRA 就写 <lora:文件名:权重>，例如 <lora:detail_tweaker:0.6>，权重 0.3~1.0；只写卡设定里给过的 LoRA，不要编文件名。
         |- 画风模板里已经有质量词，scene 里不用再写；negative 只写这张图特有的（例如 extra arms, bad hands 这类易错点）。
         |示例：
         |scene: 2girls, cowboy shot, rooftop, night, city lights, (wind:1.2), cinematic lighting
@@ -249,7 +249,7 @@ object Illustrator {
     private val GUIDE_NATURAL = """
         |后端是自然语言生图模型，读的是句子不是标签。
         |- scene 用 2~4 句完整的英文描述画面：谁在哪里、在做什么、表情和姿态、环境细节、光线和时间、镜头角度和景别。具体胜过形容词堆砌（"rain drips from the brim of her hat" 好过 "beautiful rain"）。
-        |- 人物在 characters 里也写成句子，每人一行，写清外貌、服装和动作，名字照抄外貌库；多人时写清谁在左谁在右、谁对谁做了什么。
+        |- 人物在 characters 里也写成句子，每人一行，写清外貌、服装和动作，名字照抄卡设定；多人时写清谁在左谁在右、谁对谁做了什么。
         |- 不写标签、不写权重括号、不写 LoRA，不写 masterpiece / best quality 这类词，也不要写负面清单式的长串；negative 一般留空。
         |- 画风模板会作为整体风格接在前面，scene 里不用再描述画风。
         |- 内容要含蓄：亲密、暴力的场面写成氛围和情绪（a tense standoff, a quiet embrace），不写露骨细节，否则会被服务拒绝。
@@ -291,17 +291,11 @@ object Illustrator {
     }
 
     /**
-     * 拼成最终提示词：外貌库里有的人物换成库里的外貌词（同一个人每张图一样），新人物记下来交给上层存库。
-     * 分三段：前置正面 + 画面要点（人物、动作、场景）+ 后置正面。模板里写了 {{characters}} 这类占位符的，
+     * 拼成最终提示词：分三段：前置正面 + 画面要点（人物、动作、场景）+ 后置正面。模板里写了 {{characters}} 这类占位符的，
      * 按玩家排的位置插，不再自动补一段——老模板和自己排过版的都照这个走。
      */
-    fun compose(shot: Shot, style: Style, api: ImageApi, library: Map<String, String>): Composed {
-        val learned = linkedMapOf<String, String>()
-        val figures = shot.figures.map { figure ->
-            val known = library[figure.name]
-            if (known == null && figure.name.isNotBlank() && figure.prompt != figure.name) learned[figure.name] = figure.prompt
-            figure.copy(prompt = known ?: figure.prompt)
-        }
+    fun compose(shot: Shot, style: Style, api: ImageApi): Composed {
+        val figures = shot.figures
         val variant = style.variant(api.family)
         val negative = listOf(variant.negative, shot.negative).filter(String::isNotBlank).joinToString(", ")
         val prefix = variant.positive
@@ -317,7 +311,7 @@ object Illustrator {
             val filled = fillNatural(template, scene, people)
             val positive = if (placed) sentences(filled, fillNatural(suffix, scene, people))
             else sentences(template.trim(), sentences(scene, people), fillNatural(suffix, scene, people))
-            return Composed(positive, negative, emptyList(), learned)
+            return Composed(positive, negative, emptyList())
         }
         val separate = api.family == PromptFamily.NOVELAI
         val people = if (separate) "" else figures.joinToString(", ") { it.prompt }
@@ -326,7 +320,7 @@ object Illustrator {
         else tags(listOf(fillTags(prefix, people, scene), listOf(people, scene).filter(String::isNotBlank).joinToString(", "), fillTags(suffix, people, scene))
             .filter(String::isNotBlank).joinToString(", "))
         val captions = if (separate) figures.map { Caption(it.prompt, it.uc, it.x, it.y) } else emptyList()
-        return Composed(positive, negative, captions, learned)
+        return Composed(positive, negative, captions)
     }
 
     /** 前置、画面、后置里可能都写了占位符，各自填一次。 */
@@ -354,7 +348,7 @@ object Illustrator {
     private fun sentences(vararg parts: String): String = parts.map { it.trim().trimEnd('.') }.filter(String::isNotBlank)
         .joinToString(". ") + "."
 
-    data class Composed(val positive: String, val negative: String, val captions: List<Caption>, val learned: Map<String, String>)
+    data class Composed(val positive: String, val negative: String, val captions: List<Caption>)
 
     fun agentTask(
         cardName: String,
@@ -363,18 +357,13 @@ object Illustrator {
         userName: String,
         api: ImageApi,
         style: Style,
-        appearances: Map<String, String>,
         hint: String? = null,
     ) = buildString {
         append("给下面这一楼正文配图：挑最精彩、最有画面感的 1~$MAX_PER_FLOOR 个瞬间（宁缺毋滥，平淡的过场一张也可以不画），每个瞬间调一次 draw_image。\n")
         append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
-        append("只画这一楼真实发生的事，人物外观以卡设定为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
+        append("只画这一楼真实发生的事，人物外观以卡设定和记录表为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
         append("【提示词写法】\n").append(guide(api)).append('\n')
         append("【画风模板】").append(style.name).append("：").append(style.variant(api.family).positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
-        if (appearances.isNotEmpty()) {
-            append("【角色外貌库（这些人物名字照抄，外貌会自动套用）】\n")
-            appearances.forEach { (name, look) -> append(name).append(": ").append(look).append('\n') }
-        }
         hint?.let { append("【指定画面】\n").append(it.trim()).append('\n') }
         append("\n【卡】").append(cardName).append("\n【玩家】").append(userName).append("\n【卡设定】\n").append(context)
         append("\n\n【正文】\n")

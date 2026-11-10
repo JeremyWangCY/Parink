@@ -87,7 +87,7 @@ class GoRPApp : Application() {
         )
         host
     }
-    private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, setups, settings, client) }
+    private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, settings, client) }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches, filesDir).also { engine -> plugins.bind(pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope, webGate = ::webGateOn) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }

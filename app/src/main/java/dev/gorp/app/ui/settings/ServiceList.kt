@@ -519,7 +519,7 @@ private fun summary(model: ServiceModel): String? = when (model.kind) {
 }
 
 /** 各后端常用的尺寸档：OpenAI 只收固定几档，NovelAI 用官网的竖 / 横 / 方，Gemini 按宽高比。 */
-private fun imageSizes(api: ImageApi?, model: String): List<String> = when {
+internal fun imageSizes(api: ImageApi?, model: String): List<String> = when {
     api == ImageApi.OPENAI && model.startsWith("dall-e-3") -> listOf("1024x1024", "1792x1024", "1024x1792")
     api == ImageApi.OPENAI -> listOf("1024x1024", "1536x1024", "1024x1536")
     api == ImageApi.NOVELAI -> listOf("832x1216", "1216x832", "1024x1024")
