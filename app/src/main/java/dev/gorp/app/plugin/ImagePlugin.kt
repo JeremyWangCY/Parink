@@ -10,6 +10,7 @@ import dev.gorp.app.chat.Tags
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.image.Caption
 import dev.gorp.app.data.image.ImageClient
+import dev.gorp.app.data.image.ImageEdit
 import dev.gorp.app.data.image.ImageConfig
 import dev.gorp.app.data.image.ImageRefused
 import dev.gorp.app.data.image.ImageSettings
@@ -170,6 +171,20 @@ class ImagePlugin(
         // 开了固定种子就沿用原图的种子，只换提示词时脸和构图更接近。
         val bytes = generate(setup, config, positive, record.negative, record.characters, record.seed.takeIf { setup.imageSeed })
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis())) }
+    }
+
+    /**
+     * 以这张图为底重画（图生图）；带 [mask] 是局部重绘，白色处重画、其余保留。[prompt] 为空沿用原提示词，[strength] 越高离原图越远。
+     * 新增一个版本，不覆盖原图，位置不变；后端不支持时抛错，由调用方显示。
+     */
+    suspend fun edit(chatId: String, setup: CardSetups.Setup, record: Record, prompt: String?, strength: Double, mask: ByteArray? = null) {
+        val config = images.resolve(setup.imageProfile)
+        check(config.ready) { "先在设置的「插图」页配好插图服务" }
+        val source = withContext(Dispatchers.IO) { illustrations.image(chatId, record.id).takeIf { it.exists() }?.readBytes() } ?: error("原图不见了")
+        val positive = prompt?.trim()?.ifBlank { null } ?: record.prompt
+        val seed = record.seed.takeIf { setup.imageSeed } ?: dev.gorp.app.data.image.ImageOptions.seed()
+        val bytes = imageClient.generate(config, positive, record.negative, record.characters, seed, ImageEdit(source, mask, strength))
+        withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, seed = seed, createdAt = System.currentTimeMillis())) }
     }
 
     /** 重新抽卡：沿用原图的提示词 / 负面词 / 角色 / 模型 / 画风，只换 seed 生成一张新版本，不覆盖原图。 */

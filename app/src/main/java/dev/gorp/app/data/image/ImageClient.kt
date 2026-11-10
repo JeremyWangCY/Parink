@@ -31,24 +31,38 @@ class ImageRefused(message: String) : ImageException(message)
 class ImageClient(
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(3, TimeUnit.MINUTES).build(),
     private val naiQueue: NaiQueue = NaiQueue.shared,
+    /** 参考图库：vibe 和角色参考的图从这里取，编码过的 vibe 也缓存在这里；null 时出图参数里的参考图不生效。 */
+    private val references: ImageReferences? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
      * 生成一张图，返回 PNG/JPEG 字节。[characters] 只有 NovelAI V4 以上分开传，其余接口拼进正向描述。
      * 发出去之前按后端换算权重和 LoRA 写法（[PromptSyntax]）；自然语言接口没有负面词参数，负面词写成一句 Avoid 接在后面。
+     * [edit] 不为空时是图生图（带蒙版就是局部重绘），宽高跟底图走；后端不支持时抛 [ImageException]，界面先看 [ImageFormats.canImg2img]。
      */
-    suspend fun generate(config: ImageConfig, prompt: String, negative: String = "", characters: List<Caption> = emptyList(), seed: Long? = null): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun generate(config: ImageConfig, prompt: String, negative: String = "", characters: List<Caption> = emptyList(), seed: Long? = null, edit: ImageEdit? = null): ByteArray = withContext(Dispatchers.IO) {
         if (!config.ready) throw ImageException("先在设置里填好插图服务和 API Key")
+        if (edit != null) {
+            if (!ImageFormats.canImg2img(config.api)) throw ImageException("${config.api.label} 还不支持图生图")
+            if (edit.mask != null && !ImageFormats.canInpaint(config.api, config.model)) throw ImageException("${config.label} 不支持局部重绘")
+        }
         val request = adapt(config.api, prompt, negative, characters)
         when (config.api) {
-            ImageApi.OPENAI -> openAi(config, request.flat)
-            ImageApi.SD_WEBUI -> webui(config, request.flat, request.negative, seed)
+            ImageApi.OPENAI -> if (edit != null) openAiEdit(config, request.flat, edit) else openAi(config, request.flat)
+            ImageApi.SD_WEBUI -> webui(config, request.flat, request.negative, seed, edit)
             ImageApi.COMFYUI -> comfy(config, request.flat, request.negative, seed)
-            ImageApi.NOVELAI -> novelAi(config, request.prompt, request.negative, request.characters, seed)
-            ImageApi.GEMINI -> gemini(config, request.flat)
+            ImageApi.NOVELAI -> novelAi(config, request.prompt, request.negative, request.characters, seed, edit)
+            ImageApi.GEMINI -> gemini(config, request.flat, edit)
         }
     }
+
+    /** 图生图的宽高：跟底图一致（按 64 取整，NovelAI 和 SD 都要求），读不出就用设置里的尺寸。 */
+    private fun editSize(config: ImageConfig, edit: ImageEdit?): Pair<Int, Int> =
+        edit?.let { ImageFormats.dimensions(it.image) }?.let { (w, h) -> (w / 64 * 64).coerceAtLeast(64) to (h / 64 * 64).coerceAtLeast(64) }
+            ?: ImageFormats.size(config.size)
+
+    private fun b64(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
 
     /** 换算好、要发给某个后端的提示词：[flat] 是人物并进正向后的整句（不分角色的接口用）。 */
     data class Adapted(val prompt: String, val negative: String, val characters: List<Caption>, val flat: String)
@@ -87,6 +101,33 @@ class ImageClient(
             .header("Authorization", "Bearer ${config.apiKey}")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
+        return openAiResult(request)
+    }
+
+    /** gpt-image / DALL·E 2 的编辑接口：multipart 传底图和蒙版（透明处重画），返回格式和生成一样。 */
+    private fun openAiEdit(config: ImageConfig, prompt: String, edit: ImageEdit): ByteArray {
+        val (width, height) = ImageFormats.dimensions(edit.image) ?: ImageFormats.size(config.size)
+        val png = "image/png".toMediaType()
+        val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("model", config.model)
+            .addFormDataPart("prompt", prompt)
+            .addFormDataPart("n", "1")
+            .addFormDataPart("size", ImageFormats.openAiSize(config.model, "${width}x$height"))
+            .addFormDataPart("image", "image.png", edit.image.toRequestBody(mime(edit.image).toMediaType()))
+            .apply {
+                edit.mask?.let { addFormDataPart("mask", "mask.png", ImagePad.openAiMask(it, width, height).toRequestBody(png)) }
+                if (ImageFormats.openAiWantsFormat(config.model)) addFormDataPart("response_format", "b64_json")
+            }
+            .build()
+        val request = Request.Builder()
+            .url("${config.baseUrl}/images/edits")
+            .header("Authorization", "Bearer ${config.apiKey}")
+            .post(form)
+            .build()
+        return openAiResult(request)
+    }
+
+    private fun openAiResult(request: Request): ByteArray {
         return http.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (ImageFormats.openAiRefused(response.code, text)) throw ImageRefused("内容被拒：${httpError(response.code, text)}")
@@ -107,21 +148,14 @@ class ImageClient(
         }
     }
 
-    private fun webui(config: ImageConfig, prompt: String, negative: String, seed: Long?): ByteArray {
-        val (width, height) = ImageFormats.size(config.size)
-        val body = buildJsonObject {
-            put("prompt", prompt)
-            put("negative_prompt", negative)
-            put("width", width)
-            put("height", height)
-            put("steps", config.tuning.steps.takeIf { it > 0 } ?: 28)
-            put("cfg_scale", config.tuning.cfg.takeIf { it > 0 } ?: 7.0)
-            config.tuning.sampler.takeIf(String::isNotBlank)?.let { put("sampler_name", it) }
-            seed?.let { put("seed", it) }
-            putJsonObject("override_settings") { put("sd_model_checkpoint", config.model) }
-        }
+    private fun webui(config: ImageConfig, prompt: String, negative: String, seed: Long?, edit: ImageEdit?): ByteArray {
+        val (width, height) = editSize(config, edit)
+        val (path, body) = ImageFormats.webuiRequest(
+            config.model, prompt, negative, width, height, seed, config.tuning,
+            image64 = edit?.image?.let(::b64), mask64 = edit?.mask?.let(::b64), strength = edit?.strength ?: 0.7,
+        )
         val request = Request.Builder()
-            .url("${config.baseUrl}/sdapi/v1/txt2img")
+            .url("${config.baseUrl.trimEnd('/')}$path")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
         return http.newCall(request).execute().use { response ->
@@ -162,9 +196,12 @@ class ImageClient(
     }
 
     /** 同一个账户的出图排队发（[NaiQueue]）：两张之间隔设置里的秒数，429 退避后重试一次。 */
-    private suspend fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray {
-        val (width, height) = ImageFormats.size(config.size)
-        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: ImageOptions.seed(), characters, config.tuning)
+    private suspend fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?, edit: ImageEdit?): ByteArray {
+        val (width, height) = editSize(config, edit)
+        val naiEdit = edit?.let { ImageFormats.NaiEdit(b64(it.image), it.mask?.let(::b64), it.strength, it.noise) }
+        val characterRefs = characterRefs(config)
+        val vibes = if (characterRefs.isEmpty()) vibes(config) else emptyList()
+        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: ImageOptions.seed(), characters, config.tuning, naiEdit, vibes, characterRefs)
         val apiKey = config.apiKey.trim()
         val request = Request.Builder()
             .url("${config.baseUrl.trimEnd('/')}/ai/generate-image")
@@ -177,6 +214,48 @@ class ImageClient(
                 if (response.code == 429) throw NaiRateLimited(NovelAi.retryAfter(response.header("Retry-After")))
                 if (!response.isSuccessful) throw ImageException(NovelAi.error(response.code, String(bytes)))
                 ImageFormats.unzipImage(bytes) ?: throw ImageException("NovelAI 返回的压缩包里没有图片")
+            }
+        }
+    }
+
+    /** 出图参数里开着的角色 / 风格参考（只取第一张），图垫成 NovelAI 认的画布。V4.5 以前的模型不支持，直接报错，不悄悄忽略。 */
+    private fun characterRefs(config: ImageConfig): List<ImageFormats.NaiCharacterRef> {
+        val ref = config.tuning.characterRefs.firstOrNull { it.enabled } ?: return emptyList()
+        val gen = ImageOptions.naiGen(config.model)
+        if (gen == ImageOptions.NaiGen.V3 || gen == ImageOptions.NaiGen.V4) throw ImageException("角色 / 风格参考要 V4.5 以上的模型")
+        val bytes = references?.bytes(ref.id) ?: throw ImageException("参考图不见了，到插图页重新选一张")
+        val (w, h) = ImageFormats.dimensions(bytes) ?: (1024 to 1024)
+        val (cw, ch) = ImageFormats.characterCanvas(w, h)
+        return listOf(ImageFormats.NaiCharacterRef(b64(ImagePad.pad(bytes, cw, ch)), ref.mode, ref.strength, ref.fidelity))
+    }
+
+    /**
+     * 出图参数里开着的 vibe。V3 直接发原图；V4 以后要先编码（/ai/encode-vibe，扣 Anlas），编码结果缓存在参考图库，
+     * 同一张图、同一个模型、同一个提取强度只编码一次。编码也走同一个账户的排队。
+     */
+    private suspend fun vibes(config: ImageConfig): List<ImageFormats.NaiVibe> {
+        val store = references ?: return emptyList()
+        val v3 = ImageOptions.naiGen(config.model) == ImageOptions.NaiGen.V3
+        return config.tuning.vibes.filter { it.enabled }.mapNotNull { vibe ->
+            val image = store.bytes(vibe.id) ?: return@mapNotNull null
+            val data = if (v3) image else store.vibe(vibe.id, config.model, vibe.extracted) ?: encodeVibe(config, image, vibe.extracted).also { store.putVibe(vibe.id, config.model, vibe.extracted, it) }
+            ImageFormats.NaiVibe(b64(data), vibe.extracted, vibe.strength)
+        }
+    }
+
+    private suspend fun encodeVibe(config: ImageConfig, image: ByteArray, extracted: Double): ByteArray {
+        val apiKey = config.apiKey.trim()
+        val request = Request.Builder()
+            .url("${config.baseUrl.trimEnd('/')}/ai/encode-vibe")
+            .header("Authorization", "Bearer $apiKey")
+            .post(ImageFormats.encodeVibeBody(b64(image), extracted, config.model).toString().toRequestBody(JSON_TYPE))
+            .build()
+        return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
+            http.newCall(request).execute().use { response ->
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (response.code == 429) throw NaiRateLimited(NovelAi.retryAfter(response.header("Retry-After")))
+                if (!response.isSuccessful) throw ImageException("vibe 编码失败：" + NovelAi.error(response.code, String(bytes)))
+                bytes.takeIf { it.isNotEmpty() } ?: throw ImageException("vibe 编码没有返回数据")
             }
         }
     }
@@ -203,9 +282,14 @@ class ImageClient(
         }
     }
 
-    private fun gemini(config: ImageConfig, prompt: String): ByteArray {
+    /** Gemini 生图；[edit] 不为空时把底图作为一段 inlineData 放在文字前面（没有蒙版参数，局部重绘在入口就拦下了）。 */
+    private fun gemini(config: ImageConfig, prompt: String, edit: ImageEdit? = null): ByteArray {
+        val parts = buildList {
+            edit?.let { add(buildJsonObject { putJsonObject("inlineData") { put("mimeType", mime(it.image)); put("data", b64(it.image)) } }) }
+            add(buildJsonObject { put("text", prompt) })
+        }
         val body = buildJsonObject {
-            put("contents", JsonArray(listOf(buildJsonObject { put("parts", JsonArray(listOf(buildJsonObject { put("text", prompt) }))) })))
+            put("contents", JsonArray(listOf(buildJsonObject { put("parts", JsonArray(parts)) })))
             putJsonObject("generationConfig") {
                 put("responseModalities", JsonArray(listOf(JsonPrimitive("IMAGE"))))
                 putJsonObject("imageConfig") {
@@ -237,6 +321,12 @@ class ImageClient(
     }
 
     private fun enc(text: String) = java.net.URLEncoder.encode(text, "UTF-8")
+
+    private fun mime(bytes: ByteArray): String = when {
+        bytes.size > 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
+        bytes.size > 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "image/webp"
+        else -> "image/png"
+    }
 
     private fun httpError(code: Int, text: String): String {
         val brief = text.replace(Regex("\\s+"), " ").take(300)

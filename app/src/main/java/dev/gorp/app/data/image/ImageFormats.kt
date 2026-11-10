@@ -159,6 +159,9 @@ object ImageFormats {
         seed: Long,
         characters0: List<Caption> = emptyList(),
         tuning: ImageTuning = ImageTuning(),
+        edit: NaiEdit? = null,
+        vibes: List<NaiVibe> = emptyList(),
+        characterRefs: List<NaiCharacterRef> = emptyList(),
     ): JsonObject = buildJsonObject {
         val gen = ImageOptions.naiGen(model)
         val v4 = gen != ImageOptions.NaiGen.V3
@@ -173,9 +176,36 @@ object ImageFormats {
         val prompt = if (tuning.quality) listOf(merged, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else merged
         val negative = listOf(naiUc(tuning.uc), negativeMerged).filter(String::isNotBlank).joinToString(", ")
         put("input", if (v4) prompt else (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString(", "))
-        put("model", model)
-        put("action", "generate")
+        val infill = edit?.mask64 != null
+        put("model", if (infill) naiInpaintModel(model) else model)
+        put("action", when { edit == null -> "generate"; infill -> "infill"; else -> "img2img" })
         putJsonObject("parameters") {
+            if (edit != null) {
+                put("image", edit.image64)
+                put("strength", edit.strength.coerceIn(0.01, 0.99))
+                put("noise", edit.noise.coerceIn(0.0, 0.99))
+                put("extra_noise_seed", seed)
+                edit.mask64?.let { put("mask", it); put("add_original_image", true) }
+            }
+            // 角色 / 风格参考和 vibe 不能同时用（NovelAI 自己也不允许），有角色参考时只发它，而且只发第一张。
+            characterRefs.firstOrNull()?.let { ref ->
+                putJsonArray("director_reference_images") { add(JsonPrimitive(ref.image64)) }
+                putJsonArray("director_reference_descriptions") {
+                    addJsonObject {
+                        putJsonObject("caption") { put("base_caption", ref.mode.caption); putJsonArray("char_captions") {} }
+                        put("legacy_uc", false)
+                    }
+                }
+                putJsonArray("director_reference_information_extracted") { add(JsonPrimitive(1)) }
+                putJsonArray("director_reference_strength_values") { add(JsonPrimitive(ref.strength.coerceIn(0.0, 1.0))) }
+                putJsonArray("director_reference_secondary_strength_values") { add(JsonPrimitive((1 - ref.fidelity).coerceIn(0.0, 1.0))) }
+            }
+            if (characterRefs.isEmpty() && vibes.isNotEmpty()) {
+                putJsonArray("reference_image_multiple") { vibes.forEach { add(JsonPrimitive(it.data64)) } }
+                putJsonArray("reference_information_extracted_multiple") { vibes.forEach { add(JsonPrimitive(it.extracted.coerceIn(0.0, 1.0))) } }
+                putJsonArray("reference_strength_multiple") { vibes.forEach { add(JsonPrimitive(it.strength.coerceIn(0.0, 1.0))) } }
+                if (v4) put("normalize_reference_strength_multiple", tuning.normalizeVibes)
+            }
             put("width", (width / 64 * 64).coerceAtLeast(64))
             put("height", (height / 64 * 64).coerceAtLeast(64))
             put("scale", tuning.cfg.takeIf { it > 0 } ?: NAI_SCALE)
@@ -215,6 +245,114 @@ object ImageFormats {
         }
     }
 
+    /** NovelAI 图生图 / 局部重绘：底图和蒙版都是 base64。 */
+    class NaiEdit(val image64: String, val mask64: String? = null, val strength: Double = 0.7, val noise: Double = 0.0)
+
+    /** 发给 NovelAI 的一张 vibe：V3 是原图 base64，V4 以后是 /ai/encode-vibe 编码后的 base64。 */
+    class NaiVibe(val data64: String, val extracted: Double, val strength: Double)
+
+    /** 发给 NovelAI 的角色 / 风格参考：图已经垫成 [characterCanvas] 的尺寸。 */
+    class NaiCharacterRef(val image64: String, val mode: RefMode, val strength: Double, val fidelity: Double)
+
+    /** 局部重绘要用对应的 inpainting 模型。 */
+    fun naiInpaintModel(model: String): String = if (model.endsWith("-inpainting")) model else "$model-inpainting"
+
+    /** /ai/encode-vibe 的请求体：把一张图编码成 V4 以后能用的 vibe。 */
+    fun encodeVibeBody(image64: String, extracted: Double, model: String): JsonObject = buildJsonObject {
+        put("image", image64)
+        put("information_extracted", extracted.coerceIn(0.0, 1.0))
+        put("model", model)
+    }
+
+    /** 角色参考图要垫到 NovelAI 认的三种画布之一：按宽高比就近取竖、横、方。 */
+    fun characterCanvas(width: Int, height: Int): Pair<Int, Int> {
+        val ratio = width.toDouble() / height.coerceAtLeast(1)
+        return CHARACTER_CANVASES.minBy { (w, h) -> abs(ln(w.toDouble() / h) - ln(ratio)) }
+    }
+
+    /** 读图片的宽高（PNG、JPEG、WebP），读不出返回 null。图生图时宽高要跟底图一致，不用解码整张图。 */
+    fun dimensions(bytes: ByteArray): Pair<Int, Int>? {
+        fun u8(i: Int) = bytes[i].toInt() and 0xFF
+        fun be16(i: Int) = (u8(i) shl 8) or u8(i + 1)
+        fun be32(i: Int) = (be16(i) shl 16) or be16(i + 2)
+        fun le16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        fun le24(i: Int) = u8(i) or (u8(i + 1) shl 8) or (u8(i + 2) shl 16)
+        fun tag(at: Int) = String(bytes, at, 4, Charsets.US_ASCII)
+        return runCatching {
+            when {
+                bytes.size >= 24 && u8(0) == 0x89 && bytes[1] == 'P'.code.toByte() -> be32(16) to be32(20)
+                bytes.size >= 4 && u8(0) == 0xFF && u8(1) == 0xD8 -> {
+                    var i = 2
+                    var found: Pair<Int, Int>? = null
+                    while (i + 9 < bytes.size && found == null) {
+                        if (u8(i) != 0xFF) { i++; continue }
+                        val marker = u8(i + 1)
+                        if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) found = be16(i + 7) to be16(i + 5)
+                        else i += 2 + be16(i + 2)
+                    }
+                    found
+                }
+                bytes.size >= 30 && tag(0) == "RIFF" && tag(8) == "WEBP" -> when (tag(12)) {
+                    "VP8 " -> (le16(26) and 0x3FFF) to (le16(28) and 0x3FFF)
+                    "VP8L" -> {
+                        val bits = u8(21) or (u8(22) shl 8) or (u8(23) shl 16) or (u8(24) shl 24)
+                        ((bits and 0x3FFF) + 1) to (((bits shr 14) and 0x3FFF) + 1)
+                    }
+                    "VP8X" -> (le24(24) + 1) to (le24(27) + 1)
+                    else -> null
+                }
+                else -> null
+            }
+        }.getOrNull()?.takeIf { (w, h) -> w > 0 && h > 0 }
+    }
+
+    /** SD WebUI 的请求：没有底图走 txt2img，有底图走 img2img（带蒙版就是局部重绘，蒙版外保留原图）。返回路径和请求体。 */
+    fun webuiRequest(
+        model: String,
+        prompt: String,
+        negative: String,
+        width: Int,
+        height: Int,
+        seed: Long?,
+        tuning: ImageTuning,
+        image64: String? = null,
+        mask64: String? = null,
+        strength: Double = 0.7,
+    ): Pair<String, JsonObject> {
+        val body = buildJsonObject {
+            put("prompt", prompt)
+            put("negative_prompt", negative)
+            put("width", width)
+            put("height", height)
+            put("steps", tuning.steps.takeIf { it > 0 } ?: SD_STEPS)
+            put("cfg_scale", tuning.cfg.takeIf { it > 0 } ?: SD_CFG)
+            tuning.sampler.takeIf(String::isNotBlank)?.let { put("sampler_name", it) }
+            seed?.let { put("seed", it) }
+            putJsonObject("override_settings") { put("sd_model_checkpoint", model) }
+            if (image64 != null) {
+                putJsonArray("init_images") { add(JsonPrimitive(image64)) }
+                put("denoising_strength", strength.coerceIn(0.0, 1.0))
+                mask64?.let {
+                    put("mask", it)
+                    put("inpainting_fill", 1)
+                    put("inpaint_full_res", false)
+                    put("mask_blur", 4)
+                }
+            }
+        }
+        return (if (image64 != null) "/sdapi/v1/img2img" else "/sdapi/v1/txt2img") to body
+    }
+
+    /** 各后端支不支持图生图（界面按这个决定给不给入口）。ComfyUI 要等工作流编辑做完。 */
+    fun canImg2img(api: ImageApi) = api in setOf(ImageApi.NOVELAI, ImageApi.SD_WEBUI, ImageApi.OPENAI, ImageApi.GEMINI)
+
+    /** 支不支持局部重绘：Gemini 没有蒙版参数，OpenAI 只有 gpt-image 和 DALL·E 2 的编辑接口收蒙版。 */
+    fun canInpaint(api: ImageApi, model: String) = when (api) {
+        ImageApi.NOVELAI, ImageApi.SD_WEBUI -> true
+        ImageApi.OPENAI -> model.lowercase().let { it.startsWith("gpt-image") || it.startsWith("dall-e-2") }
+        else -> false
+    }
+
     /** NovelAI 返回 zip，取第一张图；直接返回图片的也认。 */
     fun unzipImage(bytes: ByteArray): ByteArray? {
         if (isImage(bytes)) return bytes
@@ -236,6 +374,7 @@ object ImageFormats {
             }
             .firstOrNull()
 
+    private val CHARACTER_CANVASES = listOf(1024 to 1536, 1536 to 1024, 1472 to 1472)
     private const val SD_STEPS = 28
     private const val SD_CFG = 7.0
     private const val NAI_STEPS = 28

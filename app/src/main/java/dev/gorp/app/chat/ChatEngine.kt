@@ -1577,8 +1577,16 @@ class ChatEngine(
         }
     }
 
-    /** 重新抽卡：沿用原提示词只换 seed，新增一个版本，不覆盖原图。 */
-    /** 没画成的占位再画一次，位置和提示词不变。 */
+    /** 以这张图为底重画（图生图），带蒙版是局部重绘；新增版本，不覆盖原图。插件关着时直接不画。 */
+    fun editIllustration(chatId: String, record: Record, prompt: String?, strength: Double, mask: ByteArray? = null) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, if (mask == null) "图生图" else "局部重绘") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            pictures.edit(chatId, setups.get(chat.cardId), record, prompt, strength, mask)
+        }
+    }
+
+    /** 没画成的占位再画一次，位置和提示词不变。
     fun retryIllustration(chatId: String, record: Record) {
         if (imageBlocked(chatId)) return
         launchSide(chatId, "重画插图") {

@@ -50,7 +50,38 @@ data class ImageTuning(
     val noise: String = "",
     val characters: Boolean = true,
     val grade: String = "",
+    val vibes: List<VibeRef> = emptyList(),
+    val characterRefs: List<CharacterRef> = emptyList(),
+    val normalizeVibes: Boolean = true,
 )
+
+/**
+ * NovelAI 的 vibe（氛围参考）：[id] 是 [ImageReferences] 里的图，[extracted] 是提取多少信息（0~1，越高越贴原图细节），
+ * [strength] 是参考强度（0~1）。V4 以后要先编码，编码结果按图 + 模型 + 提取强度缓存。
+ */
+@kotlinx.serialization.Serializable
+data class VibeRef(val id: String, val strength: Double = 0.6, val extracted: Double = 1.0, val enabled: Boolean = true)
+
+/** 角色 / 风格参考（NovelAI V4.5 起的 director reference）参考的是什么：发给接口的 [caption] 和界面上的 [label]。 */
+@kotlinx.serialization.Serializable
+enum class RefMode(val caption: String, val label: String) {
+    CHARACTER("character", "角色"),
+    STYLE("style", "风格"),
+    BOTH("character&style", "角色+风格"),
+}
+
+/**
+ * 角色 / 风格参考：[id] 是 [ImageReferences] 里的图；[strength] 是参考强度，[fidelity] 是保真度
+ * （越高越贴原图，发给接口的 secondary strength 是 1 - fidelity）。NovelAI 一次只收一张，且不能和 vibe 同时用。
+ */
+@kotlinx.serialization.Serializable
+data class CharacterRef(val id: String, val mode: RefMode = RefMode.BOTH, val strength: Double = 1.0, val fidelity: Double = 1.0, val enabled: Boolean = true)
+
+/**
+ * 图生图 / 局部重绘的底图：[image] 是原图字节，[mask] 是蒙版（白色是要重画的地方，null 表示整张图生图），
+ * [strength] 是重画强度（0~1，越高离原图越远），[noise] 是额外噪声（NovelAI 用）。
+ */
+class ImageEdit(val image: ByteArray, val mask: ByteArray? = null, val strength: Double = 0.7, val noise: Double = 0.0)
 
 /**
  * 一个插图配置。[size] 形如 1024x1024，[style] 只在 OpenAI 兼容接口用。

@@ -47,8 +47,8 @@
 | NAI 出图间隔、Anlas 查询 | 有 | ✅ 搬到插图页 |
 | NAI SMEA / DYN / Variety / Decrisp | 有 | ✖ V4 以后作用有限 |
 | NAI V5 effort、透明背景 | 有 | ⏳ 等 V5 接口稳定 |
-| NAI vibe transfer / 角色参考 / 导演参考 | 有 | 🔨 第 2 批 |
-| 图生图 / 局部重绘 | 有 | 🔨 第 2 批 |
+| NAI vibe transfer / 角色参考 / 导演参考 | 有 | ✅ 第 2 批数据和请求层；设置界面待截图反馈后收尾 |
+| 图生图 / 局部重绘 | 有 | ✅ 第 2 批请求层（NAI、SD WebUI、OpenAI、Gemini 图生图；NAI、SD、gpt-image / DALL·E 2 局部重绘）；入口界面待收尾 |
 | SD WebUI 采样器 / 步数 / CFG | 有 | ✅ |
 | SD hires fix / ADetailer / clip skip / VAE / 调度器 | 有 | 🔨 第 3 批 |
 | SD LoRA 列表、身份验证 | 有 | 🔨 第 3 批 |
@@ -77,3 +77,11 @@
 ## 四、进度
 
 - 第 1 批：插图页按工具重做（工具 → 模型 / 尺寸 / 质量档 → 出图参数抽屉 → 画风），NAI 模型、采样器、步数、scale、cfg rescale、噪点表、负面预设、质量词、分角色、尺寸档（标出扣 Anlas 的档）、出图间隔、Anlas；OpenAI 质量 / 风格、Gemini 图片大小；服务页去掉重复的出图参数。修了审计里的 #1 #2 #3 #6 #7 #8 和 A~E。测试 `ImageOverhaulTest`。
+- 第 2 批（数据和请求层，界面待截图反馈）：
+  - 参考图库 `ImageReferences`（`files/image-refs`）：图按 id 存，出图参数只记 id。V4 以后的 vibe 先调 `/ai/encode-vibe` 编码，结果按「图 + 模型 + 提取强度」缓存，同一张图不重复扣 Anlas。
+  - vibe：多张，提取强度、参考强度、归一化开关；V3 直接发原图。
+  - 角色 / 风格参考：NovelAI 的 director reference，模式「角色 / 风格 / 角色+风格」——其中「风格」就是这里说的导演参考；参考图按宽高比垫成 1024×1536 / 1536×1024 / 1472×1472；一次一张、不能和 vibe 同时用（同时设了只发角色参考）；V4.5 以前的模型直接报错。
+  - 图生图 / 局部重绘：`ImageClient.generate(edit = ImageEdit(...))`，宽高跟底图走。NovelAI 走 img2img / infill（自动换 inpainting 模型），SD WebUI 走 /sdapi/v1/img2img（带 mask），OpenAI 走 /images/edits（蒙版换成透明通道），Gemini 把底图作为 inlineData（没有蒙版）。ComfyUI 等第 3 批工作流编辑。
+  - 入口：`ImagePlugin.edit` / `ChatEngine.editIllustration`，新增版本、不覆盖原图。
+  - 参考图库没进备份（不碰 Backup 的约束），记为后续。
+  - 测试 `ImageEditTest`。
