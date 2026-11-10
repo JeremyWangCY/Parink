@@ -177,7 +177,7 @@ class ImagePlugin(
         val config = images.resolve(setup.imageProfile)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         // 固定种子模式给一个全新的随机种子；非固定模式传 null，由生图服务自己随机。
-        val newSeed = if (setup.imageSeed) java.util.UUID.randomUUID().mostSignificantBits else null
+        val newSeed = if (setup.imageSeed) dev.gorp.app.data.image.ImageOptions.seed() else null
         val bytes = generate(setup, config, record.prompt, record.negative, record.characters, newSeed)
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(seed = newSeed, model = config.label, createdAt = System.currentTimeMillis())) }
     }

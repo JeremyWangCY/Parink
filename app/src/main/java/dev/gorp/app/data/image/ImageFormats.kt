@@ -119,10 +119,10 @@ object ImageFormats {
     }
 
     /** NovelAI 各代的质量词（官网「添加质量标签」拼在正向末尾的那组）。 */
-    fun naiQuality(model: String): String = when {
-        model.contains("diffusion-3") -> "best quality, amazing quality, very aesthetic, absurdres"
-        model.contains("diffusion-4-full") || model.contains("diffusion-4-curated") -> "no text, best quality, very aesthetic, absurdres"
-        else -> "very aesthetic, masterpiece, no text"
+    fun naiQuality(model: String): String = when (ImageOptions.naiGen(model)) {
+        ImageOptions.NaiGen.V3 -> "best quality, amazing quality, very aesthetic, absurdres"
+        ImageOptions.NaiGen.V4 -> "no text, best quality, very aesthetic, absurdres"
+        ImageOptions.NaiGen.V45, ImageOptions.NaiGen.V5 -> "very aesthetic, masterpiece, no text"
     }
 
     /** 负面预设对应的词，拼在负面词前面。 */
@@ -147,7 +147,8 @@ object ImageFormats {
 
     /**
      * V4 起（4.5、V5）走 v4_prompt：场景进 base_caption，角色进 char_captions 和 characterPrompts（对照 st-chatu8 的分角色模式）；
-     * 角色都写了中心坐标才 use_coords，否则让 NovelAI 自己排位置。更早的模型拼成一句。
+     * 角色都写了中心坐标才 use_coords，否则让 NovelAI 自己排位置。更早的模型、或设置里关了「分角色」时拼成一句。
+     * 噪点表、cfg rescale 照设置发；噪点表留空时 V3~V4.5 用 karras，V5 不发。
      */
     fun novelAiBody(
         model: String,
@@ -156,15 +157,21 @@ object ImageFormats {
         width: Int,
         height: Int,
         seed: Long,
-        characters: List<Caption> = emptyList(),
+        characters0: List<Caption> = emptyList(),
         tuning: ImageTuning = ImageTuning(),
     ): JsonObject = buildJsonObject {
-        val v4 = Regex("""diffusion-([4-9]|\d{2})""").containsMatchIn(model)
-        val v5 = model.contains("diffusion-5")
+        val gen = ImageOptions.naiGen(model)
+        val v4 = gen != ImageOptions.NaiGen.V3
+        val v5 = gen == ImageOptions.NaiGen.V5
+        // 关了分角色：人物和各自的负面并进整句，后面按没有角色栏处理。
+        val separate = tuning.characters
+        val characters = if (separate) characters0 else emptyList()
+        val merged = if (separate) prompt0 else (listOf(prompt0) + characters0.map { it.prompt }).filter(String::isNotBlank).joinToString(", ")
+        val negativeMerged = if (separate) negative0 else (listOf(negative0) + characters0.map { it.uc }).filter(String::isNotBlank).joinToString(", ")
         val coords = characters.isNotEmpty() && characters.all { it.x != null && it.y != null }
         // 质量词和负面预设：官网也是客户端拼好再发，ucPreset / qualityToggle 只是记录。
-        val prompt = if (tuning.quality) listOf(prompt0, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else prompt0
-        val negative = listOf(naiUc(tuning.uc), negative0).filter(String::isNotBlank).joinToString(", ")
+        val prompt = if (tuning.quality) listOf(merged, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else merged
+        val negative = listOf(naiUc(tuning.uc), negativeMerged).filter(String::isNotBlank).joinToString(", ")
         put("input", if (v4) prompt else (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString(", "))
         put("model", model)
         put("action", "generate")
@@ -179,11 +186,11 @@ object ImageFormats {
             put("qualityToggle", tuning.quality)
             put("seed", seed)
             put("negative_prompt", negative)
-            put("cfg_rescale", 0)
+            put("cfg_rescale", tuning.cfgRescale.coerceIn(0.0, 1.0))
             put("legacy", false)
+            ImageOptions.naiNoise(model, tuning.noise)?.let { put("noise_schedule", it) }
             if (v4) {
                 put("params_version", if (v5) 4 else 3)
-                if (!v5) put("noise_schedule", "karras")
                 put("use_coords", coords)
                 fun JsonObjectBuilder.center(caption: Caption) = putJsonObject("center") { put("x", caption.x ?: 0.5); put("y", caption.y ?: 0.5) }
                 fun JsonArrayBuilder.captions(text: (Caption) -> String) = characters.forEach { caption ->

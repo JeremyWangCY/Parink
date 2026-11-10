@@ -80,6 +80,7 @@ class ImageClient(
             put("size", ImageFormats.openAiSize(config.model, config.size))
             if (ImageFormats.openAiWantsFormat(config.model)) put("response_format", "b64_json")
             config.style.takeIf(String::isNotBlank)?.let { put("style", it) }
+            config.tuning.grade.takeIf { it.isNotBlank() && ImageOptions.grades(config.api, config.model).any { option -> option.value == it } }?.let { put("quality", it) }
         }
         val request = Request.Builder()
             .url("${config.baseUrl}/images/generations")
@@ -135,7 +136,7 @@ class ImageClient(
 
     private fun comfy(config: ImageConfig, prompt: String, negative: String, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
-        val graph = ImageFormats.workflow(config.workflow, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), config.model, config.tuning)
+        val graph = ImageFormats.workflow(config.workflow, prompt, negative, width, height, seed ?: ImageOptions.seed(), config.model, config.tuning)
         val body = buildJsonObject { put("prompt", graph) }
         val id = call(comfyRequest(config, "/prompt").post(body.toString().toRequestBody(JSON_TYPE))) { text ->
             ((json.parseToJsonElement(text) as? JsonObject)?.get("prompt_id") as? JsonPrimitive)?.contentOrNull
@@ -163,7 +164,7 @@ class ImageClient(
     /** 同一个账户的出图排队发（[NaiQueue]）：两张之间隔设置里的秒数，429 退避后重试一次。 */
     private suspend fun novelAi(config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
-        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: (0..Int.MAX_VALUE).random().toLong(), characters, config.tuning)
+        val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: ImageOptions.seed(), characters, config.tuning)
         val apiKey = config.apiKey.trim()
         val request = Request.Builder()
             .url("${config.baseUrl.trimEnd('/')}/ai/generate-image")
@@ -207,7 +208,10 @@ class ImageClient(
             put("contents", JsonArray(listOf(buildJsonObject { put("parts", JsonArray(listOf(buildJsonObject { put("text", prompt) }))) })))
             putJsonObject("generationConfig") {
                 put("responseModalities", JsonArray(listOf(JsonPrimitive("IMAGE"))))
-                putJsonObject("imageConfig") { put("aspectRatio", ImageFormats.geminiAspect(config.size)) }
+                putJsonObject("imageConfig") {
+                    put("aspectRatio", ImageFormats.geminiAspect(config.size))
+                    config.tuning.grade.takeIf(String::isNotBlank)?.let { put("imageSize", it) }
+                }
             }
         }
         val request = Request.Builder()

@@ -73,6 +73,7 @@ data class ModelConfig(
 class ModelSettings(context: Context) {
     private val prefs = context.getSharedPreferences("model", Context.MODE_PRIVATE)
     private val legacyImages = context.getSharedPreferences("image", Context.MODE_PRIVATE)
+    private val tuningJson = Json { ignoreUnknownKeys = true }
     private val all = MutableStateFlow(load())
     private val fallback = MutableStateFlow(prefs.getString(DEFAULT, null))
     private val name = MutableStateFlow(prefs.getString(USER, null).orEmpty())
@@ -162,6 +163,12 @@ class ModelSettings(context: Context) {
         save(connection.copy(models = stored.filterNot { it.id == model.id } + model + extra))
     }
 
+    /** 改一个模型（插图页改出图参数用）：找到它挂在哪个服务下，原地替换。找不到就什么都不做。 */
+    fun updateModel(id: String, change: (ServiceModel) -> ServiceModel) {
+        val owner = all.value.firstOrNull { service -> service.models.any { it.id == id } } ?: return
+        save(owner.copy(models = owner.models.map { if (it.id == id) change(it) else it }))
+    }
+
     fun deleteModel(id: String) {
         persist(without(id))
         if (byId(fallback.value) == null) setDefault(list.value.firstOrNull()?.id)
@@ -228,6 +235,7 @@ class ModelSettings(context: Context) {
                                         put("quality", model.tuning.quality)
                                         put("uc", model.tuning.uc.name)
                                         put("interval", model.tuning.interval)
+                                        put("tuning", Json.encodeToJsonElement(dev.gorp.app.data.image.ImageTuning.serializer(), model.tuning))
                                     }
                                     model.reasoning?.let { put("reasoning", it.name) }
                                     put("contextSize", model.contextSize)
@@ -270,7 +278,9 @@ class ModelSettings(context: Context) {
                         reasoning = Reasoning.entries.firstOrNull { it.name == model.text("reasoning") },
                         contextSize = (model["contextSize"] as? JsonPrimitive)?.intOrNull ?: 0,
                         voice = model.text("voice").orEmpty(),
-                        tuning = dev.gorp.app.data.image.ImageTuning(
+                        // 新版整个存在 tuning 里；更早只有下面这些平铺字段。
+                        tuning = (model["tuning"] as? JsonObject)?.let { runCatching { tuningJson.decodeFromJsonElement(dev.gorp.app.data.image.ImageTuning.serializer(), it) }.getOrNull() }
+                            ?: dev.gorp.app.data.image.ImageTuning(
                             steps = (model["steps"] as? JsonPrimitive)?.intOrNull ?: 0,
                             cfg = (model["cfg"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
                             sampler = model.text("sampler").orEmpty(),

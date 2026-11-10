@@ -113,48 +113,52 @@ class Illustrations(private val root: File) {
     fun list(chatId: String): List<Record> {
         val file = index(chatId)
         if (!file.exists()) return emptyList()
-        val raw = runCatching { json.decodeFromString<List<Record>>(file.readText()) }.getOrDefault(emptyList())
+        // 索引坏了（旧版本写到一半被杀掉）：挪到一边留着，不当成空表——否则下一次写入会把这一局的记录全清掉。
+        val raw = runCatching { json.decodeFromString<List<Record>>(file.readText()) }.getOrElse {
+            locked(chatId) { if (file.exists()) file.renameTo(File(file.parentFile, "index.broken-${System.currentTimeMillis()}.json")) }
+            emptyList()
+        }
         return raw.map { if (it.slotId.isEmpty()) it.copy(slotId = it.id) else it }
             .map { if (it.status == Record.PENDING && it.id !in drawing) it.copy(status = Record.FAILED, error = it.error.ifBlank { INTERRUPTED }) else it }
             .sortedBy { it.createdAt }
     }
 
     /** 先占位：还没有图，正文里对应位置显示「画图中」。返回带 id 的记录，画好用 [fill]，失败用 [fail]。 */
-    fun hold(chatId: String, record: Record): Record {
+    fun hold(chatId: String, record: Record): Record = locked(chatId) {
         val id = record.id.ifBlank { UUID.randomUUID().toString() }
         val held = record.copy(id = id, status = Record.PENDING, error = "")
         drawing += id
         write(chatId, list(chatId).filterNot { it.id == id } + held)
-        return held
+        return@locked held
     }
 
     /** 失败的占位重新开始画：状态改回占位，位置和提示词不变。 */
-    fun retry(chatId: String, id: String): Record? {
+    fun retry(chatId: String, id: String): Record? = locked(chatId) {
         val all = list(chatId)
-        val target = all.firstOrNull { it.id == id && it.status == Record.FAILED } ?: return null
+        val target = all.firstOrNull { it.id == id && it.status == Record.FAILED } ?: return@locked null
         drawing += id
         val held = target.copy(status = Record.PENDING, error = "")
         write(chatId, all.map { if (it.id == id) held else it })
-        return held
+        return@locked held
     }
 
     /** 占位画好了：写 PNG，状态清空。占位已经被删掉（玩家删了、楼层回退）就丢掉这张图。 */
-    fun fill(chatId: String, id: String, bytes: ByteArray, update: (Record) -> Record = { it }): Record? {
+    fun fill(chatId: String, id: String, bytes: ByteArray, update: (Record) -> Record = { it }): Record? = locked(chatId) {
         drawing -= id
         val all = list(chatId)
-        val target = all.firstOrNull { it.id == id } ?: return null
+        val target = all.firstOrNull { it.id == id } ?: return@locked null
         dir(chatId).mkdirs()
         image(chatId, id).writeBytes(bytes)
         val saved = update(target).copy(id = id, status = "", error = "", createdAt = System.currentTimeMillis())
         write(chatId, all.map { if (it.id == id) saved else it })
-        return saved
+        return@locked saved
     }
 
     /** 占位没画成：记下错误原文，正文里显示失败和重试。 */
-    fun fail(chatId: String, id: String, error: String) {
+    fun fail(chatId: String, id: String, error: String) = locked(chatId) {
         drawing -= id
         val all = list(chatId)
-        if (all.none { it.id == id }) return
+        if (all.none { it.id == id }) return@locked
         write(chatId, all.map { if (it.id == id) it.copy(status = Record.FAILED, error = error) else it })
     }
 
@@ -182,13 +186,13 @@ class Illustrations(private val root: File) {
     fun allChatIds(): List<String> = root.listFiles()?.filter { it.isDirectory && File(it, "index.json").exists() }?.map { it.name }?.sorted() ?: emptyList()
 
     /** 存一张新图：写文件、更新索引。同 id 会覆盖索引项并覆盖 PNG。 */
-    fun put(chatId: String, bytes: ByteArray, record: Record): Record {
+    fun put(chatId: String, bytes: ByteArray, record: Record): Record = locked(chatId) {
         val id = record.id.ifBlank { UUID.randomUUID().toString() }
         val saved = record.copy(id = id)
         dir(chatId).mkdirs()
         image(chatId, id).writeBytes(bytes)
         write(chatId, list(chatId).filterNot { it.id == id } + saved)
-        return saved
+        return@locked saved
     }
 
     /**
@@ -196,7 +200,7 @@ class Illustrations(private val root: File) {
      * 同槽位原有版本全部置 selected=false，新版本用新 id / 新 PNG / 新 createdAt，selected=true。
      * [base.slotId] 来自 [list]（旧数据已兜底为自身 id），无需预先归组。
      */
-    fun putVersion(chatId: String, bytes: ByteArray, base: Record): Record {
+    fun putVersion(chatId: String, bytes: ByteArray, base: Record): Record = locked(chatId) {
         val all = list(chatId)
         val sid = base.slotId.ifEmpty { base.id.ifEmpty { UUID.randomUUID().toString() } }
         val prepared = all.map { r -> if (r.slotId == sid) r.copy(selected = false) else r }
@@ -205,13 +209,13 @@ class Illustrations(private val root: File) {
         dir(chatId).mkdirs()
         image(chatId, id).writeBytes(bytes)
         write(chatId, prepared + saved)
-        return saved
+        return@locked saved
     }
 
     /** 把某条设为所在槽位的生效版本，同槽位其它置未选中。 */
-    fun select(chatId: String, id: String) {
+    fun select(chatId: String, id: String) = locked(chatId) {
         val all = list(chatId)
-        val target = all.firstOrNull { it.id == id } ?: return
+        val target = all.firstOrNull { it.id == id } ?: return@locked
         val sid = target.slotId
         write(chatId, all.map { r -> if (r.slotId == sid) r.copy(selected = r.id == id) else r })
     }
@@ -220,9 +224,9 @@ class Illustrations(private val root: File) {
      * 删一个版本：删 PNG 并从索引移除；删掉的正好是生效版本时，自动选中同槽位 createdAt 最大的另一版。
      * 删到槽位只剩这一版时，整个槽位自然消失。
      */
-    fun delete(chatId: String, id: String) {
+    fun delete(chatId: String, id: String) = locked(chatId) {
         val all = list(chatId)
-        val target = all.firstOrNull { it.id == id } ?: return
+        val target = all.firstOrNull { it.id == id } ?: return@locked
         image(chatId, id).delete()
         val remaining = all.filterNot { it.id == id }
         val sid = target.slotId
@@ -235,11 +239,11 @@ class Illustrations(private val root: File) {
     }
 
     /** 删整个槽位的所有版本（含 PNG）。 */
-    fun deleteSlot(chatId: String, slotId: String) {
-        if (slotId.isEmpty()) return
+    fun deleteSlot(chatId: String, slotId: String) = locked(chatId) {
+        if (slotId.isEmpty()) return@locked
         val all = list(chatId)
         val doomed = all.filter { it.slotId == slotId }
-        if (doomed.isEmpty()) return
+        if (doomed.isEmpty()) return@locked
         doomed.forEach { image(chatId, it.id).delete() }
         val ids = java.util.HashSet(doomed.map { it.id })
         write(chatId, all.filterNot { it.id in ids })
@@ -249,10 +253,10 @@ class Illustrations(private val root: File) {
      * regenerate / rewind 之后清理失效楼层的插图：删掉 messageId 非空且已不在 [liveMessageIds] 的所有版本 PNG + 索引项。
      * messageId 为 null 的旧数据无法判定归属，保守保留。
      */
-    fun prune(chatId: String, liveMessageIds: Set<Long>) {
+    fun prune(chatId: String, liveMessageIds: Set<Long>) = locked(chatId) {
         val all = list(chatId)
         val doomed = all.filter { it.messageId != null && it.messageId !in liveMessageIds }
-        if (doomed.isEmpty()) return
+        if (doomed.isEmpty()) return@locked
         doomed.forEach { image(chatId, it.id).delete() }
         val ids = java.util.HashSet(doomed.map { it.id })
         write(chatId, all.filterNot { it.id in ids })
@@ -263,11 +267,20 @@ class Illustrations(private val root: File) {
         dir(chatId).deleteRecursively()
     }
 
+    /** 先写临时文件再改名：写到一半被杀掉时旧索引还在，不会变成半截 JSON。 */
     private fun write(chatId: String, records: List<Record>) {
         dir(chatId).mkdirs()
-        index(chatId).writeText(json.encodeToString(ListSerializer(Record.serializer()), records))
+        val target = index(chatId)
+        val temp = File(target.parentFile, target.name + ".tmp")
+        temp.writeText(json.encodeToString(ListSerializer(Record.serializer()), records))
+        if (!temp.renameTo(target)) { target.delete(); temp.renameTo(target) }
         changes.value++
     }
+
+    /** 同一局的读-改-写串起来：一楼两张图同时画完、玩家同时点重试时，后写的不会把先写的盖掉。 */
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    private inline fun <T> locked(chatId: String, block: () -> T): T = synchronized(locks.computeIfAbsent(chatId) { Any() }) { block() }
 
     private companion object {
         const val INTERRUPTED = "上次没画完就中断了"
