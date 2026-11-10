@@ -263,6 +263,52 @@ class Illustrations(private val root: File) {
         dir(chatId).deleteRecursively()
     }
 
+    /**
+     * 插图占多少地方：张数 + 字节数（含视频）。[chatId] 为空就统计全部对话。
+     * 只算真文件，索引里挂着的记录不算——清理的时候是按文件走的。
+     */
+    fun usage(chatId: String? = null): Pair<Int, Long> {
+        val dirs = chatId?.let { listOf(dir(it)) } ?: (root.listFiles()?.filter { it.isDirectory } ?: emptyList())
+        var count = 0
+        var bytes = 0L
+        dirs.forEach { folder ->
+            folder.listFiles()?.forEach { file ->
+                if (file.isFile && file.extension.lowercase() in MEDIA) {
+                    count++
+                    bytes += file.length()
+                }
+            }
+        }
+        return count to bytes
+    }
+
+    /**
+     * 清理：删掉同槽位里没在用的历史版本、没画成的记录，以及磁盘上已经找不到索引项的孤儿文件。
+     * 正在画的占位和当前生效的版本都留着。[chatId] 为空就清理全部对话。返回删掉的条数。
+     */
+    fun pruneHistory(chatId: String? = null): Int {
+        var removed = 0
+        (chatId?.let { listOf(it) } ?: allChatIds()).forEach { id ->
+            val all = list(id)
+            val doomed = all.filter { record ->
+                !record.selected || (record.status == Record.FAILED && record.id !in drawing)
+            }
+            doomed.forEach { image(id, it.id).delete(); removed++ }
+            val kept = all - doomed.toSet()
+            // 索引里已经没有记录、文件还在的（旧版本删图时漏删的），一并收掉。
+            kept.map { it.id }.toSet().let { alive ->
+                dir(id).listFiles()?.forEach { file ->
+                    if (file.isFile && file.extension.lowercase() in MEDIA && file.nameWithoutExtension !in alive) {
+                        file.delete()
+                        removed++
+                    }
+                }
+            }
+            if (doomed.isNotEmpty()) write(id, kept)
+        }
+        return removed
+    }
+
     private fun write(chatId: String, records: List<Record>) {
         dir(chatId).mkdirs()
         index(chatId).writeText(json.encodeToString(ListSerializer(Record.serializer()), records))
@@ -271,6 +317,7 @@ class Illustrations(private val root: File) {
 
     private companion object {
         const val INTERRUPTED = "上次没画完就中断了"
+        val MEDIA = setOf("png", "jpg", "jpeg", "webp", "mp4")
     }
 }
 

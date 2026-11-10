@@ -74,6 +74,8 @@ fun ChatGallerySheet(
             onNavigate = { r -> model.closeDetail(); onNavigateToFloor(r) },
             onDismiss = model::closeDetail,
             initialId = detailRecordId,
+            onInpaint = { record, mask, prompt, strength -> model.inpaint(record, mask, prompt, strength) },
+            onAnimate = model::animate,
         )
     }
 }

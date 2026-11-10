@@ -115,6 +115,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -751,6 +752,8 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             },
             onDismiss = model::closeDetail,
             initialId = detailRecordId,
+            onInpaint = { record, mask, prompt, strength -> model.inpaint(record, mask, prompt, strength) },
+            onAnimate = model::animate,
         )
     }
     // 长按菜单「删除」的二次确认（标题按版本数写「删除这一版 / 删除这张插图」，确认按钮 error 色）。
@@ -1225,6 +1228,25 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
     }
     if (!file.exists()) return
     var menu by remember { mutableStateOf(false) }
+    // 收起：一楼几张图时正文会被撑得很长，收成一行随时展开；状态跟着这张图记，翻上去再回来还是收着的。
+    var collapsed by rememberSaveable(record.id) { mutableStateOf(false) }
+    if (collapsed) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(Radius.sm)
+                .background(LocalTones.current.raised)
+                .clickable { collapsed = false }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Outlined.Image, contentDescription = null, tint = LocalTones.current.faint, modifier = Modifier.size(16.dp))
+            Text("插图", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.weight(1f))
+            Text("展开", style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint)
+        }
+        return
+    }
     Box {
         coil.compose.AsyncImage(
             // 重画后文件名不变，按时间换缓存键。
@@ -1245,6 +1267,7 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
             ).forEach { (action, label) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { onAction(action); menu = false })
             }
+            DropdownMenuItem(text = { Text("收起") }, onClick = { collapsed = true; menu = false })
         }
     }
 }

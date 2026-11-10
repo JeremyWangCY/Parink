@@ -30,8 +30,22 @@ enum class NaiUc(val label: String, val index: Int) {
 }
 
 /**
- * 各后端自己的出图参数，0 / 空表示用后端默认值：
- * [steps] [cfg] [sampler] 给 SD WebUI、ComfyUI 内置流程和 NovelAI；[quality] [uc] 只给 NovelAI。
+ * 参考图：本地 PNG / JPG 的绝对路径。[strength] 是参考强度，[info] 是被提取进提示词的比例；
+ * [character] 为 true 走 Character Reference（按人物参考），否则走 Vibe Transfer。都只给 NovelAI。
+ */
+@kotlinx.serialization.Serializable
+data class Ref(val path: String, val strength: Double = 0.6, val info: Double = 1.0, val character: Boolean = false)
+
+/** 参考图的字节和参数（读文件之后才拿得到字节，纯参数留在 [Ref]）。 */
+data class RefImage(val bytes: ByteArray, val strength: Double, val info: Double, val character: Boolean) {
+    override fun equals(other: Any?) = this === other
+    override fun hashCode() = bytes.contentHashCode()
+}
+
+/**
+ * 各后端自己的出图参数，0 / 空 / false 表示用后端默认值：
+ * [steps] [cfg] [sampler] [scheduler] 给 SD WebUI、ComfyUI 内置流程和 NovelAI；[quality] [uc] [cfgRescale] [transparent] 只给 NovelAI；
+ * [vae] [clipSkip] [hires] 系列 [adetailer] 只给 SD 系（WebUI 与 ComfyUI 内置流程）。
  * [interval] 是 NovelAI 同一账户两张图之间至少隔的秒数（防 429），0 用默认。
  */
 data class ImageTuning(
@@ -41,6 +55,24 @@ data class ImageTuning(
     val quality: Boolean = true,
     val uc: NaiUc = NaiUc.HEAVY,
     val interval: Int = NovelAi.DEFAULT_INTERVAL,
+    /** 调度器（Karras / Exponential / SGM Uniform…），空用后端默认。 */
+    val scheduler: String = "",
+    /** VAE 文件名，空用模型自带的。 */
+    val vae: String = "",
+    /** CLIP Skip：0 用默认，2 是 SD1.5 系列常见的玩法。 */
+    val clipSkip: Int = 0,
+    /** 高清修复：先按原尺寸出一张，再放大重画一遍。 */
+    val hires: Boolean = false,
+    val hiresScale: Double = 1.5,
+    val hiresUpscaler: String = "",
+    val hiresSteps: Int = 0,
+    val hiresDenoise: Double = 0.5,
+    /** ADetailer：出图后自动检测并重画脸部（需要 WebUI 装了 ADetailer 插件）。 */
+    val adetailer: Boolean = false,
+    /** NovelAI 的 Prompt Guidance Rescale，0 不缩放。 */
+    val cfgRescale: Double = 0.0,
+    /** NovelAI 直出透明背景的 PNG。 */
+    val transparent: Boolean = false,
 )
 
 /**

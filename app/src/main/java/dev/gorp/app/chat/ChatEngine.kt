@@ -1728,7 +1728,6 @@ class ChatEngine(
         }
     }
 
-    /** 重新抽卡：沿用原提示词只换 seed，新增一个版本，不覆盖原图。 */
     /** 没画成的占位再画一次，位置和提示词不变。 */
     fun retryIllustration(chatId: String, record: Record) {
         if (imageBlocked(chatId)) return
@@ -1745,6 +1744,30 @@ class ChatEngine(
         val chat = chats.get(chatId) ?: return@launchSide
         pictures.reroll(chatId, setups.get(chat.cardId), record)
     }
+
+    /** 局部重绘：原图 + 遮罩再画一次，结果作为新版本进同一槽位，原图留着。 */
+    fun inpaint(chatId: String, record: Record, mask: ByteArray, prompt: String?, strength: Double) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, "局部重绘") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            pictures.inpaint(chatId, setups.get(chat.cardId), record, mask, prompt, strength)
+        }
+    }
+
+    /** 把这张图做成几秒的视频，存在图旁边的 mp4；长任务，占对话的任务槽。 */
+    fun animate(chatId: String, record: Record) {
+        if (imageBlocked(chatId)) return
+        launchSide(chatId, "做成视频") {
+            val chat = chats.get(chatId) ?: return@launchSide
+            pictures.animate(chatId, setups.get(chat.cardId), record)
+        }
+    }
+
+    /** 插图占多少地方：张数 + 字节数（[chatId] 为空算全部对话）。 */
+    fun galleryUsage(chatId: String? = null): Pair<Int, Long> = illustrator.usage(chatId)
+
+    /** 清理历史版本、没画成的记录和孤儿文件，返回删掉的条数。 */
+    suspend fun pruneGallery(chatId: String? = null): Int = withContext(Dispatchers.IO) { illustrator.pruneHistory(chatId) }
 
     /** 把组内某一条设为生效版本（切换前一张 / 下一张）。 */
     suspend fun selectIllustration(chatId: String, id: String) = withContext(Dispatchers.IO) { illustrator.select(chatId, id) }

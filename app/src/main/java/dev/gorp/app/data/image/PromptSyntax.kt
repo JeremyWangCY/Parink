@@ -67,6 +67,32 @@ object PromptSyntax {
         return out
     }
 
+    /**
+     * 逗号分隔的标签去重（忽略大小写，保留第一次出现的那个），顺手抹掉多余逗号和首尾标点。
+     * 带花括号 / 方括号 / `::` 的写法整条跳过——`{a, b}`、`1.2::x, y::` 里的逗号不是分隔符，拆了就坏了。
+     */
+    fun dedupe(text: String): String {
+        if (text.any { it == '{' || it == '}' || it == '[' || it == ']' } || text.contains("::")) return tidy(text)
+        val seen = HashSet<String>()
+        val kept = text.split(',').map(String::trim).filter(String::isNotEmpty).filter { seen.add(it.lowercase(Locale.ROOT)) }
+        return tidy(kept.joinToString(", "))
+    }
+
+    /**
+     * 替换规则：一行一条「原 => 新」（也认 → 和 ＝），按行的先后全部替换；新写法留空就是删掉。
+     * 用字面量而不是正则：玩家写 `(best quality:1.2)` 这种带括号的规则不用转义。
+     */
+    fun replace(text: String, rules: String): String {
+        if (rules.isBlank() || text.isEmpty()) return text
+        var out = text
+        rules.lineSequence().forEach { line ->
+            val parts = line.split("=>", "→", "＝>").map(String::trim)
+            if (parts.size < 2 || parts[0].isEmpty()) return@forEach
+            out = out.replace(parts[0], parts.drop(1).joinToString("=>").trim())
+        }
+        return tidy(out)
+    }
+
     private fun weight(value: Double) = String.format(Locale.ROOT, "%.2f", value).trimEnd('0').trimEnd('.')
 
     private fun tidy(text: String) = text.replace(Regex("""\s*,\s*(,\s*)+"""), ", ").replace(Regex(""" {2,}"""), " ").trim().trim(',').trim()

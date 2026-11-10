@@ -101,4 +101,62 @@ class ImageBackendsTest {
         assertEquals("girl, red eyes", nai.characters.single().prompt)
         assertEquals("bad", nai.negative)
     }
+
+    @Test fun webuiBodyCarriesHiresVaeClipSkipAndAdetailer() {
+        val tuning = ImageTuning(
+            steps = 30, cfg = 6.0, sampler = "DPM++ 2M", scheduler = "karras", vae = "vae.pt", clipSkip = 2,
+            hires = true, hiresScale = 2.0, hiresUpscaler = "R-ESRGAN 4x+", hiresSteps = 12, hiresDenoise = 0.4, adetailer = true,
+        )
+        val body = ImageFormats.webuiBody(ImageConfig(api = ImageApi.SD_WEBUI, model = "m", tuning = tuning), "1girl", "bad", 832, 1216, 7)
+        assertEquals(JsonPrimitive(true), body["enable_hr"])
+        assertEquals(JsonPrimitive(2.0), body["hr_scale"])
+        assertEquals(JsonPrimitive("R-ESRGAN 4x+"), body["hr_upscaler"])
+        assertEquals(JsonPrimitive(12), body["hr_second_pass_steps"])
+        assertEquals(JsonPrimitive(0.4), body["denoising_strength"])
+        assertEquals(JsonPrimitive("karras"), body["scheduler"])
+        assertEquals(JsonPrimitive(7), body["seed"])
+        val override = body["override_settings"] as JsonObject
+        assertEquals(JsonPrimitive("m"), override["sd_model_checkpoint"])
+        assertEquals(JsonPrimitive("vae.pt"), override["sd_vae"])
+        assertEquals(JsonPrimitive(2), override["CLIP_stop_at_last_layers"])
+        val adetailer = ((body["alwayson_scripts"] as JsonObject)["ADetailer"] as JsonObject)["args"] as JsonArray
+        assertEquals(JsonPrimitive("face_yolov8n.pt"), ((adetailer[0] as JsonObject)["ad_model"]))
+    }
+
+    @Test fun webuiBodyLeavesOptionalFieldsOutByDefault() {
+        val body = ImageFormats.webuiBody(ImageConfig(api = ImageApi.SD_WEBUI, model = "m"), "1girl", "bad", 1024, 1024, null)
+        assertNull(body["enable_hr"])
+        assertFalse(body.containsKey("alwayson_scripts"))
+        assertFalse(body.containsKey("seed"))
+        val override = body["override_settings"] as JsonObject
+        assertFalse(override.containsKey("sd_vae"))
+        assertFalse(override.containsKey("CLIP_stop_at_last_layers"))
+    }
+
+    @Test fun novelAiBodyCarriesRescaleAlphaAndReferences() {
+        val tuning = ImageTuning(cfgRescale = 0.7, transparent = true)
+        val refs = listOf(RefImage(byteArrayOf(1, 2, 3), 0.5, 0.9, false), RefImage(byteArrayOf(4), 0.6, 0.8, true))
+        val body = ImageFormats.novelAiBody("nai-diffusion-4-5-full", "1girl", "", 832, 1216, 1, emptyList(), tuning, refs)
+        val parameters = body["parameters"] as JsonObject
+        assertEquals(JsonPrimitive(0.7), parameters["cfg_rescale"])
+        assertEquals(JsonPrimitive(true), parameters["straight_alpha"])
+        val vibes = parameters["reference_image_multiple"] as JsonArray
+        assertEquals(1, vibes.size)
+        assertEquals(JsonPrimitive("AQID"), vibes[0])
+        assertEquals(JsonPrimitive(0.5), (parameters["reference_strength_multiple"] as JsonArray)[0])
+        assertEquals(1, (parameters["director_reference_images"] as JsonArray).size)
+        assertEquals(JsonPrimitive(0.8), (parameters["director_reference_information_extracted"] as JsonArray)[0])
+    }
+
+    @Test fun builtInWorkflowAppliesVaeClipSkipAndScheduler() {
+        val graph = ImageFormats.workflow("", "1girl", "bad", 1024, 1024, 1, "m", ImageTuning(vae = "vae.pt", clipSkip = 2, scheduler = "karras"))
+        fun inputs(node: String) = (graph[node] as JsonObject)["inputs"] as JsonObject
+        assertEquals(JsonPrimitive("VAELoader"), (graph["120"] as JsonObject)["class_type"])
+        assertEquals(JsonPrimitive("vae.pt"), inputs("120")["vae_name"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("120"), JsonPrimitive(0))), inputs("8")["vae"])
+        assertEquals(JsonPrimitive("CLIPSetLastLayer"), (graph["121"] as JsonObject)["class_type"])
+        assertEquals(JsonPrimitive(-2), inputs("121")["stop_at_clip_layer"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("121"), JsonPrimitive(0))), inputs("6")["clip"])
+        assertEquals(JsonPrimitive("karras"), inputs("3")["scheduler"])
+    }
 }

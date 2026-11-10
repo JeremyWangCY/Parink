@@ -19,7 +19,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +92,10 @@ fun IllustrationDetail(
     onNavigate: (Record) -> Unit,
     onDismiss: () -> Unit,
     initialId: String? = null,
+    /** 涂一块重画：给 null 就不显示画笔（后端不支持，或调用方没接）。 */
+    onInpaint: ((Record, ByteArray, String?, Double) -> Unit)? = null,
+    /** 做成视频：给 null 就不显示。已经生成过的，同一颗按钮变成播放。 */
+    onAnimate: ((Record) -> Unit)? = null,
 ) {
     // 整槽被删空后自动关闭。
     LaunchedEffect(versions.isEmpty()) { if (versions.isEmpty()) onDismiss() }
@@ -108,6 +115,7 @@ fun IllustrationDetail(
     var fullPrompt by remember(current.id) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     var confirmSlot by remember(current.id) { mutableStateOf(false) }
+    var inpainting by remember { mutableStateOf<Record?>(null) }
     val context = LocalContext.current
     val scrim = Color.Black.copy(alpha = 0.45f)
     val actionsPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 12.dp)
@@ -155,6 +163,18 @@ fun IllustrationDetail(
                             )
                         }
                     }
+                    onAnimate?.let { animate ->
+                        val video = File(fileFor(current).parentFile, "${current.id}.mp4")
+                        IconButton(onClick = { if (video.exists()) playVideo(context, video) else animate(current) }) {
+                            if (video.exists()) Icon(Icons.Filled.PlayCircle, contentDescription = "播放视频", tint = Color.White.copy(alpha = 0.85f))
+                            else Icon(Icons.Outlined.Movie, contentDescription = "做成视频", tint = Color.White.copy(alpha = 0.85f))
+                        }
+                    }
+                    if (onInpaint != null) {
+                        IconButton(onClick = { inpainting = current }) {
+                            Icon(Icons.Outlined.Brush, contentDescription = "局部重绘", tint = Color.White.copy(alpha = 0.85f))
+                        }
+                    }
                     if (n > 1) {
                         IconButton(onClick = { confirmSlot = true }) {
                             Icon(Icons.Filled.DeleteSweep, contentDescription = "删除整个槽位（共 $n 版）", tint = Color.White.copy(alpha = 0.85f))
@@ -191,6 +211,17 @@ fun IllustrationDetail(
         }
     }
 
+    inpainting?.let { record ->
+        InpaintCanvas(
+            file = fileFor(record),
+            onDismiss = { inpainting = null },
+            onConfirm = { mask, strength ->
+                onInpaint?.invoke(record, mask, null, strength)
+                inpainting = null
+            },
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -208,5 +239,18 @@ fun IllustrationDetail(
             confirmButton = { TextButton(onClick = { confirmSlot = false; onDeleteSlot(current) }) { Text("全部删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSlot = false }) { Text("取消") } },
         )
+    }
+}
+
+/** 视频用系统播放器打开：FileProvider 给一个可读的 content uri，别把文件路径直接塞给别家应用。 */
+private fun playVideo(context: android.content.Context, file: File) {
+    runCatching {
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, "video/mp4")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(intent)
+    }.onFailure {
+        android.widget.Toast.makeText(context, "没有能播放视频的应用", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

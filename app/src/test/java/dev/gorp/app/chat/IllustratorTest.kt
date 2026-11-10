@@ -146,4 +146,28 @@ class IllustratorTest {
         assertEquals("图1", (pieces[1] as Illustrator.Piece.Picture).image)
         assertEquals("她回头看你。", ((pieces[2] as Illustrator.Piece.Part).segment as CardRegex.Segment.Text).text)
     }
+
+    @Test fun composeAppliesReplaceRulesAndCleaning() {
+        val styled = Illustrator.Style(replace = "rooftop => rooftop, night", clean = true)
+        val composed = Illustrator.compose(Illustrator.Shot(1, "1girl, rooftop, rooftop, smile, ,"), styled, ImageApi.SD_WEBUI)
+        assertTrue(composed.positive.contains("rooftop, night"))
+        assertFalse(composed.positive.contains("rooftop, rooftop"))
+        assertFalse(composed.positive.contains(", ,"))
+    }
+
+    @Test fun composeKeepsBracedTagsWhenCleaning() {
+        val styled = Illustrator.Style(clean = true)
+        val composed = Illustrator.compose(Illustrator.Shot(1, "{smile}, 1.2::red eyes::, smile"), styled, ImageApi.NOVELAI)
+        // 带花括号 / :: 的写法整条不动，只把重复的那条去掉。
+        assertTrue(composed.positive.contains("{smile}"))
+        assertTrue(composed.positive.contains("1.2::red eyes::"))
+    }
+
+    @Test fun agentTaskUsesShotCountAndCustomBrief() {
+        val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 3))
+        assertTrue(task.contains("1~3 个瞬间"))
+        val custom = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 4, storyboard = "最多 {{count}} 张，只画关键帧。"))
+        assertTrue(custom.startsWith("最多 4 张，只画关键帧。"))
+        assertFalse(custom.contains("宁缺毋滥"))
+    }
 }

@@ -936,3 +936,27 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
 **设备实测**（模拟器，release 签名的 debug 包）：插图页选择器列出五套内置预设；给预设选上 NovelAI 生图模型后，尺寸变「跟模型（1024x1024）」、多出步数 / 提示词强度 / 采样器三栏和「质量词 / 负面预设」两行，提示词自动切到 NovelAI 段；步数填 23、提示词强度填 6.5，切到「水彩」再切回来仍在；复制生成「默认 副本」并自动选中，内容整套带过去；改过的预设底部出现「删除「默认」」。卡设置齿轮打开的面板标题是「绘画设置 默认」，行和值跟设置页一致。单测 785 条 0 失败（2 跳过），`lintDebug` 无 error（10 条警告全是旧的：3 条 Modifier 参数顺序在 GalleryUi / Kit，其余是 ObsoleteSdkInt、UnusedResources 一类）。
 
 **还没覆盖**：真实出图仍然没验（生图模型没有可用 Key），所以「预设里的步数 / CFG / 采样器真的进了请求体」只在代码层确认。智绘姬里还有、我们暂时没做的：VAE / 调度器 / 高清修复 / 放大倍数 / 去噪强度 / 透明图片（straight_alpha）/ Prompt Guidance Rescale / 提示词替换规则 / 福瑞数据集 / 修图与视频模型——这些要先在后端实现，只加输入框没意义。
+
+### 7.29 绘画预设补齐高级参数、参考图、局部重绘与视频（2026-11-10 11:10–13:08）
+
+**把智绘姬 3.2.1 里我们还没做、且后端能直接支撑的项一次补齐**（用户原话「你都要实现呀」）。预设仍是这一套画法的全部，连接（地址、Key）留在模型页。
+
+- 每楼张数从写死的 `MAX_PER_FLOOR = 2` 改成预设里的 `shots`（默认 2，agentTask 的「N~M 个瞬间」跟着走；预设 [storyboard] 段可自定义「最多 {{count}} 张…」，空就用内置文案）。
+- 新增「AI 选尺寸」开关（[autoSize]）：开着就把尺寸清空，交给 draw_image 的 size 在 `AUTO_SIZES` 里按画面自己挑；关着才手动选档。
+- 提示词清洗：预设 [clean] 打开时 `compose` 走 `PromptSyntax.dedupe` + `tidy`——去重复标签、清多余逗号和双空格；但带 `{}` / `::` 的写法整条不动，拆了会坏。`PromptSyntax.replace` 按预设 [replace] 的「旧 => 新」逐行改写（空值行等于删掉这个词）。
+- 分镜提示词可改：预设 [storyboard] 段替换内置的「挑精彩瞬间」文案，agentTask 以它开头、不再带「宁缺毋滥」。
+- 高级出图参数收进预设、按后端生效：
+  - SD WebUI / ComfyUI：`scheduler`（Karras 等）、`vae`、`clipSkip`、`hires`（高清修复：放大倍数 / 放大算法 / 二阶段步数 / 去噪强度）、`adetailer`（出图后自动修脸）。WebUI 请求体按 `enable_hr` / `hr_scale` / `hr_upscaler` / `hr_second_pass_steps` / `denoising_strength` / `scheduler` / `override_settings{sd_vae,CLIP_stop_at_last_layers}` / `alwayson_scripts.ADetailer` 拼；ComfyUI 内置工作流自动串 VAE / CLIPSetLastLayer / scheduler 节点。
+  - NovelAI：`cfgRescale`（Prompt Guidance Rescale）、`transparent`（直出透明 PNG，straight_alpha）。
+  - 这些项只有对应后端才在设置表里出现，0 / 空就是后端默认。
+- 参考图（NovelAI 的 Vibe Transfer / Character Reference）：预设 [refs] 是图路径列表，设置表底部「参考图」面板从相册选图，人物参考需要 V4.5 以上模型；出图时按 `reference_image_multiple` / `reference_strength_multiple` / `director_reference_images` 拼进 NovelAI 请求体。
+- 局部重绘：插图详情 / 图库详情里「画笔」按钮开 `MaskCanvas`（在图上涂遮罩），连同原图、提示词、强度调 `inpaint`，结果作为新版本进同一槽位；只 NovelAI / SD WebUI / ComfyUI 这类能收遮罩的后端支持。
+- 视频生成：详情里「做成视频」把这张图的提示词交给视频模型（`VideoClient` 接 OpenAI 兼容的 Sora 与 Gemini 的 Veo，预设 [videoModel] 可指定模型名），产物是同 id 的 mp4，存在图旁边，点同一按钮用系统播放器打开。
+
+**图库**：
+- 顶栏右侧显示占用统计（张数 + 字节数，不到 1MB 用 KB、再往上一位小数）。
+- 顶栏一枚清理键，确认后删掉没有对应记录的孤立图片文件（删对话时已级联删记录，历史残留靠它清）。
+
+**还没做（需要翻译模型或 NovelAI 专属数据集，只加输入框没意义）**：提示词翻译、福瑞数据集、聊天里的「图片折叠框」。
+
+**设备实测**（模拟器，release 签名的 debug 包）：绘画设置页整页一屏放下，含 AI 选尺寸开关、参考图面板（从相册选一张后进列表）、图库统计与清理键；单测 794 条 0 失败（新增 9 条：去重 / 替换规则 / 高清修复 + VAE + CLIP Skip + ADetailer 进 WebUI 请求体、cfgRescale + straight_alpha + 参考图进 NovelAI 请求体、内置工作流接 VAE / CLIP Skip / scheduler 节点、compose 走替换规则与清洗、agentTask 用 shots 与自定义文案），`lintDebug` 0 error（10 条旧警告）。

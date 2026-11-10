@@ -28,4 +28,19 @@ class PromptSyntaxTest {
             PromptSyntax.forApi("<lora:x:1> A girl smiles (softly:1.2) under {neon} lights.", ImageApi.GEMINI),
         )
     }
+
+    @Test fun dedupeDropsRepeatedTagsAndStrayCommas() {
+        assertEquals("1girl, smile, red eyes", PromptSyntax.dedupe("1girl, smile, , 1Girl, red eyes, smile,"))
+        // 带花括号 / :: 的写法整条不动：里面的逗号不是分隔符，拆了就坏了。
+        assertEquals("{{a, b}}, c", PromptSyntax.dedupe("{{a, b}}, c"))
+    }
+
+    @Test fun replaceRulesRunLineByLine() {
+        val rules = "1girl => 1girl, solo\n光剑 => glowing sword\nbad => "
+        assertEquals(
+            "1girl, solo, holding a glowing sword, hands",
+            PromptSyntax.replace("1girl, holding a 光剑, bad hands", rules),
+        )
+        assertEquals("x", PromptSyntax.replace("x", ""))
+    }
 }

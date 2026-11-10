@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只把应用私有目录暴露给系统播放器：生成的视频在 files/illustrations/<对话>/<图 id>.mp4。 -->
+<paths>
+    <files-path name="files" path="." />
+    <cache-path name="cache" path="." />
+</paths>

@@ -1,5 +1,9 @@
 package dev.gorp.app.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,13 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -34,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,13 +51,17 @@ import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageSettings
 import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.image.PromptFamily
+import dev.gorp.app.data.image.Ref
 import dev.gorp.app.data.llm.ModelSettings
 import dev.gorp.app.ui.theme.IconAction
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
+import java.io.File
+import java.util.UUID
 
 /**
- * 插图：一套预设就是一份完整的绘画设置——生图模型、尺寸、分镜模型、间隔、种子和三段提示词。
+ * 插图：一套预设就是一份完整的绘画设置——生图模型、尺寸、每楼张数、分镜模型、间隔、种子、
+ * 出图参数（采样、高清修复、VAE、CLIP Skip、参考图）和三段提示词。
  * 顶上选预设，选中的这套内容就在下面，改哪存哪，没有保存键；换一套就是整套换。
  */
 @Composable
@@ -58,6 +70,9 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, onOpenModels: () -
     val presets = remember(custom) { Illustrator.Styles.all(custom) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val style = presets.firstOrNull { it.name == picked } ?: presets.first()
+    // 第一次进来先记住选中了哪一套：改内置的会另存成同名自建项，自建的排在列表前面，
+    // 不记名字的话下次重组就会「选中项飘到另一套」。
+    LaunchedEffect(style.name) { picked = style.name }
     val own = custom.any { it.name == style.name }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Row(Modifier.padding(start = 20.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -146,6 +161,7 @@ internal fun PaintingSettings(
         if (draft != style) settings.saveStyle(draft, previous = style.name.takeIf { own })
     }
     var seeding by remember { mutableStateOf(false) }
+    var refsOpen by remember { mutableStateOf(false) }
     // CFG 是小数，输入中途会停在「6.」这种半截状态，所以文本自己存一份。
     var cfgText by remember(style.name) { mutableStateOf(style.cfg.takeIf { it > 0 }?.toString().orEmpty()) }
     // 尺寸档跟着选中的生图模型走：换模型就换成那家的常用尺寸。
@@ -154,11 +170,13 @@ internal fun PaintingSettings(
     // 换生图模型时跟着切到那类后端——给 NovelAI 画图，打开还是「自然语言」的框就不对了。
     var family by remember(style.name, model?.api) { mutableStateOf(model?.api?.family ?: PromptFamily.TAGS) }
     val variant = draft.variant(family)
+    val api = model?.api
     val tones = LocalTones.current
+    val context = LocalContext.current
 
     Column(modifier) {
         Group {
-            val sizes = imageSizes(model?.api, model?.model.orEmpty())
+            val sizes = imageSizes(api, model?.model.orEmpty())
             ValueRow(
                 "生图模型",
                 draft.configId,
@@ -170,15 +188,28 @@ internal fun PaintingSettings(
                 "尺寸", draft.size,
                 listOf("" to "跟模型${model?.let { "（${it.size}）" }.orEmpty()}") +
                     (sizes + listOf(draft.size).filter { it.isNotBlank() && it !in sizes }).distinct().map { it to it },
-                enabled = model != null,
+                enabled = model != null && !draft.autoSize,
             ) { draft = draft.copy(size = it) }
+            SwitchRow("AI 选尺寸", draft.autoSize) { on ->
+                // 交给插图模型定尺寸时，固定尺寸就没有意义了，一并清掉，免得放着两边打架。
+                draft = draft.copy(autoSize = on, size = if (on) "" else draft.size)
+            }
+            ValueRow("每楼张数", draft.shots, (1..Illustrator.MAX_SHOTS).map { it to "$it 张" }) { draft = draft.copy(shots = it) }
             ValueRow("分镜模型", draft.storyboardId, listOf<Pair<String?, String>>(null to "同正文") + chats.map { it.id to it.label }) { draft = draft.copy(storyboardId = it) }
             ValueRow("间隔", draft.interval, listOf(0 to "不等") + listOf(5, 10, 20, 30, 60).map { it to "$it 秒" }) { draft = draft.copy(interval = it) }
             NavRow("种子", if (draft.seed == 0L) "随机" else "${draft.seed}") { seeding = true }
         }
+        // 视频只有原生多模态接口能做：模型名留空就用 Veo / Sora 的默认。
+        if (api == ImageApi.OPENAI || api == ImageApi.GEMINI) {
+            FilledField(
+                draft.videoModel, { draft = draft.copy(videoModel = it.trim()) },
+                label = { Text("视频模型") }, singleLine = true,
+                placeholder = { Text(if (api == ImageApi.GEMINI) "veo-3.0-fast-generate-preview" else "sora-2") },
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+            )
+        }
         // 参数按生图模型的后端来：SD、ComfyUI、NovelAI 要步数、CFG 和采样器，NovelAI 还多质量词和负面预设；
         // 原生生图接口这几样都不收，就不摆出来。
-        val api = model?.api
         if (api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI || api == ImageApi.NOVELAI) {
             Column(
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
@@ -217,10 +248,48 @@ internal fun PaintingSettings(
                 )
             }
         }
+        if (api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
+            Group {
+                ValueRow("调度器", draft.scheduler, listOf("" to "跟模型") + listOf("karras", "exponential", "sgm_uniform", "simple", "ddim_uniform").map { it to it }, first = true) { draft = draft.copy(scheduler = it) }
+                FilledField(
+                    draft.vae, { draft = draft.copy(vae = it.trim()) },
+                    label = { Text("VAE") }, singleLine = true, placeholder = { Text("留空用模型自带的") },
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+                ValueRow("CLIP Skip", draft.clipSkip, listOf(0 to "默认") + (1..4).map { it to "$it" }) { draft = draft.copy(clipSkip = it) }
+            }
+            if (api == ImageApi.SD_WEBUI) {
+                Group {
+                    SwitchRow("高清修复", draft.hires, first = true) { draft = draft.copy(hires = it) }
+                    if (draft.hires) {
+                        ValueRow("放大倍数", draft.hiresScale, listOf(1.25, 1.5, 2.0, 2.5, 3.0).map { it to "${it}×" }) { draft = draft.copy(hiresScale = it) }
+                        ValueRow("重绘幅度", draft.hiresDenoise, listOf(0.3, 0.4, 0.5, 0.6, 0.7).map { it to it.toString() }) { draft = draft.copy(hiresDenoise = it) }
+                        FilledField(
+                            draft.hiresSteps.takeIf { it > 0 }?.toString().orEmpty(),
+                            { text -> draft = draft.copy(hiresSteps = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0) },
+                            label = { Text("修复步数") }, placeholder = { Text("0 = 同步数") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                        FilledField(
+                            draft.hiresUpscaler, { draft = draft.copy(hiresUpscaler = it.trim()) },
+                            label = { Text("放大算法") }, singleLine = true, placeholder = { Text("如 R-ESRGAN 4x+ Anime6B") },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    SwitchRow("ADetailer 修脸", draft.adetailer) { draft = draft.copy(adetailer = it) }
+                }
+            }
+        }
         if (api == ImageApi.NOVELAI) {
             Group {
                 SwitchRow("质量词", draft.quality, first = true) { draft = draft.copy(quality = it) }
                 ValueRow("负面预设", draft.uc, NaiUc.entries.map { it to it.label }) { draft = draft.copy(uc = it) }
+                SwitchRow("透明背景", draft.transparent) { draft = draft.copy(transparent = it) }
+                ValueRow("提示词重缩放", draft.cfgRescale, listOf(0.0, 0.2, 0.4, 0.6, 0.8, 1.0).map { it to if (it == 0.0) "关" else it.toString() }) {
+                    draft = draft.copy(cfgRescale = it)
+                }
+                NavRow("参考图", if (draft.refs.isEmpty()) "无" else "${draft.refs.size} 张") { refsOpen = true }
             }
         }
         Column(
@@ -249,10 +318,112 @@ internal fun PaintingSettings(
                 minLines = 3, maxLines = 3, textStyle = MaterialTheme.typography.bodySmall,
             )
             FilledField(variant.negative, { draft = draft.withVariant(family, variant.copy(negative = it)) }, label = { Text("负面") }, minLines = 3, maxLines = 3, textStyle = MaterialTheme.typography.bodySmall)
+            FilledField(
+                draft.replace, { draft = draft.copy(replace = it) },
+                label = { Text("替换规则") }, minLines = 3, maxLines = 5, textStyle = MaterialTheme.typography.bodySmall,
+                placeholder = { Text("一行一条，出图前换上：\n1girl => 1girl, solo\n光剑 => glowing sword") },
+            )
+            FilledField(
+                draft.storyboard, { draft = draft.copy(storyboard = it) },
+                label = { Text("分镜指令") }, minLines = 3, maxLines = 6, textStyle = MaterialTheme.typography.bodySmall,
+                placeholder = { Text("留空用内置：挑 1~{{count}} 个最精彩的瞬间…") },
+            )
+            Group {
+                SwitchRow("提示词清洗", draft.clean, first = true) { draft = draft.copy(clean = it) }
+                SwitchRow("提示词翻译", draft.translate) { draft = draft.copy(translate = it) }
+            }
+            Text(
+                if (draft.clean) "清洗：去掉重复标签和多出来的逗号；带括号或 :: 的写法不动。" else "清洗：关着就原样发给生图服务。",
+                style = MaterialTheme.typography.labelSmall, color = tones.faint,
+            )
+            Text(
+                if (draft.translate) "翻译：提示词里有中文时，先让分镜模型翻成英文再画。" else "翻译：关着就把提示词原样发出去。",
+                style = MaterialTheme.typography.labelSmall, color = tones.faint,
+            )
+            Box(Modifier.height(8.dp))
         }
     }
     if (seeding) SeedSheet(draft.seed, onDismiss = { seeding = false }) { draft = draft.copy(seed = it) }
+    if (refsOpen) {
+        RefsSheet(
+            refs = draft.refs,
+            onChange = { draft = draft.copy(refs = it) },
+            onDismiss = { refsOpen = false },
+            resolve = { uri -> importRef(context, uri) },
+        )
+    }
 }
+
+/**
+ * 参考图：NovelAI 的 Vibe Transfer（按画风参考）和 Character Reference（按人物参考）。
+ * 只存本机路径，出图时读成 base64 发过去；图删了就当没这张，不影响出图。
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun RefsSheet(refs: List<Ref>, onChange: (List<Ref>) -> Unit, onDismiss: () -> Unit, resolve: (Uri) -> String?) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) resolve(uri)?.let { path -> onChange(refs + Ref(path)) }
+    }
+    var confirmDelete by remember { mutableStateOf<Int?>(null) }
+    BottomSheet(onDismiss = onDismiss) {
+        Column(
+            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SheetTitle("参考图", if (refs.isEmpty()) "没有" else "${refs.size} 张", emptyList())
+            }
+            refs.forEachIndexed { index, ref ->
+                val file = remember(ref.path) { File(ref.path) }
+                Group {
+                    GroupRow(
+                        "参考图 ${index + 1}",
+                        subtitle = "强度 ${ref.strength} · ${if (ref.character) "人物参考" else "画风参考"}",
+                        first = true,
+                        leading = {
+                            if (file.exists()) coil.compose.AsyncImage(
+                                model = file,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)),
+                            ) else Box(Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)))
+                        },
+                        trailing = { IconAction(Icons.Outlined.Delete, "删除参考图 ${index + 1}", onClick = { confirmDelete = index }) },
+                    )
+                    ValueRow("强度", ref.strength, listOf(0.2, 0.4, 0.6, 0.8, 1.0).map { it to "${(it * 100).toInt()}%" }) {
+                        onChange(refs.toMutableList().also { list -> list[index] = ref.copy(strength = it) })
+                    }
+                    ValueRow("类型", ref.character, listOf(false to "画风（Vibe）", true to "人物（Character）")) {
+                        onChange(refs.toMutableList().also { list -> list[index] = ref.copy(character = it) })
+                    }
+                }
+            }
+            Group {
+                AddRow("加参考图", first = true) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            }
+            Faint(
+                "参考图只给 NovelAI 用；同一套预设画图时会带着它一起发。人物参考需要 V4.5 以上的模型。",
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        }
+    }
+    confirmDelete?.let { index ->
+        Confirm("删掉参考图 ${index + 1}？", onConfirm = {
+            onChange(refs.filterIndexed { i, _ -> i != index })
+            confirmDelete = null
+        }, onDismiss = { confirmDelete = null })
+    }
+}
+
+/** 把相册里选的图拷进应用私有目录：相册给的临时权限过一阵就失效，光存 uri 下次读不到。 */
+private fun importRef(context: android.content.Context, uri: Uri): String? = runCatching {
+    val dir = File(context.filesDir, "refs").apply { mkdirs() }
+    val suffix = context.contentResolver.getType(uri)?.substringAfter('/')?.take(5) ?: "png"
+    val file = File(dir, "${UUID.randomUUID()}.$suffix")
+    context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+        ?: return null
+    file.absolutePath
+}.getOrNull()
 
 /** 种子：填一个数就固定用它，留空或 0 交给生图服务随机。 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)

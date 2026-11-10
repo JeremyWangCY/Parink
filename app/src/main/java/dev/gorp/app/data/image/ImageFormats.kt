@@ -31,7 +31,8 @@ object ImageFormats {
      * 把占位符换进工作流。字符串里的占位符按 JSON 转义；整个值就是 %width% 这类时换成数字。
      * 内置流程会把提示词里的 `<lora:名字:权重>` 拆出来，串成 LoraLoader 节点（CLIPTextEncode 不认这种写法）；
      * 自己的工作流原样收到带 LoRA 写法的 %prompt%（用认这种写法的提示词节点时直接生效）。
-     * [tuning] 的步数、CFG、采样器给内置流程用，自己的工作流可以用 %steps% %cfg% %sampler% 占位。
+     * [tuning] 的步数、CFG、采样器、调度器给内置流程用，自己的工作流可以用 %steps% %cfg% %sampler% %scheduler% 占位；
+     * 内置流程另外按 [ImageTuning.vae] / [ImageTuning.clipSkip] 插 VAELoader 和 CLIPSetLastLayer 节点。
      */
     fun workflow(template: String, prompt: String, negative: String, width: Int, height: Int, seed: Long, model: String, tuning: ImageTuning = ImageTuning()): JsonObject {
         val builtIn = template.isBlank()
@@ -42,12 +43,20 @@ object ImageFormats {
             "%steps%" to (tuning.steps.takeIf { it > 0 } ?: SD_STEPS).toString(),
             "%cfg%" to (tuning.cfg.takeIf { it > 0 } ?: SD_CFG).toString(),
         )
-        val strings = mapOf("%prompt%" to text0, "%negative%" to negative, "%model%" to model, "%sampler%" to tuning.sampler.ifBlank { "euler_ancestral" })
+        val strings = mapOf(
+            "%prompt%" to text0, "%negative%" to negative, "%model%" to model,
+            "%sampler%" to tuning.sampler.ifBlank { "euler_ancestral" },
+            "%scheduler%" to tuning.scheduler.ifBlank { "normal" },
+        )
         var text = template.ifBlank { DEFAULT_WORKFLOW }
         numbers.forEach { (key, value) -> text = text.replace("\"$key\"", value).replace(key, value) }
         strings.forEach { (key, value) -> text = text.replace(key, JsonPrimitive(value).toString().removeSurrounding("\"")) }
-        val graph = Json.parseToJsonElement(text) as? JsonObject ?: throw ImageException("ComfyUI 工作流不是 JSON 对象")
-        return if (loras.isEmpty()) graph else withLoras(graph, loras)
+        var graph = Json.parseToJsonElement(text) as? JsonObject ?: throw ImageException("ComfyUI 工作流不是 JSON 对象")
+        if (!builtIn) return graph
+        if (loras.isNotEmpty()) graph = withLoras(graph, loras)
+        tuning.vae.takeIf(String::isNotBlank)?.let { graph = withVae(graph, it) }
+        tuning.clipSkip.takeIf { it > 0 }?.let { graph = withClipSkip(graph, it) }
+        return graph
     }
 
     /** 内置流程：checkpoint(4) → LoraLoader 链 → 两个 CLIPTextEncode(6/7) 和 KSampler(3) 改接链尾。 */
@@ -78,6 +87,43 @@ object ImageFormats {
         rewire("6", "clip", 1)
         rewire("7", "clip", 1)
         rewire("3", "model", 0)
+        return JsonObject(nodes)
+    }
+
+    /** 换了 VAE：加一个 VAELoader，把内置流程的 VAEDecode 接到它上面。 */
+    private fun withVae(graph: JsonObject, vae: String): JsonObject {
+        val nodes = graph.toMutableMap()
+        nodes[VAE_NODE.toString()] = buildJsonObject {
+            put("class_type", "VAELoader")
+            putJsonObject("inputs") { put("vae_name", vae) }
+        }
+        val decode = nodes["8"] as? JsonObject ?: return graph
+        val inputs = (decode["inputs"] as? JsonObject)?.toMutableMap() ?: return graph
+        inputs["vae"] = JsonArray(listOf(JsonPrimitive(VAE_NODE.toString()), JsonPrimitive(0)))
+        nodes["8"] = JsonObject(decode.toMutableMap().also { it["inputs"] = JsonObject(inputs) })
+        return JsonObject(nodes)
+    }
+
+    /** CLIP Skip：在正负提示的 clip 前面插一层 CLIPSetLastLayer，跳过几层用负数表示。 */
+    private fun withClipSkip(graph: JsonObject, skip: Int): JsonObject {
+        val nodes = graph.toMutableMap()
+        val positive = (nodes["6"] as? JsonObject)?.get("inputs") as? JsonObject ?: return graph
+        val clip = positive["clip"] ?: return graph
+        nodes[CLIP_NODE.toString()] = buildJsonObject {
+            put("class_type", "CLIPSetLastLayer")
+            putJsonObject("inputs") {
+                put("stop_at_clip_layer", -skip.coerceIn(1, 12))
+                put("clip", clip)
+            }
+        }
+        fun rewire(node: String) {
+            val current = nodes[node] as? JsonObject ?: return
+            val inputs = (current["inputs"] as? JsonObject)?.toMutableMap() ?: return
+            inputs["clip"] = JsonArray(listOf(JsonPrimitive(CLIP_NODE.toString()), JsonPrimitive(0)))
+            nodes[node] = JsonObject(current.toMutableMap().also { it["inputs"] = JsonObject(inputs) })
+        }
+        rewire("6")
+        rewire("7")
         return JsonObject(nodes)
     }
 
@@ -146,6 +192,43 @@ object ImageFormats {
     }
 
     /**
+     * SD WebUI 的 txt2img 请求体：步数 / CFG 没填就用 28 / 7，采样器、调度器留空交给后端。
+     * 高清修复、ADetailer 只在开了的时候才发（没装 ADetailer 插件就别开）。
+     */
+    fun webuiBody(config: ImageConfig, prompt: String, negative: String, width: Int, height: Int, seed: Long?): JsonObject = buildJsonObject {
+        put("prompt", prompt)
+        put("negative_prompt", negative)
+        put("width", width)
+        put("height", height)
+        sdTuning(config.tuning, config.model).forEach { (key, value) -> put(key, value) }
+        seed?.let { put("seed", it) }
+        val t = config.tuning
+        if (t.hires) {
+            put("enable_hr", true)
+            put("hr_scale", t.hiresScale.takeIf { it > 1.0 } ?: 1.5)
+            t.hiresUpscaler.takeIf(String::isNotBlank)?.let { put("hr_upscaler", it) }
+            if (t.hiresSteps > 0) put("hr_second_pass_steps", t.hiresSteps)
+            put("denoising_strength", t.hiresDenoise.takeIf { it > 0 } ?: 0.5)
+        }
+    }
+
+    /** WebUI 的采样参数，txt2img 和 img2img（局部重绘）共用一份。 */
+    fun sdTuning(t: ImageTuning, model: String): Map<String, JsonElement> = buildMap {
+        put("steps", JsonPrimitive(t.steps.takeIf { it > 0 } ?: SD_STEPS))
+        put("cfg_scale", JsonPrimitive(t.cfg.takeIf { it > 0 } ?: SD_CFG))
+        t.sampler.takeIf(String::isNotBlank)?.let { put("sampler_name", JsonPrimitive(it)) }
+        t.scheduler.takeIf(String::isNotBlank)?.let { put("scheduler", JsonPrimitive(it)) }
+        put("override_settings", buildJsonObject {
+            put("sd_model_checkpoint", model)
+            t.vae.takeIf(String::isNotBlank)?.let { put("sd_vae", it) }
+            if (t.clipSkip > 0) put("CLIP_stop_at_last_layers", t.clipSkip)
+        })
+        if (t.adetailer) put("alwayson_scripts", buildJsonObject {
+            putJsonObject("ADetailer") { putJsonArray("args") { addJsonObject { put("ad_model", "face_yolov8n.pt") } } }
+        })
+    }
+
+    /**
      * V4 起（4.5、V5）走 v4_prompt：场景进 base_caption，角色进 char_captions 和 characterPrompts（对照 st-chatu8 的分角色模式）；
      * 角色都写了中心坐标才 use_coords，否则让 NovelAI 自己排位置。更早的模型拼成一句。
      */
@@ -158,6 +241,7 @@ object ImageFormats {
         seed: Long,
         characters: List<Caption> = emptyList(),
         tuning: ImageTuning = ImageTuning(),
+        refs: List<RefImage> = emptyList(),
     ): JsonObject = buildJsonObject {
         val v4 = Regex("""diffusion-([4-9]|\d{2})""").containsMatchIn(model)
         val v5 = model.contains("diffusion-5")
@@ -179,8 +263,33 @@ object ImageFormats {
             put("qualityToggle", tuning.quality)
             put("seed", seed)
             put("negative_prompt", negative)
-            put("cfg_rescale", 0)
+            put("cfg_rescale", tuning.cfgRescale.coerceIn(0.0, 1.0))
             put("legacy", false)
+            if (tuning.transparent) put("straight_alpha", true)
+            // 参考图：Vibe Transfer 管画风，Character Reference 管人物长相，两组字段不同。
+            refs.filterNot { it.character }.takeIf { it.isNotEmpty() }?.let { vibes ->
+                putJsonArray("reference_image_multiple") { vibes.forEach { add(JsonPrimitive(base64(it.bytes))) } }
+                putJsonArray("reference_information_extracted_multiple") { vibes.forEach { add(JsonPrimitive(it.info.coerceIn(0.0, 1.0))) } }
+                putJsonArray("reference_strength_multiple") { vibes.forEach { add(JsonPrimitive(it.strength.coerceIn(0.0, 1.0))) } }
+                put("normalize_reference_strength_multiple", false)
+            }
+            refs.filter(RefImage::character).takeIf { it.isNotEmpty() }?.let { people ->
+                putJsonArray("director_reference_images") { people.forEach { add(JsonPrimitive(base64(it.bytes))) } }
+                putJsonArray("director_reference_descriptions") {
+                    people.forEach { _ ->
+                        addJsonObject {
+                            putJsonObject("caption") {
+                                put("base_caption", "")
+                                putJsonArray("char_captions") {}
+                            }
+                            put("legacy_uc", false)
+                        }
+                    }
+                }
+                putJsonArray("director_reference_strength_values") { people.forEach { add(JsonPrimitive(it.strength.coerceIn(0.0, 1.0))) } }
+                putJsonArray("director_reference_secondary_strength_values") { people.forEach { add(JsonPrimitive(1.0)) } }
+                putJsonArray("director_reference_information_extracted") { people.forEach { add(JsonPrimitive(it.info.coerceIn(0.0, 1.0))) } }
+            }
             if (v4) {
                 put("params_version", if (v5) 4 else 3)
                 if (!v5) put("noise_schedule", "karras")
@@ -236,12 +345,17 @@ object ImageFormats {
     private const val NAI_MAX_STEPS = 50
     private const val NAI_SCALE = 5.0
     private const val LORA_NODE = 100
+    private const val VAE_NODE = 120
+    private const val CLIP_NODE = 121
     private const val NAI_UC_BASE = "lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing"
     private val GEMINI_RATIOS = listOf("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
     private val GEMINI_BLOCKED = setOf("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_RECITATION")
 
+    /** 参考图发出去要 base64；java.util 的实现从 API 26 起可用，正好是本应用的 minSdk。 */
+    private fun base64(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
+
     private fun isImage(bytes: ByteArray) = bytes.size > 4 && (
-        (bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte()) ||
+            (bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte()) ||
             (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) ||
             (bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte())
         )
@@ -252,7 +366,7 @@ object ImageFormats {
   "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "%prompt%", "clip": ["4", 1]}},
   "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "%negative%", "clip": ["4", 1]}},
   "5": {"class_type": "EmptyLatentImage", "inputs": {"width": "%width%", "height": "%height%", "batch_size": 1}},
-  "3": {"class_type": "KSampler", "inputs": {"seed": "%seed%", "steps": "%steps%", "cfg": "%cfg%", "sampler_name": "%sampler%", "scheduler": "normal", "denoise": 1, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
+  "3": {"class_type": "KSampler", "inputs": {"seed": "%seed%", "steps": "%steps%", "cfg": "%cfg%", "sampler_name": "%sampler%", "scheduler": "%scheduler%", "denoise": 1, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
   "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
   "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "GoRP", "images": ["8", 0]}}
 }"""

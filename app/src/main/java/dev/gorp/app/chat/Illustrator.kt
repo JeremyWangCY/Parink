@@ -7,7 +7,9 @@ import dev.gorp.app.data.image.ImageConfig
 import dev.gorp.app.data.image.Illustrations
 import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.image.PromptFamily
+import dev.gorp.app.data.image.PromptSyntax
 import dev.gorp.app.data.image.Record
+import dev.gorp.app.data.image.Ref
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -58,6 +60,36 @@ object Illustrator {
         /** NovelAI 的质量词开关和负面预设。 */
         val quality: Boolean = true,
         val uc: NaiUc = NaiUc.HEAVY,
+        /** 一楼最多画几张。 */
+        val shots: Int = DEFAULT_SHOTS,
+        /** 尺寸交给插图模型按画面自己定（横构图就画横的）。 */
+        val autoSize: Boolean = false,
+        /** 拼好的提示词再去重、抹掉多余标点（自然语言不处理）。 */
+        val clean: Boolean = true,
+        /** 替换规则，一行「原 => 新」，按行顺序全量替换；新写法可以留空表示删掉。 */
+        val replace: String = "",
+        /** 挑瞬间那段指令，空着用内置；里面可以写 {{count}}。 */
+        val storyboard: String = "",
+        /** 提示词里有中文时，先让分镜模型翻成英文再发。 */
+        val translate: Boolean = false,
+        /** 调度器 / VAE / CLIP Skip：空、0 用后端默认，只给 SD 系。 */
+        val scheduler: String = "",
+        val vae: String = "",
+        val clipSkip: Int = 0,
+        /** 高清修复、ADetailer：给 SD 系。 */
+        val hires: Boolean = false,
+        val hiresScale: Double = 1.5,
+        val hiresUpscaler: String = "",
+        val hiresSteps: Int = 0,
+        val hiresDenoise: Double = 0.5,
+        val adetailer: Boolean = false,
+        /** NovelAI 的 Prompt Guidance Rescale 和透明背景。 */
+        val cfgRescale: Double = 0.0,
+        val transparent: Boolean = false,
+        /** NovelAI 的参考图（Vibe Transfer / Character Reference）。 */
+        val refs: List<Ref> = emptyList(),
+        /** 做视频用的模型名，空着用后端的默认（Veo / Sora）；只有 OpenAI 兼容和 Gemini 有视频接口。 */
+        val videoModel: String = "",
     ) {
         /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
         fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {
@@ -203,11 +235,12 @@ object Illustrator {
     /** 一个人物：名字、提示词、负面词、画面中心。 */
     data class Figure(val name: String, val prompt: String, val uc: String = "", val x: Double? = null, val y: Double? = null)
 
-    /** agent 要画的一张：插在第 [after] 段（从 1 数）后面。 */
-    data class Shot(val after: Int, val scene: String, val figures: List<Figure> = emptyList(), val negative: String = "", val title: String = "")
+    /** agent 要画的一张：插在第 [after] 段（从 1 数）后面。[size] 只在预设开了「AI 选尺寸」时用。 */
+    data class Shot(val after: Int, val scene: String, val figures: List<Figure> = emptyList(), val negative: String = "", val title: String = "", val size: String = "")
 
-    /** 一楼最多画几张。 */
-    const val MAX_PER_FLOOR = 2
+    /** 一楼最多画几张：默认值和上限。 */
+    const val DEFAULT_SHOTS = 2
+    const val MAX_SHOTS = 4
 
     /** 模板里能插画面的占位符：写了就按玩家排的位置插，没写就把画面夹在前置和后置中间。 */
     private val SLOT = Regex("""\{\{(scene|characters|action|setting|lighting|camera)\}\}""")
@@ -304,7 +337,7 @@ object Illustrator {
             val center = parts.getOrNull(3)?.split(',', '，')?.mapNotNull { it.trim().toDoubleOrNull()?.coerceIn(0.0, 1.0) }
             Figure(parts[0], prompt.ifEmpty { parts[0] }, parts.getOrNull(2).orEmpty(), center?.getOrNull(0), center?.getOrNull(1))
         }
-        return Shot(after, scene, figures, text("negative"), text("title"))
+        return Shot(after, scene, figures, text("negative"), text("title"), text("size"))
     }
 
     /**
@@ -328,7 +361,7 @@ object Illustrator {
             val filled = fillNatural(template, scene, people)
             val positive = if (placed) sentences(filled, fillNatural(suffix, scene, people))
             else sentences(template.trim(), sentences(scene, people), fillNatural(suffix, scene, people))
-            return Composed(positive, negative, emptyList())
+            return Composed(polished(positive, style, api.family), polished(negative, style, api.family), emptyList())
         }
         val separate = api.family == PromptFamily.NOVELAI
         val people = if (separate) "" else figures.joinToString(", ") { it.prompt }
@@ -337,7 +370,13 @@ object Illustrator {
         else tags(listOf(fillTags(prefix, people, scene), listOf(people, scene).filter(String::isNotBlank).joinToString(", "), fillTags(suffix, people, scene))
             .filter(String::isNotBlank).joinToString(", "))
         val captions = if (separate) figures.map { Caption(it.prompt, it.uc, it.x, it.y) } else emptyList()
-        return Composed(positive, negative, captions)
+        return Composed(polished(positive, style, api.family), polished(negative, style, api.family), captions)
+    }
+
+    /** 拼好之后的收尾：先按玩家的替换规则改，再按开关去重和抹标点。自然语言是句子，不做去重。 */
+    private fun polished(text: String, style: Style, family: PromptFamily): String {
+        val replaced = PromptSyntax.replace(text, style.replace)
+        return if (style.clean && family != PromptFamily.NATURAL) PromptSyntax.dedupe(replaced) else replaced
     }
 
     /** 前置、画面、后置里可能都写了占位符，各自填一次。 */
@@ -376,15 +415,35 @@ object Illustrator {
         style: Style,
         hint: String? = null,
     ) = buildString {
-        append("给下面这一楼正文配图：挑最精彩、最有画面感的 1~$MAX_PER_FLOOR 个瞬间（宁缺毋滥，平淡的过场一张也可以不画），每个瞬间调一次 draw_image。\n")
-        append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
-        append("只画这一楼真实发生的事，人物外观以卡设定和记录表为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
+        val count = style.shots.coerceIn(1, MAX_SHOTS)
+        val brief = style.storyboard.trim()
+        if (brief.isNotEmpty()) {
+            append(brief.replace("{{count}}", count.toString()))
+            if (!brief.endsWith("\n")) append('\n')
+        } else {
+            append("给下面这一楼正文配图：挑最精彩、最有画面感的 1~$count 个瞬间（宁缺毋滥，平淡的过场一张也可以不画），每个瞬间调一次 draw_image。\n")
+            append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
+            append("只画这一楼真实发生的事，人物外观以卡设定和记录表为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
+        }
         append("【提示词写法】\n").append(guide(api)).append('\n')
+        if (style.autoSize) append("【尺寸】按画面自己定，draw_image 的 size 填 $AUTO_SIZES。\n")
         append("【画风模板】").append(style.name).append("：").append(style.variant(api.family).positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
         hint?.let { append("【指定画面】\n").append(it.trim()).append('\n') }
         append("\n【卡】").append(cardName).append("\n【玩家】").append(userName).append("\n【卡设定】\n").append(context)
         append("\n\n【正文】\n")
         paragraphs.forEachIndexed { index, paragraph -> append(index + 1).append(". ").append(paragraph).append('\n') }
+    }
+
+    /** 让插图模型自己定尺寸时的几档（横、方、竖）。 */
+    val AUTO_SIZES = "1024x1024 / 1216x832 / 832x1216"
+
+    /** 提示词里有中文（玩家在指定画面里写了中文）才需要翻译。 */
+    fun needsTranslation(text: String): Boolean = text.any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }
+
+    /** 把中文提示词翻成英文的任务：只出英文，不加解释。 */
+    fun translateTask(text: String) = buildString {
+        append("把下面的生图提示词翻成英文，保留原有的逗号分隔、权重括号和花括号写法，不要解释、不要加引号，只输出英文提示词本身。\n\n")
+        append(text)
     }
 
     /** 生图服务以内容原因拒绝后，让文字模型改写一次提示词的任务。 */
