@@ -59,8 +59,8 @@ class TouchTargetTest {
         assertTrue(kit.contains("verticalPad = 3.dp"))
         assertTrue(kit.contains("width(MinTouchTarget).fillMaxHeight()"))
         assertTrue(text("dev/gorp/app/ui/chat/ChatSearchSheet.kt").contains("IconAction("))
-        // 对话框底的发送键：热区 48 包着 40 的视觉方块。
-        val chat = text("dev/gorp/app/ui/chat/ChatScreen.kt")
+        // 对话框底的发送键：热区 48 包着 40 的视觉方块（第 2 包拆文件后在 Composer.kt）。
+        val chat = text("dev/gorp/app/ui/chat/Composer.kt")
         assertTrue(chat.contains(".size(MinTouchTarget)"))
         assertTrue(chat.contains(".pressScale(sendPress"))
         assertTrue(!chat.contains(".size(40.dp).pressScale(sendPress"))
