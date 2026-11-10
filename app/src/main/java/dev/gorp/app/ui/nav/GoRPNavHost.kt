@@ -57,6 +57,7 @@ fun GoRPRoot() {
     val entry by nav.currentBackStackEntryAsState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= WIDE
+        val wider = maxWidth >= WIDER
         val openChat = entry?.takeIf { it.destination.route == Routes.CHAT }?.arguments?.getString(Routes.ARG_ID)
         Row(Modifier.fillMaxSize().page()) {
             if (wide) {
@@ -67,7 +68,7 @@ fun GoRPRoot() {
             }
             // 返回栈在宽窄两种排法里都是这一个调用点，切换时不会被重建。
             Box(Modifier.weight(1f)) { GoRPNavHost(nav, wide) }
-            if (wide && maxWidth >= WIDER && openChat != null) {
+            if (wider && openChat != null) {
                 VerticalDivider(color = LocalTones.current.rule)
                 key(openChat) { StatePanel(openChat, Modifier.width(SIDEBAR)) }
             }
