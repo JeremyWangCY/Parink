@@ -1,5 +1,7 @@
 package dev.gorp.app.ui.cards
 
+import dev.gorp.app.ui.theme.EditPage
+import dev.gorp.app.ui.theme.ContentPage
 import dev.gorp.app.ui.settings.TrailingSwitch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.DropdownMenuItem
@@ -327,15 +329,13 @@ private fun subtitleOf(item: ChatBook.Item) = if (!item.enabled) {
 private const val FROM_TABLES = "记录表"
 private const val NEW_DRAFT = "__new__"
 
-/** 只读的全文（记录表）。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 只读的全文（记录表）：长文本，用整页 [ContentPage]。 */
 @Composable
 private fun TextSheet(title: String, text: String, note: String? = null, onDismiss: () -> Unit) {
-    BottomSheet(onDismiss = onDismiss) {
-        Text(title, style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-        note?.let { Faint(it, Modifier.padding(start = 24.dp, bottom = 8.dp)) }
-        Group(Modifier.padding(bottom = 24.dp)) {
-            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.heightIn(max = rememberSheetBodyCap()).verticalScroll(rememberScrollState()).padding(RowTextPadding))
+    ContentPage(title = title, onClose = onDismiss) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            note?.let { Faint(it, Modifier.padding(start = 24.dp, top = 12.dp)) }
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(RowTextPadding))
         }
     }
 }
@@ -451,8 +451,8 @@ private fun JsonElement.display(): String = when (this) {
 
 /**
  * 改一条：标题框里写「〔条件〕标题」，存的时候拆成条件字段和标题，条件不进标题也不进正文。
- * 全屏页而不是叠一层 ModalBottomSheet：没有下滑手势和遮罩误触，返回键先过未保存确认，草稿留给下次打开。
- * 操作按钮全在顶栏——Dialog 窗口底部会被系统窗口裁掉（见 OpeningPreviewSheet 的实测注释）。
+ * 多字段长表单，按 Kit.kt 顶上的规矩用整页 [EditPage]：没保存就关先问一句，草稿留给下次打开。
+ * 「全屏编辑」在上面再叠一页只编辑正文，返回就回到表单（草稿是同一份）。
  */
 @Composable
 private fun EntryPage(
@@ -473,121 +473,102 @@ private fun EntryPage(
     val dirty = draft != origin
     val badPrefix = draft.title.trim().startsWith("〔") && WorldCond.splitTitle(draft.title).first == null
     val saveEnabled = !badPrefix && (draft.title.isNotBlank() || draft.content.isNotBlank())
-    var asking by remember { mutableStateOf(false) }
     var reverting by remember { mutableStateOf(false) }
     var fullText by remember { mutableStateOf(false) }
     var metaOpen by remember { mutableStateOf(false) }
     val meta = remember(raw) { importedMeta(raw) }
-    // Dialog 的 onDismissRequest 本身就接返回键；有改动时先确认，退出不清草稿。
-    val requestClose: () -> Unit = { if (dirty) asking = true else onDismiss() }
-    Dialog(
-        onDismissRequest = { if (fullText) fullText = false else requestClose() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    EditPage(
+        title = if (raw == null) "新增条目" else "编辑条目",
+        dirty = dirty,
+        onClose = onDismiss,
+        onSave = { onSave(edited(raw, draft)) },
+        saveEnabled = saveEnabled,
     ) {
-        Surface(color = tones.page, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().imePadding()) {
-                if (fullText) {
-                    Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { fullText = false }) { Icon(Icons.Outlined.Close, contentDescription = "返回表单") }
-                        Text("正文 · ${draft.content.length} 字", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
-                        Button(onClick = { fullText = false }, shape = CircleShape) { Text("完成") }
-                    }
-                    FilledField(
-                        draft.content, { update(draft.copy(content = it)) }, label = { Text("内容") },
-                        modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp).fullScreenNavigationPadding(),
-                    )
-                } else {
-                    Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = requestClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
-                        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                            Text(if (raw == null) "新增条目" else "编辑条目", style = MaterialTheme.typography.titleMedium.tight(), maxLines = 1)
-                            Text(
-                                if (dirty) "未保存" else origin.title.ifBlank { "（无标题）" },
-                                style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1,
-                            )
-                        }
-                        Button(onClick = { onSave(edited(raw, draft)) }, enabled = saveEnabled, shape = CircleShape) { Text("保存") }
-                    }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).fullScreenNavigationPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-                        FilledField(draft.title, { update(draft.copy(title = it)) }, label = { Text("标题") }, singleLine = true)
-                        Faint(
-                            if (badPrefix) "条件格式无法识别" else "〔条件〕标题",
-                            Modifier.padding(8.dp, 4.dp, 8.dp, 8.dp),
-                        )
-                        FilledField(draft.keys, { update(draft.copy(keys = it)) }, label = { Text("主要关键词") }, singleLine = true)
-                        FilledField(draft.secondaryKeys, { update(draft.copy(secondaryKeys = it)) }, label = { Text("次要关键词") }, singleLine = true)
-                        Group(Modifier.padding(vertical = 4.dp)) {
-                            SegmentRow("激活", modeOf(draft), MODES, first = true) { update(withMode(draft, it)) }
-                            // 次要关键词只在关键词触发时才有意义；其他状态不显示，原值留在 draft 里不动。
-                            if (modeOf(draft) == Mode.TRIGGER) {
-                                SwitchRow("启用次要关键词逻辑", draft.selective) { update(draft.copy(selective = it)) }
-                                SegmentRow("次要关键词逻辑", draft.selectiveLogic, LOGICS, enabled = draft.selective) { update(draft.copy(selectiveLogic = it)) }
-                            }
-                            SwitchRow("区分大小写", draft.caseSensitive) { update(draft.copy(caseSensitive = it)) }
-                            SwitchRow("完整单词", draft.matchWholeWords) { update(draft.copy(matchWholeWords = it)) }
-                        }
-                        // 选了关键词触发却没填关键词，条目不会被翻出来。属于状态本身的问题，不是说明文字。
-                        if (modeOf(draft) == Mode.TRIGGER && draft.keys.isBlank()) {
-                            Faint("没有关键词", Modifier.padding(start = 24.dp, top = 6.dp))
-                        }
-                        Faint("插入与位置", Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
-                        FilledField(
-                            draft.insertionOrder, { value -> update(draft.copy(insertionOrder = value.filter(Char::isDigit))) },
-                            label = { Text("插入顺序") }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        )
-                        Group(Modifier.padding(vertical = 8.dp)) {
-                            // 扫描深度 0–10：档位少，步进比弹键盘快，也输不进非法值。
-                            val scan = draft.scanDepth.toIntOrNull() ?: 0
-                            StepperRow(
-                                "扫描深度", draft.scanDepth,
-                                canMinus = scan > 0, canPlus = scan < 10, first = true,
-                                onMinus = { update(draft.copy(scanDepth = (scan - 1).toString())) },
-                                onPlus = { update(draft.copy(scanDepth = (scan + 1).toString())) },
-                            )
-                            ValueRow("位置", draft.placement, PLACEMENTS) { update(draft.copy(placement = it)) }
-                            SegmentRow("@D 插入角色", draft.role, ROLES, enabled = draft.placement == 4) { update(draft.copy(role = it)) }
-                            // 深度只在插进 @D 时才有意义，跟着角色那一行出现。
-                            if (draft.placement == 4) {
-                                val at = draft.depth.toIntOrNull() ?: 0
-                                StepperRow(
-                                    "@D 插入深度", draft.depth,
-                                    canMinus = at > 0, canPlus = at < 10,
-                                    onMinus = { update(draft.copy(depth = (at - 1).toString())) },
-                                    onPlus = { update(draft.copy(depth = (at + 1).toString())) },
-                                )
-                            }
-                            SwitchRow("不计入预算", draft.ignoreBudget) { update(draft.copy(ignoreBudget = it)) }
-                            SwitchRow("内容不参与递归", draft.preventRecursion) { update(draft.copy(preventRecursion = it)) }
-                        }
-                        FilledField(
-                            draft.content, { update(draft.copy(content = it)) }, label = { Text("内容") }, minLines = 4,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        )
-                        TextButton(onClick = { fullText = true }) { Text("全屏编辑") }
-                        Group(Modifier.padding(vertical = 4.dp)) {
-                            GroupRow(
-                                "导入元数据 · ${meta.size} 项",
-                                subtitle = "只读",
-                                first = true,
-                                onClick = { metaOpen = !metaOpen },
-                                trailing = { Text(if (metaOpen) "收起" else "展开", style = MaterialTheme.typography.labelSmall, color = tones.faint) },
-                            )
-                        }
-                        if (metaOpen) {
-                            if (meta.isEmpty()) Faint("无", Modifier.padding(8.dp))
-                            else meta.forEach { (name, value) -> Faint("$name = $value", Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
-                        }
-                        if (canRevert) TextButton(onClick = { reverting = true }, modifier = Modifier.padding(start = 4.dp)) { Text(revertLabel) }
-                    }
+        Column(Modifier.weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
+            FilledField(draft.title, { update(draft.copy(title = it)) }, label = { Text("标题") }, singleLine = true)
+            Faint(
+                if (badPrefix) "条件格式无法识别" else "〔条件〕标题",
+                Modifier.padding(8.dp, 4.dp, 8.dp, 8.dp),
+            )
+            FilledField(draft.keys, { update(draft.copy(keys = it)) }, label = { Text("主要关键词") }, singleLine = true)
+            FilledField(draft.secondaryKeys, { update(draft.copy(secondaryKeys = it)) }, label = { Text("次要关键词") }, singleLine = true)
+            Group(Modifier.padding(vertical = 4.dp)) {
+                SegmentRow("激活", modeOf(draft), MODES, first = true) { update(withMode(draft, it)) }
+                // 次要关键词只在关键词触发时才有意义；其他状态不显示，原值留在 draft 里不动。
+                if (modeOf(draft) == Mode.TRIGGER) {
+                    SwitchRow("启用次要关键词逻辑", draft.selective) { update(draft.copy(selective = it)) }
+                    SegmentRow("次要关键词逻辑", draft.selectiveLogic, LOGICS, enabled = draft.selective) { update(draft.copy(selectiveLogic = it)) }
                 }
+                SwitchRow("区分大小写", draft.caseSensitive) { update(draft.copy(caseSensitive = it)) }
+                SwitchRow("完整单词", draft.matchWholeWords) { update(draft.copy(matchWholeWords = it)) }
             }
+            // 选了关键词触发却没填关键词，条目不会被翻出来。属于状态本身的问题，不是说明文字。
+            if (modeOf(draft) == Mode.TRIGGER && draft.keys.isBlank()) {
+                Faint("没有关键词", Modifier.padding(start = 24.dp, top = 6.dp))
+            }
+            Faint("插入与位置", Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
+            FilledField(
+                draft.insertionOrder, { value -> update(draft.copy(insertionOrder = value.filter(Char::isDigit))) },
+                label = { Text("插入顺序") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+            Group(Modifier.padding(vertical = 8.dp)) {
+                // 扫描深度 0–10：档位少，步进比弹键盘快，也输不进非法值。
+                val scan = draft.scanDepth.toIntOrNull() ?: 0
+                StepperRow(
+                    "扫描深度", draft.scanDepth,
+                    canMinus = scan > 0, canPlus = scan < 10, first = true,
+                    onMinus = { update(draft.copy(scanDepth = (scan - 1).toString())) },
+                    onPlus = { update(draft.copy(scanDepth = (scan + 1).toString())) },
+                )
+                ValueRow("位置", draft.placement, PLACEMENTS) { update(draft.copy(placement = it)) }
+                SegmentRow("@D 插入角色", draft.role, ROLES, enabled = draft.placement == 4) { update(draft.copy(role = it)) }
+                // 深度只在插进 @D 时才有意义，跟着角色那一行出现。
+                if (draft.placement == 4) {
+                    val at = draft.depth.toIntOrNull() ?: 0
+                    StepperRow(
+                        "@D 插入深度", draft.depth,
+                        canMinus = at > 0, canPlus = at < 10,
+                        onMinus = { update(draft.copy(depth = (at - 1).toString())) },
+                        onPlus = { update(draft.copy(depth = (at + 1).toString())) },
+                    )
+                }
+                SwitchRow("不计入预算", draft.ignoreBudget) { update(draft.copy(ignoreBudget = it)) }
+                SwitchRow("内容不参与递归", draft.preventRecursion) { update(draft.copy(preventRecursion = it)) }
+            }
+            FilledField(
+                draft.content, { update(draft.copy(content = it)) }, label = { Text("内容") }, minLines = 4,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            TextButton(onClick = { fullText = true }) { Text("全屏编辑") }
+            Group(Modifier.padding(vertical = 4.dp)) {
+                GroupRow(
+                    "导入元数据 · ${meta.size} 项",
+                    subtitle = "只读",
+                    first = true,
+                    onClick = { metaOpen = !metaOpen },
+                    trailing = { Text(if (metaOpen) "收起" else "展开", style = MaterialTheme.typography.labelSmall, color = tones.faint) },
+                )
+            }
+            if (metaOpen) {
+                if (meta.isEmpty()) Faint("无", Modifier.padding(8.dp))
+                else meta.forEach { (name, value) -> Faint("$name = $value", Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+            }
+            if (canRevert) TextButton(onClick = { reverting = true }, modifier = Modifier.padding(start = 4.dp)) { Text(revertLabel) }
         }
     }
-    if (asking) Confirm(
-        "放弃未保存的改动？", action = "放弃",
-        onConfirm = { asking = false; onDismiss() }, onDismiss = { asking = false },
-    )
+    if (fullText) {
+        ContentPage(
+            title = "正文 · ${draft.content.length} 字",
+            onClose = { fullText = false },
+            actions = { TextButton(onClick = { fullText = false }) { Text("完成") } },
+        ) {
+            FilledField(
+                draft.content, { update(draft.copy(content = it)) }, label = { Text("内容") },
+                modifier = Modifier.weight(1f).fillMaxWidth().imePadding().padding(16.dp),
+            )
+        }
+    }
     if (reverting) Confirm(
         if (revertLabel == "删除") "删除这条新增条目？" else "撤销改动，回到原书？",
         action = revertLabel, onConfirm = { reverting = false; onRevert() }, onDismiss = { reverting = false },
