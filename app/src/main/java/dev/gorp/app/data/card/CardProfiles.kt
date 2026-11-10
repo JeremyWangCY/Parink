@@ -1,6 +1,12 @@
 package dev.gorp.app.data.card
 
 import dev.gorp.app.Format
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -151,6 +157,32 @@ class CardProfiles(private val root: File) {
         file.writeText(json.encodeToString(Profile.serializer(), profile))
         cache[cardId] = profile
         changes.value++
+    }
+
+    /**
+     * 只看内存里已经读过的，不碰磁盘。外层 null 是还没读过，内层 null 是读过、这张卡没有档案。
+     * 给 [observe] 当初值：`store.peek(id)?.value`。
+     */
+    @Synchronized
+    fun peek(cardId: String): Cached? = if (cache.containsKey(cardId)) Cached(cache[cardId]) else null
+
+    /** [peek] 的结果：区分「没读过」和「读过、没有档案」。 */
+    data class Cached(val value: Profile?)
+
+    /**
+     * 订阅一张卡的档案（没初始化过是 null）：先发当前值，之后任意档案改动都重读一次，值没变就不发。读文件在 IO 线程。
+     *
+     * 界面写法：`val profile by store.observe(id).collectAsStateWithLifecycle(store.peek(id)?.value)`，
+     * 代替 `remember(revision) { store.get(id) }`。
+     */
+    fun observe(cardId: String): Flow<Profile?> = changes.map { get(cardId) }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    /**
+     * 读改写一步做完：在 IO 线程、持锁执行 [transform] 再落盘，返回写入后的值；这张卡还没有档案时什么都不做，返回 null。
+     * 界面的点击回调用它代替 `put(id, profile.copy(...))`。
+     */
+    suspend fun update(cardId: String, transform: (Profile) -> Profile): Profile? = withContext(Dispatchers.IO) {
+        synchronized(this@CardProfiles) { get(cardId)?.let(transform)?.also { put(cardId, it) } }
     }
 
     @Synchronized

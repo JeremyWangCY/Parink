@@ -1,5 +1,11 @@
 package dev.gorp.app.data.card
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -120,6 +126,26 @@ class CardSetups(private val root: File) {
         changes.value++
     }
 
+    /** 只看内存里已经读过的，不碰磁盘；没读过返回 null。给 [observe] 当初值，界面首帧不用在主线程读文件。 */
+    @Synchronized
+    fun peek(cardId: String): Setup? = cache[cardId]
+
+    /**
+     * 订阅一张卡的设置：先发当前值，之后任意一张卡的设置改动都重读一次，值没变就不发。读文件在 IO 线程。
+     *
+     * 界面写法：`val setup by store.observe(id).collectAsStateWithLifecycle(store.peek(id) ?: Setup())`，
+     * 代替 `remember(revision) { store.get(id) }`（那样首读在主线程，key 漏一个就显示旧值）。
+     */
+    fun observe(cardId: String): Flow<Setup> = changes.map { get(cardId) }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    /**
+     * 读改写一步做完：在 IO 线程、持锁执行 [transform] 再落盘，返回写入后的值。
+     * 界面的点击回调用它代替 `put(id, get(id).copy(...))`：不在主线程写文件，也不会和别处的写入交错丢改动。
+     */
+    suspend fun update(cardId: String, transform: (Setup) -> Setup): Setup = withContext(Dispatchers.IO) {
+        synchronized(this@CardSetups) { transform(get(cardId)).also { put(cardId, it) } }
+    }
+
     /**
      * Skill 分阶段存放后的一次清理：每张卡各阶段的名单里，[valid]（阶段, 名字）认不出的去掉；老的卡级名单并进正文后清空。
      * 只改有变化的卡，重复跑不出错。
@@ -163,6 +189,8 @@ class CardSetups(private val root: File) {
     fun delete(cardId: String) {
         file(cardId).delete()
         cache.remove(cardId)
+        // 订阅 [observe] 的界面要知道它没了（回到默认设置）。
+        changes.value++
     }
 
     /** 绘画预设改名 / 删除：把选过这套预设的卡一起指到新名字（null 表示改回默认）。 */

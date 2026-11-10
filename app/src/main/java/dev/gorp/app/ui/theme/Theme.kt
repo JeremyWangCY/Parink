@@ -278,7 +278,8 @@ fun GoRPTheme(
             shapes = Shapes(extraSmall = Radius.xs, small = Radius.sm, medium = Radius.md, large = Radius.lg, extraLarge = Radius.xl),
         ) {
             // 页面都是透明 Scaffold，不设的话文字默认是黑色，深色模式下看不见。
-            CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+            // 一次性提示（Feedback.show）的根宿主也挂在这里，页面不用各自放 SnackbarHost。
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurface) { FeedbackRoot(content) }
         }
     }
 }

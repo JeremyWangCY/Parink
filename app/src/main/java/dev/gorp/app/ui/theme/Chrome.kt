@@ -30,9 +30,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -200,7 +202,7 @@ fun ScrollTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
     }
     Column(modifier.fillMaxWidth()) {
         LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            itemsIndexed(items) { index, label ->
+            itemsIndexed(items, key = { index, label -> "$index:$label" }) { index, label ->
                 val on = index == selected
                 // 热区撑到 48dp：标签条是斜着划过来点的，40dp 高的字框经常按空。下划线仍压在下缘贴着分隔线。
                 Column(
@@ -242,14 +244,18 @@ fun Blank(
     onAction: (() -> Unit)? = null,
     secondAction: String? = null,
     onSecondAction: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val tones = LocalTones.current
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 48.dp),
+        // compact：面板里某一页签空着（表格无记录）时用，不画起首线、上下留白减半，不把一整屏撑开。
+        modifier.fillMaxWidth().padding(horizontal = if (compact) 24.dp else 40.dp, vertical = if (compact) 24.dp else 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ChapterMark()
-        Spacer(Modifier.height(10.dp))
+        if (!compact) {
+            ChapterMark()
+            Spacer(Modifier.height(10.dp))
+        }
         Text(title, style = MaterialTheme.typography.bodyLarge.serif().copy(fontSize = 18.sp, lineHeight = 26.sp), textAlign = TextAlign.Center)
         if (!note.isNullOrBlank()) {
             Text(
@@ -395,3 +401,41 @@ fun NavBar(
         }
     }
 }
+
+/**
+ * 确认框：全 App 唯一的一个。删除、清除、放弃改动这类不可撤回的操作先过它。
+ *
+ * [text] 是问句（「删除「某某」？」），[note] 是可选的一行后果（「连同所有对话一并删除」），
+ * [destructive] 时确认键用错误色。确认后自动关闭，调用方不用在 [onConfirm] 里再关一次。
+ * 设置页里用的 [dev.gorp.app.ui.settings.Confirm] 转调这里。
+ */
+@Composable
+fun ConfirmDialog(
+    text: String,
+    action: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    note: String? = null,
+    destructive: Boolean = true,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text, style = MaterialTheme.typography.titleMedium) },
+        text = note?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalTones.current.faint) } },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(); onDismiss() }) {
+                Text(action, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/** 表单没保存就要关时问一句。[dev.gorp.app.ui.settings.EditSheet] 和 [EditPage] 共用，文案只此一份。 */
+@Composable
+fun DiscardDialog(onDiscard: () -> Unit, onKeep: () -> Unit) {
+    ConfirmDialog(DISCARD_TEXT, DISCARD_ACTION, onConfirm = onDiscard, onDismiss = onKeep)
+}
+
+const val DISCARD_TEXT = "放弃未保存的改动？"
+const val DISCARD_ACTION = "放弃"

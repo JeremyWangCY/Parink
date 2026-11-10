@@ -110,8 +110,23 @@ import dev.gorp.app.ui.theme.FoldIn
 import dev.gorp.app.ui.theme.FoldOut
 import dev.gorp.app.ui.theme.Motion
 import dev.gorp.app.ui.theme.pressScale
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.offset
+import dev.gorp.app.ui.theme.ConfirmDialog
+import dev.gorp.app.ui.theme.CountBadge
+import dev.gorp.app.ui.theme.DiscardDialog
 
 // 设置页和各个底部面板共用的零件。版式只有两种：清单（上下发丝线夹着一列行）和面板（标题 + 内容 + 按钮条）。
+//
+// 弹层怎么选（全 App 一个规矩，新代码照这个来）：
+// - 确认不可撤回的操作 → [Confirm]（或 theme 里的 ConfirmDialog），不手写 AlertDialog。
+// - 选一项、短表单（两三个字段）、单条详情、四格工具箱 → [BottomSheet]；有输入要保存的用 [EditSheet]。
+// - 长列表、长文本、要读很久或要编辑多行的 → theme 里的 ContentPage；要保存的用 EditPage。
+// - 一次性结果（已复制、已保存、导出失败）→ Feedback.show / Feedback.failure，不用 Toast。
+// - 不解决就没法用的常驻状态（模型未配置）→ Notice；空列表 → Blank。
 
 /**
  * 分组：不再是灰底圆角盒子，而是上下各一条发丝线夹住的一列行。
@@ -378,15 +393,84 @@ internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled
     }
 }
 
-/** 删除之类不可撤回的操作前确认。 */
+/**
+ * 删除之类不可撤回的操作前确认。[note] 是一行后果说明（「连同所有对话一并删除」），没有就不写；
+ * 不是破坏性的确认（「恢复原文？」）把 [destructive] 设成 false。实现在 [ConfirmDialog]。
+ */
 @Composable
-internal fun Confirm(text: String, action: String = "删除", onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
-        confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+internal fun Confirm(
+    text: String,
+    action: String = "删除",
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    note: String? = null,
+    destructive: Boolean = true,
+) {
+    ConfirmDialog(text, action, onConfirm, onDismiss, note = note, destructive = destructive)
+}
+
+/**
+ * 带输入、要保存的底部面板：[dirty] 为 true 时下滑、点遮罩、返回键都先问「放弃未保存的改动？」。
+ *
+ * 草稿由调用方自己记（`dirty = draft != saved`），面板底部照旧放 [SheetActions]；保存后调用方关面板。
+ * 长文本、多行编辑用 theme 里的 EditPage。
+ */
+@Composable
+internal fun EditSheet(
+    dirty: Boolean,
+    onDismiss: () -> Unit,
+    containerColor: Color = LocalTones.current.page,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var asking by remember { mutableStateOf(false) }
+    val latest by rememberUpdatedState(dirty)
+    BottomSheet(
+        onDismiss = onDismiss,
+        containerColor = containerColor,
+        confirmDismiss = { if (latest) { asking = true; false } else true },
+        content = content,
     )
+    if (asking) DiscardDialog(onDiscard = onDismiss, onKeep = { asking = false })
+}
+
+/**
+ * 浮在内容上的小胶囊：「回到最新」「退出阅读」「回到底部」这类一次性出口。
+ * 给了 [text] 是带字的胶囊；没给是 40dp 的圆钮，[badge] 大于 0 时右上角挂个数。
+ */
+@Composable
+internal fun FloatingPill(
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    text: String? = null,
+    contentDescription: String? = text,
+    badge: Int = 0,
+) {
+    val colors = MaterialTheme.colorScheme
+    val elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp)
+    if (text != null) {
+        ExtendedFloatingActionButton(
+            onClick = onClick,
+            containerColor = colors.surface,
+            contentColor = colors.onSurface,
+            elevation = elevation,
+            modifier = modifier,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+        }
+    } else {
+        Box(modifier) {
+            SmallFloatingActionButton(
+                onClick = onClick,
+                shape = CircleShape,
+                containerColor = colors.surface,
+                contentColor = colors.onSurface,
+                elevation = elevation,
+            ) { Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(18.dp)) }
+            CountBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp))
+        }
+    }
 }
 
 /** 填充式输入框：浅灰底、无下划线，参数和 OutlinedTextField 对齐。 */
