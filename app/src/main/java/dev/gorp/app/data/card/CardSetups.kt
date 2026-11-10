@@ -203,6 +203,12 @@ class CardSetups(private val root: File) {
         }
     }
 
+    /**
+     * [renameImageStyle] 的挂起版：逐张读写卡设置文件放到 IO 线程。界面（预设改名、删除的点击回调）用这个，
+     * 卡多时不卡主线程。
+     */
+    suspend fun renameImageStyleAsync(from: String, to: String?) = withContext(Dispatchers.IO) { renameImageStyle(from, to) }
+
     private fun file(cardId: String) = File(root, "$cardId.json")
 
     companion object {

@@ -2,7 +2,6 @@ package dev.gorp.app.ui.settings
 
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -30,6 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.chat.Preset
 import dev.gorp.app.data.preset.PresetStore
+import dev.gorp.app.ui.theme.Feedback
 import dev.gorp.app.ui.theme.LocalTones
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,16 +59,12 @@ fun PresetList(store: PresetStore) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val message = try {
-                val name = withContext(Dispatchers.IO) {
+            runCatching {
+                withContext(Dispatchers.IO) {
                     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("读不到文件")
                     store.import(displayName(context, uri), bytes)
                 }
-                "已导入：$name"
-            } catch (e: Exception) {
-                "导入失败：${e.message ?: e.javaClass.simpleName}"
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }.onSuccess { Feedback.show("已导入：$it") }.onFailure { Feedback.failure("导入", it) }
         }
     }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
@@ -80,7 +78,7 @@ fun PresetList(store: PresetStore) {
                     onClick = { store.select(null) },
                 )
                 names.forEach { name ->
-                    val preset = remember(name, revision) { store.get(name) }
+                    val preset = rememberLoaded(name, revision) { store.get(name) }
                     GroupRow(
                         name,
                         // 已开条目数写成字：进度条会被读成「完成度」，这里只是开了几条。
@@ -98,11 +96,26 @@ fun PresetList(store: PresetStore) {
         }
     }
     editing?.let { name ->
-        val preset = remember(name, revision) { store.get(name) }
-        if (preset == null) editing = null
-        else PresetPage(preset, { editing = null }) { identifier, enabled -> store.toggle(name, identifier, enabled) }
+        val preset = rememberLoaded(name, revision, onMissing = { editing = null }) { store.get(name) }
+        if (preset != null) PresetPage(preset, { editing = null }) { identifier, enabled -> store.toggle(name, identifier, enabled) }
     }
     deleting?.let { name -> Confirm("删除预设「$name」？", onConfirm = { store.delete(name) }, onDismiss = { deleting = null }) }
+}
+
+/**
+ * 在 IO 线程读 [key] 对应的东西，[revision] 变了重读；重读期间保留上一次的值，不闪空。
+ * 读到 null 时调 [onMissing]（被删掉了就关页面）。代替组合期里直接 `remember(name, revision) { store.get(name) }`。
+ */
+@Composable
+internal fun <T : Any> rememberLoaded(key: Any, revision: Int, onMissing: (() -> Unit)? = null, load: () -> T?): T? {
+    var value by remember(key) { mutableStateOf<T?>(null) }
+    val missing by rememberUpdatedState(onMissing)
+    LaunchedEffect(key, revision) {
+        val loaded = withContext(Dispatchers.IO) { load() }
+        value = loaded
+        if (loaded == null) missing?.invoke()
+    }
+    return value
 }
 
 /** 0 字、不是占位的条目：酒馆预设拿它当分组标题（「💡可选功能开始」），开关它没有意义。 */
