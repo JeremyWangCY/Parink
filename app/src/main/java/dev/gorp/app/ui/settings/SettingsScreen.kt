@@ -90,32 +90,27 @@ import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.PageHeader
 import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.page
-
-/** 设置的九个分页，顺序就是下标，抽屉里直接跳分页也用这个下标；第 9 项（下标 8）是图库。 */
-private val PAGES = listOf(
-    "模型" to Icons.Outlined.SmartToy, "预设" to Icons.Outlined.Description, "表格" to Icons.Outlined.TableChart,
-    "插图" to Icons.Outlined.Image, "写作" to Icons.Outlined.EditNote, "插件" to Icons.Outlined.Extension, "用户" to Icons.Outlined.Person, "通用" to Icons.Outlined.Settings,
-    "图库" to Icons.Outlined.PhotoLibrary,
-)
+import dev.gorp.app.ui.nav.SettingsPage
 
 /**
- * 全局设置：[initial] 小于 0 时先进总列表，点一行进对应分页，返回回到总列表；
- * 从抽屉直接跳进来的分页，返回就离开设置。改动立即生效。
+ * 全局设置：[initial] 为 null 时先进总列表，点一行进对应分页，返回回到总列表；
+ * 直接跳进某一页（卡库抽屉、「配置模型」）时，返回就离开设置。改动立即生效。
+ * 图库不在这里，是独立页面。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, Long?) -> Unit = { _, _ -> }) {
+fun SettingsScreen(onBack: () -> Unit, initial: SettingsPage? = null) {
     val app = LocalContext.current.applicationContext as GoRPApp
-    var tab by rememberSaveable { mutableIntStateOf(initial) }
-    val fromRoot = initial < 0
-    val up = { if (tab >= 0 && fromRoot) tab = -1 else onBack() }
-    BackHandler(tab >= 0 && fromRoot) { tab = -1 }
+    var tab by rememberSaveable { mutableStateOf(initial) }
+    val fromRoot = initial == null
+    val up = { if (tab != null && fromRoot) tab = null else onBack() }
+    BackHandler(tab != null && fromRoot) { tab = null }
     Scaffold(
         containerColor = Color.Transparent,
         modifier = Modifier.page(),
         topBar = {
             PageHeader(
-                title = PAGES.getOrNull(tab)?.first ?: "设置",
+                title = tab?.label ?: "设置",
                 onBack = up,
             )
         },
@@ -124,7 +119,7 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
         AnimatedContent(
             tab,
             transitionSpec = {
-                val forward = targetState > initialState
+                val forward = (targetState?.ordinal ?: -1) > (initialState?.ordinal ?: -1)
                 (fadeIn(tween(Motion.Small, easing = EaseOutStrong)) + slideInHorizontally(tween(Motion.Small, easing = EaseOutStrong)) { if (forward) it / 10 else -it / 10 }) togetherWith
                     fadeOut(tween(Motion.Exit, easing = EaseOutStrong))
             },
@@ -132,16 +127,15 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
             label = "settings",
         ) { page ->
             when (page) {
-                -1 -> SettingsRoot(app) { tab = it }
-                0 -> ServiceList(app)
-                1 -> PresetList(app.presets)
-                2 -> SheetList(app.sheets)
-                3 -> ImageList(app.images, app.settings, app.setups) { tab = 0 }
-                4 -> WritingPanel(app)
-                5 -> PluginPanel(app)
-                6 -> UserPanel(app)
-                8 -> dev.gorp.app.ui.gallery.GalleryScreen(onOpenChat = onOpenChat)
-                else -> GeneralPanel(app)
+                null -> SettingsRoot(app) { tab = it }
+                SettingsPage.MODELS -> ServiceList(app)
+                SettingsPage.PRESETS -> PresetList(app.presets)
+                SettingsPage.SHEETS -> SheetList(app.sheets)
+                SettingsPage.IMAGES -> ImageList(app.images, app.settings, app.setups) { tab = SettingsPage.MODELS }
+                SettingsPage.WRITING -> WritingPanel(app)
+                SettingsPage.PLUGINS -> PluginPanel(app)
+                SettingsPage.USER -> UserPanel(app)
+                SettingsPage.GENERAL -> GeneralPanel(app)
             }
         }
     }
@@ -149,25 +143,24 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
 
 /** 总列表：两组，常用的在上；右边灰字是当前默认。 */
 @Composable
-private fun SettingsRoot(app: GoRPApp, onOpen: (Int) -> Unit) {
+private fun SettingsRoot(app: GoRPApp, onOpen: (SettingsPage) -> Unit) {
     val preset by app.presets.active.collectAsStateWithLifecycle()
     val sheets by app.sheets.active.collectAsStateWithLifecycle()
     val models by app.settings.profiles.collectAsStateWithLifecycle()
     val values = mapOf(
         // 一个模型都没配时 config 是空配置，label 会回落到厂商默认模型名（deepseek-chat），
         // 看起来像「已经配好了」，和对话页的「模型未配置」自相矛盾。
-        0 to remember(models) { if (models.isEmpty()) "未配置" else app.settings.config.label },
-        1 to (preset?.name ?: "不用"),
-        2 to sheets.ifEmpty { "不填" },
-        8 to "全部对话的插图",
+        SettingsPage.MODELS to remember(models) { if (models.isEmpty()) "未配置" else app.settings.config.label },
+        SettingsPage.PRESETS to (preset?.name ?: "不用"),
+        SettingsPage.SHEETS to sheets.ifEmpty { "不填" },
     )
+    val pages = SettingsPage.entries
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        listOf(0..4, 5..8).forEach { range ->
-            item {
+        listOf(pages.take(5), pages.drop(5)).forEach { group ->
+            item(key = group.first().name) {
                 Group {
-                    range.forEach { index ->
-                        val (title, icon) = PAGES[index]
-                        NavRow(title, values[index], first = index == range.first, leading = { Monogram("", icon) }) { onOpen(index) }
+                    group.forEach { page ->
+                        NavRow(page.label, values[page], first = page == group.first(), leading = { Monogram("", page.icon) }) { onOpen(page) }
                     }
                 }
             }

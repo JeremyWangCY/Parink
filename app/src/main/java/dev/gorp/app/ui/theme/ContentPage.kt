@@ -26,6 +26,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -201,22 +206,35 @@ private tailrec fun android.content.Context.findActivity(): android.app.Activity
     else -> null
 }
 
+/**
+ * 宿主 Activity 窗口的系统栏 insets（含挖孔）。由 [ProvideHostInsets] 在 Activity 的组合里取一次传下来：
+ * 它是 Compose 的 WindowInsets，值随旋转、导航栏切换实时更新，在全屏 Dialog 的窗口里读也是宿主的值。
+ */
+val LocalHostInsets = staticCompositionLocalOf<WindowInsets?> { null }
+
+@Composable
+fun ProvideHostInsets(content: @Composable () -> Unit) {
+    val bars = WindowInsets.systemBars
+    val cutout = WindowInsets.displayCutout
+    val host = remember(bars, cutout) { bars.union(cutout) }
+    CompositionLocalProvider(LocalHostInsets provides host, content = content)
+}
+
 /** 全屏页让开底部导航栏 / 手势条：取本窗口和宿主 Activity 两边 insets 的较大值。 */
-fun Modifier.fullScreenNavigationPadding(): Modifier = composed {
-    val host = hostBars()
-    windowInsetsPadding(
-        androidx.compose.foundation.layout.WindowInsets.navigationBars
-            .union(host.only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom + androidx.compose.foundation.layout.WindowInsetsSides.Horizontal)),
-    )
+@Composable
+fun Modifier.fullScreenNavigationPadding(): Modifier {
+    val host = LocalHostInsets.current ?: hostBars()
+    return windowInsetsPadding(WindowInsets.navigationBars.union(host.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)))
 }
 
 /** 全屏页让开顶部状态栏（含挖孔）：同 [fullScreenNavigationPadding]。 */
-fun Modifier.fullScreenStatusPadding(): Modifier = composed {
-    val host = hostBars()
-    windowInsetsPadding(
-        androidx.compose.foundation.layout.WindowInsets.statusBars
-            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout.only(androidx.compose.foundation.layout.WindowInsetsSides.Top))
-            .union(host.only(androidx.compose.foundation.layout.WindowInsetsSides.Top)),
+@Composable
+fun Modifier.fullScreenStatusPadding(): Modifier {
+    val host = LocalHostInsets.current ?: hostBars()
+    return windowInsetsPadding(
+        WindowInsets.statusBars
+            .union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+            .union(host.only(WindowInsetsSides.Top)),
     )
 }
 

@@ -25,6 +25,14 @@ android {
     val releaseSecrets = listOf("GORP_KEYSTORE_PASSWORD", "GORP_KEY_ALIAS", "GORP_KEY_PASSWORD").map { System.getenv(it).orEmpty() }
     val canSign = releaseKeystore != null && releaseSecrets.all { it.isNotEmpty() }
     signingConfigs {
+        // debug 用仓库里固定的 debug.keystore（只给 debug 用，密码是公开的 android）：
+        // CI 每次打出来的 debug 包签名一致，能直接覆盖升级，不用先卸载丢数据。
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (canSign) create("release") {
             storeFile = releaseKeystore
             storePassword = releaseSecrets[0]
@@ -35,7 +43,7 @@ android {
 
     buildTypes {
         // 本地有 keystore 时 debug 也用同一份签名：和 release 包互相覆盖安装不丢数据，
-        // run-as 还能用。CI 没配 Secrets 就退回默认的 debug 签名，不影响别人。
+        // run-as 还能用。没配就用上面那份固定的 debug 签名，不影响别人。
         debug {
             if (canSign) signingConfig = signingConfigs.getByName("release")
         }
@@ -71,6 +79,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    // 页面路由：每个对话一个返回栈条目，ViewModel 跟着条目走，离开对话就清理。
+    implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
