@@ -140,12 +140,15 @@ class ImageBackendsTest {
         val parameters = body["parameters"] as JsonObject
         assertEquals(JsonPrimitive(0.7), parameters["cfg_rescale"])
         assertEquals(JsonPrimitive(true), parameters["straight_alpha"])
-        val vibes = parameters["reference_image_multiple"] as JsonArray
-        assertEquals(1, vibes.size)
-        assertEquals(JsonPrimitive("AQID"), vibes[0])
-        assertEquals(JsonPrimitive(0.5), (parameters["reference_strength_multiple"] as JsonArray)[0])
+        // 角色参考和 vibe 不能同时用：有角色参考时只发它。
+        assertNull(parameters["reference_image_multiple"])
         assertEquals(1, (parameters["director_reference_images"] as JsonArray).size)
         assertEquals(JsonPrimitive(0.8), (parameters["director_reference_information_extracted"] as JsonArray)[0])
+        val vibesOnly = ImageFormats.novelAiBody("nai-diffusion-4-5-full", "1girl", "", 832, 1216, 1, emptyList(), tuning, refs.filterNot { it.character })["parameters"] as JsonObject
+        val vibes = vibesOnly["reference_image_multiple"] as JsonArray
+        assertEquals(1, vibes.size)
+        assertEquals(JsonPrimitive("AQID"), vibes[0])
+        assertEquals(JsonPrimitive(0.5), (vibesOnly["reference_strength_multiple"] as JsonArray)[0])
     }
 
     @Test fun builtInWorkflowAppliesVaeClipSkipAndScheduler() {

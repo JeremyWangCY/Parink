@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
@@ -43,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.image.ImageApi
+import dev.gorp.app.data.image.ImageOptions
+import dev.gorp.app.data.image.RefMode
 import dev.gorp.app.data.image.ImageSettings
 import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.image.PromptFamily
@@ -70,7 +70,6 @@ import dev.gorp.app.ui.theme.IconAction
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,7 +94,6 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
     val own = custom.any { it.name == style.name }
     var naming by remember { mutableStateOf<NameAction?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var saveSignal by remember { mutableIntStateOf(0) }
     var exportText by remember { mutableStateOf<String?>(null) }
 
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -103,7 +101,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
         exportText = null
         if (uri != null && text != null) {
             runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
-                .onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(context, dev.gorp.app.chat.Failures.of("导出失败", it), Toast.LENGTH_SHORT).show() }
         }
     }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -115,7 +113,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
                     settings.importStyles(text)
                 }
             }
-            Toast.makeText(context, result.fold({ "已导入 ${it.size} 套" }, { "导入失败：${it.message}" }), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, result.fold({ "已导入 ${it.size} 套" }, { dev.gorp.app.chat.Failures.of("导入失败", it) }), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -151,7 +149,6 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
             PresetPicker(style.name, presets.map { it.name }, Modifier.weight(1f)) { settings.selectStyle(it) }
             PresetActionsMenu(
                 own = own,
-                onSave = { saveSignal++; Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show() },
                 onNew = { naming = NameAction.NEW },
                 onCopy = { settings.selectStyle(duplicate(settings, style)) },
                 onSaveAs = { naming = NameAction.SAVE_AS },
@@ -161,7 +158,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
                 onDelete = { confirmDelete = true },
             )
         }
-        PaintingSettings(settings, models, style, onOpenModels, saveSignal = saveSignal)
+        PaintingSettings(settings, models, style, onOpenModels)
     }
 
     naming?.let { action ->
@@ -243,7 +240,6 @@ internal fun PaintingSettings(
     style: Illustrator.Style,
     onOpenModels: () -> Unit,
     modifier: Modifier = Modifier,
-    saveSignal: Int = 0,
 ) {
     val custom by settings.styles.collectAsStateWithLifecycle()
     val profiles by settings.profiles.collectAsStateWithLifecycle()
@@ -255,19 +251,15 @@ internal fun PaintingSettings(
     LaunchedEffect(style, draft) {
         if (draft != style) settings.saveStyle(draft, previous = style.name.takeIf { own })
     }
-    // 预设操作里的「保存」：改动本来就是即存，这里只补一次确认落盘；内置且没改过时不写，免得凭空多一份副本。
-    LaunchedEffect(saveSignal) {
-        if (saveSignal > 0 && (draft != style || own)) settings.saveStyle(draft, previous = style.name.takeIf { own })
-    }
     var seeding by remember { mutableStateOf(false) }
     var refsOpen by remember { mutableStateOf(false) }
     // CFG 是小数，输入中途会停在「6.」这种半截状态，所以文本自己存一份。
     var cfgText by remember(style.name) { mutableStateOf(style.cfg.takeIf { it > 0 }?.toString().orEmpty()) }
     // 尺寸档跟着选中的生图模型走：换模型就换成那家的常用尺寸。
     val model = profiles.firstOrNull { it.id == draft.configId } ?: fallback ?: profiles.firstOrNull()
-    // 三类各自的写法：没单独写过的类先填推出来的写法，改了才存进 variants。
-    // 换生图模型时跟着切到那类后端——给 NovelAI 画图，打开还是「自然语言」的框就不对了。
-    var family by remember(style.name, model?.api) { mutableStateOf(model?.api?.family ?: PromptFamily.TAGS) }
+    // 提示词按生图模型那类后端的写法编辑（没单独写过的类先填推出来的写法，改了才存进 variants）；
+    // 换生图模型就跟着换写法，不用自己挑——不再有「SD 标签 / NovelAI / 自然语言」三选一。
+    val family = model?.api?.family ?: PromptFamily.TAGS
     val variant = draft.variant(family)
     val api = model?.api
     val tones = LocalTones.current
@@ -283,10 +275,16 @@ internal fun PaintingSettings(
                     profiles.map { it.id to it.label } + (("ADD" as String?) to "去「模型」页添加"),
                 first = true,
             ) { picked -> if (picked == "ADD") onOpenModels() else draft = draft.copy(configId = picked?.takeIf { id -> profiles.any { it.id == id } }) }
+            if (api == ImageApi.NOVELAI) {
+                val naiModels = listOf("" to "跟模型（${model?.model.orEmpty()}）") + ImageOptions.NAI_MODELS.map { it.value to it.label } +
+                    listOf(draft.naiModel).filter { it.isNotBlank() && ImageOptions.NAI_MODELS.none { option -> option.value == it } }.map { it to it }
+                ValueRow("NAI 模型", draft.naiModel, naiModels) { draft = draft.copy(naiModel = it) }
+            }
             ValueRow(
                 "尺寸", draft.size,
                 listOf("" to "跟模型${model?.let { "（${it.size}）" }.orEmpty()}") +
-                    (sizes + listOf(draft.size).filter { it.isNotBlank() && it !in sizes }).distinct().map { it to it },
+                    (sizes + listOf(draft.size).filter { it.isNotBlank() && it !in sizes }).distinct()
+                        .map { it to if (api == ImageApi.NOVELAI && ImageOptions.naiCostsAnlas(it)) "$it · 扣 Anlas" else it },
                 enabled = model != null && !draft.autoSize,
             ) { draft = draft.copy(size = it) }
             SwitchRow("AI 选尺寸", draft.autoSize) { on ->
@@ -323,7 +321,15 @@ internal fun PaintingSettings(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
                     )
                 }
-                FilledField(
+                if (api == ImageApi.NOVELAI) Group {
+                    ValueRow(
+                        "采样器", draft.sampler.ifBlank { ImageOptions.NAI_SAMPLERS.first().value },
+                        ImageOptions.NAI_SAMPLERS.map { it.value to it.label } +
+                            listOf(draft.sampler).filter { it.isNotBlank() && ImageOptions.NAI_SAMPLERS.none { option -> option.value == it } }.map { it to it },
+                        first = true,
+                    ) { draft = draft.copy(sampler = it) }
+                    ValueRow("噪点表", draft.noise, ImageOptions.NAI_NOISE.map { it.value to it.label }) { draft = draft.copy(noise = it) }
+                } else FilledField(
                     draft.sampler, { draft = draft.copy(sampler = it.trim()) },
                     label = { Text("采样器") }, singleLine = true,
                     placeholder = {
@@ -377,6 +383,7 @@ internal fun PaintingSettings(
                 ValueRow("负面预设", draft.uc, NaiUc.entries.map { it to it.label }) { draft = draft.copy(uc = it) }
                 SwitchRow("透明背景", draft.transparent) { draft = draft.copy(transparent = it) }
                 SwitchRow("福瑞数据集", draft.furry) { draft = draft.copy(furry = it) }
+                SwitchRow("分角色", draft.characters) { draft = draft.copy(characters = it) }
                 ValueRow("提示词重缩放", draft.cfgRescale, listOf(0.0, 0.2, 0.4, 0.6, 0.8, 1.0).map { it to if (it == 0.0) "关" else it.toString() }) {
                     draft = draft.copy(cfgRescale = it)
                 }
@@ -387,10 +394,6 @@ internal fun PaintingSettings(
             Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            InlineSegments(
-                PromptFamily.entries.map { it to if (it == family) "${it.label} •" else it.label },
-                family, { family = it }, Modifier.fillMaxWidth(), fill = true,
-            )
             // 三个框行数固定：切后端时各套写法长短不一，框跟着变高，整页就上下跳。
             FilledField(
                 variant.positive, { draft = draft.withVariant(family, variant.copy(positive = it)) },
@@ -436,25 +439,37 @@ internal fun PaintingSettings(
     }
     if (seeding) SeedSheet(draft.seed, onDismiss = { seeding = false }) { draft = draft.copy(seed = it) }
     if (refsOpen) {
+        val library = (context.applicationContext as dev.gorp.app.GoRPApp).imageReferences
         RefsSheet(
             refs = draft.refs,
+            library = library,
             onChange = { draft = draft.copy(refs = it) },
             onDismiss = { refsOpen = false },
-            resolve = { uri -> importRef(context, uri) },
+            resolve = { uri -> importRef(context, library, uri) },
         )
     }
 }
 
 /**
- * 参考图：NovelAI 的 Vibe Transfer（按画风参考）和 Character Reference（按人物参考）。
- * 只存本机路径，出图时读成 base64 发过去；图删了就当没这张，不影响出图。
+ * 参考图：NovelAI 的 Vibe Transfer（按画风参考）和角色参考（参考角色、风格或两者，风格就是导演参考）。
+ * 图放在参考图库里，各套预设都能挑同一张；预设里记库里的 id 和文件路径，图删了就当没这张，不影响出图。
+ * 角色参考一次只发第一张，而且和 vibe 不能同时用——有角色参考时 vibe 不发。
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun RefsSheet(refs: List<Ref>, onChange: (List<Ref>) -> Unit, onDismiss: () -> Unit, resolve: (Uri) -> String?) {
+private fun RefsSheet(
+    refs: List<Ref>,
+    library: dev.gorp.app.data.image.ImageReferences,
+    onChange: (List<Ref>) -> Unit,
+    onDismiss: () -> Unit,
+    resolve: (Uri) -> Ref?,
+) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) resolve(uri)?.let { path -> onChange(refs + Ref(path)) }
+        if (uri != null) resolve(uri)?.let { ref -> onChange(refs + ref) }
     }
+    val stored by library.all.collectAsStateWithLifecycle()
+    val unused = stored.filter { item -> refs.none { it.id == item.id } }
+    var browsing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Int?>(null) }
     BottomSheet(onDismiss = onDismiss) {
         Column(
@@ -465,11 +480,11 @@ private fun RefsSheet(refs: List<Ref>, onChange: (List<Ref>) -> Unit, onDismiss:
                 SheetTitle("参考图", if (refs.isEmpty()) "没有" else "${refs.size} 张", emptyList())
             }
             refs.forEachIndexed { index, ref ->
-                val file = remember(ref.path) { File(ref.path) }
+                val file = remember(ref.id, ref.path) { ref.id.takeIf(String::isNotBlank)?.let(library::file)?.takeIf { it.exists() } ?: File(ref.path) }
                 Group {
                     GroupRow(
                         "参考图 ${index + 1}",
-                        subtitle = "强度 ${ref.strength} · ${if (ref.character) "人物参考" else "画风参考"}",
+                        subtitle = "强度 ${ref.strength} · ${if (ref.character) "参考${ref.mode.label}" else "画风参考"}",
                         first = true,
                         leading = {
                             if (file.exists()) coil.compose.AsyncImage(
@@ -484,13 +499,37 @@ private fun RefsSheet(refs: List<Ref>, onChange: (List<Ref>) -> Unit, onDismiss:
                     ValueRow("强度", ref.strength, listOf(0.2, 0.4, 0.6, 0.8, 1.0).map { it to "${(it * 100).toInt()}%" }) {
                         onChange(refs.toMutableList().also { list -> list[index] = ref.copy(strength = it) })
                     }
-                    ValueRow("类型", ref.character, listOf(false to "画风（Vibe）", true to "人物（Character）")) {
-                        onChange(refs.toMutableList().also { list -> list[index] = ref.copy(character = it) })
+                    ValueRow(
+                        "类型", if (ref.character) ref.mode.name else VIBE,
+                        listOf(VIBE to "画风（Vibe）") + RefMode.entries.map { it.name to "参考${it.label}" },
+                    ) { picked ->
+                        val next = if (picked == VIBE) ref.copy(character = false) else ref.copy(character = true, mode = RefMode.valueOf(picked))
+                        onChange(refs.toMutableList().also { list -> list[index] = next })
+                    }
+                    if (ref.character) {
+                        ValueRow("保真度", ref.fidelity, listOf(0.25, 0.5, 0.75, 1.0).map { it to "${(it * 100).toInt()}%" }) {
+                            onChange(refs.toMutableList().also { list -> list[index] = ref.copy(fidelity = it) })
+                        }
                     }
                 }
             }
             Group {
                 AddRow("加参考图", first = true) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                if (unused.isNotEmpty()) NavRow("从参考图库选", "${unused.size} 张") { browsing = !browsing }
+                if (browsing) unused.forEach { item ->
+                    GroupRow(
+                        item.name.ifBlank { "参考图" },
+                        leading = {
+                            coil.compose.AsyncImage(
+                                model = library.file(item.id),
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)),
+                            )
+                        },
+                        onClick = { onChange(refs + Ref(path = library.file(item.id).absolutePath, id = item.id)); browsing = false },
+                    )
+                }
             }
             Faint(
                 "参考图只给 NovelAI 用；同一套预设画图时会带着它一起发。人物参考需要 V4.5 以上的模型。",
@@ -506,15 +545,15 @@ private fun RefsSheet(refs: List<Ref>, onChange: (List<Ref>) -> Unit, onDismiss:
     }
 }
 
-/** 把相册里选的图拷进应用私有目录：相册给的临时权限过一阵就失效，光存 uri 下次读不到。 */
-private fun importRef(context: android.content.Context, uri: Uri): String? = runCatching {
-    val dir = File(context.filesDir, "refs").apply { mkdirs() }
-    val suffix = context.contentResolver.getType(uri)?.substringAfter('/')?.take(5) ?: "png"
-    val file = File(dir, "${UUID.randomUUID()}.$suffix")
-    context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
-        ?: return null
-    file.absolutePath
+/** 把相册里选的图收进参考图库：相册给的临时权限过一阵就失效，光存 uri 下次读不到；进了库别的预设也能挑。 */
+private fun importRef(context: android.content.Context, library: dev.gorp.app.data.image.ImageReferences, uri: Uri): Ref? = runCatching {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val item = library.put(bytes)
+    Ref(path = library.file(item.id).absolutePath, id = item.id)
 }.getOrNull()
+
+/** 参考图类型里「画风（Vibe）」那一项的键，其余是 [RefMode] 的名字。 */
+private const val VIBE = "VIBE"
 
 /** 种子：填一个数就固定用它，留空或 0 交给生图服务随机。 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -550,7 +589,6 @@ private fun freshName(stem: String, taken: Set<String>): String {
 @Composable
 private fun PresetActionsMenu(
     own: Boolean,
-    onSave: () -> Unit,
     onNew: () -> Unit,
     onCopy: () -> Unit,
     onSaveAs: () -> Unit,
@@ -563,7 +601,6 @@ private fun PresetActionsMenu(
     Box {
         IconAction(Icons.Filled.MoreVert, "预设操作", onClick = { open = true })
         DropdownMenu(open, { open = false }, shape = Radius.md) {
-            MenuEntry("保存", Icons.Outlined.Save) { open = false; onSave() }
             MenuEntry("新建", Icons.Outlined.Add) { open = false; onNew() }
             MenuEntry("复制", Icons.Outlined.ContentCopy) { open = false; onCopy() }
             MenuEntry("另存为", Icons.Outlined.SaveAs) { open = false; onSaveAs() }

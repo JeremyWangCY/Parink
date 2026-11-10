@@ -446,8 +446,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
     fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
 
-    /** 局部重绘：原图上涂过的区域按提示词重画，结果作为新版本进同一个槽位。 */
-    fun inpaint(record: dev.gorp.app.data.image.Record, mask: ByteArray, prompt: String?, strength: Double) =
+    /** 局部重绘 / 图生图：原图上涂过的区域（没涂就是整张）按提示词重画，结果作为新版本进同一个槽位。 */
+    fun inpaint(record: dev.gorp.app.data.image.Record, mask: ByteArray?, prompt: String?, strength: Double) =
         engine.inpaint(chatId, record, mask, prompt, strength)
 
     /** 没画成的插图占位再画一次。 */

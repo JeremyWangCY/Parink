@@ -30,6 +30,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,18 +60,20 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * 局部重绘的画布：原图上用手指涂要改的地方，涂过的地方按提示词重画，其余保持原样。
+ * 局部重绘 / 图生图的画布：原图上用手指涂要改的地方，涂过的地方按提示词重画，其余保持原样；一笔不涂就是整张图生图（遮罩给 null）。
  * 坐标按 0~1 归一化保存，落成遮罩时再乘回原图尺寸——屏幕上显示的是采样过的缩略图，和原图不是同一张。
+ * 笔画、笔刷、强度都存进 saveable，涂到一半转屏不会丢。
  * 遮罩按约定是「白 = 要改」，OpenAI 那边要反过来，由 [dev.gorp.app.data.image.ImageClient] 转。
  */
 @Composable
-fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray, strength: Double) -> Unit) {
+fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray?, strength: Double) -> Unit) {
     var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
     var ratio by remember(file) { mutableStateOf(1f) }
-    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var strokes by rememberSaveable(stateSaver = StrokesSaver) { mutableStateOf<List<List<Offset>>>(emptyList()) }
     var current by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var brush by remember { mutableStateOf(BRUSHES[1]) }
-    var strength by remember { mutableStateOf(0.55) }
+    var brushIndex by rememberSaveable { mutableStateOf(1) }
+    val brush = BRUSHES[brushIndex.coerceIn(0, BRUSHES.lastIndex)]
+    var strength by rememberSaveable { mutableStateOf(0.55) }
     var working by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -89,7 +93,7 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
-                Text("局部重绘", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(if (strokes.isEmpty()) "图生图" else "局部重绘", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = { strokes = strokes.dropLast(1) }, enabled = strokes.isNotEmpty()) {
                     Icon(Icons.Outlined.Undo, contentDescription = "撤销一笔", tint = if (strokes.isEmpty()) Color.White.copy(alpha = 0.3f) else Color.White)
                 }
@@ -151,7 +155,7 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                 Column(Modifier.fillMaxWidth().fullScreenNavigationPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     InlineSegments(
                         BRUSHES.map { it to it.label },
-                        brush, { brush = it }, Modifier.fillMaxWidth(), fill = true,
+                        brush, { brushIndex = BRUSHES.indexOf(it) }, Modifier.fillMaxWidth(), fill = true,
                     )
                     InlineSegments(
                         STRENGTHS.map { it to "${(it * 100).toInt()}%" },
@@ -159,12 +163,18 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            if (strokes.isEmpty()) "在要改的地方涂一下" else "改了 ${strokes.size} 笔",
+                            if (strokes.isEmpty()) "涂要改的地方；不涂就整张重画" else "改了 ${strokes.size} 笔",
                             color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall,
                         )
                         TextButton(
-                            enabled = strokes.isNotEmpty() && !working,
+                            enabled = !working,
                             onClick = {
+                                if (strokes.isEmpty()) {
+                                    // 一笔没涂：整张图生图，不用落遮罩。
+                                    android.widget.Toast.makeText(context, "开始重画", android.widget.Toast.LENGTH_SHORT).show()
+                                    onConfirm(null, strength)
+                                    onDismiss()
+                                } else {
                                 working = true
                                 scope.launch {
                                     val bytes = withContext(Dispatchers.IO) { maskOf(file, strokes, brush.fraction) }
@@ -177,10 +187,11 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                                         android.widget.Toast.makeText(context, "遮罩生成失败", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
+                                }
                             },
                         ) {
                             if (working) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                            else Text("开始重绘", color = if (strokes.isEmpty()) Color.White.copy(alpha = 0.3f) else Color.White)
+                            else Text(if (strokes.isEmpty()) "整张重画" else "开始重绘", color = Color.White)
                         }
                     }
                 }
@@ -188,6 +199,12 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
         }
     }
 }
+
+/** 笔画存成扁平的浮点数组（每笔 x,y,x,y…），转屏时进 Bundle。 */
+private val StrokesSaver = listSaver<List<List<Offset>>, FloatArray>(
+    save = { strokes -> strokes.map { points -> FloatArray(points.size * 2) { i -> if (i % 2 == 0) points[i / 2].x else points[i / 2].y } } },
+    restore = { saved -> saved.map { flat -> List(flat.size / 2) { i -> Offset(flat[i * 2], flat[i * 2 + 1]) } } },
+)
 
 /** 笔刷：屏幕宽度的比例，和遮罩上同样的比例。 */
 private data class Brush(val label: String, val fraction: Float)
