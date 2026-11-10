@@ -20,6 +20,7 @@ class Appearance(context: Context) {
             size = prefs.getInt(READING_SIZE, Reading().size).coerceIn(Reading.MIN, Reading.MAX),
             leading = Reading.Leading.entries.firstOrNull { it.name == prefs.getString(READING_LEADING, null) } ?: Reading.Leading.NORMAL,
             serif = prefs.getBoolean(READING_SERIF, false),
+            collapseImages = prefs.getBoolean(READING_COLLAPSE_IMAGES, false),
         ),
     )
     val reading: StateFlow<Reading> = readingState
@@ -40,6 +41,7 @@ class Appearance(context: Context) {
             .putInt(READING_SIZE, next.size)
             .putString(READING_LEADING, next.leading.name)
             .putBoolean(READING_SERIF, next.serif)
+            .putBoolean(READING_COLLAPSE_IMAGES, next.collapseImages)
             .apply()
         readingState.value = next
     }
@@ -50,5 +52,6 @@ class Appearance(context: Context) {
         const val READING_SIZE = "reading_size"
         const val READING_LEADING = "reading_leading"
         const val READING_SERIF = "reading_serif"
+        const val READING_COLLAPSE_IMAGES = "reading_collapse_images"
     }
 }

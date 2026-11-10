@@ -446,9 +446,6 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     /** 重新抽卡：同提示词换 seed，新增一个版本，不覆盖原图。 */
     fun reroll(record: dev.gorp.app.data.image.Record) = engine.reroll(chatId, record)
 
-    /** 做成视频：把这张图的提示词交给视频模型，产出放在图旁边的 mp4。 */
-    fun animate(record: dev.gorp.app.data.image.Record) = engine.animate(chatId, record)
-
     /** 局部重绘：原图上涂过的区域按提示词重画，结果作为新版本进同一个槽位。 */
     fun inpaint(record: dev.gorp.app.data.image.Record, mask: ByteArray, prompt: String?, strength: Double) =
         engine.inpaint(chatId, record, mask, prompt, strength)

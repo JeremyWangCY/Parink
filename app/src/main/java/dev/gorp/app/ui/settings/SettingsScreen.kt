@@ -136,7 +136,7 @@ fun SettingsScreen(onBack: () -> Unit, initial: Int = -1, onOpenChat: (String, L
                 0 -> ServiceList(app)
                 1 -> PresetList(app.presets)
                 2 -> SheetList(app.sheets)
-                3 -> ImageList(app.images, app.settings) { tab = 0 }
+                3 -> ImageList(app.images, app.settings, app.setups) { tab = 0 }
                 4 -> WritingPanel(app)
                 5 -> PluginPanel(app)
                 6 -> UserPanel(app)

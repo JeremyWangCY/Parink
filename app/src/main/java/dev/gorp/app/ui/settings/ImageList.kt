@@ -1,15 +1,18 @@
 package dev.gorp.app.ui.settings
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +26,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,19 +43,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.chat.Illustrator
+import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageSettings
 import dev.gorp.app.data.image.NaiUc
@@ -58,6 +70,9 @@ import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 插图：一套预设就是一份完整的绘画设置——生图模型、尺寸、每楼张数、分镜模型、间隔、种子、
@@ -65,29 +80,102 @@ import java.util.UUID
  * 顶上选预设，选中的这套内容就在下面，改哪存哪，没有保存键；换一套就是整套换。
  */
 @Composable
-fun ImageList(settings: ImageSettings, models: ModelSettings, onOpenModels: () -> Unit = {}) {
+fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups, onOpenModels: () -> Unit = {}) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val custom by settings.styles.collectAsStateWithLifecycle()
+    val selected by settings.selected.collectAsStateWithLifecycle()
     val presets = remember(custom) { Illustrator.Styles.all(custom) }
-    var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    val style = presets.firstOrNull { it.name == picked } ?: presets.first()
-    // 第一次进来先记住选中了哪一套：改内置的会另存成同名自建项，自建的排在列表前面，
-    // 不记名字的话下次重组就会「选中项飘到另一套」。
-    LaunchedEffect(style.name) { picked = style.name }
+    val style = presets.firstOrNull { it.name == selected } ?: presets.first()
+    // 没存过、或这套被删了，就记下当前这套；退出页面再进来、改内置另存成同名自建项，选中都不会飘到别的预设。
+    LaunchedEffect(selected, presets) {
+        if (selected == null || presets.none { it.name == selected }) settings.selectStyle(presets.first().name)
+    }
     val own = custom.any { it.name == style.name }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Row(Modifier.padding(start = 20.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PresetPicker(style.name, presets.map { it.name }, Modifier.weight(1f)) { picked = it }
-            IconAction(Icons.Outlined.ContentCopy, "复制预设", onClick = { picked = duplicate(settings, style) })
-        }
-        PaintingSettings(settings, models, style, onOpenModels)
-        if (own) {
-            Row(Modifier.padding(start = 8.dp, top = 4.dp)) {
-                TextButton(onClick = { settings.deleteStyle(style.name); picked = null }) {
-                    Text("删除「${style.name}」", color = MaterialTheme.colorScheme.error)
-                }
-            }
+    var actions by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<NameAction?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var saveSignal by remember { mutableIntStateOf(0) }
+    var exportText by remember { mutableStateOf<String?>(null) }
+
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val text = exportText
+        exportText = null
+        if (uri != null && text != null) {
+            runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
+                .onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_SHORT).show() }
         }
     }
+    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: error("读不到文件")
+                    settings.importStyles(text)
+                }
+            }
+            Toast.makeText(context, result.fold({ "已导入 ${it.size} 套" }, { "导入失败：${it.message}" }), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun export(all: Boolean) {
+        exportText = settings.exportStyles(if (all) presets else listOf(style))
+        saver.launch(if (all) "gorp-绘画预设-全部.json" else "gorp-绘画预设-${style.name}.json")
+    }
+
+    fun confirmName(action: NameAction, name: String) {
+        if (action == NameAction.RENAME && name == style.name) { naming = null; return }
+        when (action) {
+            NameAction.NEW -> settings.saveStyle(Illustrator.Style(name = name))
+            NameAction.SAVE_AS -> settings.saveStyle(style.copy(name = name))
+            NameAction.RENAME -> {
+                if (own) settings.renameStyle(style.name, name) else settings.saveStyle(style.copy(name = name))
+                setups.renameImageStyle(style.name, name)
+            }
+        }
+        settings.selectStyle(name)
+        naming = null
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Row(Modifier.padding(start = 20.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            PresetPicker(style.name, presets.map { it.name }, Modifier.weight(1f)) { settings.selectStyle(it) }
+            IconAction(Icons.Outlined.ContentCopy, "复制预设", onClick = { settings.selectStyle(duplicate(settings, style)) })
+            IconAction(Icons.Filled.MoreVert, "预设操作", onClick = { actions = true })
+        }
+        PaintingSettings(settings, models, style, onOpenModels, saveSignal = saveSignal)
+    }
+
+    if (actions) PresetActionsSheet(
+        name = style.name, own = own, onDismiss = { actions = false },
+        onSave = { saveSignal++; Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show(); actions = false },
+        onNew = { naming = NameAction.NEW; actions = false },
+        onSaveAs = { naming = NameAction.SAVE_AS; actions = false },
+        onRename = { naming = NameAction.RENAME; actions = false },
+        onExportCurrent = { export(false); actions = false },
+        onExportAll = { export(true); actions = false },
+        onImport = { opener.launch(arrayOf("application/json", "text/plain", "application/octet-stream")); actions = false },
+        onDelete = { confirmDelete = true; actions = false },
+    )
+    naming?.let { action ->
+        val taken = presets.map { it.name }.toSet()
+        val initial = when (action) {
+            NameAction.NEW -> freshName("新预设", taken)
+            NameAction.SAVE_AS -> freshName("${style.name} 副本", taken)
+            NameAction.RENAME -> style.name
+        }
+        NameSheet(
+            title = when (action) { NameAction.NEW -> "新建预设"; NameAction.SAVE_AS -> "另存为"; NameAction.RENAME -> "重命名" },
+            initial = initial, taken = if (action == NameAction.RENAME) taken - style.name else taken,
+            onDismiss = { naming = null },
+            onConfirm = { confirmName(action, it) },
+        )
+    }
+    if (confirmDelete) Confirm("删除预设「${style.name}」？", onConfirm = {
+        settings.deleteStyle(style.name)
+        setups.renameImageStyle(style.name, null)
+    }, onDismiss = { confirmDelete = false })
 }
 
 /**
@@ -149,6 +237,7 @@ internal fun PaintingSettings(
     style: Illustrator.Style,
     onOpenModels: () -> Unit,
     modifier: Modifier = Modifier,
+    saveSignal: Int = 0,
 ) {
     val custom by settings.styles.collectAsStateWithLifecycle()
     val profiles by settings.profiles.collectAsStateWithLifecycle()
@@ -159,6 +248,10 @@ internal fun PaintingSettings(
     // 存完 style 就跟上 draft，effect 重跑时两者相等，不会再写一次。
     LaunchedEffect(style, draft) {
         if (draft != style) settings.saveStyle(draft, previous = style.name.takeIf { own })
+    }
+    // 预设操作里的「保存」：改动本来就是即存，这里只补一次确认落盘；内置且没改过时不写，免得凭空多一份副本。
+    LaunchedEffect(saveSignal) {
+        if (saveSignal > 0 && (draft != style || own)) settings.saveStyle(draft, previous = style.name.takeIf { own })
     }
     var seeding by remember { mutableStateOf(false) }
     var refsOpen by remember { mutableStateOf(false) }
@@ -198,15 +291,6 @@ internal fun PaintingSettings(
             ValueRow("分镜模型", draft.storyboardId, listOf<Pair<String?, String>>(null to "同正文") + chats.map { it.id to it.label }) { draft = draft.copy(storyboardId = it) }
             ValueRow("间隔", draft.interval, listOf(0 to "不等") + listOf(5, 10, 20, 30, 60).map { it to "$it 秒" }) { draft = draft.copy(interval = it) }
             NavRow("种子", if (draft.seed == 0L) "随机" else "${draft.seed}") { seeding = true }
-        }
-        // 视频只有原生多模态接口能做：模型名留空就用 Veo / Sora 的默认。
-        if (api == ImageApi.OPENAI || api == ImageApi.GEMINI) {
-            FilledField(
-                draft.videoModel, { draft = draft.copy(videoModel = it.trim()) },
-                label = { Text("视频模型") }, singleLine = true,
-                placeholder = { Text(if (api == ImageApi.GEMINI) "veo-3.0-fast-generate-preview" else "sora-2") },
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
-            )
         }
         // 参数按生图模型的后端来：SD、ComfyUI、NovelAI 要步数、CFG 和采样器，NovelAI 还多质量词和负面预设；
         // 原生生图接口这几样都不收，就不摆出来。
@@ -286,6 +370,7 @@ internal fun PaintingSettings(
                 SwitchRow("质量词", draft.quality, first = true) { draft = draft.copy(quality = it) }
                 ValueRow("负面预设", draft.uc, NaiUc.entries.map { it to it.label }) { draft = draft.copy(uc = it) }
                 SwitchRow("透明背景", draft.transparent) { draft = draft.copy(transparent = it) }
+                SwitchRow("福瑞数据集", draft.furry) { draft = draft.copy(furry = it) }
                 ValueRow("提示词重缩放", draft.cfgRescale, listOf(0.0, 0.2, 0.4, 0.6, 0.8, 1.0).map { it to if (it == 0.0) "关" else it.toString() }) {
                     draft = draft.copy(cfgRescale = it)
                 }
@@ -442,6 +527,100 @@ private fun SeedSheet(saved: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit
             )
             Faint("留空或 0 就是随机。填同一个数会反复出同一个构图和人物，只换提示词时脸和画面更接近。")
             SheetActions(onDismiss = onDismiss, onSave = { onSave(text.toLongOrNull() ?: 0L); onDismiss() })
+        }
+    }
+}
+
+private enum class NameAction { NEW, SAVE_AS, RENAME }
+
+private fun freshName(stem: String, taken: Set<String>): String {
+    var name = stem
+    var index = 2
+    while (name in taken) { name = "$stem $index"; index++ }
+    return name
+}
+
+/** 预设操作：一屏里放完新建 / 改名 / 存副本 / 导入导出 / 删除，不往绘画设置页上堆行。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun PresetActionsSheet(
+    name: String,
+    own: Boolean,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    onNew: () -> Unit,
+    onSaveAs: () -> Unit,
+    onRename: () -> Unit,
+    onExportCurrent: () -> Unit,
+    onExportAll: () -> Unit,
+    onImport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val tones = LocalTones.current
+    BottomSheet(onDismiss = onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
+            SheetTitle("预设操作", name, emptyList())
+            Text("预设管理", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile("保存", Icons.Outlined.Save, onSave)
+                ActionTile("新建", Icons.Outlined.Add, onNew)
+                ActionTile("另存为", Icons.Outlined.ContentCopy, onSaveAs)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                ActionTile("重命名", Icons.Outlined.Edit, onRename)
+                SpacerTile()
+                SpacerTile()
+            }
+            Text("导入与导出", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile("导出当前", Icons.Outlined.FileUpload, onExportCurrent)
+                ActionTile("导出全部", Icons.Outlined.FileUpload, onExportAll)
+                ActionTile("导入", Icons.Outlined.FileDownload, onImport)
+            }
+            Text("危险操作", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile("删除预设", Icons.Outlined.Delete, onDelete, danger = true, enabled = own)
+                SpacerTile()
+                SpacerTile()
+            }
+            Box(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ActionTile(label: String, icon: ImageVector, onClick: () -> Unit, danger: Boolean = false, enabled: Boolean = true) {
+    val tones = LocalTones.current
+    val tint = if (!enabled) tones.faint else if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.weight(1f).height(68.dp).clip(Radius.sm)
+            .background(if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f) else tones.raised)
+            .clickable(enabled, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RowScope.SpacerTile() = Box(Modifier.weight(1f).height(68.dp))
+
+/** 新建 / 另存为 / 重命名共用的命名框；重名时确定键不可点，不静默覆盖别的预设。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun NameSheet(title: String, initial: String, taken: Set<String>, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val ok = text.isNotBlank() && text.trim() !in taken
+    BottomSheet(onDismiss = onDismiss) {
+        Column(Modifier.imePadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SheetTitle(title, null, emptyList())
+            FilledField(text, { text = it }, label = { Text("名称") }, singleLine = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(enabled = ok, onClick = { onConfirm(text.trim()) }) { Text("确定") }
+            }
         }
     }
 }

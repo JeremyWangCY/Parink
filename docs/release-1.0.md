@@ -951,12 +951,40 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
   - 这些项只有对应后端才在设置表里出现，0 / 空就是后端默认。
 - 参考图（NovelAI 的 Vibe Transfer / Character Reference）：预设 [refs] 是图路径列表，设置表底部「参考图」面板从相册选图，人物参考需要 V4.5 以上模型；出图时按 `reference_image_multiple` / `reference_strength_multiple` / `director_reference_images` 拼进 NovelAI 请求体。
 - 局部重绘：插图详情 / 图库详情里「画笔」按钮开 `MaskCanvas`（在图上涂遮罩），连同原图、提示词、强度调 `inpaint`，结果作为新版本进同一槽位；只 NovelAI / SD WebUI / ComfyUI 这类能收遮罩的后端支持。
-- 视频生成：详情里「做成视频」把这张图的提示词交给视频模型（`VideoClient` 接 OpenAI 兼容的 Sora 与 Gemini 的 Veo，预设 [videoModel] 可指定模型名），产物是同 id 的 mp4，存在图旁边，点同一按钮用系统播放器打开。
+- 视频生成：详情里「做成视频」把这张图的提示词交给视频模型（`VideoClient` 接 OpenAI 兼容的 Sora 与 Gemini 的 Veo，预设 [videoModel] 可指定模型名），产物是同 id 的 mp4，存在图旁边，点同一按钮用系统播放器打开。**7.31 按用户要求整条删掉**。
 
 **图库**：
 - 顶栏右侧显示占用统计（张数 + 字节数，不到 1MB 用 KB、再往上一位小数）。
 - 顶栏一枚清理键，确认后删掉没有对应记录的孤立图片文件（删对话时已级联删记录，历史残留靠它清）。
 
-**还没做（需要翻译模型或 NovelAI 专属数据集，只加输入框没意义）**：提示词翻译、福瑞数据集、聊天里的「图片折叠框」。
+**还没做（需要翻译模型或 NovelAI 专属数据集，只加输入框没意义）**：见 7.30 收尾——当时这句话写早了：提示词翻译和图片折叠框在同一批里已经落地，福瑞数据集在 7.30 补上；智绘姬对照清单到此全部覆盖。
 
 **设备实测**（模拟器，release 签名的 debug 包）：绘画设置页整页一屏放下，含 AI 选尺寸开关、参考图面板（从相册选一张后进列表）、图库统计与清理键；单测 794 条 0 失败（新增 9 条：去重 / 替换规则 / 高清修复 + VAE + CLIP Skip + ADetailer 进 WebUI 请求体、cfgRescale + straight_alpha + 参考图进 NovelAI 请求体、内置工作流接 VAE / CLIP Skip / scheduler 节点、compose 走替换规则与清洗、agentTask 用 shots 与自定义文案），`lintDebug` 0 error（10 条旧警告）。
+
+### 7.30 对照清单收尾：福瑞数据集与图片默认折叠（2026-11-10 13:30–13:50）
+
+7.29 结尾把「提示词翻译 / 图片折叠框」写成还没做，是笔误：`Style.translate` + `ImagePlugin.translated()`（中文才翻、翻不成按原文发）、`ChatScreen` 长按「收起」都已经在同一批里。真正剩的是福瑞数据集，和「折叠框」缺一个全局初值开关。
+
+- **福瑞数据集**：`Style.furry` → `ImageTuning.furry` → `ImageFormats.novelAiBody` 在拼好质量词后把 `fur dataset, ` 放到提示词最前面（NovelAI 靠这个标签切 Furry 数据集，权重最高的是开头）。V4 的 `v4_prompt.caption.base_caption` 和 V3 的 `input` 都带上，别的后端不收这个参数，所以「福瑞数据集」开关只在 NovelAI 那组里出现。
+- **图片折叠框**：`Reading.collapseImages` + `Appearance` 的 `reading_collapse_images` 首选项，阅读设置里「新插图默认折叠」；`ChatScreen.Illustration` 的 `rememberSaveable(record.id)` 初值改读它，玩家手动展开过的图状态自己留着，不会被设置改回去。
+- 顺手删掉 CHANGELOG 里重复的一行「不再记角色外貌库」。
+
+**验证**：796 条 JVM 单测 0 失败（新增 2 条：`novelAiFurryDatasetLeadsThePrompt` 验 V3 / V4 都在提示词开头带 fur dataset、关着时不带；`imagesAreExpandedByDefaultAndCopyKeepsTheChoice` 验默认展开且改字号不抹掉折叠选择），`lintDebug` 0 error。真机出图仍缺可用生图 Key，参数进请求体由单测钉住。
+
+### 7.31 去掉视频，补齐预设操作（2026-11-10 14:00–14:35）
+
+**用户两句话**：「做视频的功能可以不要，但是这些功能是需要的」（配智绘姬「提示词预设操作」弹层截图：预设管理 / 导入与导出 / 危险操作三组按钮）、「可视化不需要做」。于是删视频、做其余八项，可视化不做。
+
+**删干净视频**：`VideoClient.kt`、`Style.videoModel`、`ImagePlugin.animate`、`ChatEngine.animate`、两个 ViewModel 的 `animate`、`IllustrationDetail` 的「做成视频 / 播放」按钮与 `playVideo`、`FileProvider` 与 `res/xml/file_paths.xml`、插图页的「视频模型」输入行全部移除。详情顶栏只剩关闭和局部重绘。图库统计 / 清理仍认 `.mp4`，历史残留文件照样能清掉。
+
+**预设操作面板**：选择器右边保留原来的复制键，再加一枚 ⋮ 打开一屏放完的面板——
+- 预设管理：保存（改动即存，这里只确认落盘；内置且没改过时跳过，不制造副本）、新建（默认画法 + 命名）、另存为（整套复制 + 命名）、重命名。
+- 导入与导出：导出当前 / 导出全部走系统「另存为」，导入走系统文件选择；格式见 `PresetArchive`，`kind = gorp-painting-presets`，参考图按原路径把图片字节 base64 一起装进去，导入时写回 `files/refs`。也认一串预设或单个预设的裸 JSON。
+- 危险操作：删除预设（内置不可删，按钮灰掉）。
+- 重名一律不覆盖：导入自动叫「X (导入) / X (导入2)」，命名框里重名时确定键不可点。
+
+**顺手修的两个真问题**：
+- 预设选中项原先只在页面内存里，退出插图页再进来会跳到列表第一项。现在存进 `image_styles.xml` 的 `selected`，跟预设一起走备份。
+- 重命名 / 删除会让卡设置里的 `imageStyle` 指向旧名字，`CardSetups.renameImageStyle(from, to)` 遍历所有卡一起改（删除传 null 回默认）。
+
+**验证**：800 条 JVM 单测 0 失败（新增 4 条：`PresetArchiveTest` 往返带参考图字节 / 认裸数组与单对象 / 重名不覆盖，`CardSetupsStyleTest` 改名与删除跟着每张卡走），`lintDebug` 0 error（10 条旧警告）。模拟器实测：⋮ 面板一屏放完八项；新建「新预设」→ 重命名 `Trip` → 导出当前得到 1417 字节 JSON → 导入回来自动叫「Trip (导入)」并选中 → 删除后回落到列表首项；保存前后预设条数不变；插图详情顶栏只剩关闭与局部重绘。

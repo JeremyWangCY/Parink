@@ -159,4 +159,15 @@ class ImageBackendsTest {
         assertEquals(JsonArray(listOf(JsonPrimitive("121"), JsonPrimitive(0))), inputs("6")["clip"])
         assertEquals(JsonPrimitive("karras"), inputs("3")["scheduler"])
     }
+
+    @Test fun novelAiFurryDatasetLeadsThePrompt() {
+        val tuning = ImageTuning(furry = true, quality = false)
+        val old = ImageFormats.novelAiBody("nai-diffusion-3", "1girl, smile", "", 832, 1216, 1, emptyList(), tuning)
+        assertEquals("fur dataset, 1girl, smile", (old["input"] as JsonPrimitive).content)
+        val v4 = ImageFormats.novelAiBody("nai-diffusion-4-5-full", "1girl", "", 832, 1216, 1, emptyList(), tuning)
+        val caption = ((v4["parameters"] as JsonObject)["v4_prompt"] as JsonObject)["caption"] as JsonObject
+        assertEquals("fur dataset, 1girl", (caption["base_caption"] as JsonPrimitive).content)
+        val plain = ImageFormats.novelAiBody("nai-diffusion-3", "1girl", "", 832, 1216, 1, emptyList(), ImageTuning(quality = false))
+        assertEquals("1girl", (plain["input"] as JsonPrimitive).content)
+    }
 }

@@ -18,7 +18,6 @@ import dev.gorp.app.data.image.ImageSettings
 import dev.gorp.app.data.image.Illustrations
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.data.image.RefImage
-import dev.gorp.app.data.image.VideoClient
 import dev.gorp.app.data.llm.LlmClient
 import dev.gorp.app.data.llm.ModelSettings
 import kotlinx.coroutines.CancellationException
@@ -62,7 +61,7 @@ class ImagePlugin(
                 scheduler = style.scheduler, vae = style.vae, clipSkip = style.clipSkip,
                 hires = style.hires, hiresScale = style.hiresScale, hiresUpscaler = style.hiresUpscaler,
                 hiresSteps = style.hiresSteps, hiresDenoise = style.hiresDenoise, adetailer = style.adetailer,
-                cfgRescale = style.cfgRescale, transparent = style.transparent,
+                cfgRescale = style.cfgRescale, transparent = style.transparent, furry = style.furry,
             ),
         )
     }
@@ -202,23 +201,6 @@ class ImagePlugin(
         // 种子填了就用同一个，只换提示词时脸和构图更接近；填 0 交给生图服务随机。
         val bytes = generate(setup, style, config, positive, record.negative, record.characters, style.seed.takeIf { it != 0L })
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis())) }
-    }
-
-    /**
-     * 把这张图的提示词交给视频模型，出一段几秒的片段，存在图旁边（同 id 的 .mp4）。
-     * 视频只有 OpenAI 兼容和 Gemini 有接口；种子、尺寸、间隔这些图片参数不带过去。
-     */
-    suspend fun animate(chatId: String, setup: CardSetups.Setup, record: Record): java.io.File {
-        val style = styleOf(setup)
-        val config = configOf(setup)
-        check(config.ready) { "先在设置的「插图」页配好插图服务" }
-        val bytes = VideoClient().animate(config, record.prompt, style.videoModel)
-        val target = java.io.File(illustrations.image(chatId, record.id).parentFile, "${record.id}.mp4")
-        withContext(Dispatchers.IO) {
-            target.parentFile?.mkdirs()
-            target.writeBytes(bytes)
-        }
-        return target
     }
 
     /**

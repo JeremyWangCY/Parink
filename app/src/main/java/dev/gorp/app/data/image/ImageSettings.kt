@@ -7,6 +7,9 @@ import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.data.llm.ModelSettings
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.Base64
+import java.util.UUID
 
 /** 提示词写法的三大类：SD 系标签、NovelAI 标签（分角色、自己的权重写法）、自然语言。 */
 enum class PromptFamily(val label: String) { TAGS("SD 标签"), NOVELAI("NovelAI"), NATURAL("自然语言") }
@@ -73,6 +76,8 @@ data class ImageTuning(
     val cfgRescale: Double = 0.0,
     /** NovelAI 直出透明背景的 PNG。 */
     val transparent: Boolean = false,
+    /** NovelAI 的 Furry 数据集：在提示词最前面加 fur dataset。 */
+    val furry: Boolean = false,
 )
 
 /**
@@ -99,7 +104,7 @@ data class ImageConfig(
  * 插图设置：生图模型来自 [ModelSettings] 里各服务的生图模型，这里只管默认用哪个，
  * 以及一套套绘画预设（模型、尺寸、分镜模型、种子、间隔都在预设里）。
  */
-class ImageSettings(context: Context, private val models: ModelSettings) {
+class ImageSettings(private val context: Context, private val models: ModelSettings) {
     private val prefs = context.getSharedPreferences("image", Context.MODE_PRIVATE)
 
     /** 画风模板不含密钥，单独存一份，备份恢复时跟着走（image.xml 恢复时保留本机的）。 */
@@ -113,13 +118,68 @@ class ImageSettings(context: Context, private val models: ModelSettings) {
     /** 玩家自己存的画风模板；和内置的合起来见 [Illustrator.Styles.all]。 */
     val styles: StateFlow<List<Illustrator.Style>> = customStyles
 
+    /** 插图页选中了哪一套预设。存进 stylePrefs 而不是页面内存：退出页面再进来还得是这一套。 */
+    private val selectedState = MutableStateFlow(stylePrefs.getString(SELECTED, null))
+    val selected: StateFlow<String?> = selectedState
+
+    fun selectStyle(name: String?) {
+        stylePrefs.edit().putString(SELECTED, name).apply()
+        selectedState.value = name
+    }
+
     fun saveStyle(style: Illustrator.Style, previous: String? = null) {
         val name = style.name.trim().ifBlank { "未命名" }
         val next = customStyles.value.filterNot { it.name == name || it.name == previous } + style.copy(name = name)
         persistStyles(next)
     }
 
-    fun deleteStyle(name: String) = persistStyles(customStyles.value.filterNot { it.name == name })
+    fun deleteStyle(name: String) {
+        persistStyles(customStyles.value.filterNot { it.name == name })
+        if (selectedState.value == name) selectStyle(null)
+    }
+
+    /** 改名只动这一套；卡设置里指向旧名字的引用由 CardSetups.renameImageStyle 一起改。 */
+    fun renameStyle(from: String, to: String) {
+        val name = to.trim().ifBlank { return }
+        if (name == from) return
+        persistStyles(customStyles.value.map { if (it.name == from) it.copy(name = name) else it })
+        if (selectedState.value == from) selectStyle(name)
+    }
+
+    /** 导出的预设要能换设备用：把参考图字节按原路径一起装进 JSON。 */
+    fun exportStyles(styles: List<Illustrator.Style>): String {
+        val paths = styles.flatMap { it.refs.map(Ref::path) }.distinct()
+        val data = paths.mapNotNull { path ->
+            runCatching { Base64.getEncoder().encodeToString(File(path).readBytes()) }.getOrNull()?.let { path to it }
+        }.toMap()
+        return PresetArchive.encode(styles, data)
+    }
+
+    /** 导入一套或几套：重名另起名字，不覆盖；参考图写回私有目录。返回导入后新预设的名字。 */
+    fun importStyles(text: String): List<String> {
+        val archive = PresetArchive.decode(text).takeIf { it.valid } ?: throw IllegalArgumentException("文件里没有预设")
+        val taken = Illustrator.Styles.all(customStyles.value).map { it.name }.toMutableSet()
+        val names = mutableListOf<String>()
+        val added = archive.styles.map { style ->
+            val name = PresetArchive.uniqueName(style.name, taken)
+            taken += name
+            names += name
+            val dir = File(context.filesDir, "refs").apply { mkdirs() }
+            style.copy(
+                name = name,
+                refs = style.refs.map { ref ->
+                    val bytes = archive.refBytes[ref.path]?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                        ?: return@map ref
+                    val file = File(dir, "${UUID.randomUUID()}.png")
+                    file.writeBytes(bytes)
+                    ref.copy(path = file.absolutePath)
+                },
+            )
+        }
+        persistStyles(customStyles.value + added)
+        names.firstOrNull()?.let { selectStyle(it) }
+        return names
+    }
 
     private fun persistStyles(styles: List<Illustrator.Style>) {
         stylePrefs.edit().putString(STYLES, Json.encodeToString(ListSerializer(Illustrator.Style.serializer()), styles)).apply()
@@ -146,5 +206,6 @@ class ImageSettings(context: Context, private val models: ModelSettings) {
     private companion object {
         const val DEFAULT = "default"
         const val STYLES = "styles"
+        const val SELECTED = "selected"
     }
 }

@@ -247,7 +247,9 @@ object ImageFormats {
         val v5 = model.contains("diffusion-5")
         val coords = characters.isNotEmpty() && characters.all { it.x != null && it.y != null }
         // 质量词和负面预设：官网也是客户端拼好再发，ucPreset / qualityToggle 只是记录。
-        val prompt = if (tuning.quality) listOf(prompt0, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else prompt0
+        val quality = if (tuning.quality) listOf(prompt0, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else prompt0
+        // fur dataset 必须排在最前面：NovelAI 靠这个标签切到 Furry 数据集，夹在后面的权重会低很多。
+        val prompt = if (tuning.furry) listOf("fur dataset", quality).filter(String::isNotBlank).joinToString(", ") else quality
         val negative = listOf(naiUc(tuning.uc), negative0).filter(String::isNotBlank).joinToString(", ")
         put("input", if (v4) prompt else (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString(", "))
         put("model", model)

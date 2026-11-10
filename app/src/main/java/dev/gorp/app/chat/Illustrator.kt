@@ -83,13 +83,13 @@ object Illustrator {
         val hiresSteps: Int = 0,
         val hiresDenoise: Double = 0.5,
         val adetailer: Boolean = false,
-        /** NovelAI 的 Prompt Guidance Rescale 和透明背景。 */
+        /** NovelAI 的 Prompt Guidance Rescale、透明背景和 Furry 数据集。 */
         val cfgRescale: Double = 0.0,
         val transparent: Boolean = false,
+        /** 提示词最前面挂 fur dataset，让 NovelAI 走兽人数据集。 */
+        val furry: Boolean = false,
         /** NovelAI 的参考图（Vibe Transfer / Character Reference）。 */
         val refs: List<Ref> = emptyList(),
-        /** 做视频用的模型名，空着用后端的默认（Veo / Sora）；只有 OpenAI 兼容和 Gemini 有视频接口。 */
-        val videoModel: String = "",
     ) {
         /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
         fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {

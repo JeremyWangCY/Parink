@@ -84,9 +84,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun reroll(chatId: String, record: Record) = gorp.chats.reroll(chatId, record)
 
-    /** 做成视频：产物放在图旁边的 mp4。 */
-    fun animate(chatId: String, record: Record) = gorp.chats.animate(chatId, record)
-
     /** 局部重绘：涂过的区域按提示词重画，结果作为新版本进同一个槽位。 */
     fun inpaint(chatId: String, record: Record, mask: ByteArray, prompt: String?, strength: Double) =
         gorp.chats.inpaint(chatId, record, mask, prompt, strength)

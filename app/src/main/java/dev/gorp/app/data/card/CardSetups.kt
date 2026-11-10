@@ -165,6 +165,16 @@ class CardSetups(private val root: File) {
         cache.remove(cardId)
     }
 
+    /** 绘画预设改名 / 删除：把选过这套预设的卡一起指到新名字（null 表示改回默认）。 */
+    @Synchronized
+    fun renameImageStyle(from: String, to: String?) {
+        root.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
+            val id = file.nameWithoutExtension
+            val setup = get(id)
+            if (setup.imageStyle == from) put(id, setup.copy(imageStyle = to))
+        }
+    }
+
     private fun file(cardId: String) = File(root, "$cardId.json")
 
     companion object {

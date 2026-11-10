@@ -76,6 +76,10 @@ fun ReadingSheet(appearance: Appearance, onDismiss: () -> Unit) {
                     "宋体正文", reading.serif,
                     onChange = { appearance.setReading(reading.copy(serif = it)) },
                 )
+                SwitchRow(
+                    "新插图默认折叠", reading.collapseImages,
+                    onChange = { appearance.setReading(reading.copy(collapseImages = it)) },
+                )
             }
             // 已经是默认值时禁用：灰掉有了明确含义，平时用正常的按钮色。
             TextButton(

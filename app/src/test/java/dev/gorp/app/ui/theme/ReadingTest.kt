@@ -62,4 +62,12 @@ class ReadingTest {
         assertEquals(15, Reading(size = 9).size.coerceIn(Reading.MIN, Reading.MAX))
         assertEquals(22, Reading(size = 99).size.coerceIn(Reading.MIN, Reading.MAX))
     }
+
+    @Test fun imagesAreExpandedByDefaultAndCopyKeepsTheChoice() {
+        assertEquals(false, Reading().collapseImages)
+        val folded = Reading().copy(collapseImages = true)
+        assertEquals(true, folded.collapseImages)
+        // 改字号不该把折叠设置抹掉。
+        assertEquals(true, folded.copy(size = 20).collapseImages)
+    }
 }

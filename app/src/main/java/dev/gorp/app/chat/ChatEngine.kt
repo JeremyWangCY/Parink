@@ -1754,15 +1754,6 @@ class ChatEngine(
         }
     }
 
-    /** 把这张图做成几秒的视频，存在图旁边的 mp4；长任务，占对话的任务槽。 */
-    fun animate(chatId: String, record: Record) {
-        if (imageBlocked(chatId)) return
-        launchSide(chatId, "做成视频") {
-            val chat = chats.get(chatId) ?: return@launchSide
-            pictures.animate(chatId, setups.get(chat.cardId), record)
-        }
-    }
-
     /** 插图占多少地方：张数 + 字节数（[chatId] 为空算全部对话）。 */
     fun galleryUsage(chatId: String? = null): Pair<Int, Long> = illustrator.usage(chatId)
 

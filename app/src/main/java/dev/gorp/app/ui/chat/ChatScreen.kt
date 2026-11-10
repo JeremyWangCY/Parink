@@ -159,6 +159,7 @@ import dev.gorp.app.ui.theme.PopOut
 import dev.gorp.app.ui.theme.fade
 import dev.gorp.app.ui.theme.pressScale
 import dev.gorp.app.ui.theme.Hairline
+import dev.gorp.app.ui.theme.LocalReading
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.isDark
@@ -753,7 +754,6 @@ fun ChatScreen(chatId: String, onBack: () -> Unit, onSettings: () -> Unit, cover
             onDismiss = model::closeDetail,
             initialId = detailRecordId,
             onInpaint = { record, mask, prompt, strength -> model.inpaint(record, mask, prompt, strength) },
-            onAnimate = model::animate,
         )
     }
     // 长按菜单「删除」的二次确认（标题按版本数写「删除这一版 / 删除这张插图」，确认按钮 error 色）。
@@ -1228,8 +1228,10 @@ private fun Illustration(file: java.io.File, record: Record, onClick: () -> Unit
     }
     if (!file.exists()) return
     var menu by remember { mutableStateOf(false) }
-    // 收起：一楼几张图时正文会被撑得很长，收成一行随时展开；状态跟着这张图记，翻上去再回来还是收着的。
-    var collapsed by rememberSaveable(record.id) { mutableStateOf(false) }
+    // 收起：一楼几张图时正文会被撑得很长，收成一行随时展开。
+    // 初值跟阅读设置走（新图默认折叠），状态再跟着这张图记；玩家手动展开过就不再被设置改回去。
+    val defaultCollapsed = LocalReading.current.collapseImages
+    var collapsed by rememberSaveable(record.id) { mutableStateOf(defaultCollapsed) }
     if (collapsed) {
         Row(
             Modifier

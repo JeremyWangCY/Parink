@@ -128,7 +128,6 @@ fun GalleryScreen(
             onDismiss = model::closeDetail,
             initialId = detailRecordId,
             onInpaint = { record, mask, prompt, strength -> model.inpaint(chatId, record, mask, prompt, strength) },
-            onAnimate = { model.animate(chatId, it) },
         )
     }
 }
