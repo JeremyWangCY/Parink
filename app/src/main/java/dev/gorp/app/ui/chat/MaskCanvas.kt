@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -76,7 +75,6 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
     var strength by rememberSaveable { mutableStateOf(0.55) }
     var working by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     LaunchedEffect(file) {
         withContext(Dispatchers.IO) {
@@ -171,7 +169,7 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                             onClick = {
                                 if (strokes.isEmpty()) {
                                     // 一笔没涂：整张图生图，不用落遮罩。
-                                    android.widget.Toast.makeText(context, "开始重画", android.widget.Toast.LENGTH_SHORT).show()
+                                    dev.gorp.app.ui.theme.Feedback.show("开始重画")
                                     onConfirm(null, strength)
                                     onDismiss()
                                 } else {
@@ -180,11 +178,11 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                                     val bytes = withContext(Dispatchers.IO) { maskOf(file, strokes, brush.fraction) }
                                     working = false
                                     if (bytes != null) {
-                                        android.widget.Toast.makeText(context, "开始重绘", android.widget.Toast.LENGTH_SHORT).show()
+                                        dev.gorp.app.ui.theme.Feedback.show("开始重绘")
                                         onConfirm(bytes, strength)
                                         onDismiss()
                                     } else {
-                                        android.widget.Toast.makeText(context, "遮罩生成失败", android.widget.Toast.LENGTH_SHORT).show()
+                                        dev.gorp.app.ui.theme.Feedback.show("遮罩生成失败")
                                     }
                                 }
                                 }

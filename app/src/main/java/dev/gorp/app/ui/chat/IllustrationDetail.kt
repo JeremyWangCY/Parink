@@ -21,7 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material3.AlertDialog
+import dev.gorp.app.ui.settings.Confirm
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -150,7 +150,7 @@ fun IllustrationDetail(
                             onToggle = { fullPrompt = !fullPrompt },
                             onCopy = {
                                 clipboard.setText(AnnotatedString(current.prompt))
-                                android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                                dev.gorp.app.ui.theme.Feedback.show("已复制")
                             },
                         )
                         if (n > 1) {
@@ -215,21 +215,20 @@ fun IllustrationDetail(
     }
 
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(if (n > 1) "删除这一版？" else "删除这张插图？") },
-            text = { Text("删除后不可恢复") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete(current) }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        Confirm(
+            if (n > 1) "删除这一版？" else "删除这张插图？",
+            onConfirm = { onDelete(current) },
+            onDismiss = { confirmDelete = false },
+            note = "删除后不可恢复",
         )
     }
     if (confirmSlot) {
-        AlertDialog(
-            onDismissRequest = { confirmSlot = false },
-            title = { Text("删除整个槽位共 $n 版？") },
-            text = { Text("不可恢复") },
-            confirmButton = { TextButton(onClick = { confirmSlot = false; onDeleteSlot(current) }) { Text("全部删除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmSlot = false }) { Text("取消") } },
+        Confirm(
+            "删除整个槽位共 $n 版？",
+            action = "全部删除",
+            onConfirm = { onDeleteSlot(current) },
+            onDismiss = { confirmSlot = false },
+            note = "不可恢复",
         )
     }
 }

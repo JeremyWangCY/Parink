@@ -1,7 +1,6 @@
 package dev.gorp.app.ui.settings
 
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,7 +100,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
         exportText = null
         if (uri != null && text != null) {
             runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
-                .onFailure { Toast.makeText(context, dev.gorp.app.chat.Failures.of("导出失败", it), Toast.LENGTH_SHORT).show() }
+                .onFailure { dev.gorp.app.ui.theme.Feedback.failure("导出失败", it) }
         }
     }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -113,7 +112,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
                     settings.importStyles(text)
                 }
             }
-            Toast.makeText(context, result.fold({ "已导入 ${it.size} 套" }, { dev.gorp.app.chat.Failures.of("导入失败", it) }), Toast.LENGTH_SHORT).show()
+            result.fold({ dev.gorp.app.ui.theme.Feedback.show("已导入 ${it.size} 套") }, { dev.gorp.app.ui.theme.Feedback.failure("导入失败", it) })
         }
     }
 
@@ -134,7 +133,7 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
             // 另存为只多一份：原来那套不改、当前选中的也不动，所以给一句回执免得以为没生效。
             NameAction.SAVE_AS -> {
                 settings.saveStyle(style.copy(name = name))
-                Toast.makeText(context, "已存为 $name", Toast.LENGTH_SHORT).show()
+                dev.gorp.app.ui.theme.Feedback.show("已存为 $name")
             }
             NameAction.RENAME -> {
                 settings.renameStyle(style.name, name)
