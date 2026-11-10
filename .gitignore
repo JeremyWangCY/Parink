@@ -27,6 +27,8 @@ Thumbs.db
 # 密钥、签名、含 API key 的配置
 *.jks
 *.keystore
+# debug 专用的固定签名，密码公开，故意入库（见 app/build.gradle.kts）。
+!app/debug.keystore
 *.pem
 *.p12
 .env
