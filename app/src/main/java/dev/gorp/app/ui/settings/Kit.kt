@@ -149,10 +149,12 @@ internal fun GroupRow(
     badge: (@Composable () -> Unit)? = null,
     // 行内控件比 36dp 高时（步进器要 48dp 热区）由调用方压上下内边距，行高仍是 54。
     verticalPad: Dp = 9.dp,
+    // 分隔线缩进：默认从文字起点画（有 leading 时 60dp）；前导只是小圆点之类时按 60dp 会和别的行对不齐，由调用方指定。
+    ruleInset: Dp? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val tones = LocalTones.current
-    if (!first) Box(Modifier.fillMaxWidth().padding(start = if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
+    if (!first) Box(Modifier.fillMaxWidth().padding(start = ruleInset ?: if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
     Row(
         modifier.fillMaxWidth().heightIn(min = 54.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(start = 0.dp, end = if (trailing != null) 2.dp else 0.dp, top = verticalPad, bottom = verticalPad),
