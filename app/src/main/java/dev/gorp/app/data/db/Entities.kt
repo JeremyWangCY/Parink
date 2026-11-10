@@ -62,7 +62,7 @@ data class MessageEntity(
 /** 对话列表的一行：最后一楼的内容做预览。 */
 data class RecentChat(
     val id: String, val title: String, val updatedAt: Long, val cardId: String, val cardName: String,
-    /** 最后一楼正文的前段（列表一行预览用，取前 2000 字够去掉思考块后还剩正文）。 */
+    /** 最近 6 楼正文的前段，用 char(30) / char(31) 拼成一串（见 OpeningPreview.chatLine）；只有标签的楼往前找有正文的。 */
     val preview: String? = null,
     val floors: Int = 0,
 )

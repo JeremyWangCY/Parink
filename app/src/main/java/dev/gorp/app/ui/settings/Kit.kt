@@ -133,7 +133,10 @@ private fun Rule() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(LocalTones.current.rule))
 }
 
-/** 分组里的一行。[first] 为假时顶上画一条发丝线。 */
+/**
+ * 分组里的一行。[first] 为假时顶上画一条发丝线；线默认从文字起点开始（有 [leading] 时缩进 60dp），
+ * [ruleInset] 可以指定别的缩进——前导只是个小圆点之类时，按 60dp 缩进会和别处对不齐。
+ */
 @Composable
 internal fun GroupRow(
     title: String,
@@ -143,10 +146,11 @@ internal fun GroupRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
+    ruleInset: androidx.compose.ui.unit.Dp? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val tones = LocalTones.current
-    if (!first) Box(Modifier.fillMaxWidth().padding(start = if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
+    if (!first) Box(Modifier.fillMaxWidth().padding(start = ruleInset ?: if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
     Row(
         modifier.fillMaxWidth().heightIn(min = 54.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(start = 0.dp, end = if (trailing != null) 2.dp else 0.dp, top = 9.dp, bottom = 9.dp),

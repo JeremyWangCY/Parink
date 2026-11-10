@@ -80,8 +80,7 @@ fun SheetList(store: SheetStore) {
                         // 原来行首放的是子表数量，两行都是「1」，看着像序号又像 bug。改成模板名首字，和预设、卡列表一致；
                         // 有几张表下面那行直接列着名字。
                         leading = { Monogram(name) },
-                        // 只有一套是内置的，标出来才有信息量；它删不了，⋮ 里也就没有删除。
-                        badge = if (name == SheetStore.BUILTIN) ({ Tag("内置") }) else null,
+                        // 内置那套的名字本身就是「默认表格（内置）」，不再另挂「内置」标签；它删不了，⋮ 里也就没有删除。
                         // 另存、删除收进 ⋮：行尾只剩 ⋮ 和单选圈两个固定槽位，删除标红，不和单选圈挨着。
                         trailing = {
                             RowMenu(

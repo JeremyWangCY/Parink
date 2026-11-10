@@ -31,7 +31,8 @@ interface CardDao {
 interface ChatDao {
     @Query(
         """SELECT c.id, c.title, c.updatedAt,
-            (SELECT content FROM messages m WHERE m.chatId = c.id ORDER BY seq DESC LIMIT 1) AS preview,
+            (SELECT group_concat(m.seq || char(31) || substr(m.content, 1, 2000), char(30)) FROM messages m
+                WHERE m.chatId = c.id AND m.seq > (SELECT MAX(n.seq) FROM messages n WHERE n.chatId = c.id) - 6) AS preview,
             (SELECT COUNT(*) FROM messages m WHERE m.chatId = c.id) AS floors
         FROM chats c WHERE c.cardId = :cardId ORDER BY c.updatedAt DESC""",
     )
@@ -40,7 +41,8 @@ interface ChatDao {
     /** 所有卡的对话，最近的在前；首页抽屉用。 */
     @Query(
         """SELECT c.id, c.title, c.updatedAt, c.cardId, IFNULL(k.name, c.title) AS cardName,
-            (SELECT substr(content, 1, 2000) FROM messages m WHERE m.chatId = c.id ORDER BY seq DESC LIMIT 1) AS preview,
+            (SELECT group_concat(m.seq || char(31) || substr(m.content, 1, 2000), char(30)) FROM messages m
+                WHERE m.chatId = c.id AND m.seq > (SELECT MAX(n.seq) FROM messages n WHERE n.chatId = c.id) - 6) AS preview,
             (SELECT COUNT(*) FROM messages m WHERE m.chatId = c.id) AS floors
         FROM chats c LEFT JOIN cards k ON k.id = c.cardId ORDER BY c.updatedAt DESC LIMIT 200""",
     )

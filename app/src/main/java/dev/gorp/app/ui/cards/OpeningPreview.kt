@@ -44,10 +44,37 @@ object OpeningPreview {
 
     /**
      * 对话列表的一行预览，和正文同一套处理：解实体 → 宏（{{user}}/{{char}} 等，由 [render] 给）→ 去协议块和标签。
-     * 替换后还剩下的宏（模型照抄的 {{person}} 之类）不显示。
+     * 替换后还剩下的宏（模型照抄的 {{person}} 之类）不删：像在指玩家的换成 [user]，其余换成 [char]，句子才读得通；
+     * 带参数的函数宏（{{getvar::x}} 之类）本来就不出字，去掉。
      */
-    fun line(raw: String, render: (String) -> String = { it }): String =
-        plain(LEFT_MACRO.replace(render(raw), ""))
+    fun line(raw: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String =
+        plain(LEFT_MACRO.replace(render(raw)) { leftover(it.value, user, char) })
+
+    private fun leftover(macro: String, user: String, char: String): String {
+        val name = macro.removePrefix("{{").removeSuffix("}}").trim().lowercase()
+        if (name.isEmpty() || ':' in name) return ""
+        return if (PLAYER.any { it in name }) user.ifBlank { char } else char.ifBlank { user }
+    }
+
+    /** 楼层之间、楼号和正文之间的分隔符（对话列表查询用 char(30) / char(31) 拼最近几楼）。 */
+    const val FLOOR_SEP = '\u001e'
+    const val SEQ_SEP = '\u001f'
+
+    /** 把查询拼好的最近几楼拆开，新的在前。没有楼号的整段当成一楼。 */
+    fun floors(joined: String): List<String> = joined.split(FLOOR_SEP).filter { it.isNotEmpty() }.map { part ->
+        val at = part.indexOf(SEQ_SEP)
+        if (at < 0) Int.MAX_VALUE to part else (part.substring(0, at).trim().toIntOrNull() ?: 0) to part.substring(at + 1)
+    }.sortedByDescending { it.first }.map { it.second }
+
+    /**
+     * 对话列表的一行：从最近一楼往前找第一条有正文的楼层（只有思考 / 前端标签的楼跳过）。
+     * 都没有正文时退回最近一楼的标签名，再没有就是「…」。
+     */
+    fun chatLine(joined: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String {
+        val list = floors(joined)
+        list.forEach { floor -> line(floor, render, user, char).takeIf { it.isNotEmpty() }?.let { return it } }
+        return list.firstOrNull()?.let { TAG_NAME.find(unescape(it))?.let { m -> "<${m.groupValues[1]}>" } } ?: "…"
+    }
 
     /** 常见 HTML 实体解回字符；&amp; 最后解，免得 &amp;lt; 被解两层。 */
     fun unescape(text: String): String {
@@ -86,5 +113,8 @@ object OpeningPreview {
     // 字符类里的花括号也要转义：ICU（Android）不接受裸的 { }，见 RegexPortabilityTest。
     private val LEFT_MACRO = Regex("\\{\\{[^\\{\\}]*\\}\\}")
     private val HTML_TAG = Regex("<[^>]*>")
+    private val TAG_NAME = Regex("</?([\\w-]+)")
+    /** 宏名里含这些字的当成指玩家。 */
+    private val PLAYER = listOf("user", "person", "player", "persona", "you", "玩家", "主角", "你")
     private val SPACES = Regex("\\s+")
 }

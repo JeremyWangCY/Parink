@@ -324,6 +324,8 @@ fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, m
                     onDelete = model::deleteChat,
                     onImport = { importing.launch(arrayOf("*/*")) },
                     render = render,
+                    user = userName.ifBlank { "你" },
+                    char = card?.name ?: entity.name,
                 )
             }
         }
@@ -459,7 +461,7 @@ private fun RecentList(recent: List<RecentChat>, model: CardLibraryViewModel, on
                             }
                             // 同一张卡的几段对话靠最后一句区分；和卡详情的对话列表同一套预览处理。
                             val line = remember(chat.preview, userName, chat.cardName) {
-                                chat.preview?.let { raw -> preview(raw) { dev.gorp.app.chat.Macros(userName, chat.cardName).render(it) } }?.takeIf { it != "…" }
+                                chat.preview?.let { raw -> preview(raw, { dev.gorp.app.chat.Macros(userName, chat.cardName).render(it) }, userName.ifBlank { "你" }, chat.cardName) }?.takeIf { it != "…" }
                             }
                             line?.let {
                                 Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
@@ -939,12 +941,9 @@ private fun CardDetail(entity: CardEntity, card: CharacterCard?, chatCount: Int,
     }
 }
 
-/** 对话列表的单行预览：和正文同一套（解实体、宏、去标签，见 [OpeningPreview.line]）；整段只有前端标签时退回显示标签名。 */
-private fun preview(text: String, render: (String) -> String = { it }): String =
-    OpeningPreview.line(text, render).ifEmpty {
-        // 只有一个触发标签（前端界面）时，显示标签名。
-        Regex("</?([\\w-]+)").find(OpeningPreview.unescape(text))?.let { "<${it.groupValues[1]}>" } ?: "…"
-    }
+/** 对话列表的单行预览：最近几楼里第一条有正文的（见 [OpeningPreview.chatLine]），剩下的宏换成人名。 */
+private fun preview(text: String, render: (String) -> String = { it }, user: String = "", char: String = ""): String =
+    OpeningPreview.chatLine(text, render, user, char)
 
 /** 一个数字小块：大号数值、灰色小字。只是读数、点不了，所以不加底色（加了像能点的卡片）。 */
 @Composable
@@ -965,6 +964,8 @@ private fun ChatList(
     onDelete: (String) -> Unit,
     onImport: () -> Unit,
     render: (String) -> String = { it },
+    user: String = "",
+    char: String = "",
 ) {
     var deleting by remember { mutableStateOf<ChatSummary?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
@@ -997,7 +998,7 @@ private fun ChatList(
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(chat.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            chat.preview?.let { preview(it, render) }?.takeIf { it != "…" }?.let {
+                            chat.preview?.let { preview(it, render, user, char) }?.takeIf { it != "…" }?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }

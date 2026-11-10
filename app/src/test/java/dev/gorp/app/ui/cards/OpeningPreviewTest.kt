@@ -88,4 +88,31 @@ class OpeningPreviewTest {
         assertFalse(line, "think" in line || "content" in line || "{{" in line || "&lt;" in line)
         assertEquals("<b>", OpeningPreview.unescape("&LT;b&gt;"))
     }
+
+    /** 复查新问题 2：解不出来的宏不删，指玩家的换成用户名，其余换成卡名；函数宏照旧去掉。 */
+    @Test
+    fun leftoverMacrosBecomeNames() {
+        val raw = "绮罗香的眼睛先沿着{{person}}的视线转向窗户，{{narrator}}没说话。{{getvar::hp}}"
+        assertEquals("绮罗香的眼睛先沿着阿青的视线转向窗户，怪谈社没说话。", OpeningPreview.line(raw, user = "阿青", char = "怪谈社"))
+        assertEquals("你好，阿青", OpeningPreview.line("你好，{{Player}}", user = "阿青", char = "怪谈社"))
+    }
+
+    /** 复查新问题 1：最近一楼只有思考 / 前端标签时，往前找第一条有正文的楼层。 */
+    @Test
+    fun chatLineSkipsTagOnlyFloors() {
+        fun floor(seq: Int, text: String) = "$seq${OpeningPreview.SEQ_SEP}$text"
+        // 查询拼出来的顺序不保证，按楼号排。
+        val joined = listOf(
+            floor(3, "&lt;think&gt;只是思考&lt;/think&gt;"),
+            floor(1, "第一楼的正文"),
+            floor(2, "<content>第二楼：{{user}}推开门</content>"),
+            floor(4, "<StatusBlock></StatusBlock>"),
+        ).joinToString(OpeningPreview.FLOOR_SEP.toString())
+        assertEquals("第二楼：阿青推开门", OpeningPreview.chatLine(joined, { it.replace("{{user}}", "阿青") }))
+        // 全是标签：退回最近一楼的标签名。
+        assertEquals("<StatusBlock>", OpeningPreview.chatLine(listOf(floor(1, "<think>x</think>"), floor(2, "<StatusBlock></StatusBlock>")).joinToString(OpeningPreview.FLOOR_SEP.toString())))
+        assertEquals("…", OpeningPreview.chatLine(""))
+        // 没有楼号的老格式（单楼）也认。
+        assertEquals("单楼", OpeningPreview.chatLine("单楼"))
+    }
 }

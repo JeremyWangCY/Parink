@@ -146,6 +146,8 @@ private fun RecallList(recalled: List<Recall.Item>) {
                     first = index == 0,
                     leading = { Lamp(item.entry.light == dev.gorp.app.chat.TableLights.Light.BLUE) },
                     onClick = { open = item },
+                    // 前导只是一盏小灯：分隔线统一从行首画，不按图标行的 60dp 缩进（复查时第一条和后面几条的线起点对不上）。
+                    ruleInset = 0.dp,
                 )
             }
         }
