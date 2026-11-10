@@ -19,7 +19,7 @@
 
 1. **没有真正的导航层。** `MainActivity` 仍用字符串栈手搓路由，对话的 ViewModel 仍挂在 Activity 上，离开对话不会清理（A1、A2）。
 2. **超大单文件继续变大。** `ChatScreen.kt` 从 1272 行涨到 1309 行，又多了一个弹窗状态（验收）和一个菜单项。
-3. **主线程读写文件。** 新的插图设置在主线程逐个改写所有卡的设置文件。存储里只有新加的 `renameImageStyle` 加了 `@Synchronized`，`get`/`put` 没加，这把锁起不到保护作用（A4）。
+3. **主线程读写文件。** 新的插图设置在主线程逐个改写所有卡的设置文件（A4）。
 
 组件层有进步：`Kit.kt`、`theme/` 新增了 `MinTouchTarget`、`IconAction`、全屏页的系统栏内边距，`Blank` 支持第二个动作按钮。不过「放弃未保存的改动」这类新交互，又在两处各写了一套（N2）。
 
@@ -30,7 +30,7 @@
 | A1 | 未修 | `chat/ChatScreen.kt:179` | `viewModel(key = "chat:$chatId")` 没有导航层，ViewModelStoreOwner 是 Activity。打开过的每个对话，ViewModel 都活到 Activity 销毁，`onCleared` 不执行。 | 内存随打开的对话数增长；每个 VM 在 `init` 里启动的 6 个收集协程（`ChatViewModel.kt:242-306`）一直在跑，Room/Flow 订阅永不停止。 | 引入 navigation-compose，ChatScreen 成为目的地，`viewModel()` 绑定返回栈条目。临时办法：外包一层自建 `ViewModelStoreOwner`，退出时 `clear()`。 |
 | A2 | 未修 | `chat/ChatViewModel.kt:290` | 插件效果流按 `notice.chatId == null`（全局）放行，所有活着的对话 VM 都在收（因为 A1）。 | 一条全局的 `Input`/`Send` 效果会写进多个对话的输入框、在多个对话各发一次；`Toast` 弹多次。 | 修 A1 后自然只剩一个 VM。在此之前，全局效果只交给可见的对话处理。 |
 | A3 | 未修 | `chat/ChatScreen.kt:250` 对比 `:567` | 「头部占几行」算了两遍：250 行（`scrollToMessage`）判断回合用量行时没带 `atLatest`，567 行和实际显示条件（`:497`）都带。 | 跳到旧楼层后，如果有用量记录，搜索、图库、导轨跳转都落到相邻楼。 | 提成一个 `derivedStateOf`，三处共用，条件以 `:497` 为准。 |
-| A4 | 部分（变重） | `data/card/CardProfiles.kt`、`data/card/CardSetups.kt`；调用方 `settings/ImageList.kt:142-143,182-183`、`cards/CardLibraryScreen.kt:506`、`settings/CardSetupSheet.kt:110-111`、`settings/WorkbenchSheet.kt:79,564`、`settings/PresetList.kt:83,101` | 缓存仍是普通 `mutableMapOf`，`get` 首次在调用线程读文件，`put` 同步写文件。新增的 `CardSetups.renameImageStyle` 加了 `@Synchronized`，但 `get`/`put` 没加，锁不住任何东西。插图预设改名、删除时，在主线程把每张卡的设置文件各读一遍，命中的再写一遍。 | 卡多时改一次预设名就卡顿；工作台在 IO 线程同时读写，可能 ConcurrentModificationException 或丢写。 | 存储改用 `ConcurrentHashMap` 加 `StateFlow<Map>`，写入改成挂起函数并放到 `Dispatchers.IO`；批量改名放进 VM 的协程里。界面里 `remember(revision) { store.get() }` 全部换成订阅。 |
+| A4 | 部分（变重） | `data/card/CardProfiles.kt`、`data/card/CardSetups.kt`；调用方 `settings/ImageList.kt:142-143,182-183`、`cards/CardLibraryScreen.kt:506`、`settings/CardSetupSheet.kt:110-111`、`settings/WorkbenchSheet.kt:79,564`、`settings/PresetList.kt:83,101` | 存储的 `get`/`put` 都有 `@Synchronized`，线程安全没问题（初版说「缓存不是线程安全的」有误，已更正）。问题在于：`get` 首次在调用线程读文件，`put` 同步写文件，而界面在主线程的组合期和点击回调里直接调用。插图预设改名、删除时，还会在主线程把每张卡的设置文件各读一遍，命中的再写一遍。 | 卡多时改一次预设名就卡顿；`BenchList` 每次重组都对所有卡逐一 `get`。 | 第 0 包已提供 `peek`/`observe`/`update` 约定：界面改订阅 `observe`，点击回调改用挂起的 `update`；批量改名放进协程，切到 IO 线程执行。 |
 | A5 | 未修 | `chat/StatePanel.kt:125` | 仍然用 `observeMessages(chatId)` 订阅整局全部楼层。摘要并进同一个面板后，⋮ 里打开「变量与表格」也走这条路。 | 几千楼的对话，宽屏右栏和 ⋮ 面板都把整局读进内存，每落一楼整表重算派生值。 | 引擎提供「最新变量快照」和轻量楼号索引，面板改订阅它们。 |
 | A6 | 未修 | `chat/ChatScreen.kt:184-223` | 约 30 个弹窗和面板开关、编辑草稿全用 `remember`，新增的 `auditing` 也一样。Manifest 没有 `configChanges`。 | 旋转、改字号、切深色后，弹窗关闭，正在写的编辑内容丢失。 | 弹窗状态收进 `ChatOverlay` 密封类，用 `rememberSaveable` 加 Saver（存 id）；编辑草稿放进 VM。 |
 | A7 | 未修 | `settings/ServiceList.kt:213-230` | 模型编辑弹窗有 18 个 `remember` 状态，绘图参数挪到插图设置后少了一个。没有未保存确认（见 N2）。 | 旋转、回收、点到弹窗外面，填了一半的连接配置全部丢失。 | 编辑草稿收成数据类，用 `rememberSaveable` 保存，并接入统一的未保存确认。 |
