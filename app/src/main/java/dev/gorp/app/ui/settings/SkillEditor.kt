@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -51,17 +52,19 @@ internal fun SkillEditor(
     val scope = rememberCoroutineScope()
     val builtin = saved.builtin || app.skills.isBuiltin(stage, saved.name)
     // 内置的进来是只读；点了「另存一份」才切成可编辑的副本。
-    var readonly by remember { mutableStateOf(builtin) }
-    var name by remember { mutableStateOf(saved.name) }
-    var description by remember { mutableStateOf(saved.description) }
-    var body by remember { mutableStateOf(saved.body) }
-    var sample by remember { mutableStateOf("") }
+    var readonly by rememberSaveable { mutableStateOf(builtin) }
+    var name by rememberSaveable { mutableStateOf(saved.name) }
+    var description by rememberSaveable { mutableStateOf(saved.description) }
+    var body by rememberSaveable { mutableStateOf(saved.body) }
+    var sample by rememberSaveable { mutableStateOf("") }
     var distilling by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showSample by remember { mutableStateOf(saved.name.isBlank()) }
     var deleting by remember { mutableStateOf(false) }
     // 表单在中间滚，删除/取消/保存钉在底部；「样文提炼」是辅助工具，放在主字段（名称、场景、写法）下面。
-    BottomSheet(onDismiss = onDismiss) {
+    // 写法六行起步，点到外面就丢稿太狠：走编辑壳，改过先问。
+    val dirty = name != saved.name || description != saved.description || body != saved.body || sample.isNotBlank()
+    EditSheet(dirty = dirty, onDismiss = onDismiss) {
         Column(Modifier.imePadding()) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),

@@ -58,6 +58,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageClient
@@ -90,7 +92,9 @@ private val ModelKind.icon: ImageVector
 internal fun ServiceList(app: GoRPApp) {
     val settings = app.settings
     val services by settings.services.collectAsStateWithLifecycle()
-    var editing by remember { mutableStateOf<Pair<Service?, ServiceModel?>?>(null) }
+    // 编辑草稿放在 ViewModel 里：旋转、改字号后面板和填了一半的内容都还在（A7）。不进 Bundle，Key 不落盘。
+    val drafts: ModelDrafts = viewModel()
+    val editing = drafts.draft
     val rows = services.flatMap { service -> service.models.map { service to it } }.sortedBy { it.second.kind.ordinal }
     val defaultText by settings.defaultId.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
@@ -107,22 +111,45 @@ internal fun ServiceList(app: GoRPApp) {
                             model.kind == ModelKind.CHAT && model.id == defaultText -> ({ Tag("默认") })
                             else -> null
                         },
-                        onClick = { editing = service to model },
+                        onClick = { drafts.open(services, service, model) },
                     )
                 }
-                AddRow("添加模型", first = rows.isEmpty()) { editing = null to null }
+                AddRow("添加模型", first = rows.isEmpty()) { drafts.open(services, null, null) }
             }
         }
     }
-    editing?.let { (service, model) ->
+    editing?.let { draft ->
         ModelEditor(
             services = services,
-            owner = service,
-            saved = model,
-            onDismiss = { editing = null },
-            onSave = { connection, edited, extra -> settings.saveModel(connection, edited, extra); editing = null },
-            onDelete = { model?.let { settings.deleteModel(it.id) }; editing = null },
+            draft = draft,
+            onDismiss = { drafts.draft = null },
+            onSave = { connection, edited, extra -> settings.saveModel(connection, edited, extra); drafts.draft = null },
+            onDelete = { draft.saved?.let { settings.deleteModel(it.id) }; drafts.draft = null },
         )
+    }
+}
+
+/** 模型编辑的草稿：活在 [ModelDrafts] 里，配置变更不丢。 */
+internal class ModelDraft(services: List<Service>, val owner: Service?, val saved: ServiceModel?) {
+    var kind by mutableStateOf(saved?.kind ?: ModelKind.CHAT)
+    var connection by mutableStateOf(owner ?: services.firstOrNull { kind in it.kind.kinds } ?: Service(vendor = "deepseek"))
+    var model by mutableStateOf(saved ?: ServiceModel(model = ""))
+    var contextSize by mutableStateOf(model.contextSize.takeIf { it > 0 }?.toString().orEmpty())
+    var maxTokens by mutableStateOf(model.maxTokens.toString())
+    // NovelAI：两张图的间隔（防 429）
+    var intervalText by mutableStateOf(model.tuning.interval.takeIf { it > 0 }?.toString().orEmpty())
+    val extra = mutableStateListOf<String>()
+    private val start = listOf(kind, connection, model, contextSize, maxTokens, intervalText)
+
+    /** 改过什么没存：下滑、点外面、返回先问。 */
+    val dirty get() = extra.isNotEmpty() || listOf(kind, connection, model, contextSize, maxTokens, intervalText) != start
+}
+
+internal class ModelDrafts : ViewModel() {
+    var draft by mutableStateOf<ModelDraft?>(null)
+
+    fun open(services: List<Service>, owner: Service?, saved: ServiceModel?) {
+        draft = ModelDraft(services, owner, saved)
     }
 }
 
@@ -202,24 +229,24 @@ private const val NEW = "new"
 @Composable
 private fun ModelEditor(
     services: List<Service>,
-    owner: Service?,
-    saved: ServiceModel?,
+    draft: ModelDraft,
     onDismiss: () -> Unit,
     onSave: (Service, ServiceModel, List<ServiceModel>) -> Unit,
     onDelete: () -> Unit,
 ) {
     val tones = LocalTones.current
     val scope = rememberCoroutineScope()
-    var kind by remember { mutableStateOf(saved?.kind ?: ModelKind.CHAT) }
-    var connection by remember { mutableStateOf(owner ?: services.firstOrNull { kind in it.kind.kinds } ?: Service(vendor = "deepseek")) }
-    var model by remember { mutableStateOf(saved ?: ServiceModel(model = "")) }
-    var contextSize by remember { mutableStateOf(model.contextSize.takeIf { it > 0 }?.toString().orEmpty()) }
-    var maxTokens by remember { mutableStateOf(model.maxTokens.toString()) }
-    // NovelAI：两张图的间隔（防 429）和账户剩余 Anlas
-    var intervalText by remember { mutableStateOf(model.tuning.interval.takeIf { it > 0 }?.toString().orEmpty()) }
+    val saved = draft.saved
+    var kind by draft::kind
+    var connection by draft::connection
+    var model by draft::model
+    var contextSize by draft::contextSize
+    var maxTokens by draft::maxTokens
+    var intervalText by draft::intervalText
+    // NovelAI 账户剩余 Anlas：查询结果，不算草稿。
     var anlas by remember { mutableStateOf<String?>(null) }
     var anlasLoading by remember { mutableStateOf(false) }
-    val extra = remember { mutableStateListOf<String>() }
+    val extra = draft.extra
     var showKey by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -248,7 +275,7 @@ private fun ModelEditor(
 
     // 三段：类型分段钉在顶上、删除/取消/保存钉在底部，中间的表单在两者之间滚。
     // 原来底栏跟着表单一起滚，刚打开只露出半截，得先往下滑才能保存。
-    BottomSheet(onDismiss = onDismiss) {
+    EditSheet(dirty = draft.dirty, onDismiss = onDismiss) {
         Column(Modifier.imePadding()) {
             // 模型类型五选一：并排一次看完，不用点开下拉。
             InlineSegments(

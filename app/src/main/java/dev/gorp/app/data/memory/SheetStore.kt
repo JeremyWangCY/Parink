@@ -24,6 +24,10 @@ class SheetStore(context: Context, private val dir: File = File(context.filesDir
     /** 默认模板名，空串是不填表。 */
     val active: StateFlow<String> = current
 
+    private val changes = MutableStateFlow(0)
+    /** 任意模板内容变了（导入覆盖、另存、删除）就加一；列表据此重读子表名。 */
+    val revision: StateFlow<Int> = changes
+
     @Synchronized
     fun get(name: String): List<Sheet>? = cache[name] ?: (if (name == BUILTIN) builtin() else File(dir, "$name.json").takeIf { it.exists() }
         ?.let { runCatching { json.decodeFromString(ListSerializer(Sheet.serializer()), it.readText()) }.getOrNull() })
@@ -49,6 +53,7 @@ class SheetStore(context: Context, private val dir: File = File(context.filesDir
         File(dir, "$target.json").writeText(json.encodeToString(ListSerializer(Sheet.serializer()), sheets))
         cache[target] = sheets
         names.value = list()
+        changes.value++
         return target
     }
 
@@ -61,6 +66,7 @@ class SheetStore(context: Context, private val dir: File = File(context.filesDir
         File(dir, "$name.json").writeText(json.encodeToString(ListSerializer(Sheet.serializer()), sheets))
         cache[name] = sheets
         names.value = list()
+        changes.value++
         select(name)
         return name
     }
@@ -77,6 +83,7 @@ class SheetStore(context: Context, private val dir: File = File(context.filesDir
         File(dir, "$name.json").delete()
         cache.remove(name)
         names.value = list()
+        changes.value++
         if (current.value == name) select(BUILTIN)
     }
 

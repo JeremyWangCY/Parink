@@ -1,12 +1,11 @@
 package dev.gorp.app.ui.settings
 
+import dev.gorp.app.ui.theme.Feedback
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import dev.gorp.app.chat.Failures
 import dev.gorp.app.ui.theme.pressScale
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -46,11 +45,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,7 +106,6 @@ internal fun GeneralPanel(app: GoRPApp) {
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf<android.net.Uri?>(null) }
-    val toast = { text: String -> Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -119,7 +115,7 @@ internal fun GeneralPanel(app: GoRPApp) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { Backup.export(app, it) } ?: error("写不进去") }
             }
             busy = false
-            toast(result.fold({ "已备份" }, { Failures.of("备份失败", it) }))
+            result.onSuccess { Feedback.show("已备份") }.onFailure { Feedback.failure("备份失败", it) }
         }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoring = uri }
@@ -129,7 +125,7 @@ internal fun GeneralPanel(app: GoRPApp) {
             val result = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openOutputStream(uri)?.use { app.exportLog(it) } ?: error("写不进去") }
             }
-            toast(result.fold({ "已导出日志" }, { Failures.of("导出失败", it) }))
+            result.onSuccess { Feedback.show("已导出日志") }.onFailure { Feedback.failure("导出失败", it) }
         }
     }
     // 两份文本放在 assets 里；缺哪个就不显示对应那一行，避免点了打开空白页。
@@ -229,23 +225,21 @@ internal fun GeneralPanel(app: GoRPApp) {
     if (reading) ReadingSheet(app.appearance) { reading = false }
 
     restoring?.let { uri ->
-        AlertDialog(
-            onDismissRequest = { restoring = null },
-            title = { Text("用备份替换现有的全部数据？", style = MaterialTheme.typography.titleMedium) },
-            confirmButton = {
-                TextButton(onClick = {
-                    restoring = null
-                    busy = true
-                    scope.launch {
-                        val error = withContext(Dispatchers.IO) {
-                            runCatching { context.contentResolver.openInputStream(uri)?.use { Backup.restore(app, it) } ?: error("读不出来") }.exceptionOrNull()
-                        }
-                        busy = false
-                        error?.let { toast("恢复失败：${it.message}") }
+        Confirm(
+            "用备份替换现有的全部数据？",
+            action = "恢复并重启",
+            onConfirm = {
+                restoring = null
+                busy = true
+                scope.launch {
+                    val error = withContext(Dispatchers.IO) {
+                        runCatching { context.contentResolver.openInputStream(uri)?.use { Backup.restore(app, it) } ?: error("读不出来") }.exceptionOrNull()
                     }
-                }) { Text("恢复并重启") }
+                    busy = false
+                    error?.let { Feedback.failure("恢复失败", it) }
+                }
             },
-            dismissButton = { TextButton(onClick = { restoring = null }) { Text("取消") } },
+            onDismiss = { restoring = null },
         )
     }
 }

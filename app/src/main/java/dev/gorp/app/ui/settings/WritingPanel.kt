@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.settings
 
+import dev.gorp.app.ui.theme.Feedback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,7 +61,7 @@ fun WritingPanel(app: GoRPApp) {
                     require(text.isNotBlank()) { "没有读到文字" }
                     app.scripts.import(name, text)
                 }
-            }.onFailure { android.widget.Toast.makeText(context, "导入失败：${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+            }.onFailure { Feedback.failure("导入失败", it) }
             importing = false
         }
     }

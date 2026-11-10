@@ -1,5 +1,6 @@
 package dev.gorp.app.ui.settings
 
+import dev.gorp.app.ui.theme.Feedback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +61,7 @@ fun PluginPanel(app: GoRPApp) {
                 val source = withContext(Dispatchers.IO) { read() }
                 source to Plugins.parse(source)
             }.onSuccess { pending = it }
-                .onFailure { android.widget.Toast.makeText(context, "读取失败：${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+                .onFailure { Feedback.failure("读取失败", it) }
             loading = false
         }
     }
@@ -147,7 +148,7 @@ fun PluginPanel(app: GoRPApp) {
             confirmButton = {
                 TextButton(onClick = {
                     runCatching { app.plugins.store.install(source) }
-                        .onFailure { android.widget.Toast.makeText(context, "安装失败：${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+                        .onFailure { Feedback.failure("安装失败", it) }
                     pending = null
                 }) { Text(if (existing) "更新" else "安装") }
             },
@@ -156,12 +157,7 @@ fun PluginPanel(app: GoRPApp) {
     }
 
     deleting?.let { manifest ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            text = { Text("删除插件「${manifest.name}」和它保存的数据？") },
-            confirmButton = { TextButton(onClick = { app.plugins.store.uninstall(manifest.id); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
-        )
+        Confirm("删除插件「${manifest.name}」？", note = "它保存的数据一并删除", onConfirm = { app.plugins.store.uninstall(manifest.id); deleting = null }, onDismiss = { deleting = null })
     }
 }
 

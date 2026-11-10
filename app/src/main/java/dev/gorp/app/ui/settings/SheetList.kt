@@ -1,6 +1,5 @@
 package dev.gorp.app.ui.settings
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.SheetStore
+import dev.gorp.app.ui.theme.Feedback
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +45,7 @@ fun SheetList(store: SheetStore) {
     val scope = rememberCoroutineScope()
     val names by store.all.collectAsStateWithLifecycle()
     val active by store.active.collectAsStateWithLifecycle()
+    val revision by store.revision.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -57,9 +58,10 @@ fun SheetList(store: SheetStore) {
                 }
                 "已导入：$name"
             } catch (e: Exception) {
-                "导入失败：${e.message ?: e.javaClass.simpleName}"
+                Feedback.failure("导入", e)
+                return@launch
             }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            Feedback.show(message)
         }
     }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
@@ -73,7 +75,8 @@ fun SheetList(store: SheetStore) {
                     onClick = { store.select(null) },
                 )
                 names.forEach { name ->
-                    val sheets = remember(name) { store.get(name) }
+                    // 带上版本号：导入覆盖同名模板后，副标题跟着换（N4）。读文件在 IO 线程。
+                    val sheets = rememberLoaded(name, revision) { store.get(name) }
                     GroupRow(
                         name,
                         subtitle = sheets?.joinToString("、") { it.name },
@@ -86,8 +89,11 @@ fun SheetList(store: SheetStore) {
                             RowMenu(
                                 listOfNotNull(
                                     MenuItem("另存副本") {
-                                        val copied = runCatching { store.copy(name) }
-                                        Toast.makeText(context, copied.fold({ "已另存为：$it" }, { "另存失败：${it.message}" }), Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { store.copy(name) } }
+                                                .onSuccess { Feedback.show("已另存为：$it") }
+                                                .onFailure { Feedback.failure("另存", it) }
+                                        }
                                     },
                                     MenuItem("删除", danger = true) { deleting = name }.takeIf { name != SheetStore.BUILTIN },
                                 ),
