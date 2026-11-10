@@ -125,12 +125,14 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
     }
 
     fun confirmName(action: NameAction, name: String) {
-        if (action == NameAction.RENAME && name == style.name) { naming = null; return }
+        // 内置预设是代码里的模板，改不了名字；动过任意设置才落成同名自建项，那时候才算 own。
+        // 没落成自建项时「改名」只会多一份内容相同的副本，还会把卡里指向内置名的引用一起改掉。
+        if (action == NameAction.RENAME && (!own || name == style.name)) { naming = null; return }
         when (action) {
             NameAction.NEW -> settings.saveStyle(Illustrator.Style(name = name))
             NameAction.SAVE_AS -> settings.saveStyle(style.copy(name = name))
             NameAction.RENAME -> {
-                if (own) settings.renameStyle(style.name, name) else settings.saveStyle(style.copy(name = name))
+                settings.renameStyle(style.name, name)
                 setups.renameImageStyle(style.name, name)
             }
         }
@@ -567,7 +569,7 @@ private fun PresetActionsSheet(
                 ActionTile("另存为", Icons.Outlined.ContentCopy, onSaveAs)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                ActionTile("重命名", Icons.Outlined.Edit, onRename)
+                ActionTile("重命名", Icons.Outlined.Edit, onRename, enabled = own)
                 SpacerTile()
                 SpacerTile()
             }

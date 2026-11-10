@@ -988,3 +988,11 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
 - 重命名 / 删除会让卡设置里的 `imageStyle` 指向旧名字，`CardSetups.renameImageStyle(from, to)` 遍历所有卡一起改（删除传 null 回默认）。
 
 **验证**：800 条 JVM 单测 0 失败（新增 4 条：`PresetArchiveTest` 往返带参考图字节 / 认裸数组与单对象 / 重名不覆盖，`CardSetupsStyleTest` 改名与删除跟着每张卡走），`lintDebug` 0 error（10 条旧警告）。模拟器实测：⋮ 面板一屏放完八项；新建「新预设」→ 重命名 `Trip` → 导出当前得到 1417 字节 JSON → 导入回来自动叫「Trip (导入)」并选中 → 删除后回落到列表首项；保存前后预设条数不变；插图详情顶栏只剩关闭与局部重绘。
+
+### 7.32 内置预设不允许「假重命名」（2026-11-10 14:40–14:55）
+
+复盘 7.31 时发现的语义错乱：没改过设置的内置预设（`own = false`）点「重命名」，`confirmName` 的 else 分支走 `saveStyle(style.copy(name = 新名))`——内置预设是 `Illustrator.Styles.builtIn` 里的常量，改不掉，于是列表里变成「内置 + 一份内容相同的副本」，同时 `setups.renameImageStyle(旧名, 新名)` 还把卡设置里指向内置名的引用一并改掉。实际等于「另存为 + 误改卡引用」，而「删除预设」本来就按 `own` 置灰，两处不一致。
+
+修法只在 `ImageList.kt`：`PresetActionsSheet` 的「重命名」也按 `own` 置灰；`confirmName` 的 RENAME 在 `!own || name == style.name` 时直接返回，去掉 else 兜底，只走 `renameStyle`。内置预设改过任意设置会被 `PaintingSettings` 的即存 effect 落成同名自建项，那时重命名、删除自然可用，不需要给内置项另做一套改名机制。顺手删掉 CHANGELOG 里重复的一句「图库顶栏显示占用并可以清理孤立图片」。
+
+**验证**：800 条 JVM 单测 0 失败、`lintDebug` 0 error（10 条旧警告）。模拟器实测：选中未改动的内置「厚涂」，⋮ 面板里「重命名」「删除预设」两格 `enabled=false`、其余六格 `enabled=true`；切到自建「Trip」后两格都 `enabled=true`，重命名没被误伤。
