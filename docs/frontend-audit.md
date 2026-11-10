@@ -156,7 +156,7 @@
 - `ui/cards/OpeningPreview.kt`、`ui/cards/OpeningPreviewSheet.kt`。
 
 **第 5 包：设置面板、插图设置与存储线程**
-- `data/card/CardProfiles.kt`、`data/card/CardSetups.kt`：线程安全缓存、`StateFlow`、挂起写入；`renameImageStyle` 挪到 IO 线程并去掉无效的 `@Synchronized`（A4）。
+- `data/card/CardProfiles.kt`、`data/card/CardSetups.kt`：`peek`/`observe`/`update` 第 0 包已加好；本包只补 `renameImageStyle` 的挂起版本（IO 线程执行）（A4）。
 - `ui/settings/ImageList.kt`：二选一保存方式；改名、删除放进协程；失败文案统一（A4 调用方、N1、N6）。
 - `ui/chat/MaskCanvas.kt`、`ui/chat/IllustrationDetail.kt`：蒙版状态可保存；确认框统一（N3、B17）。
 - `ui/settings/ServiceList.kt`：编辑草稿可保存，接入编辑壳（A7、N2）。
