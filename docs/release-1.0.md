@@ -996,3 +996,25 @@ App 自己重启（新 pid），重启后对话列表照旧：怪谈社 3 楼、
 修法只在 `ImageList.kt`：`PresetActionsSheet` 的「重命名」也按 `own` 置灰；`confirmName` 的 RENAME 在 `!own || name == style.name` 时直接返回，去掉 else 兜底，只走 `renameStyle`。内置预设改过任意设置会被 `PaintingSettings` 的即存 effect 落成同名自建项，那时重命名、删除自然可用，不需要给内置项另做一套改名机制。顺手删掉 CHANGELOG 里重复的一句「图库顶栏显示占用并可以清理孤立图片」。
 
 **验证**：800 条 JVM 单测 0 失败、`lintDebug` 0 error（10 条旧警告）。模拟器实测：选中未改动的内置「厚涂」，⋮ 面板里「重命名」「删除预设」两格 `enabled=false`、其余六格 `enabled=true`；切到自建「Trip」后两格都 `enabled=true`，重命名没被误伤。
+
+### 7.33 ⋮ 就地展开，预设菜单收口（2026-11-10 15:00–15:20）
+
+**用户反馈**：「我点的是三个点，请你从三个点那里展开呀，为什么也要做成下沉的抽屉，这类抽屉做的太多了」；「复制也放管理里面」「不要出现导出全部，只留导入，导出，删除」「删除要二次确认」「不要写危险操作这四个字」「不要纯抄别人的结构」；补充「另存为指的是我会换个名字存，不改之前的保存呀」。另要求全项目检查同类「点在上、结果从下冒出来」的交互。
+
+**改法（`ImageList.kt`）**：
+- 删掉 `PresetActionsSheet` / `ActionTile` / `SpacerTile` 和那一层 `BottomSheet`，⋮ 换成 `PresetActionsMenu`：`Box { IconAction(MoreVert); DropdownMenu(...) }`，菜单贴着锚点展开。项目里 `ChatScreen` 顶栏 ⋮、`Kit.kt` 的 `SheetTitle` / `RowMenu` 早就是这个范式，预设页此前是唯一例外。
+- 顶部「复制预设」图标撤掉，复制进菜单。8 项平铺、无分组标题，不照搬参考项目的「预设管理 / 导入与导出 / 危险操作」三组九宫格；只在删除前留一条分隔线并标红。
+- 「导出当前 / 导出全部」合成「导出」，只导当前这套：`export()` 不再接 `all`；`exportStyles` 底层仍能装多套，只是 UI 不再暴露。
+- 「另存为」改成真的不动之前：`saveStyle(style.copy(name = name))` 之后不再 `selectStyle(name)`，原预设内容、当前选中都不变；因为界面没变化，补一句极短回执「已存为 X」。新建仍切到新预设，重命名由 `renameStyle` 内部同步 selected。
+- 删除仍走 `Confirm`（`Kit.kt:383` 是 `AlertDialog`，本来就是居中二次确认，不是底部抽屉）。
+
+**全项目同类审计**（只读，未改动）：30 处 `BottomSheet` / `CappedSheet` 调用点里，「锚点在上方却从底部升起」的还有 5 处，按不直观程度：
+1. `ChatScreen.kt:367` 顶栏 ⋮「阅读排版」→ `ReadingSheet.kt:39`（4 个设置项，一屏完）；同一面板另有 `GeneralPanel.kt:184` 列表行入口。
+2. `CardLibraryScreen.kt:571` 世界书页首行「对话世界书」→ `ChatBookSheet.kt:94`「选一个对话」短列表。
+3. `CardLibraryScreen.kt:598` 世界书列表行 → `:634`「挂到哪些卡」勾选列表（多选，就地菜单点一项就关，不适合直接照搬）。
+4. `ChatScreen.kt:382` 顶栏 ⋮「用量」→ `RoundStats.kt:84` 一屏用量明细（另有 `ChatScreen.kt:499` 正文末尾 pill 这个天然底部入口）。
+5. `ServiceList.kt:276` → `:174` `VendorSheet`（底部抽屉里再叠一层短选择列表）。
+
+其余内容型（长表单 / 键盘输入 / 长列表 / 大图）和锚点本就在底部的，从底部出合理。第 1、2 处适合改成锚点就地展开或居中弹窗，第 3 处多选要另定交互；本轮按「先检查」只列清单、未动。
+
+**验证**：800 条 JVM 单测 0 失败、`lintDebug` 0 error（10 条旧警告）。模拟器实测：⋮ 点开后菜单从 y≈506 就地展开（⋮ 在 y≈385），8 项文案与启用态正确，无「导出全部」、无分组标题；另存为前 8 套、选中「Trip 副本 副本」，另存后 9 套、选中与页面顶部都仍是「Trip 副本 副本」；删除弹出居中「删除预设「…」？ / 取消 / 删除」确认框，取消后预设没少。

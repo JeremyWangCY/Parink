@@ -5,14 +5,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,9 +31,11 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -92,7 +93,6 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
         if (selected == null || presets.none { it.name == selected }) settings.selectStyle(presets.first().name)
     }
     val own = custom.any { it.name == style.name }
-    var actions by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf<NameAction?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var saveSignal by remember { mutableIntStateOf(0) }
@@ -119,9 +119,9 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
         }
     }
 
-    fun export(all: Boolean) {
-        exportText = settings.exportStyles(if (all) presets else listOf(style))
-        saver.launch(if (all) "gorp-绘画预设-全部.json" else "gorp-绘画预设-${style.name}.json")
+    fun export() {
+        exportText = settings.exportStyles(listOf(style))
+        saver.launch("gorp-绘画预设-${style.name}.json")
     }
 
     fun confirmName(action: NameAction, name: String) {
@@ -129,37 +129,41 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
         // 没落成自建项时「改名」只会多一份内容相同的副本，还会把卡里指向内置名的引用一起改掉。
         if (action == NameAction.RENAME && (!own || name == style.name)) { naming = null; return }
         when (action) {
-            NameAction.NEW -> settings.saveStyle(Illustrator.Style(name = name))
-            NameAction.SAVE_AS -> settings.saveStyle(style.copy(name = name))
+            NameAction.NEW -> {
+                settings.saveStyle(Illustrator.Style(name = name))
+                settings.selectStyle(name)
+            }
+            // 另存为只多一份：原来那套不改、当前选中的也不动，所以给一句回执免得以为没生效。
+            NameAction.SAVE_AS -> {
+                settings.saveStyle(style.copy(name = name))
+                Toast.makeText(context, "已存为 $name", Toast.LENGTH_SHORT).show()
+            }
             NameAction.RENAME -> {
                 settings.renameStyle(style.name, name)
                 setups.renameImageStyle(style.name, name)
             }
         }
-        settings.selectStyle(name)
         naming = null
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Row(Modifier.padding(start = 20.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             PresetPicker(style.name, presets.map { it.name }, Modifier.weight(1f)) { settings.selectStyle(it) }
-            IconAction(Icons.Outlined.ContentCopy, "复制预设", onClick = { settings.selectStyle(duplicate(settings, style)) })
-            IconAction(Icons.Filled.MoreVert, "预设操作", onClick = { actions = true })
+            PresetActionsMenu(
+                own = own,
+                onSave = { saveSignal++; Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show() },
+                onNew = { naming = NameAction.NEW },
+                onCopy = { settings.selectStyle(duplicate(settings, style)) },
+                onSaveAs = { naming = NameAction.SAVE_AS },
+                onRename = { naming = NameAction.RENAME },
+                onImport = { opener.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                onExport = { export() },
+                onDelete = { confirmDelete = true },
+            )
         }
         PaintingSettings(settings, models, style, onOpenModels, saveSignal = saveSignal)
     }
 
-    if (actions) PresetActionsSheet(
-        name = style.name, own = own, onDismiss = { actions = false },
-        onSave = { saveSignal++; Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show(); actions = false },
-        onNew = { naming = NameAction.NEW; actions = false },
-        onSaveAs = { naming = NameAction.SAVE_AS; actions = false },
-        onRename = { naming = NameAction.RENAME; actions = false },
-        onExportCurrent = { export(false); actions = false },
-        onExportAll = { export(true); actions = false },
-        onImport = { opener.launch(arrayOf("application/json", "text/plain", "application/octet-stream")); actions = false },
-        onDelete = { confirmDelete = true; actions = false },
-    )
     naming?.let { action ->
         val taken = presets.map { it.name }.toSet()
         val initial = when (action) {
@@ -542,72 +546,51 @@ private fun freshName(stem: String, taken: Set<String>): String {
     return name
 }
 
-/** 预设操作：一屏里放完新建 / 改名 / 存副本 / 导入导出 / 删除，不往绘画设置页上堆行。 */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** 点的是顶上这枚 ⋮，菜单就贴着它展开，不另外从屏幕底下升一层抽屉。 */
 @Composable
-private fun PresetActionsSheet(
-    name: String,
+private fun PresetActionsMenu(
     own: Boolean,
-    onDismiss: () -> Unit,
     onSave: () -> Unit,
     onNew: () -> Unit,
+    onCopy: () -> Unit,
     onSaveAs: () -> Unit,
     onRename: () -> Unit,
-    onExportCurrent: () -> Unit,
-    onExportAll: () -> Unit,
     onImport: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val tones = LocalTones.current
-    BottomSheet(onDismiss = onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
-            SheetTitle("预设操作", name, emptyList())
-            Text("预设管理", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionTile("保存", Icons.Outlined.Save, onSave)
-                ActionTile("新建", Icons.Outlined.Add, onNew)
-                ActionTile("另存为", Icons.Outlined.ContentCopy, onSaveAs)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                ActionTile("重命名", Icons.Outlined.Edit, onRename, enabled = own)
-                SpacerTile()
-                SpacerTile()
-            }
-            Text("导入与导出", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionTile("导出当前", Icons.Outlined.FileUpload, onExportCurrent)
-                ActionTile("导出全部", Icons.Outlined.FileUpload, onExportAll)
-                ActionTile("导入", Icons.Outlined.FileDownload, onImport)
-            }
-            Text("危险操作", style = MaterialTheme.typography.labelSmall, color = tones.faint, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionTile("删除预设", Icons.Outlined.Delete, onDelete, danger = true, enabled = own)
-                SpacerTile()
-                SpacerTile()
-            }
-            Box(Modifier.height(16.dp))
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconAction(Icons.Filled.MoreVert, "预设操作", onClick = { open = true })
+        DropdownMenu(open, { open = false }, shape = Radius.md) {
+            MenuEntry("保存", Icons.Outlined.Save) { open = false; onSave() }
+            MenuEntry("新建", Icons.Outlined.Add) { open = false; onNew() }
+            MenuEntry("复制", Icons.Outlined.ContentCopy) { open = false; onCopy() }
+            MenuEntry("另存为", Icons.Outlined.SaveAs) { open = false; onSaveAs() }
+            MenuEntry("重命名", Icons.Outlined.Edit, enabled = own) { open = false; onRename() }
+            MenuEntry("导入", Icons.Outlined.FileDownload) { open = false; onImport() }
+            MenuEntry("导出", Icons.Outlined.FileUpload) { open = false; onExport() }
+            HorizontalDivider()
+            MenuEntry("删除", Icons.Outlined.Delete, danger = true, enabled = own) { open = false; onDelete() }
         }
     }
 }
 
 @Composable
-private fun RowScope.ActionTile(label: String, icon: ImageVector, onClick: () -> Unit, danger: Boolean = false, enabled: Boolean = true) {
-    val tones = LocalTones.current
-    val tint = if (!enabled) tones.faint else if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    Column(
-        Modifier.weight(1f).height(68.dp).clip(Radius.sm)
-            .background(if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f) else tones.raised)
-            .clickable(enabled, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
-    }
+private fun MenuEntry(
+    label: String,
+    icon: ImageVector,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        enabled = enabled,
+        onClick = onClick,
+    )
 }
-
-@Composable
-private fun RowScope.SpacerTile() = Box(Modifier.weight(1f).height(68.dp))
 
 /** 新建 / 另存为 / 重命名共用的命名框；重名时确定键不可点，不静默覆盖别的预设。 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
