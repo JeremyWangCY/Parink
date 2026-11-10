@@ -11,7 +11,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Slider
 import kotlin.math.roundToInt
@@ -56,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,18 +97,17 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSettings: (() -> Unit)? = null) {
-    var bench by remember { mutableStateOf(false) }
-    var staging by remember { mutableStateOf(false) }
-    var sizing by remember { mutableStateOf(false) }
+    var bench by rememberSaveable { mutableStateOf(false) }
+    var staging by rememberSaveable { mutableStateOf(false) }
+    var sizing by rememberSaveable { mutableStateOf(false) }
     var editingStyle by remember { mutableStateOf<Illustrator.Style?>(null) }
     val app = LocalContext.current.applicationContext as GoRPApp
     val scope = rememberCoroutineScope()
-    val revision by app.setups.revision.collectAsStateWithLifecycle()
     val installed by app.plugins.store.all.collectAsStateWithLifecycle()
     val webPlugin = installed.any { it.manifest.id == dev.gorp.app.plugin.Builtins.WEB.id && it.enabled }
-    val profileRevision by app.profiles.revision.collectAsStateWithLifecycle()
-    val setup = remember(cardId, revision) { app.setups.get(cardId) }
-    val profile = remember(cardId, profileRevision) { app.profiles.get(cardId) }
+    // 读走订阅（首读在 IO 线程），写走挂起的 update：点击回调里不碰文件。
+    val setup by app.setups.observe(cardId).collectAsStateWithLifecycle(app.setups.peek(cardId) ?: CardSetups.Setup())
+    val profile by app.profiles.observe(cardId).collectAsStateWithLifecycle(app.profiles.peek(cardId)?.value)
     val presetNames by app.presets.all.collectAsStateWithLifecycle()
     val defaultPreset by app.presets.active.collectAsStateWithLifecycle()
     val models by app.settings.profiles.collectAsStateWithLifecycle()
@@ -117,11 +116,13 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val customStyles by app.images.styles.collectAsStateWithLifecycle()
     val scriptNames by app.scripts.names.collectAsStateWithLifecycle()
     val skillList by app.skills.all.collectAsStateWithLifecycle()
-    fun save(next: CardSetups.Setup) = app.setups.put(cardId, next)
+    /** 在最新的设置上改：读改写在 IO 线程一步做完，不会用旧快照盖掉别处刚写的。 */
+    fun save(change: (CardSetups.Setup) -> CardSetups.Setup) { scope.launch { app.setups.update(cardId, change) } }
+    fun saveProfile(change: (CardProfiles.Profile) -> CardProfiles.Profile) { scope.launch { app.profiles.update(cardId, change) } }
     // 检定没选过时显示按卡和预设猜的默认值，点了才写进设置。
     // lint 的 ProduceStateDoesNotAssignValue 在这里是误报（lambda 里确实赋了 value），下面几处同理。
     @Suppress("ProduceStateDoesNotAssignValue")
-    val checks by produceState(setup.checks ?: false, cardId, revision) { value = setup.checks ?: app.chats.checksOn(cardId) }
+    val checks by produceState(setup.checks ?: false, cardId, setup.checks) { value = setup.checks ?: app.chats.checksOn(cardId) }
 
     val writer = app.settings.resolve(setup.write.model)
     val modelChoices = models.map { it.id to it.label }
@@ -137,7 +138,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 StepperRow(
                     "原文", "${setup.window} 轮",
                     canMinus = setup.window > CardSetups.WINDOWS.first, canPlus = setup.window < CardSetups.WINDOWS.last,
-                    onMinus = { save(setup.copy(window = setup.window - 1)) }, onPlus = { save(setup.copy(window = setup.window + 1)) },
+                    onMinus = { save { it.copy(window = it.window - 1) } }, onPlus = { save { it.copy(window = it.window + 1) } },
                 )
                 // 跟随初始化的推荐值；「改造版」关掉时推荐值不生效，显示也不该是它。
                 NavRow("篇幅", (setup.words ?: profile?.takeIf { setup.profile }?.words)?.label ?: "不限") { sizing = true }
@@ -150,28 +151,28 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                         add("" to "不填表")
                         addAll(sheetNames.map { it to it })
                     },
-                ) { save(setup.copy(sheets = it.takeUnless { it == "改造" })) }
+                ) { choice -> save { it.copy(sheets = choice.takeUnless { c -> c == "改造" }) } }
             }
 
             Group {
-                SwitchRow("查资料", setup.tools, first = true) { save(setup.copy(tools = it, web = if (webPlugin) setup.web && it else setup.web)) }
+                SwitchRow("查资料", setup.tools, first = true) { on -> save { it.copy(tools = on, web = if (webPlugin) it.web && on else it.web) } }
                 // 联网插件关着时不显示：卡上原来的值留着，插件打开后照旧生效。
-                if (webPlugin) SwitchRow("联网", setup.web) { save(setup.copy(web = it, tools = it || setup.tools)) }
-                SwitchRow("检定", checks) { save(setup.copy(checks = it)) }
-                SwitchRow("世界书按原位置", setup.worldLegacy) { save(setup.copy(worldLegacy = it)) }
-                SwitchRow("世界书按变量条件激活", setup.worldConditions) { save(setup.copy(worldConditions = it)) }
+                if (webPlugin) SwitchRow("联网", setup.web) { on -> save { it.copy(web = on, tools = on || it.tools) } }
+                SwitchRow("检定", checks) { on -> save { it.copy(checks = on) } }
+                SwitchRow("世界书按原位置", setup.worldLegacy) { on -> save { it.copy(worldLegacy = on) } }
+                SwitchRow("世界书按变量条件激活", setup.worldConditions) { on -> save { it.copy(worldConditions = on) } }
                 ValueRow(
                     "人称", setup.person,
                     listOf<Pair<CardSetups.Person?, String>>(null to (profile?.tune?.person?.let { "默认（${it.label}）" } ?: "不指定")) + CardSetups.Person.entries.map { it to it.label },
-                ) { save(setup.copy(person = it)) }
+                ) { person -> save { it.copy(person = person) } }
                 // 初始化优化过的正文预设：文风和互斥组各一行，切换时对应正则跟着开关。
                 profile?.tune?.takeIf { setup.profile }?.let { tune ->
-                    fun tuned(next: PresetTune) = app.profiles.put(cardId, profile.copy(tune = next))
+                    fun tuned(change: (PresetTune) -> PresetTune) = saveProfile { p -> p.tune?.let { p.copy(tune = change(it)) } ?: p }
                     if (tune.styles.size > 1) ValueRow("文风", tune.styles.firstOrNull { tune.entries[it] == true }, tune.styles.map { it to (presetItemName(app, setup, it)) }) { id ->
-                        id?.let { tuned(tune.chooseStyle(it)) }
+                        id?.let { style -> tuned { it.chooseStyle(style) } }
                     }
                     tune.groups.forEach { group ->
-                        ValueRow(group.name, group.chosen, group.options.map { it.entry to it.label }) { tuned(tune.choose(group.name, it)) }
+                        ValueRow(group.name, group.chosen, group.options.map { it.entry to it.label }) { option -> tuned { it.choose(group.name, option) } }
                     }
                 }
                 ValueRow(
@@ -179,16 +180,16 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     setup.script?.takeIf { it in scriptNames },
                     listOf<Pair<String?, String>>(null to if (scriptNames.isEmpty()) "无" else "自由游玩") + scriptNames.map { it to it },
                     enabled = scriptNames.isNotEmpty(),
-                ) { save(setup.copy(script = it)) }
+                ) { script -> save { it.copy(script = script) } }
                 if (setup.script != null) StepperRow(
                     "每步", "${setup.scriptStep} 字",
                     canMinus = setup.scriptStep > StoryScripts.STEPS.first, canPlus = setup.scriptStep < StoryScripts.STEPS.last,
-                    onMinus = { save(setup.copy(scriptStep = setup.scriptStep - 500)) }, onPlus = { save(setup.copy(scriptStep = setup.scriptStep + 500)) },
+                    onMinus = { save { it.copy(scriptStep = it.scriptStep - 500) } }, onPlus = { save { it.copy(scriptStep = it.scriptStep + 500) } },
                 )
             }
 
             Group {
-                SwitchRow("插图", setup.image, first = true) { save(setup.copy(image = it)) }
+                SwitchRow("插图", setup.image, first = true) { on -> save { it.copy(image = on) } }
                 AnimatedVisibility(setup.image, enter = FoldIn, exit = FoldOut) {
                     // 预设连着生图模型、尺寸、分镜模型、种子、间隔，右边的设置键直接进这套预设的绘画设置。
                     val presets = Illustrator.Styles.all(customStyles)
@@ -196,7 +197,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     PresetRow(
                         current.name,
                         presets.map { it.name },
-                        onPick = { save(setup.copy(imageStyle = it)) },
+                        onPick = { name -> save { it.copy(imageStyle = name) } },
                         onSettings = { editingStyle = current },
                     )
                 }
@@ -208,13 +209,13 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 else {
                     // 开关连带已有对话的首楼：开了换成改造后的开场白，关了恢复原文，首楼变量快照一起重算。
                     SwitchRow("改造版", setup.profile, first = true) { on ->
-                        save(setup.copy(profile = on))
+                        save { it.copy(profile = on) }
                         scope.launch { app.workbench.switchProfile(cardId, on) }
                     }
-                    NavRow("工作台", shortModel(profile.model)) { bench = true }
+                    NavRow("工作台", shortModel(profile?.model.orEmpty())) { bench = true }
                     // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
-                    profile.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
-                        NavRow("更新建议表规则", "写进填表规则") { app.profiles.put(cardId, profile.copy(sheets = dev.gorp.app.chat.Checks.prepare(sheets))) }
+                    profile?.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
+                        NavRow("更新建议表规则", "写进填表规则") { saveProfile { p -> p.sheets?.let { p.copy(sheets = dev.gorp.app.chat.Checks.prepare(it)) } ?: p } }
                     }
                 }
             }
@@ -226,12 +227,13 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     if (bench) WorkbenchSheet(cardId) { bench = false }
     if (staging) StagesSheet(
         setup, mvu, skillList, app, profile,
-        onGuide = { next -> app.profiles.put(cardId, next) },
+        // 没初始化过的卡第一次写要求是新建档案，没法用 update（它只改已有的），在 IO 线程直接存。
+        onGuide = { next -> scope.launch { withContext(Dispatchers.IO) { app.profiles.put(cardId, next) } } },
         (listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + modelChoices) to
             (listOf<Pair<String?, String>>(null to "默认（${defaultPreset?.name ?: "不用预设"}）", "" to "不用预设") + presetChoices),
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
         onDismiss = { staging = false },
-    ) { save(it) }
+    ) { change -> save(change) }
     // 卡里只选预设，点齿轮改这一套：改哪存哪，内置的改完另存一份同名的。
     editingStyle?.let { style ->
         val own = app.images.styles.value.any { it.name == style.name }
@@ -244,12 +246,13 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                             listOfNotNull(
                                 MenuItem("复制预设") {
                                     val name = duplicate(app.images, style)
-                                    save(app.setups.get(cardId).copy(imageStyle = name))
+                                    save { it.copy(imageStyle = name) }
                                     editingStyle = app.images.styles.value.firstOrNull { it.name == name }
                                 },
                                 if (own) MenuItem("删除预设", danger = true) {
                                     app.images.deleteStyle(style.name)
-                                    save(app.setups.get(cardId).copy(imageStyle = null))
+                                    // 别的卡选过这套也一起改回默认；逐张读写放在 IO 线程。
+                                    scope.launch { app.setups.renameImageStyleAsync(style.name, null) }
                                     editingStyle = null
                                 } else null,
                             ),
@@ -263,7 +266,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             }
         }
     }
-    if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { save(app.setups.get(cardId).copy(words = it)) }
+    if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { words -> save { it.copy(words = words) } }
 }
 
 /** 每轮正文的字数区间：上下限各填一个数，或点一个常用区间；不填就是不限。 */
@@ -271,12 +274,13 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
 @Composable
 private fun WordsSheet(saved: CardSetups.Words?, recommended: CardSetups.Words?, onDismiss: () -> Unit, onSave: (CardSetups.Words?) -> Unit) {
     val start = saved ?: recommended
-    var min by remember { mutableStateOf(start?.min?.toString().orEmpty()) }
-    var max by remember { mutableStateOf(start?.max?.toString().orEmpty()) }
+    var min by rememberSaveable { mutableStateOf(start?.min?.toString().orEmpty()) }
+    var max by rememberSaveable { mutableStateOf(start?.max?.toString().orEmpty()) }
     val low = min.toIntOrNull()
     val high = max.toIntOrNull()
     fun pick(words: CardSetups.Words) { min = words.min.toString(); max = words.max.toString() }
-    BottomSheet(onDismiss = onDismiss) {
+    val dirty = min != start?.min?.toString().orEmpty() || max != start?.max?.toString().orEmpty()
+    EditSheet(dirty = dirty, onDismiss = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -321,22 +325,22 @@ private fun StagesSheet(
     write: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     other: Pair<List<Pair<String?, String>>, List<Pair<String?, String>>>,
     onDismiss: () -> Unit,
-    save: (CardSetups.Setup) -> Unit,
+    save: ((CardSetups.Setup) -> CardSetups.Setup) -> Unit,
 ) {
     // 没初始化过的卡也能直接写：保存时新建一份只有阶段要求的改造结果。
     val base = profile ?: CardProfiles.Profile(model = "手写")
     fun guide(change: (CardProfiles.Profile) -> CardProfiles.Profile) = onGuide(change(base).let { if (profile == null) it.copy(createdAt = System.currentTimeMillis()) else it })
     BottomSheet(onDismiss = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            StageRow("正文", StagePresets.WRITE, setup.write, null, write, skills, app, Guide(base.write, null) { text -> guide { it.copy(write = text) } }) { save(setup.copy(write = it)) }
+            StageRow("正文", StagePresets.WRITE, setup.write, null, write, skills, app, Guide(base.write, null) { text -> guide { it.copy(write = text) } }) { stage -> save { it.copy(write = stage) } }
             StageRow("评审", StagePresets.REVIEW, setup.review, setup.review.enabled, other, skills, app, Guide(base.reviewGuide, Review.SYSTEM + "\n\n" + Review.RULES) { text -> guide { it.copy(reviewGuide = text) } }) {
-                save(setup.copy(review = it))
+                save { s -> s.copy(review = it) }
             }
-            StageRow("构思", StagePresets.PLAN, setup.plan, setup.plan.enabled, other, skills, app, Guide(base.plan, Stages.PLAN) { text -> guide { it.copy(plan = text) } }) { save(setup.copy(plan = it)) }
+            StageRow("构思", StagePresets.PLAN, setup.plan, setup.plan.enabled, other, skills, app, Guide(base.plan, Stages.PLAN) { text -> guide { it.copy(plan = text) } }) { stage -> save { it.copy(plan = stage) } }
             StageRow(if (mvu) "填表·变量" else "填表", StagePresets.UPDATE, setup.update, setup.update.enabled, other, skills, app, Guide(base.update, Stages.UPDATE) { text -> guide { it.copy(update = text) } }) {
-                save(setup.copy(update = it))
+                save { s -> s.copy(update = it) }
             }
-            StageRow("总结", StagePresets.SUMMARY, setup.summary, setup.summary.enabled, other, skills, app, Guide(base.summary, Stages.SUMMARY) { text -> guide { it.copy(summary = text) } }) { save(setup.copy(summary = it)) }
+            StageRow("总结", StagePresets.SUMMARY, setup.summary, setup.summary.enabled, other, skills, app, Guide(base.summary, Stages.SUMMARY) { text -> guide { it.copy(summary = text) } }) { stage -> save { it.copy(summary = stage) } }
         }
     }
 }
@@ -385,12 +389,11 @@ private fun residentTokens(on: List<StagePresets.Entry>, guide: Guide, stage: Ca
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(guide.text) }
+    var text by rememberSaveable { mutableStateOf(guide.text) }
     var showBase by remember { mutableStateOf(false) }
-    var discarding by remember { mutableStateOf(false) }
     val dirty = text != guide.text
-    // 十行起步的正文，点一下遮罩或往下一滑就丢稿太狠：改脏了先问一句再关。
-    BottomSheet(onDismiss = { if (dirty) discarding = true else onDismiss() }) {
+    // 十行起步的正文，点一下遮罩或往下一滑就丢稿太狠：改脏了先问一句再关（编辑壳统一拦）。
+    EditSheet(dirty = dirty, onDismiss = onDismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -406,14 +409,6 @@ private fun GuideEditor(guide: Guide, onDismiss: () -> Unit) {
             FilledField(text, { text = it }, label = { Text("本卡要求") }, minLines = 10, maxLines = 24, textStyle = MaterialTheme.typography.bodySmall)
             SheetActions(onDismiss = onDismiss, saveEnabled = dirty, onSave = { guide.onSave(text.trim()); onDismiss() })
         }
-    }
-    if (discarding) {
-        AlertDialog(
-            onDismissRequest = { discarding = false },
-            title = { Text("放弃修改？") },
-            confirmButton = { TextButton(onClick = { discarding = false; onDismiss() }) { Text("放弃", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { discarding = false }) { Text("继续编辑") } },
-        )
     }
 }
 
@@ -433,7 +428,7 @@ private fun StagePresetSheet(
     onDismiss: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<StagePresets.Entry?>(null) }
-    var guiding by remember { mutableStateOf(false) }
+    var guiding by rememberSaveable { mutableStateOf(false) }
     var showBase by remember { mutableStateOf(false) }
     val chosen = stage.skills
     BottomSheet(onDismiss = onDismiss) {

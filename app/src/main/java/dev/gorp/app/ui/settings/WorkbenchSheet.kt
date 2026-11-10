@@ -2,6 +2,12 @@ package dev.gorp.app.ui.settings
 
 import dev.gorp.app.Format
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -42,6 +48,7 @@ import dev.gorp.app.chat.Workbench
 import dev.gorp.app.chat.Workbench.Step
 import dev.gorp.app.data.card.CardProfiles
 import dev.gorp.app.data.card.CardProfiles.Spent
+import dev.gorp.app.data.card.CardSetups
 import dev.gorp.app.data.card.CharacterCard
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.ui.theme.FoldIn
@@ -72,11 +79,10 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     // 联网入口跟着插件页的总闸走：插件里没开「联网搜索」，这里就不给这个按钮（和输入框的图标同一个规矩）。
     val installed by app.plugins.store.all.collectAsStateWithLifecycle()
     val webOpen = installed.any { it.manifest.id == dev.gorp.app.plugin.Builtins.WEB.id && it.enabled }
-    val revision by app.profiles.revision.collectAsStateWithLifecycle()
     LaunchedEffect(cardId) { withContext(Dispatchers.IO) { bench.load(cardId) } }
     val status = statuses[cardId] ?: Workbench.Status()
     val run = progress[cardId]
-    val profile = remember(revision) { app.profiles.get(cardId) }
+    val profile by app.profiles.observe(cardId).collectAsStateWithLifecycle(app.profiles.peek(cardId)?.value)
     // 标题带卡名：几张卡的面板长得一样，不写卡名容易点错了卡还不知道。
     @Suppress("ProduceStateDoesNotAssignValue") // 误报：lambda 里确实赋了 value
     val cardName by produceState<String?>(null, cardId) { value = withContext(Dispatchers.IO) { runCatching { app.cards.load(cardId).name }.getOrNull() } }
@@ -205,15 +211,16 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
 
     diffing?.let { at ->
         val custom = customs.getOrNull(at)
-        if (custom == null || profile == null) diffing = null
+        val current = profile
+        if (custom == null || current == null) diffing = null
         else {
             // 改造后的样子 = 下一次改造前存下的，最新一次就是现在的。
             val next = customs.getOrNull(at + 1)
             CustomDiff(
                 custom,
-                afterBook = next?.let { it.beforeBook } ?: profile.book,
-                afterPlan = next?.beforePlan ?: profile.plan,
-                afterWrite = next?.beforeWrite ?: profile.write,
+                afterBook = next?.let { it.beforeBook } ?: current.book,
+                afterPlan = next?.beforePlan ?: current.plan,
+                afterWrite = next?.beforeWrite ?: current.write,
             ) { diffing = null }
         }
     }
@@ -222,7 +229,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     if (shown != null && run != null) StepOutput(
         cardId, run, profile, shown, viewable.ifEmpty { listOf(shown) },
         editable = !status.running,
-        onSave = { app.profiles.put(cardId, it) },
+        onSave = { step, values -> scope.launch { app.profiles.update(cardId) { apply(it, step, values) } } },
     ) { viewing = null }
 }
 
@@ -277,7 +284,7 @@ private fun errorOf(run: Workbench.Run, step: Step): String? =
 @Composable
 private fun StepOutput(
     cardId: String, run: Workbench.Run, profile: CardProfiles.Profile?, first: Step, steps: List<Step>, editable: Boolean,
-    onSave: (CardProfiles.Profile) -> Unit, onDismiss: () -> Unit,
+    onSave: (Step, List<String>) -> Unit, onDismiss: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as GoRPApp
     val clipboard = LocalClipboardManager.current
@@ -309,7 +316,7 @@ private fun StepOutput(
                 PrimaryAction("关闭", onClick = onDismiss)
             } else {
                 SecondaryAction("取消") { draft = null }
-                PrimaryAction("保存") { profile?.let { onSave(apply(it, step, values)) }; draft = null }
+                PrimaryAction("保存") { if (profile != null) onSave(step, values); draft = null }
             }
         },
     ) { shown ->
@@ -560,15 +567,15 @@ private fun ChatPresetPick(cardId: String, enabled: Boolean) {
     val app = LocalContext.current.applicationContext as GoRPApp
     val names by app.presets.all.collectAsStateWithLifecycle()
     val active by app.presets.active.collectAsStateWithLifecycle()
-    val revision by app.setups.revision.collectAsStateWithLifecycle()
-    val setup = remember(cardId, revision) { app.setups.get(cardId) }
+    val setup by app.setups.observe(cardId).collectAsStateWithLifecycle(app.setups.peek(cardId) ?: CardSetups.Setup())
+    val scope = rememberCoroutineScope()
     // 选「不用」是明确的选择，不能当成没选；只有「跟设置」而又没有全局预设时才没东西可用。
     val none = setup.write.preset == null && active == null
     Pick(
         setup.write.preset,
         listOf<Pair<String?, String>>(null to "聊天预设：跟设置（${active?.name ?: "没有"}）", "" to "聊天预设：不用") + names.map { it to "聊天预设：$it" },
         Modifier.fillMaxWidth(), enabled,
-    ) { app.setups.put(cardId, setup.copy(write = setup.write.copy(preset = it))) }
+    ) { preset -> scope.launch { app.setups.update(cardId) { it.copy(write = it.write.copy(preset = preset)) } } }
     // 提示不是错误：没有预设也能初始化，只是正文按内置提示词写。
     if (none) Text("还没有聊天预设，正文按内置提示词写", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint)
 }
@@ -576,24 +583,26 @@ private fun ChatPresetPick(cardId: String, enabled: Boolean) {
 @Composable
 private fun PresetEditor(old: String?, names: List<String>, onDismiss: () -> Unit) {
     val bench = (LocalContext.current.applicationContext as GoRPApp).workbench
-    var name by remember { mutableStateOf(old.orEmpty()) }
-    var text by remember { mutableStateOf(old?.let(bench::presetText).orEmpty()) }
+    val saved = remember(old) { old?.let(bench::presetText).orEmpty() }
+    var name by rememberSaveable { mutableStateOf(old.orEmpty()) }
+    var text by rememberSaveable { mutableStateOf(saved) }
+    var deleting by remember { mutableStateOf(false) }
     val trimmed = name.trim()
     val valid = trimmed.isNotEmpty() && trimmed.none { it in "/\\:*?\"<>|" } && (trimmed == old || trimmed !in names)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        text = {
-            DialogBody {
-                FilledField(name, { name = it }, placeholder = { Text("预设名") }, singleLine = true)
-                FilledField(text, { text = it }, placeholder = { Text(PRESET_HINT) }, minLines = 6, maxLines = 12, textStyle = MaterialTheme.typography.bodyMedium)
-            }
-        },
-        confirmButton = { TextButton(onClick = { bench.savePreset(old, trimmed, text); onDismiss() }, enabled = valid) { Text("保存") } },
-        dismissButton = {
-            if (old != null) TextButton(onClick = { bench.deletePreset(old); onDismiss() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            else TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+    // 多行要求，点到外面就丢稿太狠：走编辑壳，改过先问。
+    EditSheet(dirty = name != old.orEmpty() || text != saved, onDismiss = onDismiss) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(SheetPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledField(name, { name = it }, placeholder = { Text("预设名") }, singleLine = true)
+            FilledField(text, { text = it }, placeholder = { Text(PRESET_HINT) }, minLines = 6, maxLines = 12, textStyle = MaterialTheme.typography.bodyMedium)
+            SheetActions(
+                onDismiss = onDismiss,
+                saveEnabled = valid,
+                onSave = { bench.savePreset(old, trimmed, text); onDismiss() },
+                onDelete = old?.let { { deleting = true } },
+            )
+        }
+    }
+    if (deleting && old != null) Confirm("删除工作台预设「$old」？", onConfirm = { bench.deletePreset(old); onDismiss() }, onDismiss = { deleting = false })
 }
 
 private const val NEW_PRESET = "\u0000new"
