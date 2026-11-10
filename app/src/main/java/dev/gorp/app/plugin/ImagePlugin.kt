@@ -45,11 +45,17 @@ class ImagePlugin(
     /** 这张卡用的绘画预设。 */
     private fun styleOf(setup: CardSetups.Setup): Illustrator.Style = Illustrator.Styles.resolve(setup.imageStyle, images.styles.value)
 
-    /** 这次出图用哪个配置：预设里选的生图模型，没选跟随默认；预设里填了尺寸就覆盖模型自带的。 */
+    /**
+     * 这次出图用哪个配置：预设里选的生图模型，没选跟随默认；尺寸和步数 / CFG / 采样器 / 质量词 / 负面预设
+     * 也都按预设来——预设就是这一套画法的全部参数，只有连接信息（地址、Key）留在模型页。
+     */
     private fun configOf(setup: CardSetups.Setup): ImageConfig {
         val style = styleOf(setup)
         val config = images.resolve(style.configId ?: setup.imageProfile)
-        return if (style.size.isBlank()) config else config.copy(size = style.size)
+        return config.copy(
+            size = style.size.ifBlank { config.size },
+            tuning = config.tuning.copy(steps = style.steps, cfg = style.cfg, sampler = style.sampler, quality = style.quality, uc = style.uc),
+        )
     }
 
     /** 写提示词的分镜模型：预设里选过就用，没选跟卡里正文的模型。 */

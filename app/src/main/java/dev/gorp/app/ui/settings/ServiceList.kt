@@ -62,7 +62,6 @@ import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageClient
 import dev.gorp.app.data.image.NovelAi
-import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.llm.ModelCatalog
 import dev.gorp.app.data.llm.ModelKind
 import dev.gorp.app.data.llm.Probe
@@ -220,7 +219,6 @@ private fun ModelEditor(
     var intervalText by remember { mutableStateOf(model.tuning.interval.takeIf { it > 0 }?.toString().orEmpty()) }
     var anlas by remember { mutableStateOf<String?>(null) }
     var anlasLoading by remember { mutableStateOf(false) }
-    var cfgText by remember { mutableStateOf(model.tuning.cfg.takeIf { it > 0 }?.toString().orEmpty()) }
     val extra = remember { mutableStateListOf<String>() }
     var showKey by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
@@ -386,8 +384,6 @@ private fun ModelEditor(
                         if (api == ImageApi.OPENAI) Field("风格", model.style, { model = model.copy(style = it) }, placeholder = "留空或 vivid / natural")
                         if (api == ImageApi.NOVELAI) {
                             Panel {
-                                SwitchRow("质量词", model.tuning.quality, first = true) { model = model.copy(tuning = model.tuning.copy(quality = it)) }
-                                SegmentRow("负面预设", model.tuning.uc, NaiUc.entries.map { it to it.label }) { model = model.copy(tuning = model.tuning.copy(uc = it)) }
                                 GroupRow(
                                     "剩余 Anlas",
                                     subtitle = anlas ?: "点右边刷新",
@@ -416,28 +412,6 @@ private fun ModelEditor(
                                     model = model.copy(tuning = model.tuning.copy(interval = intervalText.toIntOrNull()?.coerceAtMost(NovelAi.MAX_INTERVAL) ?: 0))
                                 },
                                 KeyboardType.Number, placeholder = NovelAi.DEFAULT_INTERVAL.toString(),
-                            )
-                        }
-                        if (api == ImageApi.NOVELAI || api == ImageApi.SD_WEBUI || api == ImageApi.COMFYUI) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Field(
-                                    "步数", model.tuning.steps.takeIf { it > 0 }?.toString().orEmpty(),
-                                    { text -> model = model.copy(tuning = model.tuning.copy(steps = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0)) },
-                                    KeyboardType.Number, Modifier.weight(1f), placeholder = "28",
-                                )
-                                Field(
-                                    "CFG", cfgText,
-                                    { text -> cfgText = text.filter { it.isDigit() || it == '.' }.take(5); model = model.copy(tuning = model.tuning.copy(cfg = cfgText.toDoubleOrNull() ?: 0.0)) },
-                                    KeyboardType.Decimal, Modifier.weight(1f), placeholder = if (api == ImageApi.NOVELAI) "5" else "7",
-                                )
-                            }
-                            Field(
-                                "采样器", model.tuning.sampler, { model = model.copy(tuning = model.tuning.copy(sampler = it.trim())) },
-                                placeholder = when (api) {
-                                    ImageApi.NOVELAI -> "k_euler_ancestral"
-                                    ImageApi.COMFYUI -> "euler_ancestral"
-                                    else -> "DPM++ 2M"
-                                },
                             )
                         }
                         if (vendor.image == ImageApi.COMFYUI) {

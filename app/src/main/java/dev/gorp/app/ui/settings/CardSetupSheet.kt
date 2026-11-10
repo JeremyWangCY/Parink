@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.toMutableStateList
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.GoRPApp
@@ -113,7 +114,6 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     val models by app.settings.profiles.collectAsStateWithLifecycle()
     val sheetNames by app.sheets.all.collectAsStateWithLifecycle()
     val defaultSheets by app.sheets.active.collectAsStateWithLifecycle()
-    val imageProfiles by app.images.profiles.collectAsStateWithLifecycle()
     val customStyles by app.images.styles.collectAsStateWithLifecycle()
     val scriptNames by app.scripts.names.collectAsStateWithLifecycle()
     val skillList by app.skills.all.collectAsStateWithLifecycle()
@@ -232,37 +232,36 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
         onDismiss = { staging = false },
     ) { save(it) }
-    // 卡里只选预设，改内容还是在同一个编辑器里改；内置的改完会另存一份同名的。
+    // 卡里只选预设，点齿轮改这一套：改哪存哪，内置的改完另存一份同名的。
     editingStyle?.let { style ->
         val own = app.images.styles.value.any { it.name == style.name }
-        StyleEditor(
-            style,
-            imageProfiles,
-            app.images.config.takeIf { imageProfiles.isNotEmpty() },
-            models.map { it.id to it.label },
-            onOpenModels = { onAllSettings?.invoke() },
-            onDismiss = { editingStyle = null },
-            onSave = { next ->
-                app.images.saveStyle(next, style.name.takeIf { own })
-                // 改过名就把这张卡指到新名字，不然还按旧名字找。
-                if (next.name != style.name) save(app.setups.get(cardId).copy(imageStyle = next.name))
-                editingStyle = null
-            },
-            onCopy = { copy ->
-                val base = copy.name.trim().ifBlank { "绘画预设" }
-                var name = "$base 副本"
-                var index = 2
-                while (Illustrator.Styles.all(app.images.styles.value).any { it.name == name }) name = "$base 副本 $index++"
-                app.images.saveStyle(copy.copy(name = name))
-                save(app.setups.get(cardId).copy(imageStyle = name))
-                editingStyle = null
-            },
-            onDelete = if (own) ({
-                app.images.deleteStyle(style.name)
-                save(app.setups.get(cardId).copy(imageStyle = null))
-                editingStyle = null
-            }) else null,
-        )
+        BottomSheet(onDismiss = { editingStyle = null }) {
+            Column(Modifier.imePadding()) {
+                Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SheetTitle(
+                            "绘画设置", style.name,
+                            listOfNotNull(
+                                MenuItem("复制预设") {
+                                    val name = duplicate(app.images, style)
+                                    save(app.setups.get(cardId).copy(imageStyle = name))
+                                    editingStyle = app.images.styles.value.firstOrNull { it.name == name }
+                                },
+                                if (own) MenuItem("删除预设", danger = true) {
+                                    app.images.deleteStyle(style.name)
+                                    save(app.setups.get(cardId).copy(imageStyle = null))
+                                    editingStyle = null
+                                } else null,
+                            ),
+                        )
+                    }
+                    IconAction(Icons.Outlined.Close, "关闭", onClick = { editingStyle = null })
+                }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    PaintingSettings(app.images, app.settings, style, onOpenModels = { onAllSettings?.invoke() })
+                }
+            }
+        }
     }
     if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { save(app.setups.get(cardId).copy(words = it)) }
 }

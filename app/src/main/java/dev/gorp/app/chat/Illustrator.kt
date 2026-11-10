@@ -5,6 +5,7 @@ import dev.gorp.app.data.image.ImageApi
 import dev.gorp.app.data.image.ImageClient
 import dev.gorp.app.data.image.ImageConfig
 import dev.gorp.app.data.image.Illustrations
+import dev.gorp.app.data.image.NaiUc
 import dev.gorp.app.data.image.PromptFamily
 import dev.gorp.app.data.image.Record
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,13 @@ object Illustrator {
         val seed: Long = 0,
         /** 上一张画完后至少等几秒才开下一张，0 不等。 */
         val interval: Int = 0,
+        /** 步数、CFG（NovelAI 叫 Prompt Guidance）、采样器：0 / 空就是后端默认。 */
+        val steps: Int = 0,
+        val cfg: Double = 0.0,
+        val sampler: String = "",
+        /** NovelAI 的质量词开关和负面预设。 */
+        val quality: Boolean = true,
+        val uc: NaiUc = NaiUc.HEAVY,
     ) {
         /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
         fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {
