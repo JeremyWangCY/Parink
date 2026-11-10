@@ -15,10 +15,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.combine
+import dev.gorp.app.ui.theme.Feedback
+import dev.gorp.app.ui.theme.UiMessage
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,11 +39,21 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
     val chats = opened.map { it?.first }.distinctUntilChanged().flatMapLatest { id -> id?.let(engine::observeChats) ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 所有卡的最近对话，抽屉里按时间分组。 */
+    /** 所有卡的最近对话，对话页按时间分组。 */
     val recent = engine.observeRecent().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val messageChannel = Channel<String>(Channel.BUFFERED)
-    val messages = messageChannel.receiveAsFlow()
+    /**
+     * 封面文件确实在的卡 id。在 IO 线程查一次文件，界面只读这个集合：
+     * 组合期不再 `File.exists()`，也不会出现「标了有封面、文件却不在」时先空一块再换首字的跳动。
+     */
+    val covers = cards.map { list ->
+        withContext(Dispatchers.IO) { list.orEmpty().filter { it.hasCover && library.coverFile(it.id).isFile }.map { it.id }.toSet() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /** 做过初始化（有工作台档案）的卡 id：档案变了重算，读档案在 IO 线程，不在组合期逐张 get。 */
+    val initialized = combine(cards, (application as GoRPApp).profiles.revision) { list, _ -> list.orEmpty() }
+        .map { list -> withContext(Dispatchers.IO) { list.filter { (getApplication<Application>() as GoRPApp).profiles.get(it.id) != null }.map { it.id }.toSet() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /** 全局世界书：名字和条目数。 */
     val books = MutableStateFlow<List<Pair<String, Int>>>(emptyList())
@@ -69,10 +80,10 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
                     "$name（${entries.size} 条）"
                 }
             } catch (error: Exception) {
-                messageChannel.send("导入失败：${error.message ?: error.javaClass.simpleName}")
+                Feedback.failure("导入失败", error)
             }
         }
-        if (names.isNotEmpty()) messageChannel.send("已导入：${names.joinToString("、")}")
+        if (names.isNotEmpty()) Feedback.show("已导入：${names.joinToString("、")}")
         loadBooks()
     }
 
@@ -106,13 +117,13 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun reloadChatBook(chatId: String) = viewModelScope.launch {
-        val view = runCatching { engine.chatBook(chatId) }.onFailure { messageChannel.trySend("读不了对话世界书：${it.message}") }.getOrNull()
+        val view = runCatching { engine.chatBook(chatId) }.onFailure { Feedback.failure("读不了对话世界书", it) }.getOrNull()
         if (chatBook.value?.first == chatId) chatBook.value = chatId to view
     }
 
     /** 改或新增（[uid] 为 null）对话里的一条，只落在这个对话里。 */
     fun saveChatEntry(chatId: String, uid: Int?, raw: kotlinx.serialization.json.JsonObject) = viewModelScope.launch {
-        runCatching { engine.putChatEntry(chatId, uid, raw) }.onFailure { messageChannel.trySend("没存上：${it.message}") }
+        runCatching { engine.putChatEntry(chatId, uid, raw) }.onFailure { Feedback.failure("没存上", it) }
         reloadChatBook(chatId)
     }
 
@@ -139,14 +150,14 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
                 val result = library.import(bytes)
                 if (result.duplicate) skipped += result.card.name else added += result.card.name
             } catch (error: CardFormatException) {
-                messageChannel.send("导入失败：${error.message}")
+                Feedback.show(UiMessage("导入失败：${error.message}", long = true))
             } catch (error: Exception) {
-                messageChannel.send("导入失败：${error.message ?: error.javaClass.simpleName}")
+                Feedback.failure("导入失败", error)
             }
         }
         // 同一张卡再导入一次不会覆盖，「已导入」会让人以为库里的旧卡被换掉了。
-        if (added.isNotEmpty()) messageChannel.send("已导入：${added.joinToString("、")}")
-        if (skipped.isNotEmpty()) messageChannel.send("库里已有，没有覆盖：${skipped.joinToString("、")}")
+        if (added.isNotEmpty()) Feedback.show("已导入：${added.joinToString("、")}")
+        if (skipped.isNotEmpty()) Feedback.show("库里已有，没有覆盖：${skipped.joinToString("、")}")
     }
 
     fun open(id: String) = viewModelScope.launch {
@@ -160,7 +171,7 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
             close()
             onCreated(id)
         } catch (error: Exception) {
-            messageChannel.send("新建对话失败：${error.message ?: error.javaClass.simpleName}")
+            Feedback.failure("新建对话失败", error)
         }
     }
 
@@ -176,17 +187,16 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
             }
             onName(card.name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + if (png) ".png" else ".json")
         } catch (error: Exception) {
-            messageChannel.send("导出失败：${error.message ?: error.javaClass.simpleName}")
+            Feedback.failure("导出失败", error)
         }
     }
 
     fun writeCardExport(uri: android.net.Uri) = viewModelScope.launch {
         val bytes = pendingCard ?: return@launch
         pendingCard = null
-        val ok = withContext(Dispatchers.IO) {
-            runCatching { getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("写不进去") }.isSuccess
-        }
-        messageChannel.send(if (ok) "已导出" else "导出失败")
+        withContext(Dispatchers.IO) {
+            runCatching { getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("写不进去") }
+        }.fold({ Feedback.show("已导出") }, { Feedback.failure("导出失败", it) })
     }
 
     private fun pngCover(file: java.io.File): ByteArray {
@@ -207,7 +217,7 @@ class CardLibraryViewModel(application: Application) : AndroidViewModel(applicat
             close()
             onCreated(id)
         } catch (error: Exception) {
-            messageChannel.send("导入对话失败：${error.message ?: error.javaClass.simpleName}")
+            Feedback.failure("导入对话失败", error)
         }
     }
 
