@@ -15,7 +15,7 @@ import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Rule
+import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TableChart
@@ -89,7 +89,7 @@ internal fun ChatTopBar(
                         last?.let { id ->
                             MenuItem(close, "评审对照", Icons.Outlined.EditNote) { menu.onOverlay(ChatOverlay.Review(id)) }
                             // 楼层长按在 WebView 卡片上会被吃掉，最新一楼的验收在这里也留一个入口。
-                            MenuItem(close, "验收", Icons.Outlined.Rule) { menu.onOverlay(ChatOverlay.Audit(id)) }
+                            MenuItem(close, "验收", Icons.AutoMirrored.Outlined.Rule) { menu.onOverlay(ChatOverlay.Audit(id)) }
                             MenuItem(close, "诊断", Icons.Outlined.BugReport) { menu.onOverlay(ChatOverlay.Debug(id)) }
                         }
                         // 用量原来只能点最新一楼下面那行灰字进；这里给个固定入口（同一个面板）。
