@@ -25,6 +25,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.gorp.app.plugin.Builtins
+import dev.gorp.app.plugin.Permission
+import dev.gorp.app.ui.theme.Feedback
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -36,9 +46,66 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.Objects
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(application: Application, val chatId: String) : AndroidViewModel(application) {
     private val app = application as GoRPApp
     private val engine = app.chats
+
+    /**
+     * 这个对话现在是不是看得见（页面在前台、没被设置页盖住）。全局的插件效果只交给看得见的对话（[ChatLayout.acceptsEffect]）。
+     * 由界面按生命周期写。
+     */
+    @Volatile var visible = false
+
+    /** 卡 id：加载完对话才知道。卡设置的派生值都从它订阅，不再在界面里 remember(revision) { get(id) }。 */
+    private val cardId = MutableStateFlow<String?>(null)
+    private val cardSetup = cardId.flatMapLatest { id -> id?.let { app.setups.observe(it) } ?: flowOf(null) }
+
+    /** 这张卡绑了剧本：菜单里给「剧本进度」。 */
+    val scripted: StateFlow<Boolean> = cardSetup.map { it?.script != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** 联网开关：联网插件开着、卡开了查资料才有（非 null）；没拨过的局沿用卡设置的「联网」。 */
+    val webOn: StateFlow<Boolean?> = combine(cardSetup, app.plugins.store.all, app.webSearch.chats) { setup, installed, _ ->
+        setup?.takeIf { installed.any { it.manifest.id == Builtins.WEB.id && it.enabled } }?.takeIf { it.tools }?.let { app.webSearch.on(chatId, it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** 骰子插件开着才给输入区的检定按钮（审计 B16）。 */
+    val diceOn: StateFlow<Boolean> = app.plugins.store.all.map { list -> list.any { it.manifest.id == Builtins.DICE.id && it.enabled } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** 有界面的插件：顶栏「插件」入口和插件面板用。 */
+    val panels = app.plugins.store.all.map { list -> list.filter { it.enabled && it.manifest.allows(Permission.UI) }.map { it.manifest } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 至少配好了一个模型；没有时顶栏下挂「模型未配置」。 */
+    val modelReady: StateFlow<Boolean> = app.settings.profiles.map { app.settings.config.ready }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), app.settings.config.ready)
+
+    /**
+     * 弹层里的编辑草稿（编辑这一楼、重写要求、重填记录表、改提示词重画）：放在这里，旋转重建后还在（审计 A6）。
+     * [key] 标明是哪个弹层的哪一楼 / 哪张图；换了弹层就按新的初值重来。
+     */
+    class Draft(val key: String, text: String) {
+        var text by mutableStateOf(text)
+        var recompute by mutableStateOf(false)
+    }
+
+    private var editing: Draft? = null
+
+    fun draft(key: String, initial: () -> String): Draft = editing?.takeIf { it.key == key } ?: Draft(key, initial()).also { editing = it }
+
+    fun clearDraft() {
+        editing = null
+    }
+
+    /** 分支树：打开「分支」时读一次；null 是还没读到。 */
+    val branches = MutableStateFlow<List<dev.gorp.app.chat.Branches.Node>?>(null)
+
+    fun loadBranches() = viewModelScope.launch {
+        branches.value = null
+        branches.value = runCatching { app.branches.tree(chatId) }.getOrDefault(emptyList())
+    }
 
     /** 只订阅最近这些楼；更早的等上滑再取。 */
     private val tail = engine.observeTail(chatId, ChatPaging.TAIL)
@@ -149,6 +216,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 每楼当前生效的插图，按楼的消息 id 归档（旧数据 floor 回退）。生成完一轮会变，界面订阅它。 */
     val illustrations = MutableStateFlow<Map<Long, List<dev.gorp.app.data.image.Record>>>(emptyMap())
+    /** 文件已经在盘上的插图 id：正文里的图据此决定画不画，不在组合期逐张 File.exists()（审计 B7）。 */
+    val present = MutableStateFlow<Set<String>>(emptySet())
     /** 本对话全部插图（含历史版本），供单对话图库 / 详情弹层用。 */
     val gallery = MutableStateFlow<List<dev.gorp.app.data.image.Record>>(emptyList())
     /** 打开的详情弹层对应的槽位 id；null 为关闭。 */
@@ -288,9 +357,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         // 插件的效果：提示、填输入框、发送。只收这个对话的和全局的。
         viewModelScope.launch {
             app.plugins.effects.collect { notice ->
-                if (notice.chatId != null && notice.chatId != chatId) return@collect
+                if (!ChatLayout.acceptsEffect(notice.chatId, chatId, visible)) return@collect
                 when (val effect = notice.effect) {
-                    is dev.gorp.app.plugin.PluginEffect.Toast -> android.widget.Toast.makeText(app, "${notice.plugin}：${effect.text}", android.widget.Toast.LENGTH_SHORT).show()
+                    is dev.gorp.app.plugin.PluginEffect.Toast -> Feedback.show("${notice.plugin}：${effect.text}")
                     is dev.gorp.app.plugin.PluginEffect.Input -> input = effect.text
                     is dev.gorp.app.plugin.PluginEffect.Send -> if (generation.value?.running != true) engine.send(chatId, effect.text)
                 }
@@ -300,6 +369,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             val chat = engine.chat(chatId) ?: return@launch
             title = app.database.cards().get(chat.cardId)?.name ?: chat.title
             setup = chat.cardId to Mvu.enabled(engine.card(chat.cardId))
+            cardId.value = chat.cardId
             scripts = engine.scriptLayer(chat.cardId)
             if (scripts.isNotEmpty() && frameData == null) frameData = engine.frameData(chatId, messages.value)
         }
@@ -407,7 +477,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
             val result = if (needsCheck) runCatching { engine.rollOption(chatId, text) }.getOrNull() else null
             input = result?.let { CheckRoller.withResult(text, it) } ?: text
             // 查不到属性时不拿默认目标值假掷；给一句极短提示，别让玩家以为按钮没反应。
-            if (needsCheck && result == null) android.widget.Toast.makeText(app, "属性表里没有这项", android.widget.Toast.LENGTH_SHORT).show()
+            if (needsCheck && result == null) Feedback.show("属性表里没有这项")
         }
     }
 
@@ -486,7 +556,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
 
     /** 只给已经在内存里的楼读插图；翻页后拿新窗口调一次，别按整局读。 */
     private fun reloadFor(list: List<MessageEntity>) {
-        illustrations.value = engine.selectedByMessage(chatId, list.map { it.id })
+        val selected = engine.selectedByMessage(chatId, list.map { it.id })
+        present.value = selected.values.flatten().filter { app.illustrationFile(chatId, it.id).exists() }.map { it.id }.toSet()
+        illustrations.value = selected
         gallery.value = engine.gallery(chatId)
     }
 
@@ -494,7 +566,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun saveToGallery(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
         val file = app.illustrationFile(chatId, record.id)
         val ok = withContext(Dispatchers.IO) { runCatching { Gallery.save(app, file, "GoRP_${record.id.take(8)}.png") }.isSuccess }
-        android.widget.Toast.makeText(app, if (ok) "已存到相册" else "保存失败", android.widget.Toast.LENGTH_SHORT).show()
+        Feedback.show(if (ok) "已存到相册" else "保存失败")
     }
     fun dismissError() = engine.dismissError(chatId)
 
@@ -513,14 +585,12 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun prepareExport(onName: (String) -> Unit) = viewModelScope.launch {
         clearExportTemps()
         // jsonl 是纯文本叙事格式，只写对话正文，不带插图文件，也不含任何图片数据。
-        val (name, text) = engine.exportChat(chatId) {
-            android.widget.Toast.makeText(app, "状态段写入失败", android.widget.Toast.LENGTH_SHORT).show()
-        }
+        val (name, text) = engine.exportChat(chatId) { Feedback.show("状态段写入失败") }
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
         val packed = runCatching { withContext(Dispatchers.IO) { file.writeText(text) } }
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录", android.widget.Toast.LENGTH_SHORT).show()
+            Feedback.show(packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录")
             return@launch
         }
         pendingExport = file
@@ -544,14 +614,12 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun prepareNovel(onName: (String) -> Unit) = viewModelScope.launch {
         clearExportTemps()
         // EPUB 只带每楼选中的那一版插图；记录表、纪要、其它抽卡版本都不在里面。
-        android.widget.Toast.makeText(app, "EPUB 只含正文", android.widget.Toast.LENGTH_SHORT).show()
         val chat = engine.chat(chatId) ?: return@launch
         val card = engine.card(chat.cardId)
         // 导出要整本小说，不能只导界面窗口里那几十楼。
         val list = withContext(Dispatchers.IO) { engine.allMessages(chatId) }
         val file = java.io.File(app.cacheDir, "export-${System.nanoTime()}.tmp")
-        val packing = android.widget.Toast.makeText(app, "正在打包 EPUB…", android.widget.Toast.LENGTH_SHORT)
-        packing.show()
+        Feedback.show("正在打包 EPUB（只含正文和选中版本插图）…")
         val packed = runCatching {
             withContext(Dispatchers.IO) {
                 val records = engine.selectedByMessage(chatId, list.map { it.id })
@@ -566,10 +634,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 java.io.FileOutputStream(file).use { dev.gorp.app.chat.NovelExport.writeEpub(it, chat.title.ifBlank { card.name }, app.settings.userName.value, floors) }
             }
         }
-        packing.cancel()
         if (packed.isFailure) {
             file.delete()
-            android.widget.Toast.makeText(app, packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录", android.widget.Toast.LENGTH_SHORT).show()
+            Feedback.show(packed.exceptionOrNull()?.let { dev.gorp.app.chat.Failures.of("导出失败", it) } ?: "导出失败：写不进缓存目录")
             return@launch
         }
         pendingExport = file
@@ -587,7 +654,7 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
                 app.contentResolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } } ?: error("写不进去")
             }.also { src.delete() }.isSuccess
         }
-        android.widget.Toast.makeText(app, if (ok) { if (novel) "已导出 EPUB（含选中版本插图）" else "已导出" } else "导出失败", android.widget.Toast.LENGTH_SHORT).show()
+        Feedback.show(if (ok) { if (novel) "已导出 EPUB（含选中版本插图）" else "已导出" } else "导出失败")
     }
 
     /** 从这一楼分出一局新对话，打开它。 */
@@ -596,10 +663,9 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         val floor = withContext(Dispatchers.IO) { engine.floorOf(message.id) } ?: return@launch
         runCatching { app.branches.fork(chatId, floor) }
             .onSuccess(onOpen)
-            .onFailure { android.widget.Toast.makeText(app, "分支失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show() }
+            .onFailure { Feedback.failure("分支失败", it) }
     }
 
-    suspend fun branchTree(): List<dev.gorp.app.chat.Branches.Node> = app.branches.tree(chatId)
 
     fun rewind(message: MessageEntity) = viewModelScope.launch {
         engine.rewind(chatId, message.id)?.let { if (input.isBlank()) input = it }
@@ -608,5 +674,16 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     fun edit(message: MessageEntity, text: String, recompute: Boolean = false) = viewModelScope.launch {
         engine.edit(message.id, text)
         if (recompute) engine.recomputeAfterEdit(chatId, message.id)
+    }
+
+    companion object {
+        /** 对话 id 从创建参数（[ChatRoute.ARG_ID]）里取：导航返回栈条目和 [ChatOwner] 都这样给，界面不再手动 key。 */
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val application = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                val id = checkNotNull(this[DEFAULT_ARGS_KEY]?.getString(ChatRoute.ARG_ID)) { "缺对话 id" }
+                ChatViewModel(application, id)
+            }
+        }
     }
 }
