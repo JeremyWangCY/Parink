@@ -2,8 +2,16 @@ package dev.gorp.app.data.card
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import dev.gorp.app.data.story.StagePresets
 import java.io.File
 
@@ -78,10 +86,11 @@ class CardSetups(private val root: File) {
         val imageStyle: String? = null,
         /** 插图 agent 用的文字模型（[dev.gorp.app.data.llm.ModelSettings] 里的 id）；null 同正文。 */
         val imageModel: String? = null,
-        /** 这个对话每天最多自动画几张，0 不限。 */
-        val imageBudget: Int = 0,
-        /** 按画面里的人物固定种子：同一组人物每张图用同一个种子，脸和画风更稳。 */
-        val imageSeed: Boolean = false,
+        /** 两次出图之间至少隔多少秒：上一张画完再等这么久才开下一张，0 不等待。防连点把账户打到限流。 */
+        val imageInterval: Int = 0,
+        /** 固定的种子，0 表示随机。想稳定构图时填一个数，重画和重抽都照它来。 */
+        @Serializable(with = SeedField::class)
+        val imageSeed: Long = 0,
         /** 角色外貌库：名字 → 外貌词。插图时照这里画，新出现的人物自动记进来。 */
         val appearances: Map<String, String> = emptyMap(),
         /** 绑定的剧本（[dev.gorp.app.data.story.StoryScripts] 里的名字）；null 自由游玩。 */
@@ -179,5 +188,26 @@ class CardSetups(private val root: File) {
         const val DEFAULT_WINDOW = 4
         val WINDOWS = 2..8
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    }
+}
+
+/**
+ * 种子字段的老版本是布尔开关（按画面里的人物自动算种子），现在是数值（0 随机）。
+ * 读老文件时布尔值当 0 处理：那时算出来的种子跟着人物变，没有可对应的数值，宁可回到随机让玩家自己填。
+ */
+object SeedField : KSerializer<Long> {
+    override val descriptor = PrimitiveSerialDescriptor("imageSeed", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Long) = encoder.encodeLong(value)
+
+    override fun deserialize(decoder: Decoder): Long {
+        val input = decoder as? JsonDecoder ?: return decoder.decodeLong()
+        return when (val element = input.decodeJsonElement()) {
+            is JsonPrimitive -> when {
+                element.booleanOrNull != null -> 0L
+                else -> element.content.toLongOrNull() ?: 0L
+            }
+            else -> 0L
+        }
     }
 }

@@ -99,6 +99,42 @@ class IllustratorTest {
         assertTrue(Illustrator.rewriteTask("x", ImageApi.OPENAI, "blocked").contains("【原提示词】\nx"))
     }
 
+    @Test fun composePutsTheSceneBetweenPrefixAndSuffix() {
+        val style = Illustrator.Style("测试", "masterpiece, ink sketch", suffix = "paper texture")
+        val shot = Illustrator.Shot(1, "2girls, doorway, night", listOf(Illustrator.Figure("甲", "black hair")))
+        assertEquals(
+            "masterpiece, ink sketch, black hair, 2girls, doorway, night, paper texture",
+            Illustrator.compose(shot, style, ImageApi.SD_WEBUI, emptyMap()).positive,
+        )
+        val natural = Illustrator.Style(
+            "测试", "x", suffix = "y",
+            variants = mapOf(PromptFamily.NATURAL.name to Illustrator.Variant("An ink sketch.", Illustrator.Style.NATURAL_NEGATIVE, "Soft paper texture.")),
+        )
+        assertEquals(
+            "An ink sketch. A girl waits. 甲: black hair. Soft paper texture.",
+            Illustrator.compose(shot.copy(scene = "A girl waits."), natural, ImageApi.GEMINI, emptyMap()).positive,
+        )
+    }
+
+    /** 自己排过版（写了占位符）的模板不再自动补画面，前置和后置之间只剩玩家写的位置。 */
+    @Test fun placeholderKeepsThePlayersOwnLayout() {
+        val style = Illustrator.Style("测试", "{{characters}}, ink sketch, {{scene}}", suffix = "paper texture")
+        val shot = Illustrator.Shot(1, "2girls, doorway", listOf(Illustrator.Figure("甲", "black hair")))
+        assertEquals(
+            "black hair, ink sketch, 2girls, doorway, paper texture",
+            Illustrator.compose(shot, style, ImageApi.SD_WEBUI, emptyMap()).positive,
+        )
+    }
+
+    /** 预设绑了生图模型就记在字段上，卡片设置只选预设。 */
+    @Test fun presetCanPinAnImageModel() {
+        val style = Illustrator.Style("我的", "masterpiece", configId = "img-1")
+        val saved = kotlinx.serialization.json.Json.encodeToString(Illustrator.Style.serializer(), style)
+        assertEquals("img-1", kotlinx.serialization.json.Json.decodeFromString(Illustrator.Style.serializer(), saved).configId)
+        // 老文件里没有这个字段，读出来是 null（跟随默认）。
+        assertEquals(null, kotlinx.serialization.json.Json.decodeFromString(Illustrator.Style.serializer(), """{"name":"旧"}""").configId)
+    }
+
     @Test fun weavesImagesAfterAnchoredParagraph() {
         val story = "她推开门。\n风灌进来，吹乱了她的银发。\n她回头看你。"
         val anchor = Illustrator.anchor(Illustrator.paragraphs(story)[1])

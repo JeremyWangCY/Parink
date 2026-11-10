@@ -22,6 +22,9 @@ import dev.gorp.app.data.llm.ModelSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,8 +43,12 @@ class ImagePlugin(
     override val manifest = Builtins.IMAGE
     private val agent = Agent(client)
 
+    /** 这次出图用哪个配置：绘画预设绑了生图模型就用它，没绑的跟随卡里的「生图服务」。 */
+    private fun configOf(setup: CardSetups.Setup): ImageConfig =
+        images.resolve(Illustrator.Styles.resolve(setup.imageStyle, images.styles.value).configId ?: setup.imageProfile)
+
     override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
-        if (!turn.setup.image || !images.resolve(turn.setup.imageProfile).ready) return
+        if (!turn.setup.image || !configOf(turn.setup).ready) return
         draw(turn, turn.history.indexOfFirst { it.id == turn.replyId }.takeIf { it >= 0 } ?: return)
     }
 
@@ -56,14 +63,14 @@ class ImagePlugin(
     /** 插图 agent：正文写完后单独跑（不占正文模型的上下文），挑 1~2 个精彩的瞬间，按生图模型的写法写提示词，调 draw_image 出图并记下插在哪一段后面。 */
     private suspend fun illustrate(turn: BuiltinPlugin.Turn, floor: Int, story: String) {
         val setup = turn.setup
-        val config = images.resolve(setup.imageProfile)
+        val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val paragraphs = Illustrator.paragraphs(story)
         if (paragraphs.isEmpty()) return
         // 这一楼的消息 id，图库「回到那一层」按它导航；旧对话没有时用楼层序号回退。
         val messageId = turn.replyId ?: turn.history.getOrNull(floor)?.id
         // 每日预算：今天已经画够就不再自动画（手动重画不受限）。
-        val limit = minOf(Illustrator.MAX_PER_FLOOR, budget(turn.chatId, setup))
+        val limit = Illustrator.MAX_PER_FLOOR
         if (limit <= 0) return
         turn.phase("插图")
         val style = Illustrator.Styles.resolve(setup.imageStyle, images.styles.value)
@@ -92,7 +99,7 @@ class ImagePlugin(
                 setups.get(turn.cardId).let { now -> setups.put(turn.cardId, now.copy(appearances = composed.learned + now.appearances)) }
             }
             turn.phase("插图 · " + shot.title.ifBlank { "${drawn + 1}" })
-            val seed = if (setup.imageSeed) Illustrator.seed(shot.figures) else null
+            val seed = setup.imageSeed.takeIf { it != 0L }
             // 先在锚点放占位，正文那里马上显示「画图中」；画好一张填一张，不等这一楼全部画完。
             val held = illustrations.hold(
                 turn.chatId,
@@ -116,13 +123,11 @@ class ImagePlugin(
 
     /** 按正文里的出图块逐张画，挂在块原来的位置；已经画过的块跳过。 */
     private suspend fun drawBlocks(turn: BuiltinPlugin.Turn, floor: Int, blocks: List<ImageBlocks.Payload>) {
-        val config = images.resolve(turn.setup.imageProfile)
+        val config = configOf(turn.setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val done = illustrations.at(turn.chatId, turn.replyId ?: turn.history.getOrNull(floor)?.id, floor).mapNotNull { it.block }.toSet()
-        var left = budget(turn.chatId, turn.setup).let { if (turn.setup.imageBudget <= 0) Int.MAX_VALUE else it }
         val queued = blocks.take(MAX_BLOCKS).mapIndexedNotNull { block, payload ->
-            if (block in done || left <= 0) return@mapIndexedNotNull null
-            left--
+            if (block in done) return@mapIndexedNotNull null
             val negative = payload.sceneUc.ifBlank { Illustrator.Styles.resolve(turn.setup.imageStyle, images.styles.value).variant(config.api.family).negative }
             payload to illustrations.hold(
                 turn.chatId,
@@ -160,7 +165,7 @@ class ImagePlugin(
 
     /** 重试没画成的占位：位置、提示词、种子都不变，用现在的插图服务再画一次。 */
     suspend fun retry(chatId: String, setup: CardSetups.Setup, record: Record) {
-        val config = images.resolve(setup.imageProfile)
+        val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val held = withContext(Dispatchers.IO) { illustrations.retry(chatId, record.id) } ?: return
         paint(chatId, held) { generate(setup, config, held.prompt, held.negative, held.characters, held.seed) }
@@ -168,29 +173,50 @@ class ImagePlugin(
 
     /** 改提示词重画：走 [Illustrations.putVersion] 新增一个版本，不覆盖原图，位置不变。 */
     suspend fun redraw(chatId: String, setup: CardSetups.Setup, record: Record, prompt: String?) {
-        val config = images.resolve(setup.imageProfile)
+        val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val positive = prompt?.trim()?.ifBlank { null } ?: record.prompt
-        // 开了固定种子就沿用原图的种子，只换提示词时脸和构图更接近。
-        val bytes = generate(setup, config, positive, record.negative, record.characters, record.seed.takeIf { setup.imageSeed })
+        // 种子填了就用同一个，只换提示词时脸和构图更接近；填 0 交给生图服务随机。
+        val bytes = generate(setup, config, positive, record.negative, record.characters, setup.imageSeed.takeIf { it != 0L })
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis())) }
     }
 
     /** 重新抽卡：沿用原图的提示词 / 负面词 / 角色 / 模型 / 画风，只换 seed 生成一张新版本，不覆盖原图。 */
     suspend fun reroll(chatId: String, setup: CardSetups.Setup, record: Record) {
-        val config = images.resolve(setup.imageProfile)
+        val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
-        // 固定种子模式给一个全新的随机种子；非固定模式传 null，由生图服务自己随机。
-        val newSeed = if (setup.imageSeed) java.util.UUID.randomUUID().mostSignificantBits else null
+        // 重抽的目的就是换一张，所以不看设定里的种子，交给生图服务随机。
+        val newSeed = java.util.UUID.randomUUID().mostSignificantBits
         val bytes = generate(setup, config, record.prompt, record.negative, record.characters, newSeed)
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(seed = newSeed, model = config.label, createdAt = System.currentTimeMillis())) }
     }
 
     /**
-     * 出一张图；生图服务以内容原因拒绝时，让文字模型按这个后端的写法改写一次提示词再画，再被拒就照常报错。
+     * 出图排队：同一时间只画一张，上一张画完还要等卡里设的秒数才开下一张（0 不等），
+     * 免得连点或一楼两张把账户打到限流。
+     */
+    private val drawLock = Mutex()
+    private var lastDrawnAt = 0L
+
+    private suspend fun generate(setup: CardSetups.Setup, config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray =
+        drawLock.withLock {
+            val gap = setup.imageInterval.coerceAtLeast(0) * 1000L
+            if (gap > 0 && lastDrawnAt > 0) {
+                val wait = lastDrawnAt + gap - System.currentTimeMillis()
+                if (wait > 0) delay(wait)
+            }
+            try {
+                draw(setup, config, prompt, negative, characters, seed)
+            } finally {
+                lastDrawnAt = System.currentTimeMillis()
+            }
+        }
+
+    /**
+     * 真出一张图；生图服务以内容原因拒绝时，让文字模型按这个后端的写法改写一次提示词再画，再被拒就照常报错。
      * 改写只影响这一次请求，记录里的提示词不变（玩家看到的还是原来的画面描述）。
      */
-    private suspend fun generate(setup: CardSetups.Setup, config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray = try {
+    private suspend fun draw(setup: CardSetups.Setup, config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?): ByteArray = try {
         imageClient.generate(config, prompt, negative, characters, seed)
     } catch (refused: ImageRefused) {
         val full = (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString("\n")
@@ -200,11 +226,6 @@ class ImagePlugin(
         // 改写后人物已经并进正文，不再单独传角色栏。
         imageClient.generate(config, rewritten, negative, emptyList(), seed)
     }
-
-    /** 今天还能自动画几张；不限时是 [Illustrator.MAX_PER_FLOOR]。 */
-    private suspend fun budget(chatId: String, setup: CardSetups.Setup): Int =
-        if (setup.imageBudget <= 0) Illustrator.MAX_PER_FLOOR
-        else withContext(Dispatchers.IO) { Illustrator.budgetLeft(illustrations.list(chatId).filter { it.done }.map { it.createdAt }, setup.imageBudget) }
 
     private companion object {
         const val MAX_BLOCKS = 4

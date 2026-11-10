@@ -96,8 +96,9 @@ import kotlinx.coroutines.withContext
 fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSettings: (() -> Unit)? = null) {
     var bench by remember { mutableStateOf(false) }
     var staging by remember { mutableStateOf(false) }
-    var looks by remember { mutableStateOf(false) }
     var sizing by remember { mutableStateOf(false) }
+    var seed by remember { mutableStateOf(false) }
+    var editingStyle by remember { mutableStateOf<Illustrator.Style?>(null) }
     val app = LocalContext.current.applicationContext as GoRPApp
     val scope = rememberCoroutineScope()
     val revision by app.setups.revision.collectAsStateWithLifecycle()
@@ -189,15 +190,14 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 SwitchRow("插图", setup.image, first = true) { save(setup.copy(image = it)) }
                 AnimatedVisibility(setup.image, enter = FoldIn, exit = FoldOut) {
                     Column {
-                        ValueRow(
-                            "服务", setup.imageProfile,
-                            listOf<Pair<String?, String>>(null to "默认（${app.images.config.takeIf { it.ready }?.label ?: "未配置"}）") + imageProfiles.map { it.id to it.label },
-                        ) { save(setup.copy(imageProfile = it)) }
-                        ValueRow("画风", setup.imageStyle ?: Illustrator.Style().name, Illustrator.Styles.all(customStyles).map { it.name to it.name }) { save(setup.copy(imageStyle = it)) }
-                        ValueRow("分镜", setup.imageModel, listOf<Pair<String?, String>>(null to "同正文") + modelChoices) { save(setup.copy(imageModel = it)) }
-                        ValueRow("每天", setup.imageBudget, listOf(0 to "不限") + listOf(5, 10, 20, 50).map { it to "$it 张" }) { save(setup.copy(imageBudget = it)) }
-                        SwitchRow("固定种子", setup.imageSeed) { save(setup.copy(imageSeed = it)) }
-                        NavRow("角色外貌", "${setup.appearances.size}") { looks = true }
+                        // 预设里绑了生图模型，所以这里只选预设；服务本身去「插图」页改。
+                        val presets = Illustrator.Styles.all(customStyles)
+                        val current = presets.firstOrNull { it.name == (setup.imageStyle ?: Illustrator.Style().name) } ?: presets.first()
+                        ValueRow("绘画预设", current.name, presets.map { it.name to it.name }) { save(setup.copy(imageStyle = it)) }
+                        NavRow("编辑预设") { editingStyle = current }
+                        ValueRow("分镜模型", setup.imageModel, listOf<Pair<String?, String>>(null to "同正文") + modelChoices) { save(setup.copy(imageModel = it)) }
+                        ValueRow("间隔", setup.imageInterval, listOf(0 to "不等") + listOf(5, 10, 20, 30, 60).map { it to "$it 秒" }) { save(setup.copy(imageInterval = it)) }
+                        NavRow("种子", if (setup.imageSeed == 0L) "0（随机）" else "${setup.imageSeed}") { seed = true }
                     }
                 }
             }
@@ -232,7 +232,33 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         (listOf<Pair<String?, String>>(null to "同正文（${writer.label}）") + modelChoices) to (listOf<Pair<String?, String>>(null to "内置提示词") + presetChoices),
         onDismiss = { staging = false },
     ) { save(it) }
-    if (looks) AppearanceSheet(setup.appearances, onDismiss = { looks = false }) { save(app.setups.get(cardId).copy(appearances = it)) }
+    if (seed) SeedSheet(setup.imageSeed, onDismiss = { seed = false }) { save(app.setups.get(cardId).copy(imageSeed = it)) }
+    // 卡里只选预设，改内容还是在同一个编辑器里改；内置的改完会另存一份同名的。
+    editingStyle?.let { style ->
+        val own = app.images.styles.value.any { it.name == style.name }
+        StyleEditor(
+            style,
+            imageProfiles,
+            app.images.config.takeIf { imageProfiles.isNotEmpty() },
+            onOpenModels = { onAllSettings?.invoke() },
+            onDismiss = { editingStyle = null },
+            onSave = { app.images.saveStyle(it, style.name.takeIf { own }); editingStyle = null },
+            onCopy = { copy ->
+                val base = copy.name.trim().ifBlank { "绘画预设" }
+                var name = "$base 副本"
+                var index = 2
+                while (Illustrator.Styles.all(app.images.styles.value).any { it.name == name }) name = "$base 副本 $index++"
+                app.images.saveStyle(copy.copy(name = name))
+                save(app.setups.get(cardId).copy(imageStyle = name))
+                editingStyle = null
+            },
+            onDelete = if (own) ({
+                app.images.deleteStyle(style.name)
+                save(app.setups.get(cardId).copy(imageStyle = null))
+                editingStyle = null
+            }) else null,
+        )
+    }
     if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { save(app.setups.get(cardId).copy(words = it)) }
 }
 
@@ -275,32 +301,23 @@ private fun WordsSheet(saved: CardSetups.Words?, recommended: CardSetups.Words?,
     }
 }
 
-/** 角色外貌库：一行一个人物，名字和外貌词。插图时自动记新人物，这里可以改、删、补。 */
+/** 种子：填一个数就固定用它，留空或 0 交给生图服务随机。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppearanceSheet(saved: Map<String, String>, onDismiss: () -> Unit, onSave: (Map<String, String>) -> Unit) {
-    val rows = remember { saved.entries.map { it.key to it.value }.toMutableStateList() }
+private fun SeedSheet(saved: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
+    var text by remember { mutableStateOf(if (saved == 0L) "" else saved.toString()) }
     BottomSheet(onDismiss = onDismiss) {
         Column(
-            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            rows.forEachIndexed { index, (name, look) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledField(name, { rows[index] = it to look }, label = { Text("名字") }, singleLine = true, modifier = Modifier.width(96.dp))
-                    Spacer(Modifier.width(6.dp))
-                    FilledField(look, { rows[index] = name to it }, label = { Text("外貌") }, modifier = Modifier.weight(1f), maxLines = 3)
-                    IconButton(onClick = { rows.removeAt(index) }) { Icon(Icons.Outlined.Delete, contentDescription = "删除") }
-                }
-            }
-            TextButton(onClick = { rows.add("" to "") }) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Text("添加人物", modifier = Modifier.padding(start = 4.dp))
-            }
-            SheetActions(onDismiss = onDismiss, onSave = {
-                onSave(rows.filter { it.first.isNotBlank() && it.second.isNotBlank() }.associate { it.first.trim() to it.second.trim() })
-                onDismiss()
-            })
+            FilledField(
+                text, { text = it.filter(Char::isDigit).take(10) },
+                label = { Text("种子") }, placeholder = { Text("0 = 随机") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            Faint("留空或 0 就是随机。填同一个数会反复出同一个构图和人物，只换提示词时脸和画面更接近。")
+            SheetActions(onDismiss = onDismiss, onSave = { onSave(text.toLongOrNull() ?: 0L); onDismiss() })
         }
     }
 }

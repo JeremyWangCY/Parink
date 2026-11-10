@@ -34,6 +34,11 @@ android {
     }
 
     buildTypes {
+        // 本地有 keystore 时 debug 也用同一份签名：和 release 包互相覆盖安装不丢数据，
+        // run-as 还能用。CI 没配 Secrets 就退回默认的 debug 签名，不影响别人。
+        debug {
+            if (canSign) signingConfig = signingConfigs.getByName("release")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
