@@ -29,7 +29,8 @@ object Illustrator {
     data class Variant(val positive: String = "", val negative: String = "", val suffix: String = "")
 
     /**
-     * 绘画预设：[positive] / [negative] 是 SD 标签写法（也是没单独写变体时的底子），
+     * 绘画预设：一套完整的绘画设置，卡设置里选一套就同时定了用哪个生图模型、多大、谁写分镜、种子和间隔。
+     * [positive] / [negative] 是 SD 标签写法（也是没单独写变体时的底子），
      * [variants] 按 [PromptFamily] 的名字存 NovelAI、自然语言各自的写法，[configId] 是这套预设绑定的生图模型（null 跟随默认）。
      */
     @kotlinx.serialization.Serializable
@@ -41,6 +42,14 @@ object Illustrator {
         val configId: String? = null,
         /** 标签类后端的后置正面（NovelAI、自然语言各自在 [variants] 里另写）。 */
         val suffix: String = SUFFIX,
+        /** 出图尺寸，空着按生图模型自己的尺寸。 */
+        val size: String = "",
+        /** 写分镜提示词用的文字模型（[dev.gorp.app.data.llm.ModelSettings] 里的 id）；null 跟卡里正文的模型。 */
+        val storyboardId: String? = null,
+        /** 固定种子，0 交给生图服务随机。 */
+        val seed: Long = 0,
+        /** 上一张画完后至少等几秒才开下一张，0 不等。 */
+        val interval: Int = 0,
     ) {
         /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
         fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {

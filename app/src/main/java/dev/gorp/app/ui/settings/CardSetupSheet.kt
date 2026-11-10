@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.outlined.Delete
@@ -81,6 +82,7 @@ import dev.gorp.app.chat.Stages
 import dev.gorp.app.chat.PresetTune
 import dev.gorp.app.chat.Workbench
 import dev.gorp.app.data.card.Worldbooks
+import dev.gorp.app.ui.theme.IconAction
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Radius
 import kotlinx.coroutines.Dispatchers
@@ -188,13 +190,15 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             Group {
                 SwitchRow("插图", setup.image, first = true) { save(setup.copy(image = it)) }
                 AnimatedVisibility(setup.image, enter = FoldIn, exit = FoldOut) {
-                    Column {
-                        // 预设里绑了生图模型，所以这里只选预设；尺寸、种子、间隔、分镜模型都在「插图」页。
-                        val presets = Illustrator.Styles.all(customStyles)
-                        val current = presets.firstOrNull { it.name == (setup.imageStyle ?: Illustrator.Style().name) } ?: presets.first()
-                        ValueRow("绘画预设", current.name, presets.map { it.name to it.name }) { save(setup.copy(imageStyle = it)) }
-                        NavRow("编辑预设") { editingStyle = current }
-                    }
+                    // 预设连着生图模型、尺寸、分镜模型、种子、间隔，右边的设置键直接进这套预设的绘画设置。
+                    val presets = Illustrator.Styles.all(customStyles)
+                    val current = presets.firstOrNull { it.name == (setup.imageStyle ?: Illustrator.Style().name) } ?: presets.first()
+                    PresetRow(
+                        current.name,
+                        presets.map { it.name },
+                        onPick = { save(setup.copy(imageStyle = it)) },
+                        onSettings = { editingStyle = current },
+                    )
                 }
             }
 
@@ -235,9 +239,15 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             style,
             imageProfiles,
             app.images.config.takeIf { imageProfiles.isNotEmpty() },
+            models.map { it.id to it.label },
             onOpenModels = { onAllSettings?.invoke() },
             onDismiss = { editingStyle = null },
-            onSave = { app.images.saveStyle(it, style.name.takeIf { own }); editingStyle = null },
+            onSave = { next ->
+                app.images.saveStyle(next, style.name.takeIf { own })
+                // 改过名就把这张卡指到新名字，不然还按旧名字找。
+                if (next.name != style.name) save(app.setups.get(cardId).copy(imageStyle = next.name))
+                editingStyle = null
+            },
             onCopy = { copy ->
                 val base = copy.name.trim().ifBlank { "绘画预设" }
                 var name = "$base 副本"
@@ -491,8 +501,24 @@ private fun StagePresetSheet(
     }
 }
 
-/** 紧凑的下拉选择：一行字，点开菜单。 */
+/**
+ * 绘画预设：右边是一个选择器（换一套），选择器后面那枚齿轮直接进这套预设的绘画设置。
+ * 选和改是两个动作，所以不并成一行「编辑预设」——换预设的时候不该先翻进编辑页。
+ */
 @Composable
+private fun PresetRow(value: String, options: List<String>, onPick: (String) -> Unit, onSettings: () -> Unit) {
+    GroupRow(
+        "绘画预设",
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Pick(value, options.map { it to it }, Modifier.width(132.dp)) { onPick(it) }
+                IconAction(Icons.Outlined.Settings, "绘画设置", onSettings)
+            }
+        },
+    )
+}
+
+/** 紧凑的下拉选择：一行字，点开菜单。 */@Composable
 internal fun <T> Pick(
     selected: T,
     options: List<Pair<T, String>>,
