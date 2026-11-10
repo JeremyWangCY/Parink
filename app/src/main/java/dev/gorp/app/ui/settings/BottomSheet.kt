@@ -2,6 +2,7 @@ package dev.gorp.app.ui.settings
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,9 +11,14 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -23,8 +29,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import dev.gorp.app.ui.theme.EaseInOutStrong
+import dev.gorp.app.ui.theme.FeedbackHost
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Motion
+import kotlinx.coroutines.launch
 
 /**
  * 全应用的底部面板，别处不直接用 ModalBottomSheet（SheetAnchorTest 会扫）。
@@ -36,25 +44,36 @@ import dev.gorp.app.ui.theme.Motion
  * - 滑动：内容先滚，见 [FlingGuard]。
  *
  * 内容是竖排的；长内容自己用 verticalScroll / LazyColumn，在这个限高里滚。
+ *
+ * - 关闭拦截：[confirmDismiss] 返回 false 时，下滑、点遮罩、返回键都不关面板（调用方借机弹「放弃改动？」）。
+ *   要表单的地方直接用 [EditSheet]，不用自己接这个参数。
+ * - 一次性提示（[dev.gorp.app.ui.theme.Feedback]）在面板开着时画在面板底部，不会被面板盖住。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BottomSheet(
     onDismiss: () -> Unit,
     containerColor: Color = LocalTones.current.page,
+    confirmDismiss: () -> Boolean = { true },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
     val status = maxOf(WindowInsets.statusBars.getTop(density), with(density) { STATUS_BAR_FALLBACK.roundToPx() })
     val gap = with(density) { SHEET_SCRIM_GAP.roundToPx() }
     val guard = remember { FlingGuard() }
+    val allowDismiss by rememberUpdatedState(confirmDismiss)
+    val scope = rememberCoroutineScope()
+    // material3 1.3 的遮罩点击和返回键也先问 confirmValueChange(Hidden)，拦这一处三条路都拦住。
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || allowDismiss() })
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // 兜底：万一面板已经收起又被拦下（库的行为变了），把它重新拉起来，不留一个看不见的面板。
+        onDismissRequest = { if (allowDismiss()) onDismiss() else scope.launch { state.show() } },
+        sheetState = state,
         containerColor = containerColor,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
     ) {
+        Box(Modifier.fillMaxWidth()) {
         Column(
             // 按面板实际拿到的高度算上限：键盘弹出时外层已经让掉了键盘，按整窗算会又顶进状态栏。
             Modifier.fillMaxWidth()
@@ -70,6 +89,8 @@ internal fun BottomSheet(
                 .navigationBarsPadding(),
             content = content,
         )
+        FeedbackHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.theme
 
 import android.view.ViewParent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,9 +20,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.union
@@ -52,28 +57,36 @@ import androidx.core.view.WindowInsetsControllerCompat
  *
  * [content] 交给调用方自己决定滚动方式：里面可以是 verticalScroll 的 Column，也可以是 LazyColumn，
  * 壳层不额外套一层滚动，避免嵌套滚动冲突。
+ *
+ * [dirty] 为 true 时，返回键和左上角箭头先问「放弃未保存的改动？」；要编辑长文本的页用 [EditPage]。
+ * 一次性提示（[Feedback]）在这一页开着时画在页内底部。
  */
 @Composable
 fun ContentPage(
     title: String,
     onClose: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
+    dirty: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tones = LocalTones.current
     val page = tones.page
+    var asking by remember { mutableStateOf(false) }
+    val requestClose = { if (dirty) asking = true else onClose() }
+    if (asking) DiscardDialog(onDiscard = onClose, onKeep = { asking = false })
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = requestClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         FullScreenDialogWindow(page)
         Surface(color = page, modifier = Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().fullScreenNavigationPadding()) {
                 Row(
                     Modifier.fillMaxWidth().fullScreenStatusPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "返回" }) {
+                    IconButton(onClick = requestClose, modifier = Modifier.semantics { contentDescription = "返回" }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     }
                     Text(
@@ -88,8 +101,35 @@ fun ContentPage(
                 HorizontalDivider(color = tones.rule)
                 Column(Modifier.weight(1f).fillMaxWidth(), content = content)
             }
+            FeedbackHost(Modifier.align(Alignment.BottomCenter).fullScreenNavigationPadding())
+            }
         }
     }
+}
+
+/**
+ * 编辑长文本、多字段表单的整页：[ContentPage] 加右上角「保存」，没保存就关先问一句。
+ *
+ * 用法：调用方自己记草稿，`dirty = draft != saved`；[onSave] 里写回并关页（壳不替你关，保存失败时可以留在页上）。
+ * 短表单（两三个字段）用 [dev.gorp.app.ui.settings.EditSheet]。
+ */
+@Composable
+fun EditPage(
+    title: String,
+    dirty: Boolean,
+    onClose: () -> Unit,
+    onSave: () -> Unit,
+    saveEnabled: Boolean = dirty,
+    saveLabel: String = "保存",
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ContentPage(
+        title = title,
+        onClose = onClose,
+        dirty = dirty,
+        actions = { TextButton(onClick = onSave, enabled = saveEnabled) { Text(saveLabel) } },
+        content = content,
+    )
 }
 
 /**
@@ -180,17 +220,9 @@ fun Modifier.fullScreenStatusPadding(): Modifier = composed {
     )
 }
 
-/** 统一的空状态：居中、有说明、不靠一行灰色小字凑数。 */
+/** 旧的空状态，转调 [Blank]（compact）。新代码直接用 [Blank]；剩下的调用方改完后删掉这个函数。 */
+@Deprecated("空状态统一用 Blank", ReplaceWith("Blank(text, modifier, compact = true)"))
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.layout.Box(
-        modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    Blank(text, modifier, compact = true)
 }
