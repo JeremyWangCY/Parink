@@ -84,11 +84,23 @@ object TableLights {
         entry.light == Light.BLUE || entry.id in recalled || entry.keys.any { it.length >= MIN_KEY && scan.contains(it, ignoreCase = true) }
     }
 
-    /** 按编号或关键词（编码索引、姓名、别名）找一行：recall 和 read_entries 都用它。 */
+    /**
+     * 按编号或关键词（编码索引、姓名、别名）找一行：recall 和 read_entries 都用它。
+     * 先认整名；整名对不上再按子串认（「招新传单」认出「散落的招新传单」，反过来写长了也行），
+     * 只有唯一一行对得上才算，几行都沾边就当认不出，免得认错。
+     */
     fun find(entries: List<Entry>, key: String): Entry? {
         val wanted = key.trim().ifEmpty { return null }
         return entries.firstOrNull { it.id == wanted }
             ?: entries.firstOrNull { it.row != null && (it.title.equals(wanted, ignoreCase = true) || it.keys.any { k -> k.equals(wanted, ignoreCase = true) }) }
+            ?: fuzzy(entries, wanted)
+    }
+
+    /** 子串匹配，唯一命中才返回。两边都至少 [MIN_KEY] 个字，单字名不参与。 */
+    private fun fuzzy(entries: List<Entry>, wanted: String): Entry? {
+        if (wanted.length < MIN_KEY) return null
+        fun near(name: String) = name.length >= MIN_KEY && (name.contains(wanted, ignoreCase = true) || wanted.contains(name, ignoreCase = true))
+        return entries.filter { it.row != null && (near(it.title) || it.keys.any(::near)) }.distinctBy { it.id }.singleOrNull()
     }
 
     /** 拼成本轮信息里的一段：按表分组，整表 / 索引在前，同表的几行合成一张表（表头一次，模板套一次）。 */

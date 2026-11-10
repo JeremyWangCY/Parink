@@ -47,7 +47,7 @@ object Recall {
         return parts.mapNotNull { part ->
             val text = LEADING.replace(part.trim(), "")
             val open = text.indexOfFirst { it == '（' || it == '(' }
-            val key = (if (open >= 0) text.substring(0, open) else text).trim().trim('「', '」', '"', '“', '”', '【', '】')
+            val key = (if (open >= 0) text.substring(0, open) else text).trim().trim('「', '」', '"', '“', '”', '【', '】', '：', ':').trim()
             val why = if (open >= 0) text.substring(open + 1).trimEnd().removeSuffix("）").removeSuffix(")").trim() else ""
             key.takeIf { it.isNotEmpty() && it.lowercase() !in NONE }?.let { Pick(it, why) }
         }.distinctBy { it.key }
