@@ -85,7 +85,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun reroll(chatId: String, record: Record) = gorp.chats.reroll(chatId, record)
 
     /** 局部重绘：涂过的区域按提示词重画，结果作为新版本进同一个槽位。 */
-    fun inpaint(chatId: String, record: Record, mask: ByteArray, prompt: String?, strength: Double) =
+    fun inpaint(chatId: String, record: Record, mask: ByteArray?, prompt: String?, strength: Double) =
         gorp.chats.inpaint(chatId, record, mask, prompt, strength)
 
     fun select(chatId: String, id: String) = viewModelScope.launch {

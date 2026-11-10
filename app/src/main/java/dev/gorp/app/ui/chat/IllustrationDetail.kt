@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,8 +91,8 @@ fun IllustrationDetail(
     onNavigate: (Record) -> Unit,
     onDismiss: () -> Unit,
     initialId: String? = null,
-    /** 涂一块重画：给 null 就不显示画笔（后端不支持，或调用方没接）。 */
-    onInpaint: ((Record, ByteArray, String?, Double) -> Unit)? = null,
+    /** 以这张为底重画：遮罩为 null 是整张图生图，有遮罩是局部重绘；给 null 就不显示画笔（调用方没接）。 */
+    onInpaint: ((Record, ByteArray?, String?, Double) -> Unit)? = null,
 ) {
     // 整槽被删空后自动关闭。
     LaunchedEffect(versions.isEmpty()) { if (versions.isEmpty()) onDismiss() }
@@ -111,7 +112,9 @@ fun IllustrationDetail(
     var fullPrompt by remember(current.id) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     var confirmSlot by remember(current.id) { mutableStateOf(false) }
-    var inpainting by remember { mutableStateOf<Record?>(null) }
+    // 记 id 而不是记录本身：转屏重建后还能找回正在涂的那张，画布不会被关掉。
+    var inpaintingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val inpainting = inpaintingId?.let { id -> versions.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val scrim = Color.Black.copy(alpha = 0.45f)
     val actionsPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 12.dp)
@@ -160,8 +163,8 @@ fun IllustrationDetail(
                         }
                     }
                     if (onInpaint != null) {
-                        IconButton(onClick = { inpainting = current }) {
-                            Icon(Icons.Outlined.Brush, contentDescription = "局部重绘", tint = Color.White.copy(alpha = 0.85f))
+                        IconButton(onClick = { inpaintingId = current.id }) {
+                            Icon(Icons.Outlined.Brush, contentDescription = "局部重绘或图生图", tint = Color.White.copy(alpha = 0.85f))
                         }
                     }
                     if (n > 1) {
@@ -203,10 +206,10 @@ fun IllustrationDetail(
     inpainting?.let { record ->
         InpaintCanvas(
             file = fileFor(record),
-            onDismiss = { inpainting = null },
+            onDismiss = { inpaintingId = null },
             onConfirm = { mask, strength ->
                 onInpaint?.invoke(record, mask, null, strength)
-                inpainting = null
+                inpaintingId = null
             },
         )
     }

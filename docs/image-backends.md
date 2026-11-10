@@ -70,3 +70,16 @@
 ## 测试
 
 全部用合成数据：`PromptSyntaxTest`（换算）、`ImageFormatsTest`（尺寸、宽高比、拒绝识别、NAI 请求体、ComfyUI LoRA 链）、`IllustratorTest`（画风变体、自然语言拼接、各类规则）、`ImageClientAdaptTest`（自然语言的 Avoid）。
+
+## 移植（claude/image-port，2026-11-10）
+
+从 claude/image-overhaul 移过来、integrate 上原来没有的部分，按现有「绘画预设」结构加：
+
+- 修复：重新抽卡的种子越界（统一走 `ImageOptions.seed()`，0~2³²-1）；插图索引先写临时文件再改名，坏索引挪到一边不当空表；同一局的读-改-写加锁；Furry V3 质量词按代际判断；噪点表进预设（留空 V3~V4.5 用 karras、V5 不发）；V4 以后的 vibe 先调 `/ai/encode-vibe` 编码，结果按图的内容 + 模型 + 提取强度缓存在参考图库。
+- NAI：预设里可单选 NAI 模型、采样器和噪点表改成选项、「分角色」开关（关了人物并进整句）、尺寸档标出会扣 Anlas 的。
+- 角色参考：类型分「画风（Vibe）/ 参考角色 / 参考风格 / 参考角色+风格」（参考风格就是导演参考），加保真度；只发第一张，垫到 1024×1536 / 1536×1024 / 1472×1472；和 vibe 不同发；V4.5 以前的模型直接报错。
+- 参考图库 `ImageReferences`（`files/image-refs`）：相册选的图收进库，各套预设都能从库里挑；旧数据按路径照读。
+- 图生图和局部重绘合成一套：`ImageClient.generate(edit = ImageEdit(...))`，原来的 `inpaint` 并进来。画布一笔不涂就是整张图生图。NovelAI 走 img2img / infill（换 inpainting 模型），SD WebUI 走 img2img，OpenAI 走 /images/edits，Gemini 把底图作为 inlineData（没有遮罩）；ComfyUI 还不支持。
+- 去掉提示词上方「SD 标签 / NovelAI / 自然语言」那排分段，写法跟着生图模型那类后端走。
+- 前端审计：N1 去掉「保存」菜单项，只留自动保存；N3 画布的笔画、笔刷、强度和正在涂的那张都进 saveable，转屏不丢；N6 导入导出的报错走 `Failures.of`。
+- 测试：`ImagePortTest`；`ImageBackendsTest` 的参考图用例改成角色参考和 vibe 不同发。

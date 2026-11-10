@@ -39,6 +39,8 @@ class ImagePlugin(
     private val settings: ModelSettings,
     client: LlmClient,
     private val imageClient: ImageClient = ImageClient(),
+    /** 参考图库：预设里按 id 引用的参考图从这里读（旧数据按路径读）。 */
+    private val referenceStore: dev.gorp.app.data.image.ImageReferences? = null,
 ) : BuiltinPlugin {
     override val manifest = Builtins.IMAGE
     private val agent = Agent(client)
@@ -55,6 +57,8 @@ class ImagePlugin(
         val style = styleOf(setup)
         val config = images.resolve(style.configId ?: setup.imageProfile)
         return config.copy(
+            // NovelAI 的模型可以在预设里单独选（V4.5 / V5 / V3…），连接信息还是模型页那一个。
+            model = style.naiModel.takeIf { it.isNotBlank() && config.api == dev.gorp.app.data.image.ImageApi.NOVELAI } ?: config.model,
             size = style.size.ifBlank { config.size },
             tuning = config.tuning.copy(
                 steps = style.steps, cfg = style.cfg, sampler = style.sampler, quality = style.quality, uc = style.uc,
@@ -62,6 +66,7 @@ class ImagePlugin(
                 hires = style.hires, hiresScale = style.hiresScale, hiresUpscaler = style.hiresUpscaler,
                 hiresSteps = style.hiresSteps, hiresDenoise = style.hiresDenoise, adetailer = style.adetailer,
                 cfgRescale = style.cfgRescale, transparent = style.transparent, furry = style.furry,
+                noise = style.noise, characters = style.characters,
             ),
         )
     }
@@ -204,16 +209,20 @@ class ImagePlugin(
     }
 
     /**
-     * 局部重绘：拿原图和玩家涂的遮罩调后端，只改涂过的地方；结果作为新版本进同一个槽位，原图留着。
-     * 遮罩是「白 = 要改」的 PNG，翻成各后端的约定由 [ImageClient.inpaint] 负责。
+     * 以原图为底重画：[mask] 为空是整张图生图，有遮罩就是局部重绘，只改涂过的地方；结果作为新版本进同一个槽位，原图留着。
+     * 遮罩是「白 = 要改」的 PNG，翻成各后端的约定、选哪个接口都由 [ImageClient.generate] 负责；后端不支持时报错说清楚。
      */
-    suspend fun inpaint(chatId: String, setup: CardSetups.Setup, record: Record, mask: ByteArray, prompt: String?, strength: Double) {
+    suspend fun inpaint(chatId: String, setup: CardSetups.Setup, record: Record, mask: ByteArray?, prompt: String?, strength: Double) {
+        val style = styleOf(setup)
         val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val original = withContext(Dispatchers.IO) { runCatching { illustrations.image(chatId, record.id).readBytes() }.getOrNull() }
             ?: throw IllegalStateException("原图不在了")
         val positive = prompt?.trim()?.ifBlank { null } ?: record.prompt
-        val bytes = imageClient.inpaint(config, positive, record.negative, original, mask, strength, record.seed)
+        val bytes = imageClient.generate(
+            config, positive, record.negative, record.characters, record.seed, references(style),
+            dev.gorp.app.data.image.ImageEdit(original, mask, strength),
+        )
         withContext(Dispatchers.IO) {
             illustrations.putVersion(chatId, bytes, record.copy(prompt = positive, model = config.label, createdAt = System.currentTimeMillis()))
         }
@@ -225,7 +234,8 @@ class ImagePlugin(
         val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         // 重抽的目的就是换一张，所以不看预设里的种子，交给生图服务随机。
-        val newSeed = java.util.UUID.randomUUID().mostSignificantBits
+        // 用 UUID 的高位会出负数或超过 2³²，NovelAI 直接 400；统一在接口认的范围里取。
+        val newSeed = dev.gorp.app.data.image.ImageOptions.seed()
         val bytes = generate(setup, style, config, record.prompt, record.negative, record.characters, newSeed)
         withContext(Dispatchers.IO) { illustrations.putVersion(chatId, bytes, record.copy(seed = newSeed, model = config.label, createdAt = System.currentTimeMillis())) }
     }
@@ -276,14 +286,14 @@ class ImagePlugin(
         imageClient.generate(config, rewritten, negative, emptyList(), seed)
     }
 
-    /** 预设里的参考图读成字节；文件被删了/读不了就跳过，不让一张参考图把整张图卡死。 */
+    /** 预设里的参考图读成字节：先按参考图库的 id，旧数据按路径；读不了就跳过，不让一张参考图把整张图卡死。 */
     private suspend fun references(style: Illustrator.Style): List<RefImage> {
         if (style.refs.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
             style.refs.mapNotNull { ref ->
-                runCatching { java.io.File(ref.path).takeIf { it.exists() }?.readBytes() }.getOrNull()?.let {
-                    RefImage(it, ref.strength, ref.info, ref.character)
-                }
+                val bytes = ref.id.takeIf(String::isNotBlank)?.let { referenceStore?.bytes(it) }
+                    ?: runCatching { java.io.File(ref.path).takeIf { it.exists() }?.readBytes() }.getOrNull()
+                bytes?.let { RefImage(it, ref.strength, ref.info, ref.character, ref.mode, ref.fidelity) }
             }
         }
     }

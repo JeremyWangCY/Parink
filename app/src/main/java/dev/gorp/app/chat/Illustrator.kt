@@ -90,6 +90,10 @@ object Illustrator {
         val furry: Boolean = false,
         /** NovelAI 的参考图（Vibe Transfer / Character Reference）。 */
         val refs: List<Ref> = emptyList(),
+        /** NovelAI 的模型，空跟生图模型的设置走；噪点表空按代际默认；分角色关了人物并进整句。 */
+        val naiModel: String = "",
+        val noise: String = "",
+        val characters: Boolean = true,
     ) {
         /** 这一类后端用的写法：单独写了就用，没写就从标签底子推一份。 */
         fun variant(family: PromptFamily): Variant = variants[family.name]?.takeIf { it.positive.isNotBlank() } ?: when (family) {

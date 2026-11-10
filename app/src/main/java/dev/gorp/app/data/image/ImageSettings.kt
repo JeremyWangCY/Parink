@@ -33,14 +33,44 @@ enum class NaiUc(val label: String, val index: Int) {
 }
 
 /**
- * 参考图：本地 PNG / JPG 的绝对路径。[strength] 是参考强度，[info] 是被提取进提示词的比例；
- * [character] 为 true 走 Character Reference（按人物参考），否则走 Vibe Transfer。都只给 NovelAI。
+ * 参考图：[path] 是本地图片的绝对路径（参考图库里的图也记路径，导出导入和旧数据都按它读），[id] 是参考图库里的 id（旧数据为空）。
+ * [strength] 是参考强度，[info] 是被提取进提示词的比例；[character] 为 true 走 Character Reference，否则走 Vibe Transfer。
+ * 角色参考的 [mode] 是参考角色、风格还是两者（风格就是导演参考），[fidelity] 是保真度。都只给 NovelAI。
  */
 @kotlinx.serialization.Serializable
-data class Ref(val path: String, val strength: Double = 0.6, val info: Double = 1.0, val character: Boolean = false)
+data class Ref(
+    val path: String = "",
+    val strength: Double = 0.6,
+    val info: Double = 1.0,
+    val character: Boolean = false,
+    val id: String = "",
+    val mode: RefMode = RefMode.BOTH,
+    val fidelity: Double = 1.0,
+)
+
+/** 角色参考（NovelAI V4.5 起的 director reference）参考什么：发给接口的 [caption] 和界面上的 [label]。 */
+@kotlinx.serialization.Serializable
+enum class RefMode(val caption: String, val label: String) {
+    CHARACTER("character", "角色"),
+    STYLE("style", "风格"),
+    BOTH("character&style", "角色+风格"),
+}
+
+/**
+ * 图生图 / 局部重绘的底图：[image] 是原图字节，[mask] 是遮罩（白 = 要改，null 是整张图生图），
+ * [strength] 是重画幅度（0~1，越高离原图越远），[noise] 是额外噪声（NovelAI 用）。
+ */
+class ImageEdit(val image: ByteArray, val mask: ByteArray? = null, val strength: Double = 0.55, val noise: Double = 0.0)
 
 /** 参考图的字节和参数（读文件之后才拿得到字节，纯参数留在 [Ref]）。 */
-data class RefImage(val bytes: ByteArray, val strength: Double, val info: Double, val character: Boolean) {
+data class RefImage(
+    val bytes: ByteArray,
+    val strength: Double,
+    val info: Double,
+    val character: Boolean,
+    val mode: RefMode = RefMode.BOTH,
+    val fidelity: Double = 1.0,
+) {
     override fun equals(other: Any?) = this === other
     override fun hashCode() = bytes.contentHashCode()
 }
@@ -78,6 +108,10 @@ data class ImageTuning(
     val transparent: Boolean = false,
     /** NovelAI 的 Furry 数据集：在提示词最前面加 fur dataset。 */
     val furry: Boolean = false,
+    /** NovelAI 的噪点表，空按模型代际默认（见 [ImageOptions.naiNoise]）。 */
+    val noise: String = "",
+    /** NovelAI 分角色：关了人物和各自的负面并进整句，不走角色栏。 */
+    val characters: Boolean = true,
 )
 
 /**

@@ -165,10 +165,11 @@ object ImageFormats {
     }
 
     /** NovelAI 各代的质量词（官网「添加质量标签」拼在正向末尾的那组）。 */
-    fun naiQuality(model: String): String = when {
-        model.contains("diffusion-3") -> "best quality, amazing quality, very aesthetic, absurdres"
-        model.contains("diffusion-4-full") || model.contains("diffusion-4-curated") -> "no text, best quality, very aesthetic, absurdres"
-        else -> "very aesthetic, masterpiece, no text"
+    fun naiQuality(model: String): String = when (ImageOptions.naiGen(model)) {
+        // 按代际判断：nai-diffusion-furry-3 不含「diffusion-3」，按字符串判断会落到 V4.5 的那组。
+        ImageOptions.NaiGen.V3 -> "best quality, amazing quality, very aesthetic, absurdres"
+        ImageOptions.NaiGen.V4 -> "no text, best quality, very aesthetic, absurdres"
+        ImageOptions.NaiGen.V45, ImageOptions.NaiGen.V5 -> "very aesthetic, masterpiece, no text"
     }
 
     /** 负面预设对应的词，拼在负面词前面。 */
@@ -230,7 +231,9 @@ object ImageFormats {
 
     /**
      * V4 起（4.5、V5）走 v4_prompt：场景进 base_caption，角色进 char_captions 和 characterPrompts（对照 st-chatu8 的分角色模式）；
-     * 角色都写了中心坐标才 use_coords，否则让 NovelAI 自己排位置。更早的模型拼成一句。
+     * 角色都写了中心坐标才 use_coords，否则让 NovelAI 自己排位置。更早的模型、或预设关了「分角色」时拼成一句。
+     * 噪点表照预设发，留空时 V3~V4.5 用 karras、V5 不发。[edit] 不为空是图生图（带遮罩就是局部重绘，换 inpainting 模型）。
+     * 参考图：vibe 的字节由调用方准备（V4 以后是编码过的）；角色参考和 vibe 不能同时用，有角色参考时只发它的第一张。
      */
     fun novelAiBody(
         model: String,
@@ -239,22 +242,36 @@ object ImageFormats {
         width: Int,
         height: Int,
         seed: Long,
-        characters: List<Caption> = emptyList(),
+        characters0: List<Caption> = emptyList(),
         tuning: ImageTuning = ImageTuning(),
         refs: List<RefImage> = emptyList(),
+        edit: NaiEdit? = null,
     ): JsonObject = buildJsonObject {
-        val v4 = Regex("""diffusion-([4-9]|\d{2})""").containsMatchIn(model)
-        val v5 = model.contains("diffusion-5")
+        val gen = ImageOptions.naiGen(model)
+        val v4 = gen != ImageOptions.NaiGen.V3
+        val v5 = gen == ImageOptions.NaiGen.V5
+        // 关了分角色：人物和各自的负面并进整句，后面按没有角色栏处理。
+        val characters = if (tuning.characters) characters0 else emptyList()
+        val merged = if (tuning.characters) prompt0 else (listOf(prompt0) + characters0.map { it.prompt }).filter(String::isNotBlank).joinToString(", ")
+        val negativeMerged = if (tuning.characters) negative0 else (listOf(negative0) + characters0.map { it.uc }).filter(String::isNotBlank).joinToString(", ")
         val coords = characters.isNotEmpty() && characters.all { it.x != null && it.y != null }
         // 质量词和负面预设：官网也是客户端拼好再发，ucPreset / qualityToggle 只是记录。
-        val quality = if (tuning.quality) listOf(prompt0, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else prompt0
+        val quality = if (tuning.quality) listOf(merged, naiQuality(model)).filter(String::isNotBlank).joinToString(", ") else merged
         // fur dataset 必须排在最前面：NovelAI 靠这个标签切到 Furry 数据集，夹在后面的权重会低很多。
         val prompt = if (tuning.furry) listOf("fur dataset", quality).filter(String::isNotBlank).joinToString(", ") else quality
-        val negative = listOf(naiUc(tuning.uc), negative0).filter(String::isNotBlank).joinToString(", ")
+        val negative = listOf(naiUc(tuning.uc), negativeMerged).filter(String::isNotBlank).joinToString(", ")
         put("input", if (v4) prompt else (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString(", "))
-        put("model", model)
-        put("action", "generate")
+        val infill = edit?.mask64 != null
+        put("model", if (infill) naiInpaintModel(model) else model)
+        put("action", when { edit == null -> "generate"; infill -> "infill"; else -> "img2img" })
         putJsonObject("parameters") {
+            if (edit != null) {
+                put("image", edit.image64)
+                put("strength", edit.strength.coerceIn(0.01, 0.99))
+                put("noise", edit.noise.coerceIn(0.0, 0.99))
+                put("extra_noise_seed", seed)
+                edit.mask64?.let { put("mask", it); put("add_original_image", true) }
+            }
             put("width", (width / 64 * 64).coerceAtLeast(64))
             put("height", (height / 64 * 64).coerceAtLeast(64))
             put("scale", tuning.cfg.takeIf { it > 0 } ?: NAI_SCALE)
@@ -269,19 +286,20 @@ object ImageFormats {
             put("legacy", false)
             if (tuning.transparent) put("straight_alpha", true)
             // 参考图：Vibe Transfer 管画风，Character Reference 管人物长相，两组字段不同。
-            refs.filterNot { it.character }.takeIf { it.isNotEmpty() }?.let { vibes ->
+            val people = refs.filter(RefImage::character).take(1)
+            refs.filterNot { it.character }.takeIf { it.isNotEmpty() && people.isEmpty() }?.let { vibes ->
                 putJsonArray("reference_image_multiple") { vibes.forEach { add(JsonPrimitive(base64(it.bytes))) } }
                 putJsonArray("reference_information_extracted_multiple") { vibes.forEach { add(JsonPrimitive(it.info.coerceIn(0.0, 1.0))) } }
                 putJsonArray("reference_strength_multiple") { vibes.forEach { add(JsonPrimitive(it.strength.coerceIn(0.0, 1.0))) } }
                 put("normalize_reference_strength_multiple", false)
             }
-            refs.filter(RefImage::character).takeIf { it.isNotEmpty() }?.let { people ->
+            if (people.isNotEmpty()) {
                 putJsonArray("director_reference_images") { people.forEach { add(JsonPrimitive(base64(it.bytes))) } }
                 putJsonArray("director_reference_descriptions") {
-                    people.forEach { _ ->
+                    people.forEach { ref ->
                         addJsonObject {
                             putJsonObject("caption") {
-                                put("base_caption", "")
+                                put("base_caption", ref.mode.caption)
                                 putJsonArray("char_captions") {}
                             }
                             put("legacy_uc", false)
@@ -289,12 +307,13 @@ object ImageFormats {
                     }
                 }
                 putJsonArray("director_reference_strength_values") { people.forEach { add(JsonPrimitive(it.strength.coerceIn(0.0, 1.0))) } }
-                putJsonArray("director_reference_secondary_strength_values") { people.forEach { add(JsonPrimitive(1.0)) } }
+                // 保真度越高越贴原图；接口收的 secondary strength 是反过来的。
+                putJsonArray("director_reference_secondary_strength_values") { people.forEach { add(JsonPrimitive((1 - it.fidelity).coerceIn(0.0, 1.0))) } }
                 putJsonArray("director_reference_information_extracted") { people.forEach { add(JsonPrimitive(it.info.coerceIn(0.0, 1.0))) } }
             }
+            ImageOptions.naiNoise(model, tuning.noise)?.let { put("noise_schedule", it) }
             if (v4) {
                 put("params_version", if (v5) 4 else 3)
-                if (!v5) put("noise_schedule", "karras")
                 put("use_coords", coords)
                 fun JsonObjectBuilder.center(caption: Caption) = putJsonObject("center") { put("x", caption.x ?: 0.5); put("y", caption.y ?: 0.5) }
                 fun JsonArrayBuilder.captions(text: (Caption) -> String) = characters.forEach { caption ->
@@ -317,6 +336,93 @@ object ImageFormats {
                 }
             }
         }
+    }
+
+    /** NovelAI 图生图 / 局部重绘：底图和遮罩都是 base64。 */
+    class NaiEdit(val image64: String, val mask64: String? = null, val strength: Double = 0.55, val noise: Double = 0.0)
+
+    /** 局部重绘要用对应的 inpainting 模型。 */
+    fun naiInpaintModel(model: String): String = if (model.endsWith("-inpainting")) model else "$model-inpainting"
+
+    /** /ai/encode-vibe 的请求体：把一张图编码成 V4 以后能用的 vibe。 */
+    fun encodeVibeBody(image64: String, extracted: Double, model: String): JsonObject = buildJsonObject {
+        put("image", image64)
+        put("information_extracted", extracted.coerceIn(0.0, 1.0))
+        put("model", model)
+    }
+
+    /** 角色参考图要垫到 NovelAI 认的三种画布之一：按宽高比就近取竖、横、方。 */
+    fun characterCanvas(width: Int, height: Int): Pair<Int, Int> {
+        val ratio = width.toDouble() / height.coerceAtLeast(1)
+        return CHARACTER_CANVASES.minBy { (w, h) -> abs(ln(w.toDouble() / h) - ln(ratio)) }
+    }
+
+    /** 读图片的宽高（PNG、JPEG、WebP），读不出返回 null。图生图时宽高要跟底图一致，不用解码整张图。 */
+    fun dimensions(bytes: ByteArray): Pair<Int, Int>? {
+        fun u8(i: Int) = bytes[i].toInt() and 0xFF
+        fun be16(i: Int) = (u8(i) shl 8) or u8(i + 1)
+        fun be32(i: Int) = (be16(i) shl 16) or be16(i + 2)
+        fun le16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        fun le24(i: Int) = u8(i) or (u8(i + 1) shl 8) or (u8(i + 2) shl 16)
+        fun tag(at: Int) = String(bytes, at, 4, Charsets.US_ASCII)
+        return runCatching {
+            when {
+                bytes.size >= 24 && u8(0) == 0x89 && bytes[1] == 'P'.code.toByte() -> be32(16) to be32(20)
+                bytes.size >= 4 && u8(0) == 0xFF && u8(1) == 0xD8 -> {
+                    var i = 2
+                    var found: Pair<Int, Int>? = null
+                    while (i + 9 < bytes.size && found == null) {
+                        if (u8(i) != 0xFF) { i++; continue }
+                        val marker = u8(i + 1)
+                        if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) found = be16(i + 7) to be16(i + 5)
+                        else i += 2 + be16(i + 2)
+                    }
+                    found
+                }
+                bytes.size >= 30 && tag(0) == "RIFF" && tag(8) == "WEBP" -> when (tag(12)) {
+                    "VP8 " -> (le16(26) and 0x3FFF) to (le16(28) and 0x3FFF)
+                    "VP8L" -> {
+                        val bits = u8(21) or (u8(22) shl 8) or (u8(23) shl 16) or (u8(24) shl 24)
+                        ((bits and 0x3FFF) + 1) to (((bits shr 14) and 0x3FFF) + 1)
+                    }
+                    "VP8X" -> (le24(24) + 1) to (le24(27) + 1)
+                    else -> null
+                }
+                else -> null
+            }
+        }.getOrNull()?.takeIf { (w, h) -> w > 0 && h > 0 }
+    }
+
+    /**
+     * SD WebUI 的 img2img 请求体：整张图生图，带 [mask64] 就是局部重绘（白的地方重画，其余保留）。
+     * 采样参数和 txt2img 共用 [sdTuning]；宽高跟底图。
+     */
+    fun webuiEditBody(config: ImageConfig, prompt: String, negative: String, width: Int, height: Int, seed: Long?, image64: String, mask64: String?, strength: Double): JsonObject = buildJsonObject {
+        put("prompt", prompt)
+        put("negative_prompt", negative)
+        put("width", width)
+        put("height", height)
+        putJsonArray("init_images") { add(JsonPrimitive(image64)) }
+        put("denoising_strength", strength.coerceIn(0.05, 1.0))
+        if (mask64 != null) {
+            put("mask", mask64)
+            put("mask_blur", 8)
+            put("inpainting_fill", 1)
+            put("inpaint_full_res", true)
+            put("inpaint_full_res_padding", 32)
+        }
+        sdTuning(config.tuning, config.model).forEach { (key, value) -> put(key, value) }
+        seed?.let { put("seed", it) }
+    }
+
+    /** 各后端支不支持图生图（ComfyUI 要自己的工作流，还没接）。 */
+    fun canImg2img(api: ImageApi) = api != ImageApi.COMFYUI
+
+    /** 支不支持局部重绘：Gemini 没有遮罩参数；OpenAI 只有 gpt-image 和 DALL·E 2 的编辑接口收遮罩。 */
+    fun canInpaint(api: ImageApi, model: String) = when (api) {
+        ImageApi.NOVELAI, ImageApi.SD_WEBUI -> true
+        ImageApi.OPENAI -> model.lowercase().let { it.startsWith("gpt-image") || it.startsWith("dall-e-2") }
+        else -> false
     }
 
     /** NovelAI 返回 zip，取第一张图；直接返回图片的也认。 */
@@ -354,6 +460,8 @@ object ImageFormats {
     private val GEMINI_BLOCKED = setOf("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_RECITATION")
 
     /** 参考图发出去要 base64；java.util 的实现从 API 26 起可用，正好是本应用的 minSdk。 */
+    private val CHARACTER_CANVASES = listOf(1024 to 1536, 1536 to 1024, 1472 to 1472)
+
     private fun base64(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
 
     private fun isImage(bytes: ByteArray) = bytes.size > 4 && (

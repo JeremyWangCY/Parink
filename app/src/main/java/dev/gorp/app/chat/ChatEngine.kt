@@ -1751,10 +1751,10 @@ class ChatEngine(
         pictures.reroll(chatId, setups.get(chat.cardId), record)
     }
 
-    /** 局部重绘：原图 + 遮罩再画一次，结果作为新版本进同一槽位，原图留着。 */
-    fun inpaint(chatId: String, record: Record, mask: ByteArray, prompt: String?, strength: Double) {
+    /** 以原图为底重画：没有遮罩是整张图生图，有遮罩是局部重绘；结果作为新版本进同一槽位，原图留着。 */
+    fun inpaint(chatId: String, record: Record, mask: ByteArray?, prompt: String?, strength: Double) {
         if (imageBlocked(chatId)) return
-        launchSide(chatId, "局部重绘") {
+        launchSide(chatId, if (mask == null) "图生图" else "局部重绘") {
             val chat = chats.get(chatId) ?: return@launchSide
             pictures.inpaint(chatId, setups.get(chat.cardId), record, mask, prompt, strength)
         }

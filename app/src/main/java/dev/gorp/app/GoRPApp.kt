@@ -87,7 +87,11 @@ class GoRPApp : Application() {
         )
         host
     }
-    private val pictures by lazy { dev.gorp.app.plugin.ImagePlugin(images, illustrations, settings, client) }
+    /** 插图的参考图库（vibe、角色参考）；编码过的 vibe 也缓存在这里。 */
+    val imageReferences by lazy { dev.gorp.app.data.image.ImageReferences(File(filesDir, "image-refs")) }
+    private val pictures by lazy {
+        dev.gorp.app.plugin.ImagePlugin(images, illustrations, settings, client, dev.gorp.app.data.image.ImageClient(references = imageReferences), imageReferences)
+    }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches, filesDir).also { engine -> plugins.bind(pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope, webGate = ::webGateOn) }
     val debugger by lazy { dev.gorp.app.chat.Debugger(chats, profiles, setups, settings, client) }
