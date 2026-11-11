@@ -29,6 +29,19 @@
 
 第 4 次耗时超过 43 秒，证明默认 10 秒读超时一定失败、放宽后能等到图。
 
+### integrate 3ea89ec 复测（含 ed87223 + 28aed6e 失败详情 / 等待时间设置）
+- CI run 42977183762（success）的 debug 包，签名 SHA-256 2458bade…，`adb install -r` 覆盖。
+- 网络对照（不带 Key、不发生成请求）：模拟器直连 image.novelai.net:443 → TCP 失败（rc=1）；
+  经电脑代理 `CONNECT image.novelai.net:443`（10.0.2.2:7890）→ `HTTP/1.1 200 Connection established`。
+- 长按已有插图 →「重新抽卡」，15:30:49 点下：11 秒时仍在「重新抽卡 · 11 秒」，约 39 秒内出新图，插在对应段落后、正常显示。
+  截图：integrate-3ea89ec-drawing-11s.png、integrate-3ea89ec-image-shown.png。只用了这 1 次。
+
+### 为什么没用模拟器的 `-http-proxy` 启动参数
+试过：只带 `-http-proxy http://127.0.0.1:7890` 启动时，出图报「安全连接失败」（emulator-http-proxy-flag-ssl-error.png），
+同一时段系统 DownloadManager 也报 `SSLProtocolException … BAD_DECRYPT`，说明这个参数的隧道在本机会弄坏 TLS 数据。
+改为不带该参数、只设系统代理 `settings put global http_proxy 10.0.2.2:7890` 后两次出图都成功。
+这只是模拟器里的网络设置，可随时关掉：`adb shell settings put global http_proxy :0`。电脑的系统设置、代理软件都没动。
+
 ## 状态
 - 修复分支未合入 integrate。
 - 模拟器现在装的是 ed87223 的 debug 包，系统代理 `global http_proxy = 10.0.2.2:7890` 仍开着（关掉：`adb shell settings put global http_proxy :0`）。
