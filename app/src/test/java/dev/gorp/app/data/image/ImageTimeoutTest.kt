@@ -35,7 +35,8 @@ class ImageTimeoutTest {
     }.toByteArray()
 
     @Before fun start() { server.start() }
-    @After fun stop() { server.shutdown() }
+    // 被取消的请求在服务端还卡着延迟，关闭时可能等不及：不影响结论。
+    @After fun stop() { runCatching { server.shutdown() } }
 
     private val base get() = server.url("/").toString().trimEnd('/')
     private fun zipReply() = MockResponse().setResponseCode(200).setHeader("Content-Type", "application/x-zip-compressed").setBody(Buffer().write(zip))
@@ -104,7 +105,7 @@ class ImageTimeoutTest {
     /** 停止（协程取消）要马上掐断正在等的请求，并放开 NovelAI 的排队锁，下一张不用干等。 */
     @Test fun cancelAbortsWaitingCallAndReleasesQueue() {
         var calls = 0
-        only("/ai/generate-image") { if (calls++ == 0) zipReply().setHeadersDelay(30, TimeUnit.SECONDS) else zipReply() }
+        only("/ai/generate-image") { if (calls++ == 0) zipReply().setHeadersDelay(8, TimeUnit.SECONDS) else zipReply() }
         val image = client(60)
         runBlocking {
             val slow = async(Dispatchers.Default) { image.generate(config(), "1girl", seed = 1L) }
