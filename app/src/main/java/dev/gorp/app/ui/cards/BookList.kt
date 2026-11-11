@@ -44,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +55,6 @@ import dev.gorp.app.ui.theme.Blank
 import dev.gorp.app.ui.theme.Hairline
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.PageHeader
-import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.SectionLabel
 import dev.gorp.app.ui.theme.page
 import dev.gorp.app.ui.theme.pressScale

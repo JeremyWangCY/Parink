@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.foundation.background
 import dev.gorp.app.ui.theme.LabelTone
 import dev.gorp.app.ui.theme.LocalCraft
 import dev.gorp.app.ui.theme.TagPill
