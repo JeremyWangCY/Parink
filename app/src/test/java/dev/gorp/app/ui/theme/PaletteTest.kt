@@ -68,6 +68,13 @@ class PaletteTest {
         }
     }
 
+    @Test fun accentButtonIsReadable() {
+        listOf(LightTones to "浅色", DarkTones to "深色").forEach { (tones, name) ->
+            assertReadable(tones.onAccent, tones.accent, 4.5, "$name 强调色按钮上的字")
+            assertReadable(tones.accent, tones.raised, 3.0, "$name 强调色按钮在纸上")
+        }
+    }
+
     @Test fun hairlineIsVisibleButQuiet() {
         listOf(LightTones to "浅色", DarkTones to "深色").forEach { (tones, name) ->
             val ratio = contrast(tones.rule, tones.page)

@@ -393,12 +393,12 @@ private fun MessageItem(
         Box {
             val press = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
             if (user) {
-                // 用户气泡：淡赭（琥珀）底加软阴影，右下角切小——一个小直角标出「谁在说话」，不需要头像和箭头。
+                // 用户气泡：暖灰淡底（无阴影、无强调色），右下角切小——一个小直角标出「谁在说话」，不需要头像和箭头。
                 val bubble = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 5.dp, bottomStart = 16.dp)
                 Surface(
                     color = LocalTones.current.tint,
                     shape = bubble,
-                    modifier = Modifier.padding(start = 40.dp).widthIn(max = 360.dp).softShadow(bubble).clip(bubble).then(press),
+                    modifier = Modifier.padding(start = 40.dp).widthIn(max = 360.dp).clip(bubble).then(press),
                 ) {
                     Column(Modifier.padding(16.dp, 10.dp)) { Segments(shown, frame) }
                 }

@@ -111,25 +111,21 @@ fun PageHeader(
                     .weight(1f)
                     .padding(start = if (leading != null || onBack != null) 6.dp else 0.dp, end = 8.dp),
             ) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall.tight(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        title,
-                        style = MaterialTheme.typography.headlineSmall.tight(),
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tones.faint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
-                    // 手写批注：赭红、略向上歪，贴在标题后面，不另占一行。
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = Hand, fontSize = 13.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(bottom = 3.dp).graphicsLayer { rotationZ = -3f },
-                        )
-                    }
                 }
             }
             actions()
@@ -157,12 +153,7 @@ fun SectionLabel(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleSmall.copy(fontFamily = Hand, fontWeight = FontWeight.Normal, fontSize = 15.sp),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.graphicsLayer { rotationZ = -1f; transformOrigin = TransformOrigin(0f, 0.5f) }.padding(horizontal = 3.dp),
-        )
+        Text(text, style = MaterialTheme.typography.labelMedium, color = tones.faint)
         if (count != null) {
             Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
         }
@@ -282,11 +273,11 @@ fun Blank(
             ChapterMark()
             Spacer(Modifier.height(10.dp))
         }
-        Text(title, style = MaterialTheme.typography.bodyLarge.serif().copy(fontSize = 18.sp, lineHeight = 26.sp), textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         if (!note.isNullOrBlank()) {
             Text(
                 note,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Hand),
+                style = MaterialTheme.typography.bodyMedium,
                 color = tones.faint,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
@@ -365,7 +356,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return
     Text(
         if (count > 99) "99+" else count.toString(),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+        style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onPrimary,
         maxLines = 1,
         modifier = modifier
@@ -419,7 +410,7 @@ fun NavBar(
                     }
                     Text(
                         item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
                         color = tint,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 2.dp),
@@ -459,7 +450,7 @@ fun ConfirmDialog(
             Button(
                 onClick = { onConfirm(); onDismiss() },
                 shape = Radius.md,
-                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError) else ButtonDefaults.buttonColors(),
+                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError) else accentButton(),
             ) { Text(action) }
         },
         dismissButton = {

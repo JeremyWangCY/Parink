@@ -97,12 +97,11 @@ internal fun Composer(
         onText(next)
         onInserted()
     }
-    val checkStyle = SpanStyle(fontSize = 0.85.em, color = tones.faint)
+    val checkStyle = SpanStyle(fontSize = dev.gorp.app.ui.theme.FontScale.Caption, color = tones.faint)
     Column(
         modifier
             .padding(16.dp, 6.dp, 16.dp, 10.dp)
             .fillMaxWidth()
-            .softShadow(Radius.lg)
             .clip(Radius.lg)
             .background(tones.raised)
             .border(1.dp, tones.rule, Radius.lg)
@@ -156,14 +155,14 @@ internal fun Composer(
                         .size(40.dp)
                         .clip(CircleShape)
                         // 禁用态：不填底色、只留一圈描边和箭头轮廓，读作「还不能发」，而不是一块空白。
-                        .background(if (enabled) colors.primary else Color.Transparent)
+                        .background(if (enabled) tones.accent else Color.Transparent)
                         .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
                         contentDescription = if (running) "停止" else "发送",
-                        tint = if (enabled) colors.onPrimary else tones.faint.copy(alpha = 0.6f),
+                        tint = if (enabled) tones.onAccent else tones.faint.copy(alpha = 0.6f),
                         modifier = Modifier.size(20.dp),
                     )
                 }

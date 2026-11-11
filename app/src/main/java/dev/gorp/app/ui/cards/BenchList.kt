@@ -85,7 +85,7 @@ fun BenchList(
                         card.name,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp),
+                        style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f).padding(start = 14.dp),
                     )
                     // 四种状态都要有字；已初始化 / 出错用徽标，运行中蓝字，未初始化灰字。

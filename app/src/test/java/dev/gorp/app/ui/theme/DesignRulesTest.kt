@@ -1,0 +1,65 @@
+package dev.gorp.app.ui.theme
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 「手札」的四条硬约束，靠扫源码钉住，只许越来越严：
+ * 1. 颜色：一个强调色，只给主操作按钮（accentButton / tones.accent）；页面里不写色号。
+ * 2. 字号：只有 FontScale 四档，页面里没有 `NN.sp` 字面量。
+ * 3. 字体样式：没有手写体；等宽 / 斜体只在聊天正文渲染（代码块、*动作*）里出现。
+ * 4. 阴影：没有模糊、没有发光；`.shadow(` 只在 Craft.kt 一处出口。
+ */
+class DesignRulesTest {
+    private val root: File = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
+    private val ui = File(root, "dev/gorp/app/ui")
+
+    private fun sources(): List<Pair<String, String>> =
+        ui.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .map { it.relativeTo(ui).invariantSeparatorsPath to it.readText() }.toList()
+
+    /** 去掉整行注释和块注释，只查代码。 */
+    private fun code(text: String): String =
+        text.replace(Regex("/\\*[\\s\\S]*?\\*/"), "").lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
+
+    private fun offenders(pattern: Regex, allowed: Set<String> = emptySet()): List<String> =
+        sources().filter { (file, _) -> file !in allowed }
+            .filter { (_, text) -> pattern.containsMatchIn(code(text)) }.map { it.first }
+
+    @Test fun fontSizesAreOnlyTheFourTokens() {
+        val bad = offenders(Regex("""\b\d+(\.\d+)?\.sp\b"""), allowed = setOf("theme/Theme.kt"))
+        assertTrue("页面里不许写 sp 字面量，用 FontScale / MaterialTheme.typography：$bad", bad.isEmpty())
+        val em = offenders(Regex("""fontSize\s*=\s*[\d.]+\.em"""))
+        assertTrue("字号不许用 em 字面量：$em", em.isEmpty())
+    }
+
+    @Test fun colorsComeFromTokens() {
+        // 地图遮罩是功能性的涂抹色，不属于界面配色。
+        val bad = offenders(Regex("""Color\(0x"""), allowed = setOf("theme/Theme.kt", "theme/Craft.kt", "chat/MaskCanvas.kt", "cards/CardLibraryViewModel.kt"))
+        assertTrue("页面里不许写色号，加到 Theme.kt 的 token：$bad", bad.isEmpty())
+    }
+
+    @Test fun accentColorIsOnlyForPrimaryActions() {
+        // 强调色只在两处出口：accentButton()（主按钮）和 Composer 的发送键。
+        val bad = offenders(Regex("""tones\.(accent|onAccent)|LocalTones\.current\.(accent|onAccent)"""), allowed = setOf("theme/Theme.kt", "chat/Composer.kt"))
+        assertTrue("强调色只给主操作按钮：$bad", bad.isEmpty())
+    }
+
+    @Test fun noHandwritingFontAndNoExtraMonospaceOrItalic() {
+        val hand = offenders(Regex("""FontFamily\.Cursive|\bHand\b"""))
+        assertTrue("不用手写体：$hand", hand.isEmpty())
+        // 聊天正文里的代码块 / *动作* 是内容本身的样式，不是界面标签。
+        val mono = offenders(Regex("""FontFamily\.Monospace|FontStyle\.Italic"""), allowed = setOf("chat/RichText.kt"))
+        assertTrue("等宽 / 斜体不许用在界面文字上：$mono", mono.isEmpty())
+        val caps = offenders(Regex("""\.uppercase\(\)"""), allowed = setOf("cards/CardDetail.kt"))
+        assertTrue("不用全大写做强调：$caps", caps.isEmpty())
+    }
+
+    @Test fun noBlurNoGlowAndOneShadowExit() {
+        val blur = offenders(Regex("""\.blur\(|RenderEffect|BlurEffect"""))
+        assertTrue("不用模糊 / 毛玻璃：$blur", blur.isEmpty())
+        val shadow = offenders(Regex("""[.\s]shadow\("""), allowed = setOf("theme/Craft.kt"))
+        assertTrue("阴影只走 softShadow：$shadow", shadow.isEmpty())
+    }
+}

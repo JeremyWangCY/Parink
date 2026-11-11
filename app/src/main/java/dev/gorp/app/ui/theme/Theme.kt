@@ -31,30 +31,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 手札：暖灰点阵手账纸，赭红陶土做强调色；深色是「台灯夜读」——暖棕黑底，琥珀光做强调色。
+ * 手札：暖灰点阵手账纸，深色是「台灯夜读」暖棕黑底。
  *
- * 分工：
- * - 赭红 / 琥珀：唯一的强调色。发送键、开关开态、链接、选中态、用户气泡。
- * - 强调淡底（tint）：选中胶囊、引用块、输入框聚焦光晕。
- * - 页（点阵底）/ 纸（卡片，比页亮一档）/ 线：三层，层与层靠圆润软阴影托起。
- * - 五种柔和标签色（鼠尾草绿 / 蜜桃 / 天蓝 / 丁香紫 / 奶油黄）见 [Craft]，只做分类与贴纸。
- * - 次要文字在页、纸、淡底三种背景上都过 AA（PaletteTest 钉住）。
+ * 全站颜色只有一条规矩：**一个强调色**（浅色赭红陶土 / 深色琥珀），只给主操作按钮（保存、发送、生成、确认）；
+ * 其余文字、底、线、选中态、标签、开关、进度一律是偏暖的中性色：
+ * - 页（点阵底）/ 纸（卡片，比页亮一档）/ 线：三层；
+ * - mark：中性的「墨」，选中项、开关开态、进度、链接这类需要强调但不是主操作的地方（scheme.primary 就是它）；
+ * - tint：中性淡底，选中胶囊、引用块、标签；
+ * - 危险操作不另起高饱和色：用强调色再深一档（浅色）或琥珀再沉一档（深色）加文案区分。
+ * 次要文字在页、纸、淡底三种背景上都过 AA（PaletteTest 钉住）。
  */
 private object Hue {
     // 浅色
     val Paper = Color(0xFFF1EBDD)
     val Leaf = Color(0xFFF8F4EA)
     val Accent = Color(0xFF9E4B2D)
-    val AccentWash = Color(0xFFF3DCCD)
     val OnAccent = Color(0xFFFFF8EF)
+    val Mark = Color(0xFF4A3F33)
+    val OnMark = Color(0xFFF8F4EA)
+    val Wash = Color(0xFFE7DECB)
     val Ink = Color(0xFF3A322A)
     val Muted = Color(0xFF675C4C)
     val Line = Color(0xFFDDD3BF)
-    val Good = Color(0xFF4C6340)
-    val Warm = Color(0xFF7A6420)
-    val Bad = Color(0xFFB2402F)
-    val BadWash = Color(0xFFF4D6CF)
-    val OnBadWash = Color(0xFF6E1D18)
+    val Good = Color(0xFF5F5644)
+    val Warm = Color(0xFF8A7A5E)
+    val Bad = Color(0xFF7C3720)
+    val BadWash = Color(0xFFEFDED3)
+    val OnBadWash = Color(0xFF5A2412)
 
     // 深色：台灯夜读。
     val PageDark = Color(0xFF231B15)
@@ -64,17 +67,19 @@ private object Hue {
     val MutedDark = Color(0xFFB8A78F)
     val AccentDark = Color(0xFFE9A94F)
     val OnAccentDark = Color(0xFF2A1C08)
-    val AccentWashDark = Color(0xFF4A3820)
-    val GoodDark = Color(0xFFB9D3A6)
-    val WarmDark = Color(0xFFF0DC8E)
-    val BadDark = Color(0xFFEF7D68)
-    val BadWashDark = Color(0xFF4A2A24)
-    val OnBadWashDark = Color(0xFFF8DCD6)
+    val MarkDark = Color(0xFFE2D5BE)
+    val OnMarkDark = Color(0xFF231B15)
+    val WashDark = Color(0xFF3A2F26)
+    val GoodDark = Color(0xFFCDBFA6)
+    val WarmDark = Color(0xFF9C8B6E)
+    val BadDark = Color(0xFFD98A55)
+    val OnBadDark = Color(0xFF2A1C08)
+    val BadWashDark = Color(0xFF4A3226)
+    val OnBadWashDark = Color(0xFFF5DCC8)
 }
 
 /**
- * Material 槽位之外，界面真正会用到的那几个面与文字色。
- * 只有七个槽，且每个槽都在多处复用；深浅两套都从这里取，组件不自己定颜色。
+ * Material 槽位之外，界面真正会用到的面与文字色。深浅两套都从这里取，组件不自己定颜色。
  */
 @Immutable
 data class Tones(
@@ -86,12 +91,16 @@ data class Tones(
     val rule: Color,
     /** 次要文字：时间戳、说明、占位。 */
     val faint: Color,
-    /** 强调色的淡底：选中胶囊、引用块、聚焦光晕。 */
+    /** 中性淡底：选中胶囊、引用块、标签、用户气泡。 */
     val tint: Color,
-    /** 绿：加进来的行、通过的项。 */
+    /** 中性偏绿的深褐：加进来的行、通过的项。 */
     val good: Color,
-    /** 琥珀：图表分类色。 */
+    /** 图表分类色之一。 */
     val warm: Color,
+    /** 唯一的强调色：只用于主操作按钮的底。 */
+    val accent: Color,
+    /** 强调色底上的字。 */
+    val onAccent: Color,
 )
 
 internal val LightTones = Tones(
@@ -99,9 +108,11 @@ internal val LightTones = Tones(
     raised = Hue.Leaf,
     rule = Hue.Line,
     faint = Hue.Muted,
-    tint = Hue.AccentWash,
+    tint = Hue.Wash,
     good = Hue.Good,
     warm = Hue.Warm,
+    accent = Hue.Accent,
+    onAccent = Hue.OnAccent,
 )
 
 internal val DarkTones = Tones(
@@ -109,9 +120,11 @@ internal val DarkTones = Tones(
     raised = Hue.RaisedDark,
     rule = Hue.LineDark,
     faint = Hue.MutedDark,
-    tint = Hue.AccentWashDark,
+    tint = Hue.WashDark,
     good = Hue.GoodDark,
     warm = Hue.WarmDark,
+    accent = Hue.AccentDark,
+    onAccent = Hue.OnAccentDark,
 )
 
 /**
@@ -119,18 +132,19 @@ internal val DarkTones = Tones(
  */
 internal val Tones.isDark: Boolean get() = page.luminance() < 0.2f
 
-// 只用这几支色铺满 Material 的槽位；其余槽位一律指向最近的那一支，不另调色。
+// scheme.primary 是中性的 mark，不是强调色：开关、进度、选中态、文字按钮都自动是中性色。
+// 主操作按钮显式用 [accentButton]。其余槽位一律指向最近的那一支，不另调色。
 internal val LightScheme = lightColorScheme(
-    primary = Hue.Accent,
-    onPrimary = Hue.OnAccent,
-    primaryContainer = Hue.AccentWash,
-    onPrimaryContainer = Hue.Accent,
+    primary = Hue.Mark,
+    onPrimary = Hue.OnMark,
+    primaryContainer = Hue.Wash,
+    onPrimaryContainer = Hue.Ink,
     secondary = Hue.Muted,
-    onSecondary = Hue.OnAccent,
+    onSecondary = Hue.OnMark,
     secondaryContainer = Hue.Line,
     onSecondaryContainer = Hue.Ink,
     tertiary = Hue.Good,
-    onTertiary = Hue.OnAccent,
+    onTertiary = Hue.OnMark,
     background = Hue.Paper,
     onBackground = Hue.Ink,
     surface = Hue.Paper,
@@ -153,10 +167,10 @@ internal val LightScheme = lightColorScheme(
 )
 
 internal val DarkScheme = darkColorScheme(
-    primary = Hue.AccentDark,
-    onPrimary = Hue.OnAccentDark,
-    primaryContainer = Hue.AccentWashDark,
-    onPrimaryContainer = Hue.AccentDark,
+    primary = Hue.MarkDark,
+    onPrimary = Hue.OnMarkDark,
+    primaryContainer = Hue.WashDark,
+    onPrimaryContainer = Hue.InkDark,
     secondary = Hue.MutedDark,
     onSecondary = Hue.PageDark,
     secondaryContainer = Hue.LineDark,
@@ -179,9 +193,18 @@ internal val DarkScheme = darkColorScheme(
     outline = Hue.LineDark,
     outlineVariant = Hue.LineDark,
     error = Hue.BadDark,
-    onError = Hue.PageDark,
+    onError = Hue.OnBadDark,
     errorContainer = Hue.BadWashDark,
     onErrorContainer = Hue.OnBadWashDark,
+)
+
+/** 主操作按钮的颜色：全站唯一用到强调色的地方。 */
+@Composable
+fun accentButton() = androidx.compose.material3.ButtonDefaults.buttonColors(
+    containerColor = LocalTones.current.accent,
+    contentColor = LocalTones.current.onAccent,
+    disabledContainerColor = LocalTones.current.accent.copy(alpha = 0.4f),
+    disabledContentColor = LocalTones.current.onAccent.copy(alpha = 0.8f),
 )
 
 /**
@@ -198,39 +221,51 @@ object Radius {
 }
 
 /**
- * 标题一律宋体衬线加粗，界面小字用无衬线，批注 / 计数用手写体（[Hand]）。
- *
- * 系统没装衬线 / 楷体中文字体时 FontFamily.Serif / Cursive 会退回默认字族，版面不会坏，只是少了点手账味；
- * 不下载字体。只给 ≥17sp 的标题用衬线——宋体在小字号会糊成一团。
+ * 字号只有四档，页面里不再写 `NN.sp`：大数字 / 标题 / 正文 / 辅助文字。相邻两档差 ≥3sp，一眼分主次。
+ * 正文（阅读）字号由 [Reading] 的用户设置决定，不在此列。
+ */
+object FontScale {
+    val Num = 28.sp
+    val NumLine = 36.sp
+    val Title = 20.sp
+    val TitleLine = 28.sp
+    val Body = 15.sp
+    val BodyLine = 22.sp
+    val Caption = 12.sp
+    val CaptionLine = 17.sp
+}
+
+/**
+ * 标题一律宋体衬线加粗，界面小字用无衬线。没有手写体、斜体、全大写：层级只靠四档字号和粗细。
+ * 系统没装衬线中文字体时 FontFamily.Serif 会退回默认字族，版面不会坏。
  */
 private val Serif = FontFamily.Serif
 
-/** 手写感批注：系统楷体 / 手写体，只用于计数、署名、分节小标这类短句。 */
-val Hand: FontFamily = FontFamily.Cursive
-
 // 中文不加字距：M3 默认给 label/body 的 0.1–0.5sp 会把汉字撑散。
+// 十五个样式只落在四档上：display/headline(大) → Num；titleLarge/Medium、headlineSmall → Title；
+// titleSmall、body*、labelLarge → Body；bodySmall、labelMedium/Small → Caption。
 private val Type = Typography().run {
     copy(
-        displaySmall = displaySmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp),
-        headlineLarge = headlineLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
-        headlineMedium = headlineMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 36.sp),
-        headlineSmall = headlineSmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 30.sp),
-        titleLarge = titleLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 28.sp),
-        titleMedium = titleMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 25.sp, letterSpacing = 0.sp),
-        titleSmall = titleSmall.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
-        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 27.sp, letterSpacing = 0.2.sp),
-        bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-        bodySmall = bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.Medium, fontSize = 14.sp, letterSpacing = 0.sp),
-        labelMedium = labelMedium.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp, letterSpacing = 0.sp),
-        labelSmall = labelSmall.copy(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+        displaySmall = displaySmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Num, lineHeight = FontScale.NumLine, letterSpacing = 0.sp),
+        headlineLarge = headlineLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Num, lineHeight = FontScale.NumLine, letterSpacing = 0.sp),
+        headlineMedium = headlineMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Num, lineHeight = FontScale.NumLine, letterSpacing = 0.sp),
+        headlineSmall = headlineSmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Title, lineHeight = FontScale.TitleLine, letterSpacing = 0.sp),
+        titleLarge = titleLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Title, lineHeight = FontScale.TitleLine, letterSpacing = 0.sp),
+        titleMedium = titleMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = FontScale.Title, lineHeight = FontScale.TitleLine, letterSpacing = 0.sp),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.Medium, fontSize = FontScale.Body, lineHeight = FontScale.BodyLine, letterSpacing = 0.sp),
+        bodyLarge = TextStyle(fontSize = FontScale.Body, lineHeight = FontScale.BodyLine, letterSpacing = 0.sp),
+        bodyMedium = bodyMedium.copy(fontSize = FontScale.Body, lineHeight = FontScale.BodyLine, letterSpacing = 0.sp),
+        bodySmall = bodySmall.copy(fontSize = FontScale.Caption, lineHeight = FontScale.CaptionLine, letterSpacing = 0.sp),
+        labelLarge = labelLarge.copy(fontWeight = FontWeight.Medium, fontSize = FontScale.Body, lineHeight = FontScale.BodyLine, letterSpacing = 0.sp),
+        labelMedium = labelMedium.copy(fontWeight = FontWeight.Normal, fontSize = FontScale.Caption, lineHeight = FontScale.CaptionLine, letterSpacing = 0.sp),
+        labelSmall = labelSmall.copy(fontWeight = FontWeight.Normal, fontSize = FontScale.Caption, lineHeight = FontScale.CaptionLine, letterSpacing = 0.sp),
     )
 }
 
 val LocalTones = staticCompositionLocalOf { LightTones }
 
 /**
- * 图表分类色：只有蓝 / 绿 / 琥珀 / 灰四支，第 5 类起回到第一支压一半透明度。
+ * 图表分类色：墨 / 深褐 / 驼 / 灰四支暖中性色，第 5 类起回到第一支压一半透明度。
  * 分类再多也还是这四支，不为了「区分度」去调新的色号。
  */
 @Composable
@@ -270,6 +305,8 @@ fun GoRPTheme(
             tint = scheme.primaryContainer,
             good = if (dark) Hue.GoodDark else Hue.Good,
             warm = if (dark) Hue.WarmDark else Hue.Warm,
+            accent = if (dark) Hue.AccentDark else Hue.Accent,
+            onAccent = if (dark) Hue.OnAccentDark else Hue.OnAccent,
         )
     }
     CompositionLocalProvider(LocalTones provides tones, LocalCraft provides if (dark) DarkCraft else LightCraft, LocalReading provides reading) {

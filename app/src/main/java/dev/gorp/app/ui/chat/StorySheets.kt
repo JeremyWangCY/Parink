@@ -145,7 +145,7 @@ fun DebugSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                                 job = null
                             }
                         }
-                    }) { Text(if (report == null) "开始诊断" else "重新诊断") }
+                    }, colors = dev.gorp.app.ui.theme.accentButton()) { Text(if (report == null) "开始诊断" else "重新诊断") }
                 }
             }
       }

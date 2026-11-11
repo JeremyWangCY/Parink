@@ -117,6 +117,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.focus.onFocusChanged
 import dev.gorp.app.ui.theme.softShadow
+import dev.gorp.app.ui.theme.accentButton
 import dev.gorp.app.ui.theme.ConfirmDialog
 import dev.gorp.app.ui.theme.CountBadge
 import dev.gorp.app.ui.theme.DiscardDialog
@@ -184,7 +185,7 @@ internal fun GroupRow(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 badge?.invoke()
             }
             // 副标题两行：写作页每条 Skill 的说明是一句话，一行装不下就全变成「…」，占着位置又读不出信息。
@@ -197,9 +198,9 @@ internal fun GroupRow(
 /** 首字标：服务商、插件、Skill 的前导。不用色块，就是一枚墨蓝线稿或一个衬线首字。 */
 @Composable
 internal fun Monogram(text: String, icon: ImageVector? = null) {
-    Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(LocalTones.current.tint), contentAlignment = Alignment.Center) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-        else Text(text.take(1).uppercase(), style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.primary)
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+        else Text(text.take(1), style = MaterialTheme.typography.titleSmall.serif(), color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -394,7 +395,7 @@ internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled
         }
         Spacer(Modifier.weight(1f))
         OutlinedButton(onClick = onDismiss, shape = Radius.md) { Text("取消") }
-        Button(onClick = onSave, enabled = saveEnabled, shape = Radius.md) { Text(saveLabel) }
+        Button(onClick = onSave, enabled = saveEnabled, shape = Radius.md, colors = accentButton()) { Text(saveLabel) }
     }
 }
 
@@ -530,15 +531,12 @@ internal fun FilledField(
 internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val tones = LocalTones.current
     var focused by remember { mutableStateOf(false) }
-    val edge by animateColorAsState(if (focused) MaterialTheme.colorScheme.primary else tones.rule, tween(Motion.Small, easing = EaseOutStrong), label = "search-edge")
-    val glow by animateColorAsState(if (focused) tones.tint else Color.Transparent, tween(Motion.Small, easing = EaseOutStrong), label = "search-glow")
+    val edge by animateColorAsState(if (focused) tones.faint else tones.rule, tween(Motion.Small, easing = EaseOutStrong), label = "search-edge")
     val box = RoundedCornerShape(14.dp)
     Row(
         // 尾端的清空键自己带 48dp 热区，所以右侧只留 4dp：框高仍由 heightIn 兜在 48，不会被撑高。
-        // 聚焦：边变强调色，外圈 3dp 淡赭光晕。
+        // 聚焦：只是边线变深，没有光晕。
         modifier.fillMaxWidth()
-            .border(3.dp, glow, RoundedCornerShape(17.dp))
-            .padding(3.dp)
             .heightIn(min = MinTouchTarget).clip(box).background(tones.raised).border(1.dp, edge, box).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -608,7 +606,7 @@ internal fun <T> ValueRow(
             DropdownMenu(open, { open = false }) {
                 options.forEach { (key, text) ->
                     DropdownMenuItem(
-                        text = { Text(text, style = MaterialTheme.typography.bodyLarge.copy(letterSpacing = 0.sp)) },
+                        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
                         trailingIcon = if (key == selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
                         onClick = { onSelect(key); open = false },
                     )
@@ -810,7 +808,7 @@ internal fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowSc
 /** 底部操作栏的主按钮：胶囊。 */
 @Composable
 internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, shape = Radius.md) { Text(text) }
+    Button(onClick = onClick, enabled = enabled, shape = Radius.md, colors = accentButton()) { Text(text) }
 }
 
 /** 底部操作栏的次要按钮：文字。 */

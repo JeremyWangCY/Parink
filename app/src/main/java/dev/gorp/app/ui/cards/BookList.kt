@@ -19,13 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import dev.gorp.app.ui.theme.Radius
-import dev.gorp.app.ui.theme.LabelTone
-import dev.gorp.app.ui.theme.LocalCraft
 import dev.gorp.app.ui.theme.TagPill
-import dev.gorp.app.ui.theme.TapeSpot
 import dev.gorp.app.ui.theme.softShadow
-import dev.gorp.app.ui.theme.tape
-import dev.gorp.app.ui.theme.tilt
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -100,7 +95,7 @@ fun BookList(
             item(key = "chat-book") {
                 Column(Modifier.padding(vertical = 6.dp).softShadow(Radius.lg).clip(Radius.lg).background(tones.raised)) {
                     Row(Modifier.fillMaxWidth().clickable { picking = true }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("对话世界书", style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp), modifier = Modifier.weight(1f))
+                        Text("对话世界书", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -114,8 +109,8 @@ fun BookList(
                         .combinedClickable(interactionSource = press, indication = LocalIndication.current, onLongClick = { deleting = name }) { open = name },
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp), modifier = Modifier.weight(1f))
-                        TagPill("$count 条", LocalCraft.current.labelFor(name))
+                        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TagPill("$count 条")
                     }
                 }
             }
