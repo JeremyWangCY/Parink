@@ -25,7 +25,19 @@ class StagePresets(private val root: File) {
         val body: String = "",
         /** 程序自带：只读，可以开关。 */
         val builtin: Boolean = false,
-    )
+        /** 只对某一类生图后端生效（[dev.gorp.app.data.image.PromptFamily] 的名字，如 NOVELAI）；空表示不限。 */
+        val family: String = "",
+    ) {
+        /**
+         * 插图阶段按后端过滤：写了 [family] 就只对那一类生效；没写但名字里带 NAI 的（自己粘贴进来的 NovelAI 专用条目）也只对 NovelAI 生效。
+         * 其他阶段不用这个判断。
+         */
+        fun appliesTo(api: dev.gorp.app.data.image.PromptFamily): Boolean = when {
+            family.isNotBlank() -> family == api.name
+            name.contains("NAI", ignoreCase = true) -> api == dev.gorp.app.data.image.PromptFamily.NOVELAI
+            else -> true
+        }
+    }
 
     private val lists = MutableStateFlow(STAGES.associateWith(::load))
 
@@ -95,6 +107,28 @@ class StagePresets(private val root: File) {
         presets.writeText("1")
     }
 
+    /**
+     * 插图预设里的「分镜指令」文本框没了：非空的转成插图阶段的同名用户条目「分镜·预设名」，
+     * 并在用这套预设的卡里打开（[styleOf] 给出一张卡实际用的预设名）。只跑一次；返回要清空 storyboard 的预设，调用方存回去。
+     * 内容原样保留（条目已存在就不覆盖），所以重复跑、中途被杀都不会丢字。
+     */
+    @Synchronized
+    fun migrateStoryboards(styles: List<dev.gorp.app.chat.Illustrator.Style>, setups: CardSetups): List<dev.gorp.app.chat.Illustrator.Style> {
+        root.mkdirs()
+        val marker = File(root, STORYBOARD_MARKER)
+        if (marker.exists()) return emptyList()
+        val old = styles.filter { it.storyboard.isNotBlank() }
+        old.forEach { style ->
+            val name = storyboardName(style.name)
+            if (get(IMAGE, name) == null) {
+                save(IMAGE, Entry(name, "从插图预设「${style.name}」的分镜指令迁移而来", style.storyboard.trim()))
+            }
+        }
+        if (old.isNotEmpty()) setups.enableImageSkills(styles, old.map { it.name })
+        marker.writeText("1")
+        return old
+    }
+
     private fun moveRoot() {
         val legacy = root.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }
         if (legacy.isEmpty()) return
@@ -133,9 +167,10 @@ class StagePresets(private val root: File) {
         const val PLAN = "plan"
         const val UPDATE = "update"
         const val SUMMARY = "summary"
+        const val IMAGE = "image"
 
         /** 各阶段的目录名。 */
-        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE, SUMMARY)
+        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE, SUMMARY, IMAGE)
 
         /** 列表里「本卡要求」那一条的名字（开关记在 [CardSetups.Stage.off]）。 */
         const val CARD = "本卡要求"
@@ -150,6 +185,7 @@ class StagePresets(private val root: File) {
             PLAN -> "构思"
             UPDATE -> "填表"
             SUMMARY -> "总结"
+            IMAGE -> "插图"
             else -> stage
         }
 
@@ -236,7 +272,34 @@ class StagePresets(private val root: File) {
                     builtin = true,
                 ),
             ),
+            IMAGE to listOf(
+                Entry(
+                    "挑镜头",
+                    "插图 agent 怎么挑瞬间：1~N 个、角色一致、有人物时保底一张。",
+                    dev.gorp.app.chat.Illustrator.PICK,
+                    builtin = true,
+                ),
+                Entry(
+                    "NAI V5 提示词",
+                    "仅 NovelAI V5 生效：danbooru 标签骨架 + 中文自然语言、分角色栏、权重语法；其他后端自动不套用。",
+                    """
+- 标签为骨、中文为肉：人数、景别、发色瞳色服装等离散属性、场景名词用英文 danbooru 标签；复杂动作链、「A 对 B 做了什么」、氛围、英文难译的概念可以用一句中文。
+- 人数标签只写在 scene；每个人物各写一行 characters，只写自己的外貌、服装、动作、表情和朝向，用 boy / girl，不写人数。人物之间的动作用 source# / target# / mutual# 标明谁对谁。
+- 人物名字用固定的英文标识，写在这个人物提示词开头，不加权重，不进 scene 和负面词；同一个人物每张图拼写一致，外貌每次写全。
+- 权重：1.1~1.3 是常用强调区，1.5 以上少用；{} 约 ×1.05，[] 约 ×0.95；数字权重必须写闭合 ::。
+- 质量词由预设按模型版本自动加，不要自己写；negative 只补这张图特有的要避开的东西。
+- 每段别写太长：scene 一两句加几个标签，每个人物三四十到一百字，越重要的越靠前。
+""".trimIndent(),
+                    builtin = true,
+                    family = "NOVELAI",
+                ),
+            ),
         )
+
+        /** 老预设「分镜指令」转成的 Skill 名；一个预设一条。 */
+        fun storyboardName(style: String) = "分镜·$style"
+
+        private const val STORYBOARD_MARKER = ".storyboard"
 
         /** 旧版内置、现在不再内置的条目：迁移时开过的转成用户条目，没开过的留 .bak。 */
         val LEGACY: Map<String, List<Entry>> = mapOf(

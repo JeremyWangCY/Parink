@@ -338,6 +338,7 @@ private fun StagesSheet(
                 save { s -> s.copy(update = it) }
             }
             StageRow("总结", StagePresets.SUMMARY, setup.summary, setup.summary.enabled, other, skills, app, Guide(base.summary, Stages.SUMMARY) { text -> guide { it.copy(summary = text) } }) { stage -> save { it.copy(summary = stage) } }
+            StageRow("插图", StagePresets.IMAGE, setup.imageStage, null, other, skills, app, Guide(base.image, dev.gorp.app.plugin.ImagePlugin.SYSTEM) { text -> guide { it.copy(image = text) } }) { stage -> save { it.copy(imageStage = stage) } }
         }
     }
 }

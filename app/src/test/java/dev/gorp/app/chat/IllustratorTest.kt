@@ -163,11 +163,45 @@ class IllustratorTest {
         assertTrue(composed.positive.contains("1.2::red eyes::"))
     }
 
-    @Test fun agentTaskUsesShotCountAndCustomBrief() {
+    @Test fun agentTaskFallsBackToBuiltInPickWhenNoSkillIsOn() {
         val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 3))
         assertTrue(task.contains("1~3 个瞬间"))
-        val custom = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 4, storyboard = "最多 {{count}} 张，只画关键帧。"))
-        assertTrue(custom.startsWith("最多 4 张，只画关键帧。"))
-        assertFalse(custom.contains("宁缺毋滥"))
+        assertFalse(task.contains("【插图 Skill】"))
+        assertFalse(task.contains("【本卡指引】"))
+    }
+
+    @Test fun agentTaskCarriesImageStageSkillsAndGuide() {
+        val skill = dev.gorp.app.data.story.StagePresets.Entry("合成镜头", body = "最多 {{count}} 张，只画关键帧。")
+        val task = Illustrator.agentTask(
+            "卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 4),
+            entries = listOf(skill), guidance = "本卡主角总是戴红围巾。",
+        )
+        assertTrue(task.contains("【插图 Skill】"))
+        assertTrue(task.contains("【合成镜头】\n最多 4 张，只画关键帧。"))
+        assertTrue(task.contains("【本卡指引】\n本卡主角总是戴红围巾。"))
+        // 挑镜头交给 Skill：内置默认那句不再出现。
+        assertFalse(task.contains("1~4 个瞬间"))
+        // draw_image 的参数说明（after / characters）始终在。
+        assertTrue(task.contains("after 是图插在第几段之后"))
+    }
+
+    @Test fun backendSpecificSkillOnlyAppliesToItsBackend() {
+        val nai = dev.gorp.app.data.story.StagePresets.Entry("NAI V5 提示词", body = "合成NAI写法")
+        val named = dev.gorp.app.data.story.StagePresets.Entry("我的 nai 分镜", body = "合成改名写法")
+        val onNai = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.NOVELAI, Illustrator.Style(), entries = listOf(nai, named))
+        assertTrue(onNai.contains("合成NAI写法") && onNai.contains("合成改名写法"))
+        for (api in listOf(ImageApi.SD_WEBUI, ImageApi.COMFYUI, ImageApi.OPENAI, ImageApi.GEMINI)) {
+            val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", api, Illustrator.Style(), entries = listOf(nai, named))
+            assertFalse(task.contains("合成NAI写法"))
+            assertFalse(task.contains("合成改名写法"))
+            // 全被过滤掉就回到内置默认。
+            assertTrue(task.contains("个瞬间"))
+        }
+    }
+
+    @Test fun legacyStoryboardFieldIsNoLongerReadByTheTask() {
+        @Suppress("DEPRECATION")
+        val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 2, storyboard = "老分镜指令独一无二"))
+        assertFalse(task.contains("老分镜指令独一无二"))
     }
 }

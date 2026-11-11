@@ -10,6 +10,7 @@ import dev.gorp.app.data.image.PromptFamily
 import dev.gorp.app.data.image.PromptSyntax
 import dev.gorp.app.data.image.Record
 import dev.gorp.app.data.image.Ref
+import dev.gorp.app.data.story.StagePresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -68,7 +69,10 @@ object Illustrator {
         val clean: Boolean = true,
         /** 替换规则，一行「原 => 新」，按行顺序全量替换；新写法可以留空表示删掉。 */
         val replace: String = "",
-        /** 挑瞬间那段指令，空着用内置；里面可以写 {{count}}。 */
+        /**
+         * 已废弃：旧版「分镜指令」文本框。界面没了，挑镜头改走卡设置「插图」阶段的 Skill；
+         * 字段只为读老数据，启动时由 [dev.gorp.app.data.story.StagePresets.migrateStoryboards] 转成 Skill 后清空。
+         */
         val storyboard: String = "",
         /** 提示词里有中文时，先让分镜模型翻成英文再发。 */
         val translate: Boolean = false,
@@ -418,17 +422,19 @@ object Illustrator {
         api: ImageApi,
         style: Style,
         hint: String? = null,
+        /** 插图阶段开着的 Skill（内置没关的 + 用户勾的）；空就用内置默认的挑镜头文案。 */
+        entries: List<StagePresets.Entry> = emptyList(),
+        /** 本卡指引（已按开关过滤）。 */
+        guidance: String? = null,
     ) = buildString {
         val count = style.shots.coerceIn(1, MAX_SHOTS)
-        val brief = style.storyboard.trim()
-        if (brief.isNotEmpty()) {
-            append(brief.replace("{{count}}", count.toString()))
-            if (!brief.endsWith("\n")) append('\n')
-        } else {
-            append("给下面这一楼正文配图：挑最精彩、最有画面感的 1~$count 个瞬间（宁缺毋滥，平淡的过场一张也可以不画），每个瞬间调一次 draw_image。\n")
-            append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
-            append("只画这一楼真实发生的事，人物外观以卡设定和记录表为准，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。\n\n")
-        }
+        val skills = StagePresets.block(entries.filter { it.appliesTo(api.family) })?.replace("{{count}}", count.toString())
+        append("给下面这一楼正文配图，每个瞬间调一次 draw_image，一楼最多 $count 张。\n")
+        append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
+        if (skills == null) append(PICK.replace("{{count}}", count.toString())).append('\n')
+        else append("怎么挑瞬间、怎么写提示词按下面的【插图 Skill】；画完回复「完成」。\n\n【插图 Skill】\n").append(skills).append('\n')
+        guidance?.takeIf { it.isNotBlank() }?.let { append("\n【本卡指引】\n").append(it.trim()).append('\n') }
+        append('\n')
         append("【提示词写法】\n").append(guide(api)).append('\n')
         if (style.autoSize) append("【尺寸】按画面自己定，draw_image 的 size 填 $AUTO_SIZES。\n")
         append("【画风模板】").append(style.name).append("：").append(style.variant(api.family).positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
@@ -437,6 +443,11 @@ object Illustrator {
         append("\n\n【正文】\n")
         paragraphs.forEachIndexed { index, paragraph -> append(index + 1).append(". ").append(paragraph).append('\n') }
     }
+
+    /** 内置默认的挑镜头文案（也是内置 Skill「挑镜头」的内容）；{{count}} 换成一楼最多几张。 */
+    const val PICK = "挑最精彩、最有画面感的 1~{{count}} 个瞬间；平淡的纯过渡可以不画，但这一楼有人物出场时至少保一张能认出主要人物的镜头。" +
+        "同一个人物在每张图里的外观、名字写法保持一致，外观以卡设定和记录表为准。" +
+        "只画这一楼真实发生的事，不画正文没出现的人和物；不写画师名；不画露骨或血腥的内容。画完回复「完成」。"
 
     /** 让插图模型自己定尺寸时的几档（横、方、竖）。 */
     val AUTO_SIZES = "1024x1024 / 1216x832 / 832x1216"
