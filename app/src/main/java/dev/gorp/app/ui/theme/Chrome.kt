@@ -161,7 +161,7 @@ fun SectionLabel(
             text,
             style = MaterialTheme.typography.titleSmall.copy(fontFamily = Hand, fontWeight = FontWeight.Normal, fontSize = 15.sp),
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.graphicsLayer { rotationZ = -1f; transformOrigin = TransformOrigin(0f, 0.5f) },
+            modifier = Modifier.graphicsLayer { rotationZ = -1f; transformOrigin = TransformOrigin(0f, 0.5f) }.padding(horizontal = 3.dp),
         )
         if (count != null) {
             Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
