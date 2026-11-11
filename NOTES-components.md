@@ -247,7 +247,8 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 构思 → 正文 → 审核（评审）→ 落楼 → 填表 ∥ 插件（插图）
 
 - **没有单独的总结阶段**（2026-11-11 删）：纪要由填表写，用户的卡里本来就有「纪要」表。`Stages.SUMMARY` / `Stages.summary` / `Setup.summary` / `StagePresets.SUMMARY` / `ChatEngine.summarize` / `ChronicleRow` 都已删，卡设置和工作台不再有「总结」行 / 段。
-- **`periodic` 表（界面叫「定期更新」）并入填表**：`ChatEngine.periodicDue(round, window, empty)`——每满 `window` 轮（第几轮 = 到这一楼为止玩家发话次数）那一楼，`afterReply` 把 periodic 表和常规表一起交给 `fillTables`，`Stages.update` 多一段「【定期更新的表】」和最近 `window` 轮的原文；其余轮这些表不进提示词、不会被动。periodic 表还一行都没有且已攒够 `window` 轮时补一次（那次填表失败也不会干等到下个整数轮）。「重算纪要表」（`refillPeriodic`）改成在最后一楼强制按到期重填。
+- **每张表有更新频率，`periodic` 并入其中**（`chat/TableSchedule.kt`，纯规则）：频率是「每 N 层」（层 = 消息楼层）。没设过时纪要类（`Sheet.periodic`）默认 5、其余 1；模板导入带 `updateFrequency` 的存进 `Sheet.frequency`；卡设置里可逐表覆盖（`Setup.frequencies`），`Setup.fillEvery`（自动填表间隔）是所有表的下限，最终取较大的。`afterReply` 用 `TableSchedule.due` 算这一层该填哪些表（落后层数 ≥ 频率），到期的一起交给 `fillTables`；频率 >1 的表额外带「【定期更新的表】」和上次填到现在的剧情原文（最多回看 60 层）。「落后几层」靠 `MemoryStore.Tables.filled`（这次填表覆盖了哪些表，没改行也算）；旧快照没有这份记录，退回「内容比上一份变了」。`Setup.skipLatest`（最新层不填表）让填表落在上一条回复上，编辑重算不受影响。
+- **填表管理**（状态面板表格页「填表」按钮 → `ui/chat/TableManageSheet`）：每表频率 / 未记录层数 / 行数，单表清空（`ChatEngine.clearTables` → `MemoryStore.clearSheets`，所有保留快照里去掉这张表并回到「从没填过」，有确认框），手动填表（`ChatEngine.manualFill`：到最后一条回复的最近 N 层，每 M 层并一次请求，只重填选中的表，起点是范围之前快照里选中表的状态，所以先清空再跑 = 从头重写；`putTables` 会截掉之后的快照，所以别的表的值在开跑前一次读好），自动更新的两个开关。「重算纪要表」（`refillPeriodic`）保留，按频率 >1 的表在最后一楼重填。
 - **长上下文靠表，不靠 `<summary>`**：正文请求只发最近 `window` 轮原文（`recallWindowStart` 不再看旧纪要），更早的由 `TableLights`（纪要表概览常驻、编码索引供 `<recall>` 回查、其余记录表）经 `Stages.memory` 注入。旧对话里已存的 `MemoryStore.Summary` 照旧读出来作【前情纪要】，状态面板「摘要」页照旧能看能改，但不再新增。
 - **旧数据**：旧 `setup.summary` 靠 `ignoreUnknownKeys` 忽略；旧 `Profile.summary` / `Guidance.summary` 字段留着只读，运行时并进填表要求（`ChatEngine.updateGuide`），不丢用户写过的纪要要求。旧总结阶段下用户自建的条目文件留在磁盘上，界面不再显示。
 

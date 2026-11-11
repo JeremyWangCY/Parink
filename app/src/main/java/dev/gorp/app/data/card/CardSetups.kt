@@ -68,6 +68,12 @@ class CardSetups(private val root: File) {
         /** 发几轮原文；更早的用表格（含纪要表）代替。定期更新的表每攒够这么多轮跟填表一起写一次。
          * 旧版的 summary（总结阶段）字段读取时被忽略（Json ignoreUnknownKeys）。 */
         val window: Int = DEFAULT_WINDOW,
+        /** 逐表的更新频率（每几层一次），键是表名；没列出的按表自己的默认（见 [dev.gorp.app.chat.TableSchedule]）。 */
+        val frequencies: Map<String, Int> = emptyMap(),
+        /** 自动填表间隔：每张表至少隔这么多层才填一次（和逐表频率取较大的）。1 是每层都填。 */
+        val fillEvery: Int = 1,
+        /** 最新一层不自动填表：填表落在上一条回复上，重 roll 最新楼层时不用白填一次。 */
+        val skipLatest: Boolean = false,
         /** 有工作台改造结果时是否使用。 */
         val profile: Boolean = true,
         /** 记录表模板名：null 跟随默认模板，空串不填表。工作台改造过的表优先。 */

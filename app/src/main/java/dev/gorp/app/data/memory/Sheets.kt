@@ -16,7 +16,7 @@ typealias TableData = Map<String, List<Row>>
 
 /**
  * 一张记录表，结构沿用 TavernDB（shujuku）模板：建表语句定列和约束，[note] 是填表规则，[examples] 是 SQL 示例。
- * [periodic] 的表（如纪要）定期更新：每攒够 window 轮由填表一并写，其余轮不动；[keyed] 的表按行触发：平时只注入 [index] 列做索引，
+ * [periodic] 的表（如纪要）定期更新：按 [frequency]（默认 5 层）由填表一并写，其余层不动；[keyed] 的表按行触发：平时只注入 [index] 列做索引，
  * 某行的主键在最近的正文里出现时才注入整行，像世界书条目一样省上下文。
  */
 @Serializable
@@ -26,6 +26,8 @@ data class Sheet(
     val note: String = "",
     val examples: String = "",
     val periodic: Boolean = false,
+    /** 每几层更新一次；0 是没指定（定期更新的表按 5，其余按 1，见 [dev.gorp.app.chat.TableSchedule]）。 */
+    val frequency: Int = 0,
     val keyed: Boolean = false,
     val index: List<String> = emptyList(),
     /** 模板 exportConfig 的蓝灯 / 绿灯设置；旧数据没有时按 [keyed]、[index] 推（见 TableLights）。 */
@@ -177,6 +179,7 @@ object Sheets {
                 note = source.string("note").orEmpty(),
                 examples = examples.joinToString("\n"),
                 periodic = frequency > 0,
+                frequency = frequency.coerceAtLeast(0),
                 keyed = export?.flag("enabled") == true && export.flag("splitByRow"),
                 index = (export?.get("extraIndexColumns") as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
                     .takeIf { export?.flag("extraIndexEnabled") == true }.orEmpty(),

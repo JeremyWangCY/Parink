@@ -71,24 +71,6 @@ class StateSyncTest {
         assertTrue(Stages.memory(older, emptyList(), "")!!.contains("旧版开局纪要"))
     }
 
-    // —— 定期更新的表（纪要）并入填表：到期规则 ——
-
-    @Test fun periodicDueEveryWindowRounds() {
-        assertFalse(ChatEngine.periodicDue(round = 1, window = 4, empty = true))
-        assertFalse(ChatEngine.periodicDue(round = 3, window = 4, empty = false))
-        assertTrue(ChatEngine.periodicDue(round = 4, window = 4, empty = false))
-        assertFalse(ChatEngine.periodicDue(round = 5, window = 4, empty = false))
-        assertTrue(ChatEngine.periodicDue(round = 8, window = 4, empty = false))
-    }
-
-    @Test fun periodicDueCatchesUpWhenTablesAreStillEmpty() {
-        // 第 4 轮那次填表失败了：第 5 轮表还是空的，补一次，不用干等到第 8 轮。
-        assertTrue(ChatEngine.periodicDue(round = 5, window = 4, empty = true))
-        assertFalse(ChatEngine.periodicDue(round = 3, window = 4, empty = true))
-        // window 异常（0 或负数）按 1 轮处理，不除零。
-        assertTrue(ChatEngine.periodicDue(round = 2, window = 0, empty = false))
-    }
-
     @Test fun updateGuideFoldsLegacySummaryGuideIntoFill() {
         assertEquals("填表要求
 

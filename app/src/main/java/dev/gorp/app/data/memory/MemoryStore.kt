@@ -16,7 +16,12 @@ class MemoryStore(private val root: File) {
 
     /** 第 [at] 楼（回复）填表后的全部表格。 */
     @Serializable
-    data class Tables(val at: Long, val data: TableData)
+    data class Tables(
+        val at: Long,
+        val data: TableData,
+        /** 这次填表覆盖了哪些表（[Sheet.name]，没改行也算）；旧快照没有，见 [dev.gorp.app.chat.TableSchedule.lastFilled]。 */
+        val filled: List<String> = emptyList(),
+    )
 
     /** 第 [at] 楼（回复）之后给玩家的候选行动。 */
     @Serializable
@@ -84,6 +89,16 @@ class MemoryStore(private val root: File) {
     fun putTables(chatId: String, alive: Set<Long>, tables: Tables) {
         val memory = load(chatId, alive)
         write(chatId, memory.copy(tables = (memory.tables.filter { it.at < tables.at } + tables).takeLast(KEEP_TABLES)))
+    }
+
+    /**
+     * 清空几张表：每份保留的快照里都去掉这些表的数据（[tables] 是 SQL 表名），并把它们从「已填」记录里去掉
+     * （[sheets] 是 [Sheet.name]），这样它们回到「从没填过」。只动选中的表，别的表和选项原样。
+     */
+    @Synchronized
+    fun clearSheets(chatId: String, alive: Set<Long>, tables: Set<String>, sheets: Set<String>) {
+        val memory = load(chatId, alive)
+        write(chatId, memory.copy(tables = memory.tables.map { it.copy(data = it.data - tables, filled = it.filled - sheets) }))
     }
 
     @Synchronized

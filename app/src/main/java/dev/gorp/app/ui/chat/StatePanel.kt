@@ -139,6 +139,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
     var notes by remember(chatId) { mutableStateOf<List<dev.gorp.app.data.memory.MemoryStore.Summary>>(emptyList()) }
     var sheetDefs by remember(chatId) { mutableStateOf<List<Sheet>>(emptyList()) }
     var editing by remember(chatId) { mutableStateOf<PanelLine.Editable?>(null) }
+    var managing by remember(chatId) { mutableStateOf(false) }
     var editingNote by remember(chatId) { mutableStateOf<PanelLine.Note?>(null) }
     /** 挂起的纪要写操作：(纪要, 新文本)。摘要只改不删：删掉一段回忆会连着影响后面的召回。 */
     var pendingNote by remember(chatId) { mutableStateOf<Pair<PanelLine.Note, String>?>(null) }
@@ -297,6 +298,7 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
+                        TextButton(onClick = { managing = true }) { Text("填表") }
                         InlineSegments(
                             options = TableMode.values().map { it to it.label },
                             selected = mode,
@@ -321,6 +323,8 @@ fun StatePanel(chatId: String, modifier: Modifier = Modifier, embedded: Boolean 
             }
         }
     }
+
+    if (managing) TableManageSheet(chatId) { managing = false }
 
     // 点一行 → 每列一个输入框 → 保存。整表交给 ChatEngine.editTables 过一遍 TableSql 校验再写回该楼。
     editing?.let { line ->

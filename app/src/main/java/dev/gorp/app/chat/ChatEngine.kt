@@ -1049,14 +1049,15 @@ class ChatEngine(
         var index = history.indexOfFirst { it.id == replyId }
         if (index < 0) return
         val alive = history.map { it.id }.toSet()
-        val regular = sheets.filterNot { it.periodic }
-        val periodic = sheets.filter { it.periodic }
         val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
-        // 定期更新的表（纪要）并入填表：攒够 window 轮的那一楼，填表把它们和常规表一起写。
-        val round = history.take(index + 1).count { it.role == "user" }
-        val recap = periodic.isNotEmpty() && periodicDue(round, setup.window, periodic.all { remembered.latestTables[it.schema.table].isNullOrEmpty() })
-        val targets = if (recap) sheets else regular
-        val fill = setup.update.enabled && targets.isNotEmpty() && remembered.tables.none { it.at == replyId }
+        // 填表落在哪一层：默认就是这条回复；开了「最新层不填表」就落在上一条回复（重 roll 最新楼层不白填）。
+        // 编辑重算（tableBase 非空）是明确要重做这一楼，不受影响。
+        val fillIndex = if (setup.skipLatest && tableBase == null) (index - 1 downTo 0).firstOrNull { history[it].role == "assistant" } else index
+        val aliveList = history.map { it.id }
+        // 每张表按自己的频率到期才填（纪要默认每 5 层、其余每层），到期的一起交给填表。
+        val targets = if (fillIndex == null) emptyList() else TableSchedule.due(sheets, setup.frequencies, setup.fillEvery, fillIndex + 1) { TableSchedule.lastFilled(aliveList, remembered.tables, it) }
+        val recap = targets.filter { TableSchedule.frequency(it, setup.frequencies, setup.fillEvery) > 1 }
+        val fill = fillIndex != null && setup.update.enabled && targets.isNotEmpty() && remembered.tables.none { it.at == history[fillIndex].id }
         if (Mvu.enabled(card) && replyId !in settled) {
             phase(chatId, "变量结算")
             settle(chatId, cardId, card, replyId)
@@ -1074,9 +1075,10 @@ class ChatEngine(
             // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
             val tables = async {
                 if (fill) withContext(StageName("填表")) {
-                    val books = books(chatId, card, setup, history.subList(0, index + 1), sheets)
+                    val books = books(chatId, card, setup, history.subList(0, fillIndex!! + 1), sheets)
                     phase(chatId, "填表")
-                    fillTables(chatId, card, setup, targets, history, index, alive, updateGuide(profile?.update, profile?.summary), base = tableBase, books = books, recap = if (recap) periodic else emptyList())
+                    val spanFrom = recap.minOfOrNull { TableSchedule.lastFilled(aliveList, remembered.tables, it) }
+                    fillTables(chatId, card, setup, targets, history, fillIndex!!, alive, updateGuide(profile?.update, profile?.summary), base = tableBase, books = books, recap = recap, recapFrom = spanFrom)
                 }
             }
             val others = async {
@@ -1194,10 +1196,36 @@ class ChatEngine(
         base: TableData? = null,
         books: List<Agent.Tool> = emptyList(),
         recap: List<Sheet> = emptyList(),
+        /** 定期表要看的剧情从第几条消息起（含）；null 取最近 [setup.window] 轮。最多回看 [RECAP_FLOORS] 层。 */
+        recapFrom: Int? = null,
     ) {
+        val span = recap.takeIf { it.isNotEmpty() }?.let {
+            val from = (recapFrom ?: index + 1 - setup.window.coerceAtLeast(1) * 2).coerceIn(maxOf(0, index + 1 - RECAP_FLOORS), index)
+            Stages.transcript(history.subList(from, index + 1).map(::turn), card.name, settings.userName.value)
+        }
+        val data = runFill(chatId, card, setup, sheets, history, index, alive, guidance, base, books, recap, span)
+        withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(history[index].id, data, sheets.map { it.name })) }
+    }
+
+    /** 跑填表请求（含失败重试）并返回写完的表，不落盘。[storyText] 非空时用它代替这一楼的正文（手动填表多层合并）。 */
+    private suspend fun runFill(
+        chatId: String,
+        card: CharacterCard,
+        setup: CardSetups.Setup,
+        sheets: List<Sheet>,
+        history: List<MessageEntity>,
+        index: Int,
+        alive: Set<Long>,
+        guidance: String?,
+        base: TableData?,
+        books: List<Agent.Tool>,
+        recap: List<Sheet>,
+        recapSpan: String?,
+        storyText: String? = null,
+    ): TableData {
         val replyId = history[index].id
         val config = model(setup, setup.update)
-        val story = Tags.content(Mvu.forPrompt(history[index].content))
+        val story = storyText ?: Tags.content(Mvu.forPrompt(history[index].content))
         // 结算已经先跑过，这里的快照是这一楼结算后的变量：填表和结算对同一份状态，表里的数和变量才不会是两套。
         val stat = if (Mvu.enabled(card)) {
             FloorVariables.decode(history.take(index + 1).lastOrNull { it.variables != null }?.variables).message[Mvu.STAT] as? JsonObject
@@ -1213,12 +1241,6 @@ class ChatEngine(
         val checks = chats.get(chatId)?.cardId?.let { checksOn(it, card) } ?: false
         // 第几轮：到这一楼为止玩家发过几次话（开场白不算）。
         val round = history.take(index + 1).count { it.role == "user" }
-        // 定期更新的表要看这一段的整段剧情，不只是最后一楼：取最近 window 轮的原文。
-        val recapSpan = recap.takeIf { it.isNotEmpty() }?.let {
-            val users = history.take(index + 1).withIndex().filter { it.value.role == "user" }.map { it.index }
-            val from = users.getOrNull(users.size - setup.window.coerceAtLeast(1)) ?: 0
-            Stages.transcript(history.subList(from, index + 1).map(::turn), card.name, settings.userName.value)
-        }
         for (attempt in 1..SETTLE_ATTEMPTS) {
             val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round, stat, recap, recapSpan)
             reply = stageAsk(chatId, "填表", config, prompt, books)
@@ -1235,7 +1257,7 @@ class ChatEngine(
             feedback = applied.failures.joinToString("\n")
             applied.failures.forEach { Log.w(TAG, "填表：$it") }
         }
-        withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, data)) }
+        return data
     }
 
     /**
@@ -1318,7 +1340,7 @@ class ChatEngine(
             val target = alive.lastOrNull() ?: return@launchTableTask
             val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive.toSet()) }
             val all = sheets(chat.cardId)
-            val periodic = all.filter { it.periodic }
+            val periodic = all.filter { TableSchedule.frequency(it, setup.frequencies, setup.fillEvery) > 1 }
             if (periodic.isEmpty()) throw IllegalStateException("这张卡没有定期更新的表")
             val plan = TableRefill.plan(alive, target, remembered)
             if (!plan.allowed) throw IllegalStateException(plan.reason ?: "这一楼不能重算")
@@ -1327,7 +1349,88 @@ class ChatEngine(
             fillTables(
                 chatId, card, setup, all, history, history.lastIndex, alive.toSet(), profile(chat.cardId).let { updateGuide(it?.update, it?.summary) },
                 base = plan.base, books = books(chatId, card, setup, history, all), recap = periodic,
+                recapFrom = history.size - periodic.maxOf { TableSchedule.frequency(it, setup.frequencies, setup.fillEvery) },
             )
+            bumpTables()
+        }
+    }
+
+    /** 一张表在「填表管理」里的状态：频率、未记录楼数（落后几层）、现有行数。 */
+    data class TableStatus(val sheet: Sheet, val frequency: Int, val behind: Int, val rows: Int)
+
+    /** 每张表的频率和落后层数。层数按当前最后一层算（最新层不自动填表时，最新一层本来就还没填）。 */
+    suspend fun tableStatus(chatId: String): List<TableStatus> {
+        val chat = chats.get(chatId) ?: return emptyList()
+        val setup = setups.get(chat.cardId)
+        val ids = messages.ids(chatId)
+        val remembered = withContext(Dispatchers.IO) { memory.load(chatId, ids.toSet()) }
+        return sheets(chat.cardId).map { sheet ->
+            TableStatus(
+                sheet,
+                TableSchedule.frequency(sheet, setup.frequencies, setup.fillEvery),
+                TableSchedule.behind(ids.size, TableSchedule.lastFilled(ids, remembered.tables, sheet)),
+                remembered.latestTables[sheet.schema.table].orEmpty().size,
+            )
+        }
+    }
+
+    /**
+     * 清空选中的几张表（所有保留的快照里都去掉它们的数据，并回到「从没填过」）。只动选中的表；
+     * 生成中不动，免得和正在写的填表打架。清空后可以用 [manualFill] 重新跑一遍。
+     */
+    fun clearTables(chatId: String, sheetNames: Set<String>) {
+        if (jobs[chatId]?.isActive == true || sheetNames.isEmpty()) return
+        scope.launch {
+            val chat = chats.get(chatId) ?: return@launch
+            val picked = sheets(chat.cardId).filter { it.name in sheetNames }
+            val alive = messages.ids(chatId).toSet()
+            withContext(Dispatchers.IO) { memory.clearSheets(chatId, alive, picked.map { it.schema.table }.toSet(), picked.map { it.name }.toSet()) }
+            bumpTables()
+        }
+    }
+
+    /**
+     * 手动填表：到最后一条回复为止的最近 [floors] 层，每 [batch] 层并成一次填表请求，只重填 [sheetNames] 选中的表
+     * （别的表原样），[extra] 是只用于这一次的附加要求。起点是范围之前最近一份快照里选中表的状态，
+     * 所以先 [clearTables] 再跑就是「从头按每 [batch] 层重新写」。每一批写成那一批最后一层的快照；
+     * 范围内别的楼层里选中表的旧快照不改（以最新一层为准）。
+     */
+    fun manualFill(chatId: String, sheetNames: Set<String>, floors: Int, batch: Int, extra: String?) {
+        if (jobs[chatId]?.isActive == true) return
+        launchTableTask(chatId, "手动填表") {
+            val chat = chats.get(chatId) ?: return@launchTableTask
+            val card = chatCard(chat.id, chat.cardId)
+            val setup = setups.get(chat.cardId)
+            val all = sheets(chat.cardId)
+            val picked = all.filter { it.name in sheetNames }
+            if (picked.isEmpty()) throw IllegalStateException("先选要填的表")
+            if (!model(setup, setup.update).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
+            val history = messages.all(chatId)
+            val indices = TableSchedule.range(history.indexOfLast { it.role == "assistant" }, floors)
+            if (indices.isEmpty()) throw IllegalStateException("还没有可填的回复")
+            val alive = history.map { it.id }.toSet()
+            val before = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
+            val names = picked.map { it.name }.toSet()
+            val tables = picked.map { it.schema.table }.toSet()
+            val guide = listOfNotNull(updateGuide(profile(chat.cardId)?.update, profile(chat.cardId)?.summary), extra?.trim()?.takeIf(String::isNotEmpty)?.let { "【本次填表附加要求】\n$it" })
+                .joinToString("\n\n").ifBlank { null }
+            var running: TableData = before.tablesBefore(history[indices.first()].id).filterKeys { it in tables }
+            val groups = TableSchedule.chunks(indices, batch)
+            groups.forEachIndexed { i, group ->
+                val end = group.last()
+                phase(chatId, "手动填表 ${i + 1}/${groups.size}")
+                val story = Stages.transcript(group.map { turn(history[it]) }, card.name, settings.userName.value)
+                running = runFill(
+                    chatId, card, setup, picked, history, end, alive, guide, running,
+                    books(chatId, card, setup, history.subList(0, end + 1), all), emptyList(), null, story,
+                ).filterKeys { it in tables }
+                // 别的表取原来那一层的快照（一开始读好的，写盘会截掉后面的快照）；选中的表换成这一批的结果。
+                val endId = history[end].id
+                val existing = before.tables.lastOrNull { it.at <= endId }
+                val merged = (existing?.data ?: before.tablesBefore(endId)) - tables + running
+                val filled = (existing?.filled?.ifEmpty { all.filterNot { it.periodic }.map { it.name } }.orEmpty() + names).distinct()
+                withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(endId, merged, filled)) }
+            }
             bumpTables()
         }
     }
@@ -1774,6 +1877,7 @@ class ChatEngine(
 
         /** 填表时带的最近楼数。 */
         private const val STAGE_TURNS = 3
+        private const val RECAP_FLOORS = 60
         /** 评审时带的前文楼数。 */
         private const val REVIEW_TURNS = 2
         /** 短于这么多字的正文不值得再评一遍。 */
@@ -1808,18 +1912,10 @@ class ChatEngine(
             return userIndices[completed - window]
         }
 
-        /**
-         * 这一轮要不要写定期更新的表：每满 [window] 轮一次；这些表一行都没有且已经攒够 [window] 轮时补一次
-         * （前一次那楼填表失败、或中途才给卡加上这类表，别一直等到下一个整数轮）。
-         */
         /** 填表阶段的本卡要求：工作台的「填表」段，加上旧版「总结」段（纪要现在归填表写，旧的要求并进来，不丢）。 */
         fun updateGuide(update: String?, legacySummary: String?): String? =
             listOfNotNull(update, legacySummary).filter(String::isNotBlank).joinToString("\n\n").ifBlank { null }
 
-        fun periodicDue(round: Int, window: Int, empty: Boolean): Boolean {
-            val every = window.coerceAtLeast(1)
-            return round >= every && (round % every == 0 || empty)
-        }
 
         /**
          * 工作台同步开场白时哪些对话该跳过：导入对话一律跳过（[IMPORTED_OPENING] 哨兵指向的自带首楼
