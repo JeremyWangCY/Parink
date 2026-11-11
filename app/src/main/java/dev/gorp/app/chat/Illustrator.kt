@@ -429,23 +429,12 @@ object Illustrator {
     ) = buildString {
         val count = style.shots.coerceIn(1, MAX_SHOTS)
         val skills = StagePresets.block(entries.filter { it.appliesTo(api.family) })?.replace("{{count}}", count.toString())
-        append("给下面这一楼正文配图，每个瞬间调一次 draw_image，一楼最多 $count 张。
-")
-        append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。
-")
-        if (skills == null) append(PICK.replace("{{count}}", count.toString())).append('
-')
-        else append("怎么挑瞬间、怎么写提示词按下面的【插图 Skill】；画完回复「完成」。
-
-【插图 Skill】
-").append(skills).append('
-')
-        guidance?.takeIf { it.isNotBlank() }?.let { append("
-【本卡指引】
-").append(it.trim()).append('
-') }
-        append('
-')
+        append("给下面这一楼正文配图，每个瞬间调一次 draw_image，一楼最多 $count 张。\n")
+        append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。\n")
+        if (skills == null) append(PICK.replace("{{count}}", count.toString())).append('\n')
+        else append("怎么挑瞬间、怎么写提示词按下面的【插图 Skill】；画完回复「完成」。\n\n【插图 Skill】\n").append(skills).append('\n')
+        guidance?.takeIf { it.isNotBlank() }?.let { append("\n【本卡指引】\n").append(it.trim()).append('\n') }
+        append('\n')
         append("【提示词写法】\n").append(guide(api)).append('\n')
         if (style.autoSize) append("【尺寸】按画面自己定，draw_image 的 size 填 $AUTO_SIZES。\n")
         append("【画风模板】").append(style.name).append("：").append(style.variant(api.family).positive.replace(Regex("""\{\{\w+\}\}"""), "…")).append('\n')
