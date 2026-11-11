@@ -1718,9 +1718,19 @@ class ChatEngine(
         return true
     }
 
+    /**
+     * 这一局还有任务在跑（正文、落楼后的自动插图、别的重画）：手动配图 / 重画 / 重试会被 [launchSide] 静默丢掉，
+     * 玩家点了没反应就以为重试坏了。这里先说一句再返回。
+     */
+    private fun imageBusy(chatId: String): Boolean {
+        if (jobs[chatId]?.isActive != true) return false
+        plugins?.notify(chatId, "image", dev.gorp.app.plugin.PluginEffect.Toast("这一局还在生成或画图，等它结束再点"))
+        return true
+    }
+
     /** 玩家点某一楼「配图」：不在生成时才画，失败显示在对话底部。 */
     fun illustrateFloor(chatId: String, messageId: Long) {
-        if (imageBlocked(chatId)) return
+        if (imageBlocked(chatId) || imageBusy(chatId)) return
         launchSide(chatId, "插图") {
             val chat = chats.get(chatId) ?: return@launchSide
             val history = messages.all(chatId)
@@ -1732,7 +1742,7 @@ class ChatEngine(
 
     /** 改提示词重画：走 putVersion 新增版本，不覆盖原图，位置不变。插件关着时直接不画。 */
     fun redraw(chatId: String, record: Record, prompt: String?) {
-        if (imageBlocked(chatId)) return
+        if (imageBlocked(chatId) || imageBusy(chatId)) return
         launchSide(chatId, "重画") {
             val chat = chats.get(chatId) ?: return@launchSide
             pictures.redraw(chatId, setups.get(chat.cardId), record, prompt)
@@ -1741,7 +1751,7 @@ class ChatEngine(
 
     /** 没画成的占位再画一次，位置和提示词不变。 */
     fun retryIllustration(chatId: String, record: Record) {
-        if (imageBlocked(chatId)) return
+        if (imageBlocked(chatId) || imageBusy(chatId)) return
         launchSide(chatId, "重画插图") {
             val chat = chats.get(chatId) ?: return@launchSide
             pictures.retry(chatId, setups.get(chat.cardId), record)

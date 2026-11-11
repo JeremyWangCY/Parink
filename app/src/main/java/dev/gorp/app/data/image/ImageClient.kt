@@ -1,6 +1,10 @@
 package dev.gorp.app.data.image
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -15,6 +19,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -44,6 +49,22 @@ class ImageClient(
     fun waiting(seconds: Int): ImageClient {
         val value = ImageWait.clamp(seconds)
         return if (value == wait) this else ImageClient(withWait(http, value), naiQueue, references, value)
+    }
+
+    /**
+     * 发一次请求并在 IO 线程读完返回：协程被取消（玩家点停止、这一轮被打断）时同时取消这次 HTTP 调用。
+     * 以前直接 execute()，取消协程挡不住阻塞中的请求，要等满读超时才放手；NovelAI 的排队锁也跟着被占住，
+     * 停止之后点重试 / 下一张会干等好几分钟。
+     */
+    private suspend fun <T> send(request: Request, read: (Response) -> T): T = coroutineScope {
+        val call = http.newCall(request)
+        val work = async(Dispatchers.IO) { call.execute().use(read) }
+        try {
+            work.await()
+        } catch (e: CancellationException) {
+            call.cancel()
+            throw e
+        }
     }
 
     /**
@@ -80,10 +101,14 @@ class ImageClient(
     data class Adapted(val prompt: String, val negative: String, val characters: List<Caption>, val flat: String)
 
     companion object {
-        /** 连接 15 秒；读 [wait] 秒（镜像站排队时响应头会迟迟不回）；整次调用比读多留 30 秒。 */
+        /**
+         * 连接 15 秒；读 [wait] 秒（NovelAI 画完才回响应头，正常 10~50 秒，排队时更久）；
+         * 写 60 秒（OkHttp 默认 10 秒，手机上传 vibe / 底图这类几 MB 的请求体会被掐）；整次调用比读多留 30 秒。
+         */
         fun withWait(base: OkHttpClient, wait: Int): OkHttpClient = base.newBuilder()
             .connectTimeout(ImageWait.CONNECT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(wait.toLong(), TimeUnit.SECONDS)
+            .writeTimeout(ImageWait.WRITE_SECONDS, TimeUnit.SECONDS)
             .callTimeout(wait + 30L, TimeUnit.SECONDS)
             .build()
 
@@ -105,7 +130,7 @@ class ImageClient(
         }
     }
 
-    private fun openAi(config: ImageConfig, prompt: String): ByteArray {
+    private suspend fun openAi(config: ImageConfig, prompt: String): ByteArray {
         val body = buildJsonObject {
             put("model", config.model)
             put("prompt", prompt)
@@ -119,7 +144,7 @@ class ImageClient(
             .header("Authorization", "Bearer ${config.apiKey}")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        return http.newCall(request).execute().use { response ->
+        return send(request) { response ->
             val text = response.body?.string().orEmpty()
             if (ImageFormats.openAiRefused(response.code, text)) throw ImageRefused("内容被拒：${httpError(response.code, text)}")
             if (!response.isSuccessful) throw ImageException(httpError(response.code, text))
@@ -139,7 +164,7 @@ class ImageClient(
         }
     }
 
-    private fun webui(config: ImageConfig, prompt: String, negative: String, seed: Long?, edit: ImageEdit? = null): ByteArray {
+    private suspend fun webui(config: ImageConfig, prompt: String, negative: String, seed: Long?, edit: ImageEdit? = null): ByteArray {
         val (width, height) = editSize(config, edit)
         val body = if (edit == null) ImageFormats.webuiBody(config, prompt, negative, width, height, seed)
         else ImageFormats.webuiEditBody(config, prompt, negative, width, height, seed, b64(edit.image), edit.mask?.let(::b64), edit.strength)
@@ -147,7 +172,7 @@ class ImageClient(
             .url("${config.baseUrl}/sdapi/v1/${if (edit == null) "txt2img" else "img2img"}")
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        return http.newCall(request).execute().use { response ->
+        return send(request) { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw ImageException(httpError(response.code, text))
             val parsed = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
@@ -157,7 +182,7 @@ class ImageClient(
         }
     }
 
-    private fun comfy(config: ImageConfig, prompt: String, negative: String, seed: Long?): ByteArray {
+    private suspend fun comfy(config: ImageConfig, prompt: String, negative: String, seed: Long?): ByteArray {
         val (width, height) = ImageFormats.size(config.size)
         val graph = ImageFormats.workflow(config.workflow, prompt, negative, width, height, seed ?: ImageOptions.seed(), config.model, config.tuning)
         val body = buildJsonObject { put("prompt", graph) }
@@ -165,19 +190,20 @@ class ImageClient(
             ((json.parseToJsonElement(text) as? JsonObject)?.get("prompt_id") as? JsonPrimitive)?.contentOrNull
                 ?: throw ImageException("ComfyUI 没有返回 prompt_id：${text.take(200)}")
         }
-        val deadline = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5)
+        // 轮询的总时长至少 5 分钟，等待时间设得更长就按等待时间（以前固定 5 分钟，且 Thread.sleep 停不下来）。
+        val deadline = System.currentTimeMillis() + maxOf(TimeUnit.MINUTES.toMillis(5), wait * 1000L)
         while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(1500)
+            delay(1500)
             val file = call(comfyRequest(config, "/history/$id")) { ImageFormats.comfyOutput(json.parseToJsonElement(it), id) }
             if (file != null) {
                 val url = "/view?filename=${enc(file.name)}&subfolder=${enc(file.subfolder)}&type=${enc(file.type)}"
-                return comfyRequest(config, url).build().let { http.newCall(it).execute() }.use { response ->
+                return send(comfyRequest(config, url).build()) { response ->
                     if (!response.isSuccessful) throw ImageException(httpError(response.code, response.body?.string().orEmpty()))
                     response.body?.bytes() ?: throw ImageException("ComfyUI 没有返回图片")
                 }
             }
         }
-        throw ImageException("ComfyUI 超过 5 分钟没出图")
+        throw ImageException("ComfyUI 超过 ${maxOf(300, wait)} 秒没出图")
     }
 
     private fun comfyRequest(config: ImageConfig, path: String) = Request.Builder().url(config.baseUrl.trimEnd('/') + path).apply {
@@ -230,29 +256,34 @@ class ImageClient(
      * 向一个候选地址发一次。网络错误（连接 / 超时）、非 2xx、200 却是网页都算「换下一个」；429 交给排队处理；
      * 200 的 JSON 里带了错误原因（路由是对的、服务端拒绝）直接停。
      */
-    private fun naiAttempt(url: String, body: JsonObject, apiKey: String, official: Boolean): NaiTry {
+    private suspend fun naiAttempt(url: String, body: JsonObject, apiKey: String, official: Boolean): NaiTry {
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $apiKey")
             .apply { if (!official) header("Accept", "*/*") }
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        val response = try { http.newCall(request).execute() } catch (e: IOException) { return netFailure(e, "") }
-        return response.use {
-            // 响应头回来后读返回内容也会超时 / 断开：同样算「换下一个」，不能直接抛出去。
-            val bytes = try { it.body?.bytes() ?: ByteArray(0) } catch (e: IOException) { return@use netFailure(e, "读返回内容时") }
-            val text = String(bytes)
-            when {
-                it.code == 429 -> throw NaiRateLimited(NovelAi.retryAfter(it.header("Retry-After")))
-                !it.isSuccessful -> {
-                    val kind = when (it.code) { 401, 403 -> FailKind.KEY; 402 -> FailKind.LIMITED; else -> FailKind.HTTP }
-                    NaiTry.Next(kind, "HTTP ${it.code}", it.code, text)
-                }
-                else -> when (val reply = ImageFormats.decodeNaiReply(bytes, it.header("Content-Type"))) {
-                    is ImageFormats.NaiReply.Image -> NaiTry.Ok(reply.bytes)
-                    ImageFormats.NaiReply.Html -> NaiTry.Next(FailKind.HTML, "HTTP ${it.code}：返回了网页", it.code, text)
-                    is ImageFormats.NaiReply.Failure -> NaiTry.Stop(FailKind.UNKNOWN, "HTTP ${it.code}：" + reply.message.take(80), it.code, reply.message)
+        return try {
+            send(request) {
+                // 响应头回来后读返回内容也会超时 / 断开：同样算「换下一个」，不能直接抛出去。
+                val bytes = try { it.body?.bytes() ?: ByteArray(0) } catch (e: IOException) { return@send netFailure(e, "读返回内容时") }
+                val text = String(bytes)
+                when {
+                    it.code == 429 -> throw NaiRateLimited(NovelAi.retryAfter(it.header("Retry-After")))
+                    !it.isSuccessful -> {
+                        val kind = when (it.code) { 401, 403 -> FailKind.KEY; 402 -> FailKind.LIMITED; else -> FailKind.HTTP }
+                        NaiTry.Next(kind, "HTTP ${it.code}", it.code, text)
+                    }
+                    else -> when (val reply = ImageFormats.decodeNaiReply(bytes, it.header("Content-Type"))) {
+                        is ImageFormats.NaiReply.Image -> NaiTry.Ok(reply.bytes)
+                        ImageFormats.NaiReply.Html -> NaiTry.Next(FailKind.HTML, "HTTP ${it.code}：返回了网页", it.code, text)
+                        is ImageFormats.NaiReply.Failure -> NaiTry.Stop(FailKind.UNKNOWN, "HTTP ${it.code}：" + reply.message.take(80), it.code, reply.message)
+                    }
                 }
             }
+        } catch (e: ImageException) {
+            throw e
+        } catch (e: IOException) {
+            netFailure(e, "")
         }
     }
 
@@ -264,7 +295,7 @@ class ImageClient(
     }
 
     /** gpt-image / DALL·E 2 的编辑接口：multipart 传底图，带遮罩时只改透明处（遮罩由 [openAiMask] 翻成 OpenAI 的约定）。 */
-    private fun openAiEdit(config: ImageConfig, prompt: String, edit: ImageEdit): ByteArray {
+    private suspend fun openAiEdit(config: ImageConfig, prompt: String, edit: ImageEdit): ByteArray {
         val (width, height) = ImageFormats.dimensions(edit.image) ?: ImageFormats.size(config.size)
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", config.model)
@@ -279,7 +310,7 @@ class ImageClient(
             .header("Authorization", "Bearer ${config.apiKey}")
             .post(body)
             .build()
-        return http.newCall(request).execute().use { response ->
+        return send(request) { response ->
             val text = response.body?.string().orEmpty()
             if (ImageFormats.openAiRefused(response.code, text)) throw ImageRefused("内容被拒：${httpError(response.code, text)}")
             if (!response.isSuccessful) throw ImageException(httpError(response.code, text))
@@ -333,7 +364,7 @@ class ImageClient(
             .post(ImageFormats.encodeVibeBody(b64(image), extracted, config.model).toString().toRequestBody(JSON_TYPE))
             .build()
         return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
-            http.newCall(request).execute().use { response ->
+            send(request) { response ->
                 val bytes = response.body?.bytes() ?: ByteArray(0)
                 if (response.code == 429) throw NaiRateLimited(NovelAi.retryAfter(response.header("Retry-After")))
                 if (!response.isSuccessful) throw ImageException("vibe 编码失败：" + NovelAi.error(response.code, String(bytes)))
@@ -374,7 +405,7 @@ class ImageClient(
             .header("Authorization", "Bearer $key")
             .get()
             .build()
-        http.newCall(request).execute().use { response ->
+        send(request) { response ->
             val text = response.body?.string().orEmpty()
             when {
                 response.code == 401 -> throw ImageException("API Key 无效（401）")
@@ -385,7 +416,7 @@ class ImageClient(
     }
 
     /** Gemini 生图；[edit] 不为空时底图作为一段 inlineData 放在文字前面（没有遮罩参数，局部重绘在入口拦下了）。 */
-    private fun gemini(config: ImageConfig, prompt: String, edit: ImageEdit? = null): ByteArray {
+    private suspend fun gemini(config: ImageConfig, prompt: String, edit: ImageEdit? = null): ByteArray {
         val parts = buildList {
             edit?.let { add(buildJsonObject { putJsonObject("inlineData") { put("mimeType", mime(it.image)); put("data", b64(it.image)) } }) }
             add(buildJsonObject { put("text", prompt) })
@@ -411,9 +442,9 @@ class ImageClient(
         }
     }
 
-    private fun <T> call(builder: Request.Builder, read: (String) -> T): T = call(builder.build(), read)
+    private suspend fun <T> call(builder: Request.Builder, read: (String) -> T): T = call(builder.build(), read)
 
-    private fun <T> call(request: Request, read: (String) -> T): T = http.newCall(request).execute().use { response ->
+    private suspend fun <T> call(request: Request, read: (String) -> T): T = send(request) { response ->
         val text = response.body?.string().orEmpty()
         if (!response.isSuccessful) throw ImageException(httpError(response.code, text))
         read(text)

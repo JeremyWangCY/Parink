@@ -100,6 +100,7 @@ dependencies {
     ksp("androidx.room:room-compiler:$room")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // 记录表的 SQL 引擎在 App 里用 Android 自带的 SQLite；JVM 单测没有它，用 sqlite-jdbc 实现同一个 SqlDriver 接口。
     testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
 

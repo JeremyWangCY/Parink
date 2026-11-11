@@ -25,6 +25,8 @@ data class ImageAttempt(val url: String, val result: String, val seconds: Double
 object ImageWait {
     const val DEFAULT = 180
     const val CONNECT_SECONDS = 15L
+    /** 写请求体的超时：OkHttp 默认 10 秒，上传参考图 / 底图时太紧。 */
+    const val WRITE_SECONDS = 60L
     val CHOICES = listOf(60, 120, 180, 300)
 
     fun clamp(seconds: Int): Int = if (seconds <= 0) DEFAULT else seconds.coerceIn(10, 600)
