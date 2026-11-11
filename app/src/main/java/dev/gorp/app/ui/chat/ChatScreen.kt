@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -16,10 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -188,7 +185,7 @@ private fun ChatContent(
     // 包一层 remember，输入框才能跳过重组（B24）。
     val canIllustrate = atLatest && generation == null && messages.any { it.role != "user" }
     val tools = remember(canIllustrate, model) {
-        listOfNotNull(Tool(ILLUSTRATE, Icons.Outlined.Image) { model.messages.value.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { canIllustrate })
+        listOfNotNull(Tool(ILLUSTRATE, GoRPIcons.Picture) { model.messages.value.lastOrNull { it.role != "user" }?.let(model::illustrate) }.takeIf { canIllustrate })
     }
     val menu = remember(model) {
         ChatMenu(
@@ -370,15 +367,15 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatPills(
     }
     LaunchedEffect(away) { if (!away) unseen = 0 }
     AnimatedVisibility(!atLatest, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = PopIn, exit = PopOut) {
-        FloatingPill(Icons.Filled.ArrowDownward, onLatest, text = "回到最新")
+        FloatingPill(GoRPIcons.ArrowDown, onLatest, text = "回到最新")
     }
     // 阅读模式里唯一的入口。放右下角——右上角会压住正文第一段，底下有 72dp 的内容留白兜着。
     AnimatedVisibility(immersed, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(12.dp), enter = fadeIn(fade(Motion.Small)), exit = fadeOut(fade(Motion.Exit))) {
-        FloatingPill(Icons.Outlined.Close, onExitReading, text = "退出阅读")
+        FloatingPill(GoRPIcons.Close, onExitReading, text = "退出阅读")
     }
     AnimatedVisibility(away && atLatest, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), enter = PopIn, exit = PopOut) {
         FloatingPill(
-            Icons.Filled.ArrowDownward, onBottom,
+            GoRPIcons.ArrowDown, onBottom,
             contentDescription = if (unseen > 0) "回到底部，新 $unseen 楼" else "回到底部",
             badge = unseen,
         )

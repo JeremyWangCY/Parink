@@ -1,6 +1,8 @@
 package dev.gorp.app.ui.cards
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.gorp.app.ui.theme.GoRPIcons
+import dev.gorp.app.ui.theme.HeaderAction
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -28,8 +30,6 @@ import dev.gorp.app.ui.theme.TagPill
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -119,7 +119,7 @@ fun CardGrid(
             title = "角色卡",
             leading = leading,
             // 页内只有一个操作（导入），直接放按钮，不套只有一项的 ⋮。
-            actions = { IconButton(onClick = pick) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入角色卡") } },
+            actions = { HeaderAction(GoRPIcons.Import, "导入", pick) },
         )
         CrashNotice()
         when {

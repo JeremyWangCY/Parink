@@ -1,15 +1,13 @@
 package dev.gorp.app.ui.gallery
 
 import androidx.compose.foundation.layout.Box
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -72,7 +70,7 @@ fun GalleryScreen(
             Box {
                 TextButton(onClick = { menu = true }) {
                     Text(filter?.let { model.title(it) } ?: "全部对话")
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                    Icon(GoRPIcons.ChevronDown, contentDescription = null)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("全部对话") }, onClick = { menu = false; filter = null })
@@ -87,7 +85,7 @@ fun GalleryScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = dev.gorp.app.ui.theme.LocalTones.current.faint,
             )
-            IconAction(Icons.Outlined.DeleteSweep, "清理历史版本", onClick = { pruning = true })
+            IconAction(GoRPIcons.Sweep, "清理历史版本", onClick = { pruning = true })
         }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {

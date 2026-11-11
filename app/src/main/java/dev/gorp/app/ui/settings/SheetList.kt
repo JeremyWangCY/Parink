@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -12,9 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,7 +69,7 @@ fun SheetList(store: SheetStore) {
                 GroupRow(
                     "不填表",
                     first = true,
-                    leading = { Monogram("", Icons.Outlined.Block) },
+                    leading = { Monogram("", GoRPIcons.NoEntry) },
                     trailing = { DefaultMark(active.isEmpty()) { store.select(null) } },
                     onClick = { store.select(null) },
                 )
@@ -104,7 +102,7 @@ fun SheetList(store: SheetStore) {
                         onClick = { viewing = name },
                     )
                 }
-                AddRow("导入表格模板", Icons.Outlined.FileDownload) { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
+                AddRow("导入表格模板", GoRPIcons.Import) { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
             }
         }
     }

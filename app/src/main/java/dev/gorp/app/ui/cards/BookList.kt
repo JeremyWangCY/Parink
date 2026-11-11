@@ -1,6 +1,8 @@
 package dev.gorp.app.ui.cards
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.gorp.app.ui.theme.GoRPIcons
+import dev.gorp.app.ui.theme.HeaderAction
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -22,9 +24,6 @@ import dev.gorp.app.ui.theme.Radius
 import dev.gorp.app.ui.theme.TagPill
 import dev.gorp.app.ui.theme.softShadow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,7 +86,7 @@ fun BookList(
             title = "世界书",
             leading = leading,
             // 导入只留顶栏图标：列表底部再放一行「导入世界书」是重复入口。
-            actions = { IconButton(onClick = { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入世界书") } },
+            actions = { HeaderAction(GoRPIcons.Import, "导入") { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } },
         )
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item(key = "h:chat") { SectionLabel("对话", indent = 0.dp) }
@@ -96,7 +95,7 @@ fun BookList(
                 Column(Modifier.padding(vertical = 6.dp).softShadow(Radius.lg).clip(Radius.lg).background(tones.raised)) {
                     Row(Modifier.fillMaxWidth().clickable { picking = true }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("对话世界书", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
+                        Icon(GoRPIcons.ChevronRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                     }
                 }
             }

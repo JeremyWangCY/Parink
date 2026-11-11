@@ -1,16 +1,12 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.foundation.layout.heightIn
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
@@ -47,13 +43,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,9 +83,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.LaunchedEffect
@@ -207,8 +193,8 @@ internal fun Monogram(text: String, icon: ImageVector? = null) {
 @Composable
 internal fun DefaultMark(selected: Boolean, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
-        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "默认", tint = MaterialTheme.colorScheme.primary)
-        else Icon(Icons.Outlined.RadioButtonUnchecked, contentDescription = "设为默认", tint = LocalTones.current.faint)
+        if (selected) Icon(GoRPIcons.CheckCircle, contentDescription = "默认", tint = MaterialTheme.colorScheme.primary)
+        else Icon(GoRPIcons.Circle, contentDescription = "设为默认", tint = LocalTones.current.faint)
     }
 }
 
@@ -358,7 +344,7 @@ internal fun RevealRow(
         leading = icon?.let { { Monogram("", it) } },
         trailing = {
             Icon(
-                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                if (open) GoRPIcons.ChevronUp else GoRPIcons.ChevronDown,
                 contentDescription = null, tint = tones.faint,
                 modifier = Modifier.padding(end = 12.dp).size(20.dp),
             )
@@ -369,7 +355,7 @@ internal fun RevealRow(
 
 /** 分组末尾的加号行。 */
 @Composable
-internal fun AddRow(label: String, icon: ImageVector = Icons.Filled.Add, enabled: Boolean = true, first: Boolean = false, onClick: () -> Unit) {
+internal fun AddRow(label: String, icon: ImageVector = GoRPIcons.Add, enabled: Boolean = true, first: Boolean = false, onClick: () -> Unit) {
     val tones = LocalTones.current
     val color = if (enabled) MaterialTheme.colorScheme.primary else tones.faint
     if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(tones.rule))
@@ -387,7 +373,7 @@ internal fun AddRow(label: String, icon: ImageVector = Icons.Filled.Add, enabled
 internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean = true, saveLabel: String = "保存", onDelete: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onDelete != null) {
-            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
+            IconButton(onClick = onDelete) { Icon(GoRPIcons.Trash, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
         }
         Spacer(Modifier.weight(1f))
         OutlinedButton(onClick = onDismiss, shape = Radius.md) { Text("取消") }
@@ -536,7 +522,7 @@ internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, 
             .heightIn(min = MinTouchTarget).clip(box).background(tones.raised).border(1.dp, edge, box).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
+        Icon(GoRPIcons.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f).padding(start = 10.dp)) {
             if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyMedium, color = tones.faint)
             BasicTextField(
@@ -546,7 +532,7 @@ internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, 
                 modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             )
         }
-        if (value.isNotEmpty()) IconAction(Icons.Outlined.Close, "清空", { onChange("") }, tint = tones.faint)
+        if (value.isNotEmpty()) IconAction(GoRPIcons.Close, "清空", { onChange("") }, tint = tones.faint)
     }
 }
 
@@ -603,7 +589,7 @@ internal fun <T> ValueRow(
             onClick = if (enabled) ({ open = true }) else null,
             trailing = {
                 Text(value, style = MaterialTheme.typography.bodyMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = if (enabled) tones.faint else tones.rule, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
+                Icon(GoRPIcons.ChevronRight, contentDescription = null, tint = if (enabled) tones.faint else tones.rule, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
             },
         )
         Box(Modifier.align(Alignment.TopEnd).padding(end = 6.dp)) {
@@ -611,7 +597,7 @@ internal fun <T> ValueRow(
                 options.forEach { (key, text) ->
                     DropdownMenuItem(
                         text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
-                        trailingIcon = if (key == selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
+                        trailingIcon = if (key == selected) ({ Icon(GoRPIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
                         onClick = { onSelect(key); open = false },
                     )
                 }
@@ -650,9 +636,9 @@ internal fun StepperRow(title: String, value: String, canMinus: Boolean, canPlus
                         .clip(RoundedCornerShape(6.dp)).background(tones.rule.copy(alpha = 0.45f)),
                 )
                 Row(Modifier.matchParentSize(), verticalAlignment = Alignment.CenterVertically) {
-                    StepKey(Icons.Filled.Remove, "减少", canMinus, onMinus)
+                    StepKey(GoRPIcons.Minus, "减少", canMinus, onMinus)
                     Text(value, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                    StepKey(Icons.Filled.Add, "增加", canPlus, onPlus)
+                    StepKey(GoRPIcons.Add, "增加", canPlus, onPlus)
                 }
             }
             Spacer(Modifier.width(10.dp))
@@ -684,7 +670,7 @@ internal fun NavRow(title: String, value: String? = null, first: Boolean = false
         title, first = first, leading = leading, onClick = onClick,
         trailing = {
             if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
+            Icon(GoRPIcons.ChevronRight, contentDescription = null, tint = tones.faint, modifier = Modifier.padding(start = 2.dp, end = 6.dp))
         },
     )
 }
@@ -739,9 +725,9 @@ internal fun StatusTile(
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     Progress.ACTIVE -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                    Progress.FAILED -> Icon(Icons.Filled.ErrorOutline, contentDescription = "失败", tint = scheme.error, modifier = Modifier.size(16.dp))
-                    Progress.DONE -> Icon(Icons.Filled.CheckCircle, contentDescription = "完成", tint = scheme.primary, modifier = Modifier.size(16.dp))
-                    Progress.IDLE -> Icon(Icons.Outlined.Circle, contentDescription = null, tint = tones.rule, modifier = Modifier.size(12.dp))
+                    Progress.FAILED -> Icon(GoRPIcons.AlertCircle, contentDescription = "失败", tint = scheme.error, modifier = Modifier.size(16.dp))
+                    Progress.DONE -> Icon(GoRPIcons.CheckCircle, contentDescription = "完成", tint = scheme.primary, modifier = Modifier.size(16.dp))
+                    Progress.IDLE -> Icon(GoRPIcons.Circle, contentDescription = null, tint = tones.rule, modifier = Modifier.size(12.dp))
                 }
             }
             Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
@@ -838,7 +824,7 @@ internal fun SheetTitle(title: String, aside: String?, menu: List<MenuItem>, onC
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         aside?.let { Text(it, style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, maxLines = 1, modifier = Modifier.padding(start = 8.dp)) }
         if (menu.isNotEmpty()) Box {
-            IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = tones.faint) }
+            IconButton(onClick = { open = true }) { Icon(GoRPIcons.More, contentDescription = "更多", tint = tones.faint) }
             DropdownMenu(open, { open = false }) {
                 menu.forEach { item ->
                     DropdownMenuItem(
@@ -858,7 +844,7 @@ internal fun SheetTitle(title: String, aside: String?, menu: List<MenuItem>, onC
 internal fun RowMenu(items: List<MenuItem>, description: String = "更多") {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = description, tint = LocalTones.current.faint) }
+        IconButton(onClick = { open = true }) { Icon(GoRPIcons.More, contentDescription = description, tint = LocalTones.current.faint) }
         DropdownMenu(open, { open = false }) {
             items.forEach { item ->
                 DropdownMenuItem(
@@ -1009,9 +995,9 @@ internal fun CheckItem(pass: Boolean, title: String, note: String, advice: Boole
     Row(Modifier.fillMaxWidth()) {
         Icon(
             when {
-                advice -> Icons.Filled.Remove
-                pass -> Icons.Filled.Check
-                else -> Icons.Outlined.Close
+                advice -> GoRPIcons.Minus
+                pass -> GoRPIcons.Check
+                else -> GoRPIcons.Close
             },
             contentDescription = when {
                 advice -> "建议"

@@ -1,15 +1,10 @@
 package dev.gorp.app.ui.cards
 
 import androidx.compose.foundation.layout.Box
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -33,7 +28,7 @@ import dev.gorp.app.ui.theme.page
 fun CardLibraryScreen(onOpenChat: (String) -> Unit, onSettings: (Int) -> Unit, model: CardLibraryViewModel = viewModel()) {
     var home by rememberSaveable { mutableIntStateOf(HOME_CARDS) }
     val settings: @Composable () -> Unit = {
-        IconButton(onClick = { onSettings(-1) }) { Icon(Icons.Outlined.Settings, contentDescription = "设置") }
+        IconButton(onClick = { onSettings(-1) }) { Icon(GoRPIcons.Settings, contentDescription = "设置") }
     }
     val configureModel = { onSettings(SETTINGS_MODELS) }
     Column(Modifier.fillMaxSize().page()) {
@@ -59,8 +54,8 @@ private const val HOME_CARDS = 1
 private const val HOME_BENCH = 2
 private const val HOME_BOOKS = 3
 private val HOME = listOf(
-    "对话" to Icons.Outlined.ChatBubbleOutline, "角色卡" to Icons.Outlined.Style,
-    "工作台" to Icons.Outlined.Build, "世界书" to Icons.AutoMirrored.Outlined.MenuBook,
+    "对话" to GoRPIcons.Chat, "角色卡" to GoRPIcons.Cards,
+    "工作台" to GoRPIcons.Wrench, "世界书" to GoRPIcons.Book,
 )
 
 /** 设置页「模型」分页的下标（空状态的「配置模型」）。 */

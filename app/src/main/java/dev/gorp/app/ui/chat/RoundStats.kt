@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import dev.gorp.app.Format
+import dev.gorp.app.ui.theme.GoRPIcons
 import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,9 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -66,11 +64,11 @@ internal fun RoundPill(round: Meter.Round, onClick: () -> Unit, modifier: Modifi
         modifier.clip(CircleShape).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Speed, contentDescription = null, tint = tones.faint, modifier = Modifier.size(14.dp))
+        Icon(GoRPIcons.Gauge, contentDescription = null, tint = tones.faint, modifier = Modifier.size(14.dp))
         // 一行放完：窄屏折成两行时像一段工程日志；放不下就省略，明细在点开的面板里。
         Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false))
         // 「›」：这行灰字能点开，不加箭头看不出来。
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "用量明细", tint = tones.faint, modifier = Modifier.size(16.dp))
+        Icon(GoRPIcons.ChevronRight, contentDescription = "用量明细", tint = tones.faint, modifier = Modifier.size(16.dp))
     }
 }
 
