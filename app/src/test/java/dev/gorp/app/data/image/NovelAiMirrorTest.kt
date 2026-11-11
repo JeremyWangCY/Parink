@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream
 
 /** NovelAI 镜像 / 反代站兼容：地址候选、回退、返回体识别、请求体差异。全部合成数据，不连任何真实站点。 */
 class NovelAiMirrorTest {
-    private val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3, 4)
+    private val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ByteArray(120) { (it % 7 + 1).toByte() }
     private val zip = ByteArrayOutputStream().also { out ->
         ZipOutputStream(out).use { it.putNextEntry(ZipEntry("image_0.png")); it.write(png); it.closeEntry() }
     }.toByteArray()
