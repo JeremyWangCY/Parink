@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.chat.BookEdits
+import dev.gorp.app.chat.TableSchedule
 import dev.gorp.app.chat.Workbench
 import dev.gorp.app.data.card.Opening
 import dev.gorp.app.data.card.WorldEntry
@@ -99,8 +100,10 @@ internal object StepChanges {
             val removed = was - now.toSet()
             if (added.isNotEmpty() || removed.isNotEmpty()) add(Field("列", removed.joinToString("、") { "−$it" }, added.joinToString("、") { "+$it" }))
             if (before?.note.orEmpty().trim() != after.note.trim()) add(Field("备注", before?.note.orEmpty().trim(), after.note.trim(), long = true))
-            if ((before?.periodic ?: false) != after.periodic) add(Field("定期更新", yes(before?.periodic ?: false), yes(after.periodic)))
-            if ((before?.keyed ?: false) != after.keyed) add(Field("按行触发", yes(before?.keyed ?: false), yes(after.keyed)))
+            fun every(sheet: Sheet?) = (sheet?.let { TableSchedule.frequency(it, emptyMap(), 1) } ?: 1).let { n -> if (n <= 1) "每层" else "每 $n 层" }
+            if (every(before) != every(after)) add(Field("更新", every(before), every(after)))
+            fun shown(sheet: Sheet?) = if (sheet?.keyed == true) "只给索引，提到才给全文" else "全文"
+            if ((before?.keyed ?: false) != after.keyed) add(Field("给模型看", shown(before), shown(after)))
         }
     }
 

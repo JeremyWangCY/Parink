@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.gorp.app.chat.TableSchedule
 import dev.gorp.app.data.memory.Sheet
 import dev.gorp.app.data.memory.SheetStore
 import dev.gorp.app.ui.theme.Feedback
@@ -136,17 +137,26 @@ internal fun sharedLead(notes: List<String>): String? {
     return first.takeIf { lead -> lead.length > 1 && leads.all { it == lead } }
 }
 
-/** 一张表：表名和规则标记，列名是一行表头字（不做成胶囊，免得像能点的 chip），备注在最下。 */
+/**
+ * 表卡片表名下的白话说明：更新频率一定写；「给模型看」和「行数」只在例外时才写（平时全文给、行数不限，就不提）。
+ * 频率用表自己的默认（没设过：纪要类每 5 层、其余每层）；卡里逐表覆盖的值在填表管理里看。
+ */
+internal fun sheetFacts(sheet: Sheet): List<String> = buildList {
+    val every = TableSchedule.frequency(sheet, emptyMap(), 1)
+    add(if (every <= 1) "每层更新" else "每 $every 层更新")
+    if (sheet.keyed) add("平时只给模型看索引，正文提到某一行时才给全文")
+    sheet.schema.maxRows?.let { add(if (it == 1) "只有 1 行" else "最多 $it 行") }
+}
+
+/** 一张表：表名和白话说明，列名是一行表头字（不做成胶囊，免得像能点的 chip），备注在最下。 */
 @Composable
 internal fun SheetCard(sheet: Sheet, note: String = sheet.note) {
     val tones = LocalTones.current
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(sheet.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (sheet.periodic) Tag("定期更新")
-            if (sheet.keyed) Tag("按行触发")
-            // 行数上限是规则不是警告：用中性色，红色留给危险和出错。
-            sheet.schema.maxRows?.let { Tag("限 $it 行") }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(sheet.name, style = MaterialTheme.typography.titleSmall)
+            // 表名下一行白话小字：多数表只有「每层更新」；只有例外（只给索引、行数有上限）才多一行。
+            sheetFacts(sheet).forEach { Text(it, style = MaterialTheme.typography.labelMedium, color = tones.faint) }
         }
         Text(
             sheet.schema.columns.filter { it.name != "row_id" }.joinToString("  ·  ") { it.label },
