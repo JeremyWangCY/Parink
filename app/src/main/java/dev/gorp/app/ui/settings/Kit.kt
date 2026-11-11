@@ -82,7 +82,6 @@ import androidx.compose.ui.unit.sp
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.IconAction
-import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.Radius
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -95,7 +94,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Circle
@@ -116,6 +114,9 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.focus.onFocusChanged
+import dev.gorp.app.ui.theme.softShadow
+import dev.gorp.app.ui.theme.accentButton
 import dev.gorp.app.ui.theme.ConfirmDialog
 import dev.gorp.app.ui.theme.CountBadge
 import dev.gorp.app.ui.theme.DiscardDialog
@@ -137,14 +138,15 @@ import dev.gorp.app.ui.theme.DiscardDialog
  */
 @Composable
 internal fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    // 一张纸：圆角 16、软阴影，行与行之间一条发丝线。上下各 8：两组之间自动隔出 16dp。
     Column(
-        // 上下各 7：两组之间自动隔出 14dp，调用方不用再手动插空。层与层靠间距分开，层内靠线分开。
-        modifier.padding(horizontal = 20.dp, vertical = 7.dp).fillMaxWidth(),
-    ) {
-        Rule()
-        Column(content = content)
-        Rule()
-    }
+        modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+            .softShadow(Radius.lg)
+            .clip(Radius.lg)
+            .background(LocalTones.current.raised)
+            .padding(horizontal = 14.dp),
+        content = content,
+    )
 }
 
 /** 组内的发丝线。 */
@@ -182,7 +184,7 @@ internal fun GroupRow(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 badge?.invoke()
             }
             // 副标题两行：写作页每条 Skill 的说明是一句话，一行装不下就全变成「…」，占着位置又读不出信息。
@@ -197,7 +199,7 @@ internal fun GroupRow(
 internal fun Monogram(text: String, icon: ImageVector? = null) {
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
         if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-        else Text(text.take(1).uppercase(), style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.primary)
+        else Text(text.take(1), style = MaterialTheme.typography.titleSmall.serif(), color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -220,9 +222,9 @@ internal fun Tag(text: String, warn: Boolean = false) {
         color = if (warn) scheme.onErrorContainer else scheme.primary,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(2.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(if (warn) scheme.errorContainer else LocalTones.current.tint)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .padding(horizontal = 8.dp, vertical = 1.dp),
     )
 }
 
@@ -244,26 +246,26 @@ internal fun <T> InlineSegments(
     val tones = LocalTones.current
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier.clip(RoundedCornerShape(5.dp)).background(tones.rule.copy(alpha = 0.4f)).padding(2.dp),
+        modifier.clip(Radius.md).background(tones.page).border(1.dp, tones.rule, Radius.md).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { (value, label) ->
             val on = value == selected
             // 选中块淡进去而不是「啪」地换位置：两个值之间来回点时能看出墨迹是从哪一块挪到哪一块的。
-            val block by animateColorAsState(if (on) scheme.surface else Color.Transparent, tween(Motion.Small, easing = EaseOutStrong), label = "segment-block")
+            val block by animateColorAsState(if (on) scheme.primary else Color.Transparent, tween(Motion.Small, easing = EaseOutStrong), label = "segment-block")
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
                     !enabled -> tones.faint.copy(alpha = 0.6f)
-                    on -> scheme.primary
+                    on -> scheme.onPrimary
                     else -> tones.faint
                 },
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .then(if (fill) Modifier.weight(1f) else Modifier)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     // 选中块在禁用时也留着：整条变灰已经说明改不了，再抹掉底块就看不出当前是哪个值。
                     .background(block)
                     // selectable + Tab：读屏能读出哪一段是选中的（原来只是可点的字）。
@@ -320,9 +322,6 @@ internal fun <T> SegmentRow(
 @Composable
 internal fun GorpSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val tones = LocalTones.current
-    // 关态：深色下轨道 (rule) 比滑块 (raised) 亮，滑块陷进轨道里，看着像没画出来。
-    // 深色时滑块换成次要文字色（浅灰），轨道保持发丝线的灰。
-    val dark = tones.isDark
     Switch(
         checked = checked,
         onCheckedChange = onChange,
@@ -330,7 +329,7 @@ internal fun GorpSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier:
         colors = androidx.compose.material3.SwitchDefaults.colors(
             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
             checkedTrackColor = MaterialTheme.colorScheme.primary,
-            uncheckedThumbColor = if (dark) tones.faint else tones.raised,
+            uncheckedThumbColor = Color.White,
             uncheckedTrackColor = tones.rule,
             uncheckedBorderColor = tones.faint.copy(alpha = 0.55f),
             disabledUncheckedTrackColor = tones.rule.copy(alpha = 0.6f),
@@ -391,8 +390,8 @@ internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled
             IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
         }
         Spacer(Modifier.weight(1f))
-        OutlinedButton(onClick = onDismiss, shape = CircleShape) { Text("取消") }
-        Button(onClick = onSave, enabled = saveEnabled, shape = CircleShape) { Text(saveLabel) }
+        OutlinedButton(onClick = onDismiss, shape = Radius.md) { Text("取消") }
+        Button(onClick = onSave, enabled = saveEnabled, shape = Radius.md, colors = accentButton()) { Text(saveLabel) }
     }
 }
 
@@ -451,7 +450,7 @@ internal fun FloatingPill(
     badge: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
-    val elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp)
+    val elevation = FloatingActionButtonDefaults.elevation(4.dp, 4.dp, 4.dp, 4.dp)
     if (text != null) {
         ExtendedFloatingActionButton(
             onClick = onClick,
@@ -509,13 +508,14 @@ internal fun FilledField(
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         trailingIcon = trailingIcon,
-        shape = Radius.md,
+        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = tones.raised,
-            unfocusedContainerColor = tones.raised,
-            disabledContainerColor = tones.raised,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
+            // 带点褐的半透明底，落在纸上、卡片上都看得出；聚焦时换成强调淡底，下划线变强调色。
+            focusedContainerColor = tones.tint,
+            unfocusedContainerColor = tones.faint.copy(alpha = 0.10f),
+            disabledContainerColor = tones.faint.copy(alpha = 0.06f),
+            focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+            unfocusedIndicatorColor = tones.faint,
             disabledIndicatorColor = Color.Transparent,
             unfocusedLabelColor = tones.faint,
         ),
@@ -526,9 +526,14 @@ internal fun FilledField(
 @Composable
 internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val tones = LocalTones.current
+    var focused by remember { mutableStateOf(false) }
+    val edge by animateColorAsState(if (focused) tones.faint else tones.rule, tween(Motion.Small, easing = EaseOutStrong), label = "search-edge")
+    val box = RoundedCornerShape(14.dp)
     Row(
         // 尾端的清空键自己带 48dp 热区，所以右侧只留 4dp：框高仍由 heightIn 兜在 48，不会被撑高。
-        modifier.fillMaxWidth().heightIn(min = MinTouchTarget).clip(CircleShape).background(tones.raised).padding(start = 14.dp, end = 4.dp),
+        // 聚焦：只是边线变深，没有光晕。
+        modifier.fillMaxWidth()
+            .heightIn(min = MinTouchTarget).clip(box).background(tones.raised).border(1.dp, edge, box).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
@@ -538,7 +543,7 @@ internal fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, 
                 value, onChange, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             )
         }
         if (value.isNotEmpty()) IconAction(Icons.Outlined.Close, "清空", { onChange("") }, tint = tones.faint)
@@ -597,7 +602,7 @@ internal fun <T> ValueRow(
             DropdownMenu(open, { open = false }) {
                 options.forEach { (key, text) ->
                     DropdownMenuItem(
-                        text = { Text(text, style = MaterialTheme.typography.bodyLarge.copy(letterSpacing = 0.sp)) },
+                        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
                         trailingIcon = if (key == selected) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
                         onClick = { onSelect(key); open = false },
                     )
@@ -799,7 +804,7 @@ internal fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowSc
 /** 底部操作栏的主按钮：胶囊。 */
 @Composable
 internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, shape = CircleShape) { Text(text) }
+    Button(onClick = onClick, enabled = enabled, shape = Radius.md, colors = accentButton()) { Text(text) }
 }
 
 /** 底部操作栏的次要按钮：文字。 */

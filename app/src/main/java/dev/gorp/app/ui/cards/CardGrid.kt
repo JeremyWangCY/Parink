@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.FilterChipDefaults
+import dev.gorp.app.ui.theme.TagPill
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -138,8 +140,8 @@ fun CardGrid(
                     Blank("没有匹配的角色卡", action = "清除条件", onAction = { query = ""; tag = null })
                 } else LazyVerticalGrid(
                     columns = GridCells.Adaptive(150.dp),
-                    contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
                     items(shown, key = { it.id }) { card -> CardTile(card, card.id in covers, model) { model.open(card.id) } }
@@ -206,19 +208,22 @@ private fun CardSkeleton() {
 private fun CardTile(card: CardEntity, hasCover: Boolean, model: CardLibraryViewModel, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     val tones = LocalTones.current
-    Column(Modifier.pressScale(press).clip(Radius.xs).clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)) {
+    // 封面直接放在页上，下面是名字和一行副标题——不再包一层卡片（卡里套图、图里套框是嵌套）。
+    Column(Modifier.pressScale(press).clip(Radius.md).clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)) {
         Cover(card.id, card.name, hasCover, model, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
         Text(
             card.name,
-            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 15.sp, lineHeight = 22.sp),
+            style = MaterialTheme.typography.titleSmall.serif().copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 10.dp),
         )
-        // 一行小字当副标题：有作者写作者，没有就写第一个标签。目录条目总要有个第二行才立得住。
-        val sub = card.creator.ifBlank { card.tags.split(',').firstOrNull { it.isNotBlank() }?.trim().orEmpty() }
-        if (sub.isNotBlank()) {
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+        // 一行副标题：有作者写作者，没有就是第一个标签（标签统一暖灰底）。
+        val firstTag = card.tags.split(',').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (card.creator.isNotBlank()) {
+            Text(card.creator, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+        } else if (firstTag.isNotBlank()) {
+            TagPill(firstTag, Modifier.padding(top = 3.dp))
         }
     }
 }
@@ -232,7 +237,7 @@ private fun CardTile(card: CardEntity, hasCover: Boolean, model: CardLibraryView
 @Composable
 internal fun Cover(id: String, name: String, hasCover: Boolean, model: CardLibraryViewModel, modifier: Modifier) {
     val tones = LocalTones.current
-    val shape = RoundedCornerShape(3.dp)
+    val shape = RoundedCornerShape(12.dp)
     if (hasCover) {
         val wash = ColorPainter(tones.tint)
         AsyncImage(
@@ -245,8 +250,8 @@ internal fun Cover(id: String, name: String, hasCover: Boolean, model: CardLibra
         )
     } else {
         // 没有封面：蓝的淡底 + 墨蓝首字，和其他地方的「无图」标记一致，不会被误认成占位失败。
-        Box(modifier.clip(shape).background(tones.tint).border(1.dp, tones.rule, shape), contentAlignment = Alignment.Center) {
-            Text(name.take(1), style = MaterialTheme.typography.headlineMedium.serif(), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+        Box(modifier.clip(shape).background(tones.tint), contentAlignment = Alignment.Center) {
+            Text(name.take(1), style = MaterialTheme.typography.headlineMedium.serif(), color = tones.faint)
         }
     }
 }
@@ -257,10 +262,10 @@ internal fun SmallCover(id: String, name: String, hasCover: Boolean, model: Card
     val tones = LocalTones.current
     val shape = RoundedCornerShape(4.dp)
     if (hasCover) {
-        val wash = ColorPainter(tones.raised)
+        val wash = ColorPainter(tones.tint)
         AsyncImage(model = model.coverFile(id), contentDescription = null, contentScale = ContentScale.Crop, placeholder = wash, error = wash, modifier = modifier.clip(shape))
     } else {
-        Box(modifier.clip(shape).background(tones.raised).border(1.dp, tones.rule, shape), contentAlignment = Alignment.Center) {
+        Box(modifier.clip(shape).background(tones.tint), contentAlignment = Alignment.Center) {
             Text(name.take(1), style = MaterialTheme.typography.titleMedium.serif(), color = tones.faint)
         }
     }

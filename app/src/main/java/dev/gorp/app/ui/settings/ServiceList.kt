@@ -389,6 +389,11 @@ private fun ModelEditor(
                                         value = temperature,
                                         onValueChange = { model = model.copy(temperature = ((it * 20).roundToInt() / 20f).toDouble()) },
                                         valueRange = 0f..2f,
+                                        colors = androidx.compose.material3.SliderDefaults.colors(
+                                            thumbColor = MaterialTheme.colorScheme.primary,
+                                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                                            inactiveTrackColor = LocalTones.current.rule,
+                                        ),
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(

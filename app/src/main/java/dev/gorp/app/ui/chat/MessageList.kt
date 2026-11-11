@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.gorp.app.ui.theme.softShadow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -89,7 +90,6 @@ import dev.gorp.app.ui.theme.LocalReading
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Motion
 import dev.gorp.app.ui.theme.Radius
-import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.serif
 import dev.gorp.app.ui.theme.tabular
 import dev.gorp.app.ui.theme.tracked
@@ -294,8 +294,7 @@ private fun ScriptButtons(
     extra: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     val tones = LocalTones.current
-    // 描边在纸上是发丝线，在深色里只有 1.6:1——按钮读起来像没有边界。这里按明暗各给一条能看见的线。
-    val outline = if (tones.isDark) tones.faint.copy(alpha = 0.45f) else tones.rule
+    val outline = tones.rule
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -392,8 +391,8 @@ private fun MessageItem(
         Box {
             val press = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
             if (user) {
-                // 用户气泡：墨蓝淡底，右上角切平——一个小直角标出「谁在说话」，不需要头像和箭头。
-                val bubble = RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
+                // 用户气泡：暖灰淡底（无阴影、无强调色），右下角切小——一个小直角标出「谁在说话」，不需要头像和箭头。
+                val bubble = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 5.dp, bottomStart = 16.dp)
                 Surface(
                     color = LocalTones.current.tint,
                     shape = bubble,

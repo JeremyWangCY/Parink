@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -110,7 +112,8 @@ fun FeedbackHost(modifier: Modifier = Modifier) {
     SnackbarHost(state, modifier) { data ->
         Snackbar(
             data,
-            shape = Radius.md,
+            modifier = Modifier.padding(horizontal = 16.dp).softShadow(Radius.lg, level = 2),
+            shape = Radius.lg,
             containerColor = MaterialTheme.colorScheme.inverseSurface,
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
             actionColor = MaterialTheme.colorScheme.inversePrimary,

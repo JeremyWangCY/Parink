@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.Backup
-import dev.gorp.app.ui.theme.Appearance
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,8 +99,6 @@ private fun AssetPage(title: String, asset: String, onClose: () -> Unit) {
 /** 通用：外观、整库备份和恢复、日志、开源许可。 */
 @Composable
 internal fun GeneralPanel(app: GoRPApp) {
-    val mode by app.appearance.mode.collectAsStateWithLifecycle()
-    val dynamic by app.appearance.dynamic.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
@@ -144,28 +141,8 @@ internal fun GeneralPanel(app: GoRPApp) {
         DefaultModels(app)
         Group {
             GroupRow(
-                "外观",
-                first = true,
-                leading = { Monogram("", Icons.Outlined.Palette) },
-                trailing = {
-                    InlineSegments(
-                        Appearance.Mode.entries.map { it to it.label },
-                        mode,
-                        app.appearance::setMode,
-                        Modifier.padding(end = 8.dp),
-                    )
-                },
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                GroupRow(
-                    "壁纸取色",
-                    leading = { Monogram("", Icons.Outlined.BrightnessAuto) },
-                    trailing = { GorpSwitch(checked = dynamic, onChange = app.appearance::setDynamic, modifier = Modifier.padding(end = 10.dp)) },
-                    onClick = { app.appearance.setDynamic(!dynamic) },
-                )
-            }
-            GroupRow(
                 "阅读排版",
+                first = true,
                 leading = { Monogram("", Icons.Outlined.FormatSize) },
                 trailing = {
                     Text(

@@ -249,10 +249,10 @@ class ChatEngine(
 
     suspend fun checksOn(cardId: String): Boolean = checksOn(cardId, baseCard(cardId))
 
-    /** 用得上的工作台改造结果。 */
-    fun profile(cardId: String): CardProfiles.Profile? = setups.get(cardId).takeIf { it.profile }?.let { profiles.get(cardId) }
+    /** 这张卡的工作台适配档案：有就一律生效。 */
+    fun profile(cardId: String): CardProfiles.Profile? = profiles.get(cardId)
 
-    /** 这张卡填的记录表：卡设置关了就没有，否则工作台改造过的优先，再是选的模板。 */
+    /** 这张卡填的记录表：卡设置选了「不填表」就没有，否则适配档案里的优先，再是选的模板。 */
     fun sheets(cardId: String): List<Sheet> {
         val setup = setups.get(cardId)
         if (setup.sheets == "") return emptyList()
@@ -460,7 +460,7 @@ class ChatEngine(
     }
 
     /**
-     * 工作台改写了开场白、或拨了「改造版」开关之后，把这张卡已有对话的首楼换成当前生效的开场白；
+     * 工作台改写了开场白、或老卡升级后第一次迁成「档案生效」之后，把这张卡已有对话的首楼换成当前生效的开场白；
      * 给了 [restore]（对话 id → 原文）就只把这些对话的首楼恢复成原文，[except] 里的对话不动。
      * 首楼的 MVU 初值快照跟着新首楼重算（[openingVariables]）；只有首楼的对话顺手清掉首楼挂的记录表 / 选项，
      * 免得残留按旧开场白填的内容。返回改过的对话 id → 改之前的首楼。

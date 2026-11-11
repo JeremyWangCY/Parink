@@ -87,7 +87,7 @@ fun ContentPage(
     ) {
         FullScreenDialogWindow(page)
         Surface(color = page, modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().page()) {
             Column(Modifier.fillMaxSize().fullScreenNavigationPadding()) {
                 Row(
                     Modifier.fillMaxWidth().fullScreenStatusPadding().heightIn(min = 56.dp).padding(horizontal = 8.dp),

@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import dev.gorp.app.ui.theme.Radius
+import dev.gorp.app.ui.theme.TagPill
+import dev.gorp.app.ui.theme.softShadow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +81,7 @@ fun RecentList(
             }
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item(key = "search") { SearchBox(query, { query = it }, "搜索对话", Modifier.padding(vertical = 4.dp)) }
             if (matched.isEmpty()) item(key = "none") {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
@@ -87,11 +92,21 @@ fun RecentList(
                 item(key = "h:$label") { SectionLabel(label, count = chats.size, indent = 0.dp) }
                 items(chats, key = { chat -> chat.id }) { chat ->
                     val press = remember { MutableInteractionSource() }
-                    Column(Modifier.pressScale(press).clickable(interactionSource = press, indication = LocalIndication.current) { onOpenChat(chat.id) }) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 78.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 一周内还在动的对话标「连载中」；一张纸：圆角、几乎看不出的浮起。
+                    val serial = chat.floors > 0 && System.currentTimeMillis() - chat.updatedAt < 7 * 24 * 3600 * 1000L
+                    Box(Modifier.padding(vertical = 6.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .pressScale(press)
+                                .softShadow(Radius.lg)
+                                .clip(Radius.lg)
+                                .background(tones.raised)
+                                .clickable(interactionSource = press, indication = LocalIndication.current) { onOpenChat(chat.id) },
+                        ) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 78.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             SmallCover(chat.cardId, chat.cardName, chat.cardId in covers, model)
                             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                                Text(chat.cardName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp))
+                                Text(chat.cardName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 chat.title.takeIf { it != chat.cardName }?.let {
                                     Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = tones.faint, modifier = Modifier.padding(top = 1.dp))
                                 }
@@ -106,9 +121,10 @@ fun RecentList(
                             Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End) {
                                 Text(whenText(context, chat.updatedAt), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
                                 if (chat.floors > 0) Text("${chat.floors} 楼", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint, modifier = Modifier.padding(top = 2.dp))
+                                if (serial) TagPill("连载中", Modifier.padding(top = 4.dp))
                             }
                         }
-                        Hairline(start = 44.dp + 14.dp)
+                        }
                     }
                 }
             }

@@ -1,6 +1,19 @@
 package dev.gorp.app.ui.theme
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +70,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun ChapterMark(modifier: Modifier = Modifier, width: Dp = 18.dp, color: Color = MaterialTheme.colorScheme.primary) {
-    Box(modifier.width(width).height(2.dp).background(color))
+    Box(modifier.width(width).height(3.dp).clip(CircleShape).background(color))
 }
 
 /**
@@ -98,8 +111,6 @@ fun PageHeader(
                     .weight(1f)
                     .padding(start = if (leading != null || onBack != null) 6.dp else 0.dp, end = 8.dp),
             ) {
-                ChapterMark()
-                Spacer(Modifier.height(5.dp))
                 Text(
                     title,
                     style = MaterialTheme.typography.headlineSmall.tight(),
@@ -109,7 +120,7 @@ fun PageHeader(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         subtitle,
-                        style = MaterialTheme.typography.labelSmall.tracked(0.10f),
+                        style = MaterialTheme.typography.labelSmall,
                         color = tones.faint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -142,12 +153,18 @@ fun SectionLabel(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall.tracked(0.14f), color = tones.faint)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = tones.faint)
         if (count != null) {
-            Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint.copy(alpha = 0.75f))
+            Text(count.toString(), style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
         }
         if (rule) {
-            Box(Modifier.weight(1f).height(1.dp).background(tones.rule))
+            // 虚线引线：4dp 实 4dp 空。
+            val dash = tones.faint.copy(alpha = 0.6f)
+            Box(
+                Modifier.weight(1f).height(1.dp).drawBehind {
+                    drawLine(dash, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+                },
+            )
         }
     }
 }
@@ -219,7 +236,7 @@ fun ScrollTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
                         modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
                     )
                     Box(
-                        Modifier.width(16.dp).height(2.dp)
+                        Modifier.width(18.dp).height(3.dp).clip(CircleShape)
                             .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent),
                     )
                 }
@@ -256,11 +273,11 @@ fun Blank(
             ChapterMark()
             Spacer(Modifier.height(10.dp))
         }
-        Text(title, style = MaterialTheme.typography.bodyLarge.serif().copy(fontSize = 18.sp, lineHeight = 26.sp), textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         if (!note.isNullOrBlank()) {
             Text(
                 note,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = tones.faint,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
@@ -270,18 +287,18 @@ fun Blank(
             Spacer(Modifier.height(16.dp))
             OutlinedButton(
                 onClick = onAction,
-                shape = CircleShape,
+                shape = Radius.md,
                 contentPadding = PaddingValues(horizontal = 18.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) { Text(action, style = MaterialTheme.typography.labelLarge) }
         }
         if (secondAction != null && onSecondAction != null) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onSecondAction,
-                shape = CircleShape,
+                shape = Radius.md,
                 contentPadding = PaddingValues(horizontal = 18.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
             ) { Text(secondAction, style = MaterialTheme.typography.labelLarge) }
         }
     }
@@ -339,7 +356,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return
     Text(
         if (count > 99) "99+" else count.toString(),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+        style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onPrimary,
         maxLines = 1,
         modifier = modifier
@@ -367,31 +384,33 @@ fun NavBar(
     modifier: Modifier = Modifier,
 ) {
     val tones = LocalTones.current
-    Column(modifier.fillMaxWidth().background(tones.page)) {
+    Column(modifier.fillMaxWidth().background(tones.raised)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(tones.rule))
         Row(
-            Modifier.fillMaxWidth().height(60.dp),
+            Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, item ->
                 val on = index == selected
                 val tint = if (on) MaterialTheme.colorScheme.primary else tones.faint
+                val pill by animateColorAsState(if (on) tones.tint else Color.Transparent, tween(Motion.Small, easing = EaseOutStrong), label = "nav-pill")
                 val press = remember { MutableInteractionSource() }
                 Column(
                     Modifier
                         .weight(1f)
-                        .clip(Radius.sm)
+                        .clip(Radius.md)
                         .pressScale(press)
                         .clickable(interactionSource = press, indication = null) { onSelect(index) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.width(20.dp).height(2.dp).background(if (on) tint else Color.Transparent))
-                    Spacer(Modifier.height(7.dp))
-                    Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                    // 选中项的图标后面垫一枚 40x26 的淡赭胶囊。
+                    Box(Modifier.width(40.dp).height(26.dp).clip(CircleShape).background(pill), contentAlignment = Alignment.Center) {
+                        Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                    }
                     Text(
                         item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
                         color = tint,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 2.dp),
@@ -418,16 +437,27 @@ fun ConfirmDialog(
     note: String? = null,
     destructive: Boolean = true,
 ) {
+    val tones = LocalTones.current
+    val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = tones.raised,
+        tonalElevation = 0.dp,
         title = { Text(text, style = MaterialTheme.typography.titleMedium) },
-        text = note?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalTones.current.faint) } },
+        text = note?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = tones.faint) } },
         confirmButton = {
-            TextButton(onClick = { onConfirm(); onDismiss() }) {
-                Text(action, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            Button(
+                onClick = { onConfirm(); onDismiss() },
+                shape = Radius.md,
+                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError) else accentButton(),
+            ) { Text(action) }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = Radius.md, border = BorderStroke(1.dp, tones.rule)) {
+                Text("取消", color = scheme.onSurface)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 

@@ -223,6 +223,7 @@ private fun CardDetail(
                 onClick = { onNew(openings.getOrNull(picked)) },
                 enabled = card != null,
                 shape = CircleShape,
+                colors = dev.gorp.app.ui.theme.accentButton(),
                 contentPadding = PaddingValues(vertical = 12.dp),
                 modifier = Modifier.weight(1f),
             ) {

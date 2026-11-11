@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GoRP" parent="android:Theme.Material.NoActionBar">
+    <!-- 手札只有浅色一套：平台主题用 Light，窗口 / 对话框的原生部分也是浅色。 -->
+    <style name="Theme.GoRP" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
