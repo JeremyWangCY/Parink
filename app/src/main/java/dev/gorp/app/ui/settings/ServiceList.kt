@@ -198,23 +198,14 @@ private fun DefaultRow(kind: ModelKind, selected: String?, options: List<Pair<St
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VendorSheet(kind: ModelKind, onDismiss: () -> Unit, onPick: (Vendor) -> Unit) {
-    BottomSheet(onDismiss = onDismiss) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-            item {
-                Group {
-                    Vendor.all.filter { kind in it.kinds }.forEachIndexed { index, vendor ->
-                        GroupRow(
-                            vendor.label,
-                            first = index == 0,
-                            subtitle = capability(vendor),
-                            leading = { VendorMark(vendor) },
-                            onClick = { onPick(vendor) },
-                        )
-                    }
-                }
-            }
-        }
-    }
+    val vendors = Vendor.all.filter { kind in it.kinds }
+    SearchablePicker(
+        options = vendors.map { PickerOption(it, it.label, capability(it)) { VendorMark(it) } },
+        selected = null,
+        onSelect = onPick,
+        onDismiss = onDismiss,
+        hint = "搜索服务商或能力",
+    )
 }
 
 private fun capability(vendor: Vendor) = (vendor.kinds.map { it.label } + listOfNotNull("本地".takeIf { !vendor.needsKey })).joinToString(" · ")

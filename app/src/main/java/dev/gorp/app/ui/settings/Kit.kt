@@ -586,9 +586,17 @@ internal fun <T> ValueRow(
     leading: (@Composable () -> Unit)? = null,
     onSelect: (T) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val tones = LocalTones.current
     val value = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second.orEmpty()
+    // 选项多了换成带搜索的面板；少的仍是下拉菜单。
+    if (open && needsSearch(options.size)) SearchablePicker(
+        options = options.map { PickerOption(it.first, it.second) },
+        selected = selected,
+        onSelect = { onSelect(it); open = false },
+        onDismiss = { open = false },
+        hint = "搜索$title",
+    )
     Box {
         GroupRow(
             title, first = first, leading = leading,
@@ -599,7 +607,7 @@ internal fun <T> ValueRow(
             },
         )
         Box(Modifier.align(Alignment.TopEnd).padding(end = 6.dp)) {
-            DropdownMenu(open, { open = false }) {
+            DropdownMenu(open && !needsSearch(options.size), { open = false }) {
                 options.forEach { (key, text) ->
                     DropdownMenuItem(
                         text = { Text(text, style = MaterialTheme.typography.bodyLarge) },

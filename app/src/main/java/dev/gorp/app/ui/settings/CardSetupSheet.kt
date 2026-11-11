@@ -519,8 +519,15 @@ internal fun <T> Pick(
     compact: (String) -> String = { it },
     onSelect: (T) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val tones = LocalTones.current
+    // 选项多了换成带搜索的面板；少的仍是下拉菜单。
+    if (open && needsSearch(options.size)) SearchablePicker(
+        options = options.map { PickerOption(it.first, it.second) },
+        selected = selected,
+        onSelect = { onSelect(it); open = false },
+        onDismiss = { open = false },
+    )
     Box(modifier) {
         Row(
             Modifier.fillMaxWidth().clip(Radius.sm).background(tones.page).border(1.dp, tones.rule, Radius.sm).clickable(enabled) { open = true }.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -536,7 +543,7 @@ internal fun <T> Pick(
             )
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
         }
-        DropdownMenu(open, { open = false }) {
+        DropdownMenu(open && !needsSearch(options.size), { open = false }) {
             options.forEach { (value, text) -> DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(value); open = false }) }
         }
     }
