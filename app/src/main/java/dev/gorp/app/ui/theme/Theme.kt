@@ -17,7 +17,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -27,47 +31,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 底色是纸，字是墨，强调色是钢笔的蓝黑墨水。
- *
- * 这是个写字的应用，界面就该像一本印出来的书，而不是一块发光的仪表盘：纸不用纯白（纯白在手机上
- * 发青、扎眼），用带一点暖的米白；强调色不用品牌蓝（#3D5AF1 那种电光蓝属于 SaaS），用钢笔蓝黑，
- * 沉得下去、和纸配得上，且不跟语义色（绿 / 琥珀 / 红）抢。
+ * 手札：暖灰点阵手账纸，赭红陶土做强调色；深色是「台灯夜读」——暖棕黑底，琥珀光做强调色。
  *
  * 分工：
- * - 墨蓝：唯一的强调色。发送键、开关开态、链接、选中态、图表第一支。浅色 10.2:1 / 深色 9.6:1。
- * - 墨蓝淡底：用户气泡、选中胶囊、引用块、缩略图占位。不再另配「气泡色」。
- * - 绿 / 琥珀 / 红：只表达对错与分类，不参与装饰。
- * - 纸 / 叶（更亮的一张纸）/ 发丝线：三层。卡片比页面亮一档，像纸叠在纸上，不用阴影。
- * - 墨两阶：正文与次要文字。次要文字在纸、叶两种底上都过 AA。
+ * - 赭红 / 琥珀：唯一的强调色。发送键、开关开态、链接、选中态、用户气泡。
+ * - 强调淡底（tint）：选中胶囊、引用块、输入框聚焦光晕。
+ * - 页（点阵底）/ 纸（卡片，比页亮一档）/ 线：三层，层与层靠圆润软阴影托起。
+ * - 五种柔和标签色（鼠尾草绿 / 蜜桃 / 天蓝 / 丁香紫 / 奶油黄）见 [Craft]，只做分类与贴纸。
+ * - 次要文字在页、纸、淡底三种背景上都过 AA（PaletteTest 钉住）。
  */
 private object Hue {
     // 浅色
-    val Paper = Color(0xFFF6F4EF)
-    val Leaf = Color(0xFFFFFEFA)
-    val Blue = Color(0xFF24405C)
-    val BlueWash = Color(0xFFE4EAF0)
-    val Ink = Color(0xFF1A1917)
-    val Muted = Color(0xFF67614F)
-    val Line = Color(0xFFE2DCD0)
-    val Good = Color(0xFF2A6A4A)
-    val Warm = Color(0xFF8F6A22)
-    val Bad = Color(0xFFA6322A)
-    val BadWash = Color(0xFFF7E3DF)
+    val Paper = Color(0xFFF1EBDD)
+    val Leaf = Color(0xFFF8F4EA)
+    val Accent = Color(0xFF9E4B2D)
+    val AccentWash = Color(0xFFF3DCCD)
+    val OnAccent = Color(0xFFFFF8EF)
+    val Ink = Color(0xFF3A322A)
+    val Muted = Color(0xFF675C4C)
+    val Line = Color(0xFFDDD3BF)
+    val Good = Color(0xFF4C6340)
+    val Warm = Color(0xFF7A6420)
+    val Bad = Color(0xFFB2402F)
+    val BadWash = Color(0xFFF4D6CF)
     val OnBadWash = Color(0xFF6E1D18)
 
-    // 深色：同一批角色，各自换一支。
-    val PageDark = Color(0xFF17181A)
-    val RaisedDark = Color(0xFF232528)
-    val LineDark = Color(0xFF373A3E)
-    val InkDark = Color(0xFFE9E6DF)
-    val MutedDark = Color(0xFFA5A196)
-    val BlueDark = Color(0xFFA6C2DA)
-    val OnBlueDark = Color(0xFF14212C)
-    val BlueWashDark = Color(0xFF26333F)
-    val GoodDark = Color(0xFF6FBF97)
-    val WarmDark = Color(0xFFD9B268)
-    val BadDark = Color(0xFFE89184)
-    val BadWashDark = Color(0xFF3A211D)
+    // 深色：台灯夜读。
+    val PageDark = Color(0xFF231B15)
+    val RaisedDark = Color(0xFF2A211A)
+    val LineDark = Color(0xFF40332A)
+    val InkDark = Color(0xFFEDE0CC)
+    val MutedDark = Color(0xFFB8A78F)
+    val AccentDark = Color(0xFFE9A94F)
+    val OnAccentDark = Color(0xFF2A1C08)
+    val AccentWashDark = Color(0xFF4A3820)
+    val GoodDark = Color(0xFFB9D3A6)
+    val WarmDark = Color(0xFFF0DC8E)
+    val BadDark = Color(0xFFEF7D68)
+    val BadWashDark = Color(0xFF4A2A24)
     val OnBadWashDark = Color(0xFFF8DCD6)
 }
 
@@ -85,7 +86,7 @@ data class Tones(
     val rule: Color,
     /** 次要文字：时间戳、说明、占位。 */
     val faint: Color,
-    /** 蓝的淡底：用户气泡、选中胶囊、引用块。 */
+    /** 强调色的淡底：选中胶囊、引用块、聚焦光晕。 */
     val tint: Color,
     /** 绿：加进来的行、通过的项。 */
     val good: Color,
@@ -98,7 +99,7 @@ internal val LightTones = Tones(
     raised = Hue.Leaf,
     rule = Hue.Line,
     faint = Hue.Muted,
-    tint = Hue.BlueWash,
+    tint = Hue.AccentWash,
     good = Hue.Good,
     warm = Hue.Warm,
 )
@@ -108,7 +109,7 @@ internal val DarkTones = Tones(
     raised = Hue.RaisedDark,
     rule = Hue.LineDark,
     faint = Hue.MutedDark,
-    tint = Hue.BlueWashDark,
+    tint = Hue.AccentWashDark,
     good = Hue.GoodDark,
     warm = Hue.WarmDark,
 )
@@ -120,16 +121,16 @@ internal val Tones.isDark: Boolean get() = page.luminance() < 0.2f
 
 // 只用这几支色铺满 Material 的槽位；其余槽位一律指向最近的那一支，不另调色。
 internal val LightScheme = lightColorScheme(
-    primary = Hue.Blue,
-    onPrimary = Hue.Leaf,
-    primaryContainer = Hue.BlueWash,
-    onPrimaryContainer = Hue.Blue,
+    primary = Hue.Accent,
+    onPrimary = Hue.OnAccent,
+    primaryContainer = Hue.AccentWash,
+    onPrimaryContainer = Hue.Accent,
     secondary = Hue.Muted,
-    onSecondary = Hue.Leaf,
+    onSecondary = Hue.OnAccent,
     secondaryContainer = Hue.Line,
     onSecondaryContainer = Hue.Ink,
     tertiary = Hue.Good,
-    onTertiary = Hue.Leaf,
+    onTertiary = Hue.OnAccent,
     background = Hue.Paper,
     onBackground = Hue.Ink,
     surface = Hue.Paper,
@@ -146,16 +147,16 @@ internal val LightScheme = lightColorScheme(
     outline = Hue.Line,
     outlineVariant = Hue.Line,
     error = Hue.Bad,
-    onError = Hue.Leaf,
+    onError = Hue.OnAccent,
     errorContainer = Hue.BadWash,
     onErrorContainer = Hue.OnBadWash,
 )
 
 internal val DarkScheme = darkColorScheme(
-    primary = Hue.BlueDark,
-    onPrimary = Hue.OnBlueDark,
-    primaryContainer = Hue.BlueWashDark,
-    onPrimaryContainer = Hue.BlueDark,
+    primary = Hue.AccentDark,
+    onPrimary = Hue.OnAccentDark,
+    primaryContainer = Hue.AccentWashDark,
+    onPrimaryContainer = Hue.AccentDark,
     secondary = Hue.MutedDark,
     onSecondary = Hue.PageDark,
     secondaryContainer = Hue.LineDark,
@@ -184,38 +185,38 @@ internal val DarkScheme = darkColorScheme(
 )
 
 /**
- * 圆角五档：xs 3 / sm 6 / md 10 / lg 16 / xl 24。
+ * 圆角五档：xs 4 / sm 8 / md 12 / lg 16 / xl 24。
  *
- * 比 M3 默认小一档，是刻意的：这是印刷品的切边，不是 App 的胶囊。小圆角让成块的封面、面板看起来像
- * 「贴上去的一张纸」，跟胶囊按钮、圆形图标并置时才有方圆对比；全都 14dp 的圆角是默认值的样子。
+ * 手账纸的圆润切角：卡片 14–16、输入与按钮 12、小标签 7–8，弹层顶 24。
  */
 object Radius {
-    val xs = RoundedCornerShape(3.dp)
-    val sm = RoundedCornerShape(6.dp)
-    val md = RoundedCornerShape(10.dp)
+    val xs = RoundedCornerShape(4.dp)
+    val sm = RoundedCornerShape(8.dp)
+    val md = RoundedCornerShape(12.dp)
     val lg = RoundedCornerShape(16.dp)
     val xl = RoundedCornerShape(24.dp)
 }
 
 /**
- * 标题一律衬线，正文一律无衬线。
+ * 标题一律宋体衬线加粗，界面小字用无衬线，批注 / 计数用手写体（[Hand]）。
  *
- * 这是编辑设计里最省力也最有效的一招：中文的宋体自带「书」的语义，和正文的黑体放在一起，
- * 层级不用靠加粗、加色、加框就能拉开。只给 ≥17sp 的标题用衬线——宋体在小字号会糊成一团。
- * 系统没装衬线中文字体时 FontFamily.Serif 会退回默认字族，版面不会坏，只是少了那点书卷气。
+ * 系统没装衬线 / 楷体中文字体时 FontFamily.Serif / Cursive 会退回默认字族，版面不会坏，只是少了点手账味；
+ * 不下载字体。只给 ≥17sp 的标题用衬线——宋体在小字号会糊成一团。
  */
 private val Serif = FontFamily.Serif
 
-// 中文系统字体通常只有 400 / 600 两档：层级靠字号和颜色拉开，粗体只给标题和按钮。
+/** 手写感批注：系统楷体 / 手写体，只用于计数、署名、分节小标这类短句。 */
+val Hand: FontFamily = FontFamily.Cursive
+
 // 中文不加字距：M3 默认给 label/body 的 0.1–0.5sp 会把汉字撑散。
 private val Type = Typography().run {
     copy(
-        displaySmall = displaySmall.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 36.sp, lineHeight = 44.sp),
-        headlineLarge = headlineLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 32.sp, lineHeight = 40.sp),
-        headlineMedium = headlineMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 28.sp, lineHeight = 36.sp),
-        headlineSmall = headlineSmall.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 24.sp, lineHeight = 32.sp),
-        titleLarge = titleLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 22.sp, lineHeight = 30.sp),
-        titleMedium = titleMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 26.sp, letterSpacing = 0.sp),
+        displaySmall = displaySmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 44.sp),
+        headlineLarge = headlineLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
+        headlineMedium = headlineMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 36.sp),
+        headlineSmall = headlineSmall.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 30.sp),
+        titleLarge = titleLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 28.sp),
+        titleMedium = titleMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 25.sp, letterSpacing = 0.sp),
         titleSmall = titleSmall.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
         bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 27.sp, letterSpacing = 0.2.sp),
         bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
@@ -271,7 +272,7 @@ fun GoRPTheme(
             warm = if (dark) Hue.WarmDark else Hue.Warm,
         )
     }
-    CompositionLocalProvider(LocalTones provides tones, LocalReading provides reading) {
+    CompositionLocalProvider(LocalTones provides tones, LocalCraft provides if (dark) DarkCraft else LightCraft, LocalReading provides reading) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Type,
@@ -284,9 +285,25 @@ fun GoRPTheme(
     }
 }
 
-/** 页面底：一支纯色。不做渐变——深浅两套本来就是同色渐变，壁纸取色时那点渐变也看不出来。 */
+/**
+ * 页面底：手账纸——一支纯色加一层 18dp 间距的小圆点点阵。
+ * 点阵只在尺寸变化或明暗切换时重算，一次 drawPoints 画完。
+ */
 @Composable
-fun Modifier.page(): Modifier = background(LocalTones.current.page)
+fun Modifier.page(): Modifier {
+    val tones = LocalTones.current
+    val dot = LocalCraft.current.dot
+    return background(tones.page).drawWithCache {
+        val step = 18.dp.toPx()
+        val cols = (size.width / step).toInt() + 1
+        val rows = (size.height / step).toInt() + 1
+        val points = ArrayList<Offset>(cols * rows)
+        for (r in 0 until rows) for (c in 0 until cols) points += Offset(c * step + step / 2, r * step + step / 2)
+        onDrawBehind {
+            drawPoints(points, PointMode.Points, dot, strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
+}
 
 /**
  * 把一段文字切成衬线体。给「名字」用——列表里的角色名、书名、数值，不是正文。

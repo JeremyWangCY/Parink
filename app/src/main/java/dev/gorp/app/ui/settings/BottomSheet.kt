@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BottomSheet(
     onDismiss: () -> Unit,
-    containerColor: Color = LocalTones.current.page,
+    containerColor: Color = LocalTones.current.raised,
     confirmDismiss: () -> Boolean = { true },
     content: @Composable ColumnScope.() -> Unit,
 ) {
