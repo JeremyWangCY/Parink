@@ -40,7 +40,7 @@ class GoRPIconsTest {
     @Test fun importAndExportAreNotDownward() {
         // 导入 / 导出的箭头是横向的：路径里不出现「向下」的箭头头（V 向下的斜线对）。
         val download = Glyph.Download.paths.joinToString()
-        assertTrue(download.contains("l5 5 5-5"))
-        listOf(Glyph.Import, Glyph.Export).forEach { assertTrue("${it.key} 不该画向下箭头", !it.paths.joinToString().contains("l5 5 5-5")) }
+        assertTrue(download.contains("l4 4 4-4"))
+        listOf(Glyph.Import, Glyph.Export).forEach { assertTrue("${it.key} 不该画向下箭头", !it.paths.joinToString().contains("l4 4 4-4")) }
     }
 }
