@@ -1,21 +1,18 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.ui.theme.FoldIn
+import dev.gorp.app.ui.theme.GoRPIcons
 import dev.gorp.app.ui.theme.FoldOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.outlined.Face
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Slider
 import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import dev.gorp.app.ui.theme.tight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
@@ -32,11 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,8 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.toMutableStateList
 import dev.gorp.app.chat.Illustrator
 import dev.gorp.app.GoRPApp
@@ -255,7 +245,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                             ),
                         )
                     }
-                    IconAction(Icons.Outlined.Close, "关闭", onClick = { editingStyle = null })
+                    IconAction(GoRPIcons.Close, "关闭", onClick = { editingStyle = null })
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     PaintingSettings(app.images, app.settings, style, onOpenModels = { onAllSettings?.invoke() })
@@ -443,7 +433,7 @@ private fun StagePresetSheet(
                         first = index == 0 && guide.base == null,
                         subtitle = skill.description,
                         badge = if (skill.builtin) ({ Tag("内置") }) else null,
-                        leading = { Monogram("", Icons.Outlined.EditNote) },
+                        leading = { Monogram("", GoRPIcons.Compose) },
                         onClick = { editing = skill },
                         trailing = {
                             TrailingSwitch(StagePresets.isOn(skill, stage)) { on ->
@@ -458,7 +448,7 @@ private fun StagePresetSheet(
                 GroupRow(
                     StagePresets.CARD,
                     subtitle = guide.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: "空",
-                    leading = { Monogram("", Icons.Outlined.EditNote) },
+                    leading = { Monogram("", GoRPIcons.Compose) },
                     onClick = { guiding = true },
                     trailing = {
                         TrailingSwitch(StagePresets.cardOn(stage)) { on ->
@@ -503,7 +493,7 @@ private fun PresetRow(value: String, options: List<String>, onPick: (String) -> 
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Pick(value, options.map { it to it }, Modifier.width(132.dp)) { onPick(it) }
-                IconAction(Icons.Outlined.Settings, "绘画设置", onSettings)
+                IconAction(GoRPIcons.Settings, "绘画设置", onSettings)
             }
         },
     )
@@ -534,7 +524,7 @@ internal fun <T> Pick(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
+            Icon(GoRPIcons.ChevronDown, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
         }
         DropdownMenu(open, { open = false }) {
             options.forEach { (value, text) -> DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(value); open = false }) }

@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import android.net.Uri
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,17 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.SaveAs
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -197,13 +187,13 @@ private fun PresetPicker(name: String, names: List<String>, modifier: Modifier =
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = "换预设", tint = tones.faint)
+            Icon(GoRPIcons.ChevronDown, contentDescription = "换预设", tint = tones.faint)
         }
         DropdownMenu(open, { open = false }) {
             names.forEach { each ->
                 DropdownMenuItem(
                     text = { Text(each, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = if (each == name) ({ Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
+                    trailingIcon = if (each == name) ({ Icon(GoRPIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) else null,
                     onClick = { onSelect(each); open = false },
                 )
             }
@@ -488,7 +478,7 @@ private fun RefsSheet(
                                 modifier = Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)),
                             ) else Box(Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)))
                         },
-                        trailing = { IconAction(Icons.Outlined.Delete, "删除参考图 ${index + 1}", onClick = { confirmDelete = index }) },
+                        trailing = { IconAction(GoRPIcons.Trash, "删除参考图 ${index + 1}", onClick = { confirmDelete = index }) },
                     )
                     ValueRow("强度", ref.strength, listOf(0.2, 0.4, 0.6, 0.8, 1.0).map { it to "${(it * 100).toInt()}%" }) {
                         onChange(refs.toMutableList().also { list -> list[index] = ref.copy(strength = it) })
@@ -593,16 +583,16 @@ private fun PresetActionsMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconAction(Icons.Filled.MoreVert, "预设操作", onClick = { open = true })
+        IconAction(GoRPIcons.More, "预设操作", onClick = { open = true })
         DropdownMenu(open, { open = false }, shape = Radius.md) {
-            MenuEntry("新建", Icons.Outlined.Add) { open = false; onNew() }
-            MenuEntry("复制", Icons.Outlined.ContentCopy) { open = false; onCopy() }
-            MenuEntry("另存为", Icons.Outlined.SaveAs) { open = false; onSaveAs() }
-            MenuEntry("重命名", Icons.Outlined.Edit, enabled = own) { open = false; onRename() }
-            MenuEntry("导入", Icons.Outlined.FileDownload) { open = false; onImport() }
-            MenuEntry("导出", Icons.Outlined.FileUpload) { open = false; onExport() }
+            MenuEntry("新建", GoRPIcons.NewItem) { open = false; onNew() }
+            MenuEntry("复制", GoRPIcons.Copy) { open = false; onCopy() }
+            MenuEntry("另存为", GoRPIcons.SaveAs) { open = false; onSaveAs() }
+            MenuEntry("重命名", GoRPIcons.Edit, enabled = own) { open = false; onRename() }
+            MenuEntry("导入", GoRPIcons.Import) { open = false; onImport() }
+            MenuEntry("导出", GoRPIcons.Export) { open = false; onExport() }
             HorizontalDivider()
-            MenuEntry("删除", Icons.Outlined.Delete, danger = true, enabled = own) { open = false; onDelete() }
+            MenuEntry("删除", GoRPIcons.Trash, danger = true, enabled = own) { open = false; onDelete() }
         }
     }
 }

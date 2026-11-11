@@ -1,29 +1,21 @@
 package dev.gorp.app.ui.nav
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.gorp.app.ui.theme.GoRPIcons
 
 /**
  * 设置的分页，顺序就是总列表里的顺序（前五个一组，后三个一组）。
  * 路由参数用 [name]；不要再按下标跳。
  */
 enum class SettingsPage(val label: String, val icon: ImageVector) {
-    MODELS("模型", Icons.Outlined.SmartToy),
-    PRESETS("预设", Icons.Outlined.Description),
-    SHEETS("表格", Icons.Outlined.TableChart),
-    IMAGES("插图", Icons.Outlined.Image),
-    WRITING("写作", Icons.Outlined.EditNote),
-    PLUGINS("插件", Icons.Outlined.Extension),
-    USER("用户", Icons.Outlined.Person),
-    GENERAL("通用", Icons.Outlined.Settings),
+    MODELS("模型", GoRPIcons.Chip),
+    PRESETS("预设", GoRPIcons.Doc),
+    SHEETS("表格", GoRPIcons.Table),
+    IMAGES("插图", GoRPIcons.Picture),
+    WRITING("写作", GoRPIcons.Compose),
+    PLUGINS("插件", GoRPIcons.Puzzle),
+    USER("用户", GoRPIcons.User),
+    GENERAL("通用", GoRPIcons.Settings),
     ;
 
     companion object {

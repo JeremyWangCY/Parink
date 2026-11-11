@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,8 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -82,7 +81,7 @@ internal fun SkillEditor(
                 FilledField(body, { body = it }, label = { Text("写法") }, minLines = 6, maxLines = 12, enabled = !readonly, textStyle = MaterialTheme.typography.bodySmall)
                 if (!readonly) {
                     Group {
-                        RevealRow("样文提炼", showSample, first = true, icon = Icons.Outlined.AutoAwesome) { showSample = !showSample }
+                        RevealRow("样文提炼", showSample, first = true, icon = GoRPIcons.Sparkle) { showSample = !showSample }
                     }
                     AnimatedVisibility(showSample, enter = FoldIn, exit = FoldOut) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

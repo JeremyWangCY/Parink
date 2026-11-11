@@ -1,26 +1,8 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.layout.Box
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.FormatSize
-import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.FullscreenExit
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.automirrored.outlined.Rule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -68,38 +50,38 @@ internal fun ChatTopBar(
             onBack = onBack,
             actions = {
                 // 插件只留顶栏这一个入口（审计 B14）。
-                if (hasPanels) IconButton(onClick = { menu.onOverlay(ChatOverlay.Plugins) }) { Icon(Icons.Outlined.Extension, contentDescription = "插件") }
+                if (hasPanels) IconButton(onClick = { menu.onOverlay(ChatOverlay.Plugins) }) { Icon(GoRPIcons.Puzzle, contentDescription = "插件") }
                 // 搜索是高频操作，从 ⋮ 提到顶栏，菜单也短一项。
-                IconButton(onClick = { menu.onOverlay(ChatOverlay.Find) }) { Icon(Icons.Outlined.Search, contentDescription = "搜索正文") }
+                IconButton(onClick = { menu.onOverlay(ChatOverlay.Find) }) { Icon(GoRPIcons.Search, contentDescription = "搜索正文") }
                 Box {
                     var more by rememberSaveable { mutableStateOf(false) }
-                    IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
+                    IconButton(onClick = { more = true }) { Icon(GoRPIcons.More, contentDescription = "更多") }
                     // 按「看内容 / 读法 / 排查 / 带走 / 结构」分五段，段间压一条发丝线。
                     DropdownMenu(expanded = more, onDismissRequest = { more = false }, shape = Radius.md) {
                         val close = { more = false }
-                        MenuItem(close, "变量与表格", Icons.Outlined.TableChart) { menu.onOverlay(ChatOverlay.State) }
-                        MenuItem(close, "提示词", Icons.Outlined.Insights, menu.onInspector)
-                        MenuItem(close, "插图库", Icons.Outlined.Image) { menu.onOverlay(ChatOverlay.Gallery) }
+                        MenuItem(close, "变量与表格", GoRPIcons.Table) { menu.onOverlay(ChatOverlay.State) }
+                        MenuItem(close, "提示词", GoRPIcons.Prompt, menu.onInspector)
+                        MenuItem(close, "插图库", GoRPIcons.Picture) { menu.onOverlay(ChatOverlay.Gallery) }
                         MenuRule()
-                        MenuItem(close, "阅读排版", Icons.Outlined.FormatSize) { menu.onOverlay(ChatOverlay.ReadingLayout) }
-                        MenuItem(close, if (immersed) "退出阅读模式" else "阅读模式", if (immersed) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, menu.onToggleImmersed)
+                        MenuItem(close, "阅读排版", GoRPIcons.TextSize) { menu.onOverlay(ChatOverlay.ReadingLayout) }
+                        MenuItem(close, if (immersed) "退出阅读模式" else "阅读模式", if (immersed) GoRPIcons.Collapse else GoRPIcons.Expand, menu.onToggleImmersed)
                         // 剧本只留菜单这一个入口（审计 B14）。
-                        if (scripted) MenuItem(close, "剧本进度", Icons.Outlined.Timeline) { menu.onOverlay(ChatOverlay.Script) }
+                        if (scripted) MenuItem(close, "剧本进度", GoRPIcons.Timeline) { menu.onOverlay(ChatOverlay.Script) }
                         MenuRule()
                         last?.let { id ->
-                            MenuItem(close, "评审对照", Icons.Outlined.EditNote) { menu.onOverlay(ChatOverlay.Review(id)) }
+                            MenuItem(close, "评审对照", GoRPIcons.Compare) { menu.onOverlay(ChatOverlay.Review(id)) }
                             // 楼层长按在 WebView 卡片上会被吃掉，最新一楼的验收在这里也留一个入口。
-                            MenuItem(close, "验收", Icons.AutoMirrored.Outlined.Rule) { menu.onOverlay(ChatOverlay.Audit(id)) }
-                            MenuItem(close, "诊断", Icons.Outlined.BugReport) { menu.onOverlay(ChatOverlay.Debug(id)) }
+                            MenuItem(close, "验收", GoRPIcons.Checklist) { menu.onOverlay(ChatOverlay.Audit(id)) }
+                            MenuItem(close, "诊断", GoRPIcons.Bug) { menu.onOverlay(ChatOverlay.Debug(id)) }
                         }
                         // 用量原来只能点最新一楼下面那行灰字进；这里给个固定入口（同一个面板）。
-                        if (hasRound) MenuItem(close, "用量", Icons.Outlined.Speed) { menu.onOverlay(ChatOverlay.Stats) }
-                        MenuItem(close, "卡设置", Icons.Outlined.Tune) { menu.onOverlay(ChatOverlay.Setup) }
+                        if (hasRound) MenuItem(close, "用量", GoRPIcons.Gauge) { menu.onOverlay(ChatOverlay.Stats) }
+                        MenuItem(close, "卡设置", GoRPIcons.Sliders) { menu.onOverlay(ChatOverlay.Setup) }
                         MenuRule()
-                        MenuItem(close, "导出对话", Icons.Outlined.FileDownload, menu.onExport)
-                        MenuItem(close, "导出 EPUB", Icons.AutoMirrored.Outlined.MenuBook, menu.onNovel)
+                        MenuItem(close, "导出对话", GoRPIcons.Export, menu.onExport)
+                        MenuItem(close, "导出 EPUB", GoRPIcons.BookOut, menu.onNovel)
                         MenuRule()
-                        MenuItem(close, "分支", Icons.Outlined.AccountTree) { menu.onOverlay(ChatOverlay.Branches) }
+                        MenuItem(close, "分支", GoRPIcons.Branch) { menu.onOverlay(ChatOverlay.Branches) }
                     }
                 }
             },
