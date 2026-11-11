@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -186,8 +187,16 @@ fun ImageList(settings: ImageSettings, models: ModelSettings, setups: CardSetups
  */
 @Composable
 private fun PresetPicker(name: String, names: List<String>, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val tones = LocalTones.current
+    // 预设多了换成带搜索的面板；少的仍是下拉菜单。
+    if (open && needsSearch(names.size)) SearchablePicker(
+        options = names.map { PickerOption(it, it) },
+        selected = name,
+        onSelect = { onSelect(it); open = false },
+        onDismiss = { open = false },
+        hint = "搜索预设",
+    )
     Box(modifier) {
         Row(
             Modifier.fillMaxWidth().height(44.dp)
@@ -199,7 +208,7 @@ private fun PresetPicker(name: String, names: List<String>, modifier: Modifier =
             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Icon(Icons.Filled.ArrowDropDown, contentDescription = "换预设", tint = tones.faint)
         }
-        DropdownMenu(open, { open = false }) {
+        DropdownMenu(open && !needsSearch(names.size), { open = false }) {
             names.forEach { each ->
                 DropdownMenuItem(
                     text = { Text(each, maxLines = 1, overflow = TextOverflow.Ellipsis) },

@@ -1,5 +1,8 @@
 package dev.gorp.app.ui.chat
 
+import dev.gorp.app.ui.settings.PickerOption
+import dev.gorp.app.ui.settings.SearchablePicker
+import dev.gorp.app.ui.settings.needsSearch
 import androidx.compose.material3.BottomSheetDefaults
 import dev.gorp.app.ui.settings.BottomSheet
 import androidx.compose.foundation.horizontalScroll
@@ -111,7 +114,15 @@ fun PluginSheet(app: GoRPApp, chatId: String, plugins: List<PluginManifest>, onD
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (node.label.isNotBlank()) Text(node.label, modifier = Modifier.padding(end = 12.dp))
                     OutlinedButton(onClick = { open = true }) { Text(value.ifBlank { "—" }) }
-                    DropdownMenu(open, { open = false }) {
+                    // 选项多了换成带搜索的面板；少的仍是下拉菜单。
+                    if (open && needsSearch(node.options.size)) SearchablePicker(
+                        options = node.options.map { PickerOption(it, it) },
+                        selected = value,
+                        onSelect = { values[node.id] = JsonPrimitive(it); open = false },
+                        onDismiss = { open = false },
+                        hint = "搜索${node.label.ifBlank { "选项" }}",
+                    )
+                    DropdownMenu(open && !needsSearch(node.options.size), { open = false }) {
                         node.options.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { values[node.id] = JsonPrimitive(option); open = false }) }
                     }
                 }
