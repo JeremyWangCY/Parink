@@ -224,6 +224,8 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
     val detailSlotId = MutableStateFlow<String?>(null)
     /** 打开详情时被点的那张图 id，弹层据此定位到历史版本；null 时回退到选中版本。 */
     val detailRecordId = MutableStateFlow<String?>(null)
+    /** 全屏查看页：被点的那张所在的槽位 id（转屏重建后还在）。 */
+    val viewerSlotId = MutableStateFlow<String?>(null)
 
     /** 最后一楼的候选行动；空就不显示。 */
     var options by mutableStateOf<List<String>>(emptyList())
@@ -532,6 +534,18 @@ class ChatViewModel(application: Application, val chatId: String) : AndroidViewM
         reload()
         detailSlotId.value = record.slotId
         detailRecordId.value = record.id
+    }
+    /** 打开全屏查看页（同一楼的多张左右滑、下面四个操作）。 */
+    fun openViewer(record: dev.gorp.app.data.image.Record) {
+        reload()
+        viewerSlotId.value = record.slotId.ifEmpty { record.id }
+    }
+    fun closeViewer() { viewerSlotId.value = null }
+
+    /** 查看页的删除：删掉这张图（整个槽位），查看页自己停在相邻的一张或关闭。 */
+    fun deleteIllustrationSlot(record: dev.gorp.app.data.image.Record) = viewModelScope.launch {
+        engine.deleteSlot(chatId, record.slotId.ifEmpty { record.id })
+        reload()
     }
     fun closeDetail() {
         detailSlotId.value = null

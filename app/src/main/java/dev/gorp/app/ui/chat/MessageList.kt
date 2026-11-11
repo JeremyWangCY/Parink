@@ -185,7 +185,7 @@ internal fun MessageList(
                 onPlan = { onOverlay(ChatOverlay.Plan(message.id)) },
                 images = illustrations[message.id].orEmpty().map { fileFor(it.id) to it },
                 present = present,
-                onImage = { image -> model.openDetail(image.second) },
+                onImage = { image -> model.openViewer(image.second) },
                 onImageAction = { record, action ->
                     when (action) {
                         ImageAction.Reroll -> model.reroll(record)
@@ -493,10 +493,8 @@ private fun Illustration(file: File, record: Record, present: Boolean, onClick: 
     // 文件在不在由 ViewModel 读索引时一并算好（[ChatViewModel.present]），这里不碰磁盘。
     if (!present) return
     var menu by remember { mutableStateOf(false) }
-    // 收起：一楼几张图时正文会被撑得很长，收成一行随时展开。
-    // 初值跟阅读设置走（新图默认折叠），状态再跟着这张图记；玩家手动展开过就不再被设置改回去。
-    val defaultCollapsed = LocalReading.current.collapseImages
-    var collapsed by rememberSaveable(record.id) { mutableStateOf(defaultCollapsed) }
+    // 默认展开；长按菜单里的「收起」把这张收成一行，随时再点开。状态跟着这张图记。
+    var collapsed by rememberSaveable(record.id) { mutableStateOf(false) }
     if (collapsed) {
         Row(
             Modifier
