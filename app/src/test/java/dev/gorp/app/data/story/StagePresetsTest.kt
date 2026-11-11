@@ -107,9 +107,9 @@ class StagePresetsTest {
         val store = StagePresets(temp.newFolder("skills"))
         assertTrue(StagePresets.IMAGE in StagePresets.STAGES)
         assertTrue(store.isBuiltin(StagePresets.IMAGE, "挑镜头"))
-        assertEquals(listOf("挑镜头"), store.enabled(StagePresets.IMAGE, CardSetups.Stage()).map { it.name })
+        assertEquals(listOf("挑镜头", "NAI V5 提示词"), store.enabled(StagePresets.IMAGE, CardSetups.Stage()).map { it.name })
         // 关掉内置后没有条目，agent task 回到内置默认文案。
-        assertTrue(store.enabled(StagePresets.IMAGE, CardSetups.Stage(off = listOf("挑镜头"))).isEmpty())
+        assertTrue(store.enabled(StagePresets.IMAGE, CardSetups.Stage(off = listOf("挑镜头", "NAI V5 提示词"))).isEmpty())
     }
 
     @Test

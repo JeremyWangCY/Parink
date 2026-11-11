@@ -25,7 +25,19 @@ class StagePresets(private val root: File) {
         val body: String = "",
         /** 程序自带：只读，可以开关。 */
         val builtin: Boolean = false,
-    )
+        /** 只对某一类生图后端生效（[dev.gorp.app.data.image.PromptFamily] 的名字，如 NOVELAI）；空表示不限。 */
+        val family: String = "",
+    ) {
+        /**
+         * 插图阶段按后端过滤：写了 [family] 就只对那一类生效；没写但名字里带 NAI 的（自己粘贴进来的 NovelAI 专用条目）也只对 NovelAI 生效。
+         * 其他阶段不用这个判断。
+         */
+        fun appliesTo(api: dev.gorp.app.data.image.PromptFamily): Boolean = when {
+            family.isNotBlank() -> family == api.name
+            name.contains("NAI", ignoreCase = true) -> api == dev.gorp.app.data.image.PromptFamily.NOVELAI
+            else -> true
+        }
+    }
 
     private val lists = MutableStateFlow(STAGES.associateWith(::load))
 
@@ -266,6 +278,20 @@ class StagePresets(private val root: File) {
                     "插图 agent 怎么挑瞬间：1~N 个、角色一致、有人物时保底一张。",
                     dev.gorp.app.chat.Illustrator.PICK,
                     builtin = true,
+                ),
+                Entry(
+                    "NAI V5 提示词",
+                    "仅 NovelAI V5 生效：danbooru 标签骨架 + 中文自然语言、分角色栏、权重语法；其他后端自动不套用。",
+                    """
+- 标签为骨、中文为肉：人数、景别、发色瞳色服装等离散属性、场景名词用英文 danbooru 标签；复杂动作链、「A 对 B 做了什么」、氛围、英文难译的概念可以用一句中文。
+- 人数标签只写在 scene；每个人物各写一行 characters，只写自己的外貌、服装、动作、表情和朝向，用 boy / girl，不写人数。人物之间的动作用 source# / target# / mutual# 标明谁对谁。
+- 人物名字用固定的英文标识，写在这个人物提示词开头，不加权重，不进 scene 和负面词；同一个人物每张图拼写一致，外貌每次写全。
+- 权重：1.1~1.3 是常用强调区，1.5 以上少用；{} 约 ×1.05，[] 约 ×0.95；数字权重必须写闭合 ::。
+- 质量词由预设按模型版本自动加，不要自己写；negative 只补这张图特有的要避开的东西。
+- 每段别写太长：scene 一两句加几个标签，每个人物三四十到一百字，越重要的越靠前。
+""".trimIndent(),
+                    builtin = true,
+                    family = "NOVELAI",
                 ),
             ),
         )

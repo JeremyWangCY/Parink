@@ -428,7 +428,7 @@ object Illustrator {
         guidance: String? = null,
     ) = buildString {
         val count = style.shots.coerceIn(1, MAX_SHOTS)
-        val skills = StagePresets.block(entries)?.replace("{{count}}", count.toString())
+        val skills = StagePresets.block(entries.filter { it.appliesTo(api.family) })?.replace("{{count}}", count.toString())
         append("给下面这一楼正文配图，每个瞬间调一次 draw_image，一楼最多 $count 张。
 ")
         append("after 是图插在第几段之后（就插在那个瞬间所在的段落后面）；characters 每行一个人物：名字|提示词|负面词|中心x,y，后两项可空。

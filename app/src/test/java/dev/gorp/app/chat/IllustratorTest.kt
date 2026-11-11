@@ -187,6 +187,20 @@ class IllustratorTest {
         assertTrue(task.contains("after 是图插在第几段之后"))
     }
 
+    @Test fun backendSpecificSkillOnlyAppliesToItsBackend() {
+        val nai = dev.gorp.app.data.story.StagePresets.Entry("NAI V5 提示词", body = "合成NAI写法")
+        val named = dev.gorp.app.data.story.StagePresets.Entry("我的 nai 分镜", body = "合成改名写法")
+        val onNai = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.NOVELAI, Illustrator.Style(), entries = listOf(nai, named))
+        assertTrue(onNai.contains("合成NAI写法") && onNai.contains("合成改名写法"))
+        for (api in listOf(ImageApi.SD_WEBUI, ImageApi.COMFYUI, ImageApi.OPENAI, ImageApi.GEMINI)) {
+            val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", api, Illustrator.Style(), entries = listOf(nai, named))
+            assertFalse(task.contains("合成NAI写法"))
+            assertFalse(task.contains("合成改名写法"))
+            // 全被过滤掉就回到内置默认。
+            assertTrue(task.contains("个瞬间"))
+        }
+    }
+
     @Test fun legacyStoryboardFieldIsNoLongerReadByTheTask() {
         @Suppress("DEPRECATION")
         val task = Illustrator.agentTask("卡", "设定", listOf("正文"), "玩家", ImageApi.SD_WEBUI, Illustrator.Style(shots = 2, storyboard = "老分镜指令独一无二"))
