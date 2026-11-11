@@ -2,6 +2,7 @@ package dev.gorp.app.chat
 
 import dev.gorp.app.data.story.StagePresets
 import org.junit.Assert.assertEquals
+import dev.gorp.app.data.memory.Sheet
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,8 +72,8 @@ class StagesTest {
         assertTrue("触发条目在最后", turn.text.startsWith("【本轮世界书】"))
         assertTrue(turn.text.contains("昨天下雨") && turn.text.contains("更短"))
         // 别的阶段不带目录：同一份上下文，稳定部分就是人物卡。
-        val summary = Stages.summary(context, null, "正文", emptyList(), emptyMap(), null)
-        assertEquals(context.stable, summary.messages.first().text)
+        val update = Stages.update(context, emptyList(), emptyMap(), "正文", null, null)
+        assertEquals(context.stable, update.messages.first().text)
     }
 
     @Test
@@ -107,10 +108,27 @@ class StagesTest {
         assertTrue("都是查书（只读、算本地）", tools.reading.all { it.book && it.local })
         // 没有世界书也没有表：子集为空，阶段照旧直接请求。
         assertTrue(StoryTools(null, Macros("乙", "合成"), emptyList(), stat, emptyList(), emptyMap(), null).reading.isEmpty())
-        // 三个阶段的提示词里没有目录。
+        // 填表阶段的提示词里没有目录。
         val update = Stages.update(context, emptyList(), emptyMap(), "他推开门。", null, null)
-        val summary = Stages.summary(context, null, "正文", emptyList(), emptyMap(), null)
-        listOf(update, summary).forEach { assertFalse(all(it).contains("【世界书目录】")) }
+        listOf(update).forEach { assertFalse(all(it).contains("【世界书目录】")) }
         assertEquals(context.stable, update.messages.first().text)
+    }
+
+    @Test
+    fun updatePromptCarriesPeriodicSheetsOnlyWhenDue() {
+        val chronicle = Sheet("纪要表", "CREATE TABLE chronicle (
+  row_id INTEGER PRIMARY KEY,
+  chronicle_text TEXT NOT NULL -- 纪要
+);", periodic = true)
+        val regular = Sheet("状态", "CREATE TABLE status (
+  row_id INTEGER PRIMARY KEY,
+  mood TEXT
+);")
+        val plain = Stages.update(context, listOf(regular), emptyMap(), "他推开门。", null, null)
+        assertFalse("没到期：不提纪要", all(plain).contains("定期更新的表"))
+        val due = Stages.update(context, listOf(regular, chronicle), emptyMap(), "他推开门。", null, null, recap = listOf(chronicle), span = "第一段剧情")
+        val text = all(due)
+        assertTrue(text.contains("【定期更新的表】纪要表"))
+        assertTrue("整段剧情给填表看", text.contains("第一段剧情"))
     }
 }

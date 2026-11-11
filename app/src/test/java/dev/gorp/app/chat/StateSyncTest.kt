@@ -4,6 +4,7 @@ import dev.gorp.app.data.memory.MemoryStore
 import dev.gorp.app.data.memory.Sheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,29 +48,54 @@ class StateSyncTest {
         assertEquals(listOf(before, cross), ChatEngine.olderSummaries(ids, start, listOf(before, cross, inside)))
     }
 
-    // —— G24：纪要超过 MAX_SUMMARIES 被截断时，windowStart 前移补发原文 ——
+    // —— 总结阶段取消后：原文窗口只看轮数，旧纪要只读不再决定窗口 ——
 
-    private fun summaries(count: Int) = (1..count).map { k -> MemoryStore.Summary(k.toLong(), (k + 5).toLong(), "s$k") }
-
-    @Test fun windowStartMovesBackWhenSummariesWouldBeTruncated() {
-        val ids = (1L..40L).toList()
-        val userIndices = ids.indices.filter { it % 2 == 1 }   // 20 个玩家楼
-        val max = Stages.MAX_SUMMARIES
-        // 纪要没超过上限：按 window(4) 算起点。
-        val few = ChatEngine.recallWindowStart(userIndices, ids, 4, summaries(30), max)
-        // 35 条纪要会被 Stages.memory 的 takeLast(max) 截断：起点前移，发更多原文补漏。
-        val many = ChatEngine.recallWindowStart(userIndices, ids, 4, summaries(35), max)
-        assertTrue(many < few)
-        // 前移后窗口前的纪要恰好不超过 max 条，注入不会被静默截断。
-        val older = ChatEngine.olderSummaries(ids, many, summaries(35))
-        assertTrue(older.size <= max)
+    @Test fun windowStartIsJustTheLastWindowOfUserTurns() {
+        val userIndices = (0 until 40).filter { it % 2 == 1 }   // 20 个玩家楼
+        // 最近 4 轮：completed=19，起点是 userIndices[15]。
+        assertEquals(userIndices[15], ChatEngine.recallWindowStart(userIndices, 4))
+        // 轮数不够窗口：从头发。
+        assertEquals(0, ChatEngine.recallWindowStart(userIndices.take(3), 4))
     }
 
-    @Test fun windowStartStillFillsSummaryGaps() {
+    @Test fun legacySummariesStillInjectButNoLongerStretchTheWindow() {
         val ids = (1L..40L).toList()
         val userIndices = ids.indices.filter { it % 2 == 1 }
-        // 纪要只覆盖到 id=10（index 9），窗口起点远在其后：断档时补到 covered+1=10。
-        assertEquals(10, ChatEngine.recallWindowStart(userIndices, ids, 4, listOf(MemoryStore.Summary(1, 10, "开局")), Stages.MAX_SUMMARIES))
+        val legacy = listOf(MemoryStore.Summary(1, 10, "旧版开局纪要"))
+        val start = ChatEngine.recallWindowStart(userIndices, 4)
+        // 旧纪要覆盖到第 10 楼，窗口起点远在其后：以前会为补断档把起点拉回第 10 楼，现在不会（断档由纪要表承担）。
+        assertEquals(userIndices[15], start)
+        // 旧纪要仍然被读出来、作为前情纪要注入。
+        val older = ChatEngine.olderSummaries(ids, start, legacy)
+        assertEquals(legacy, older)
+        assertTrue(Stages.memory(older, emptyList(), "")!!.contains("旧版开局纪要"))
+    }
+
+    // —— 定期更新的表（纪要）并入填表：到期规则 ——
+
+    @Test fun periodicDueEveryWindowRounds() {
+        assertFalse(ChatEngine.periodicDue(round = 1, window = 4, empty = true))
+        assertFalse(ChatEngine.periodicDue(round = 3, window = 4, empty = false))
+        assertTrue(ChatEngine.periodicDue(round = 4, window = 4, empty = false))
+        assertFalse(ChatEngine.periodicDue(round = 5, window = 4, empty = false))
+        assertTrue(ChatEngine.periodicDue(round = 8, window = 4, empty = false))
+    }
+
+    @Test fun periodicDueCatchesUpWhenTablesAreStillEmpty() {
+        // 第 4 轮那次填表失败了：第 5 轮表还是空的，补一次，不用干等到第 8 轮。
+        assertTrue(ChatEngine.periodicDue(round = 5, window = 4, empty = true))
+        assertFalse(ChatEngine.periodicDue(round = 3, window = 4, empty = true))
+        // window 异常（0 或负数）按 1 轮处理，不除零。
+        assertTrue(ChatEngine.periodicDue(round = 2, window = 0, empty = false))
+    }
+
+    @Test fun updateGuideFoldsLegacySummaryGuideIntoFill() {
+        assertEquals("填表要求
+
+旧总结要求", ChatEngine.updateGuide("填表要求", "旧总结要求"))
+        assertEquals("填表要求", ChatEngine.updateGuide("填表要求", ""))
+        assertEquals("旧总结要求", ChatEngine.updateGuide("", "旧总结要求"))
+        assertNull(ChatEngine.updateGuide(null, null))
     }
 
     // —— G26：导入对话的自定义开场白不被工作台同步覆盖 ——

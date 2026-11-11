@@ -99,7 +99,7 @@ internal object StepChanges {
             val removed = was - now.toSet()
             if (added.isNotEmpty() || removed.isNotEmpty()) add(Field("列", removed.joinToString("、") { "−$it" }, added.joinToString("、") { "+$it" }))
             if (before?.note.orEmpty().trim() != after.note.trim()) add(Field("备注", before?.note.orEmpty().trim(), after.note.trim(), long = true))
-            if ((before?.periodic ?: false) != after.periodic) add(Field("随总结", yes(before?.periodic ?: false), yes(after.periodic)))
+            if ((before?.periodic ?: false) != after.periodic) add(Field("定期更新", yes(before?.periodic ?: false), yes(after.periodic)))
             if ((before?.keyed ?: false) != after.keyed) add(Field("按行触发", yes(before?.keyed ?: false), yes(after.keyed)))
         }
     }

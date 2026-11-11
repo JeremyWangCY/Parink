@@ -122,6 +122,7 @@ class Workbench(
     data class Inventory(val type: String, val facts: List<String>, val markers: List<String> = emptyList())
 
     @Serializable
+    /** [summary] 是旧版「总结」段，只为读旧档案保留：不再生成、不再展示，并进填表要求使用。 */
     data class Guidance(val plan: String = "", val write: String = "", val update: String = "", val summary: String = "", val review: String = "") {
         /** 段首重复的标签（「填表：填表：…」）并成一个：模型改段时常把原段首连同新写的一起留下。 */
         fun deduped() = copy(plan = dedupe(plan), write = dedupe(write), update = dedupe(update), summary = dedupe(summary), review = dedupe(review))
@@ -749,8 +750,8 @@ class Workbench(
 4. 插图（开了才有）：评审之后按正文画插图，插在对应段落后，和填表同时进行；
 5. 填表：用 SQL 更新记录表（TavernDB 风格：建表语句定列和约束，每张表有填表规则）；候选行动固定 ${Checks.COUNT} 条，写在建议表（检定建议 / 选项）里，界面直接把那一列显示成按钮，正文不必再写选项块；
    检定开关打开时结果不确定的那几条要检定（条数不定），玩家点了由程序在本地掷骰，结果随玩家输入交给下一轮正文照着写；MVU 卡同时由后台按 [mvu_update] 规则结算变量；
-6. 总结：每攒够几轮写一段纪要，纪要类的表随总结一起写。
-正文请求只带最近几轮原文，更早的内容靠纪要和记录表；按行触发的表平时只给索引，提到某行主键时才给整行。
+   定期更新的表（如纪要，periodic=true）每攒够几轮由填表一并写，没有单独的总结阶段。
+正文请求只带最近几轮原文，更早的内容靠纪要表和其它记录表；按行触发的表平时只给索引，提到某行主键时才给整行。
 你的工作是吃透一张为 SillyTavern 写的卡，把它改造成适合这个流程的结构。原卡不动，你的产出是附加的“改造结果”。
 原则：
 - 世界书管知识，变量和记录表管会变的状态，纪要管回忆，同一件事只放一处；
@@ -876,7 +877,7 @@ class Workbench(
 
         internal fun guideTask(card: CharacterCard, preset: Preset?, sheets: List<Sheet>?, checks: Boolean = false) = buildString {
             val options = sheets.orEmpty().filter { isOptionSheet(it) }
-            append("为「${card.name}」写五个阶段的本卡要求：plan、write 各 80-600 字，update、summary、review 各 80-300 字。只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
+            append("为「${card.name}」写四个阶段的本卡要求：plan、write 各 80-600 字，update、review 各 80-300 字。只写本卡特有的增量、能直接执行的判断，不要复述预设和记录表里已经写好的规则。\n")
             preset?.let { append("- 这张卡用聊天预设「${it.name}」写正文（材料里「聊天预设」各条）：它已经覆盖的文风、思维链、格式规范不重复；它用的旧标签（<game>、<choice> 之类）在 write 里一句话写明以统一标签为准；\n") }
             append("- plan：构思时要关注什么（本卡的主线、伏笔、需要查的前情、节奏），只写本卡特有的，不要复述通用的思考步骤；\n")
             append("- write：写正文的要求（节奏、必须保留的格式标记；格式标记一律写统一标签，写明正文包在 <content>…</content> 里，卡原文用的是旧标签时以统一标签为准；")
@@ -898,9 +899,8 @@ class Workbench(
                 else append("本卡默认不检定（玩家可以在卡设置里打开），属性和难度点到为止；")
             }
             append("表规则里已经写清楚的不要重复；\n")
-            append("- summary：纪要要保留的重点（纪要表按时间追加，只写会变和会忘的）；\n")
             append("- review：正文评审要盯的本卡硬伤（人设锚点、设定禁区、容易写崩的称呼和口癖、本卡特有的格式标记），通用的语病和 AI 味不用写；\n- 阶段要求一律写纯文字：不要放 EJS（`<% … %>`），也不要放只在酒馆运行时才有意义的脚本；需要表达“某条件成立时才生效”时，用一句话写清变量路径和判断，不要复制模板源码。\n")
-            append("只输出 JSON：{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"review\":\"…\"}\n")
+            append("只输出 JSON：{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"review\":\"…\"}\n")
             if (sheets.isNullOrEmpty()) append("\n（没有记录表。）\n") else {
                 append("\n【记录表】\n")
                 sheets.forEach { sheet ->
@@ -954,7 +954,7 @@ class Workbench(
                     "下面是用户选用的模板（比如一整套大表格预设）。这些表是他自己调过的，优先级最高，**只能做减法**：逐张默认 keep 原样保留，不许 new 加表，也不许给任何表加列。只有下面两种情况才动：\n" +
                         "- 这张卡自带变量系统（MVU 之类）或别的机制，已经跟踪了这张表的一部分状态（比如变量里已经有技能）：用 edit 只删掉被覆盖的那几列，其余列原样留着；整张都被覆盖了才 drop，why 写明被哪个变量或机制覆盖；\n" +
                         "- 两张表记的其实是同一件事：edit 合并成一张，另一张 drop，why 写明合并进了哪张。\n" +
-                        "主角信息表、重要角色表（以及其他记人物的表）、全局数据表、纪要表、建议表（检定建议、选项）一律 keep 原样：一张都不能 drop，也不能 edit。纪要表那几列各有固定用途——编码索引供 <recall> 按 AM0001 回查、时间跨度按格式校验、概览做常驻索引、纪要正文有字数约束，改列名、改 CHECK、改 note、改 periodic / keyed / index 都会让召回和总结接不上；候选行动表的列和行数也由程序写。变量覆盖了其中一部分也不许改这几张表。\n" +
+                        "主角信息表、重要角色表（以及其他记人物的表）、全局数据表、纪要表、建议表（检定建议、选项）一律 keep 原样：一张都不能 drop，也不能 edit。纪要表那几列各有固定用途——编码索引供 <recall> 按 AM0001 回查、时间跨度按格式校验、概览做常驻索引、纪要正文有字数约束，改列名、改 CHECK、改 note、改 periodic / keyed / index 都会让召回和纪要写入接不上；候选行动表的列和行数也由程序写。变量覆盖了其中一部分也不许改这几张表。\n" +
                         "其他表 drop 的 why 不说明被变量或别的表覆盖会被退回；一次最多 drop 模板的三分之一。\n" +
                         "除此之外不要 drop，也不要顺手改列名或整张重写：改了接不上已经按模板填进去的内容，玩家的表也就白调了。缺的状态也不加表，就在现有的表里记。\n\n【模板】\n",
                 )
@@ -965,8 +965,8 @@ class Workbench(
             append(
                 """
 edit 和 new 的项要带 sheet（整张表）：ddl 为 SQLite 建表语句，表名和列名用英文 snake_case，row_id 是程序的内部列，不用写，程序会补在第一列（只有单行表或限定行数的表才写 row_id INTEGER PRIMARY KEY CHECK(row_id = 1) 或 CHECK(row_id BETWEEN 1 AND n)），每列末尾用 -- 写中文列名；note 写填表规则（纯文字，不要放 EJS 或 `{[sql …]}` 之外的脚本；需要按变量判断时用一句话写清变量路径）；examples 写 1-3 条 SQL 示例；
-periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
-模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表一律 keep，不能 drop 也不能 edit：候选行动表和纪要表每轮分别由填表和总结写，界面直接读表里的行动，不需要正文再输出选项块；纪要表四列的功能、约束和 note 都是定式，改一处就断召回。
+periodic=true 表示定期更新（如纪要：每攒够几轮由填表一并写）；keyed=true 表示按行触发（人物、地点这类条目多的表），index 写常驻索引的中文列名。表之间不要重复，SQL 表名不能重名。
+模板里承载候选行动的表（表名含「建议」或「选项」）、纪要表（periodic=true）、主角信息表、重要角色表、全局数据表一律 keep，不能 drop 也不能 edit：候选行动表和纪要表由填表写（候选行动每轮、纪要每攒够几轮），界面直接读表里的行动，不需要正文再输出选项块；纪要表四列的功能、约束和 note 都是定式，改一处就断召回。
 候选行动的条数、方向、检定分配是程序写在检定建议表 note 开头的${Checks.RULES_HEAD}一段，行数上限也由程序改成 ${Checks.COUNT}，这些你都不用写，也不要改。
 模板里没有的表一律不补：不许 new，也不许把缺的检定建议表、纪要表另建一张。
 拿不准的建表语句先用 check_sheet 校验。设计依据看结构分析即可，不用再翻卡原文。
@@ -1000,7 +1000,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
             append("判不通过必须给出处：target 点名对象（世界书「名字」或 #序号、表名.列名、正则「名字」、阶段要求哪一段、开场白 id），quote 从产出或卡原文里逐字摘一小段（10-60 字，中间可以用 … 省略）证明问题就在那里。")
             append("程序会核对引文：没有出处、或引文在产出和卡里找不到的，只算建议，不算未过、不触发回修。\n")
             append("只输出 JSON 数组：[{\"item\":\"验收项或红线原文\",\"pass\":true,\"note\":\"…\"},{\"item\":\"…\",\"pass\":false,\"note\":\"问题\",\"target\":\"#3「地点」\",\"quote\":\"原文片段\"}]\n\n【阶段要求】\n")
-            run.guidance?.let { append("构思：${it.plan}\n正文：${it.write}\n填表：${it.update}\n总结：${it.summary}\n评审：${it.review}\n") }
+            run.guidance?.let { append("构思：${it.plan}\n正文：${it.write}\n填表：${it.update}\n评审：${it.review}\n") }
             append("\n【记录表】\n")
             run.sheets.orEmpty().forEach { sheet ->
                 append("- ${sheet.name}（${sheet.schema.columns.drop(1).joinToString("、") { it.label }}）：${sheet.note.replace('\n', ' ').take(NOTE_PREVIEW)}\n")
@@ -1050,7 +1050,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
             append(
                 """
 用工具逐项改，每次调用只改一项，程序当场校验：过了就套上，不过只把这一项的原因交回来，改好再调。
-- edit_guide：改一段阶段要求（plan / write / update / summary / review，给整段）；
+- edit_guide：改一段阶段要求（plan / write / update / review，给整段）；
 - edit_sheet：只改已有的非核心表，不能新增表，也不能改主角/角色/全局/纪要/建议表（给整张表的 JSON，按 name 替换）；
 - edit_entry：改、关或新增一条世界书（同世界书那步的一条决定；序号按改后的书算，同一条的字段会和之前的改动合并）；
 - edit_regex：改、删或新增一条正则（同正则那步的一条决定；序号按回修前的正则算）；
@@ -1068,7 +1068,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
          */
         data class Patch(val run: Run, val changes: List<String>, val rejected: List<Rejected>, val note: String?, val regexDecisions: List<JsonElement> = emptyList())
 
-        private val GUIDE_KEYS = setOf("plan", "write", "update", "summary", "review")
+        private val GUIDE_KEYS = setOf("plan", "write", "update", "review")
 
         private fun action(item: JsonElement) = ((item as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
 
@@ -1103,7 +1103,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
                 patch.forEach { (key, value) ->
                     val text = (value as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
                     when {
-                        key !in GUIDE_KEYS -> rejected += Rejected("阶段要求", key, "guidance 只有 plan/write/update/summary/review")
+                        key !in GUIDE_KEYS -> rejected += Rejected("阶段要求", key, "guidance 只有 plan/write/update/review")
                         text == null -> rejected += Rejected("阶段要求", key, "guidance.$key 应是非空字符串")
                         else -> fields[key] = text
                     }
@@ -1111,7 +1111,7 @@ periodic=true 表示随总结写（如纪要）；keyed=true 表示按行触发�
                 if (fields.isNotEmpty()) {
                     out = out.copy(
                         guidance = Guidance(
-                            fields["plan"] ?: old.plan, fields["write"] ?: old.write, fields["update"] ?: old.update, fields["summary"] ?: old.summary, fields["review"] ?: old.review,
+                            fields["plan"] ?: old.plan, fields["write"] ?: old.write, fields["update"] ?: old.update, old.summary, fields["review"] ?: old.review,
                         ).deduped(),
                     )
                     changes += "阶段要求：" + fields.keys.joinToString("、")
@@ -1255,7 +1255,7 @@ GoRP 里世界书只管不变的知识：常驻条目每轮都发，关键词条
 条件条目：内容只在变量到了某个取值才有意义（好感到 30 以后的剧情、第二章才出现的地点之类）时，给它 condition 字段，写法「变量路径 运算符 值」，运算符用 ≥ ≤ = ≠ > <，多条用「且」「或」连，如「好感≥30」「章节=2 且 地点=学校」；变量路径和 [initvar] 里的一致，不写 stat_data. 前缀。
 目录里已经标了「条件：…」的是程序从整条包在 if 里的 EJS 推出来的，不用再写；推不出来、但内容里写着这类前提的，由你补。condition 写成空串表示这条不按条件。条件只是单独的字段，不要写进 comment 或 content。
 值得改的情况：契约要求补到某条目的规则；会变的状态写死在条目里（交给变量或记录表，条目只留不变的设定）；和记录表重复的内容；关键词太宽（单字、常用词）总被触发，或太窄从不触发；常驻条目过长而大多数轮用不上（改成关键词触发）；条目里规定输出格式时用了旧标签（改写成统一标签，其余内容不动）。
-卡里的 `<% … %>` 是 EJS 模板，正文和楼层显示时会真的执行（能输出动态文本、读写变量、激活世界书条目、按变量包条件）；构思、填表、总结这些后台阶段只取渲染后的文本，不会替你维护变量或激活条目。所以：
+卡里的 `<% … %>` 是 EJS 模板，正文和楼层显示时会真的执行（能输出动态文本、读写变量、激活世界书条目、按变量包条件）；构思、填表这些后台阶段只取渲染后的文本，不会替你维护变量或激活条目。所以：
 - 有信息价值的动态文本和条件包（比如好感度到 30 才出现的一段）原样保留，不要为了“干净”把 EJS 整段删掉；
 - 纯为酒馆运行时服务的包裹（只做 setvar 记账、只调 activewi 把别的条目拉进来这类）如果 GoRP 已经有对应机制（变量结算、常驻条目、条件条目），可以剥掉，剥掉时把原来靠它出现的内容改成条件条目或常驻，不能直接丢内容；
 - 改一条条目的 EJS 时，同步检查别的条目、开场白、正则有没有读写同一个变量或依赖同一条目，一起改；
@@ -1458,7 +1458,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 val unbalanced = PresetTune.thinkUnbalanced(PresetTune.apply(preset, tune))
                 add(Check("预设的思考块开闭配对", unbalanced.isEmpty(), unbalanced.joinToString("、", "对不上：").takeIf { unbalanced.isNotEmpty() }.orEmpty()))
             }
-            val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "总结" to guidance?.summary, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
+            val blank = listOf("构思" to guidance?.plan, "正文" to guidance?.write, "填表" to guidance?.update, "评审" to guidance?.review).filter { it.second.isNullOrBlank() }.map { it.first }
             add(Check("阶段要求齐全", blank.isEmpty(), blank.joinToString("、", "缺：").takeIf { blank.isNotEmpty() }.orEmpty()))
             run.sheets?.let { sheets ->
                 val noNote = sheets.filter { it.note.isBlank() }.map { it.name }
@@ -1656,7 +1656,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                     else -> errors += "「${item.name}」的 action 只能是 keep/edit/drop/new"
                 }
                 // 核心表整张冻结：纪要表那几列（编码索引 / 时间跨度 / 概览 / 纪要）和 note、periodic、keyed、index
-                // 都被召回、总结、候选行动按名字和约束读，改任何一处都会接不上。连 edit 都不给。
+                // 都被召回、纪要写入、候选行动按名字和约束读，改任何一处都会接不上。连 edit 都不给。
                 if (kept && item.action != "keep") {
                     errors += "「${item.name}」是主角/重要角色、全局数据、纪要或建议表，只能 keep 原样，不能 ${item.action}"
                 } else if (item.action == "drop" && item.name in names && !coveredReason(item.why)) {
@@ -1746,7 +1746,7 @@ findRegex 用 JS 写法 /…/flags。只输出 JSON 数组：[{"index":0,"action
                 else if (value.length > limit * 3 / 2) errors += "$key ${value.length} 字，太长（上限 $limit 字）"
                 return value
             }
-            val result = Guidance(text("plan", GUIDE_LONG), text("write", GUIDE_LONG), text("update", GUIDE_SHORT), text("summary", GUIDE_SHORT), text("review", GUIDE_SHORT)).deduped()
+            val result = Guidance(plan = text("plan", GUIDE_LONG), write = text("write", GUIDE_LONG), update = text("update", GUIDE_SHORT), review = text("review", GUIDE_SHORT)).deduped()
             if (PERSON_WORDS.containsMatchIn(result.write) && PresetTune.PERSON_MACRO !in result.write) {
                 errors += "write 写死了人称：人称写 ${PresetTune.PERSON_MACRO}，程序按卡设置换"
             }

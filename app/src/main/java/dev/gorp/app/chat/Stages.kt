@@ -12,7 +12,7 @@ import dev.gorp.app.data.story.StagePresets
 import kotlinx.serialization.json.JsonObject
 
 /**
- * 正文前后的辅助阶段：构思、评审、填表、总结。每个阶段可以单独选模型，提示词都按同一个顺序拼（前缀稳定，缓存好命中）：
+ * 正文前后的辅助阶段：构思、评审、填表。每个阶段可以单独选模型，提示词都按同一个顺序拼（前缀稳定，缓存好命中）：
  * system = 基础提示词 → 阶段预设里开着的条目 → 本卡要求 → 这一阶段固定的规则；
  * 消息 = 人物卡和不含 EJS 的常驻世界书（构思再加世界书目录）【断点】→ 最近的正文【断点】→ 含 EJS 的常驻条目、本轮触发的条目和任务。
  * 原则：稳定的在前，每轮可能变的放在历史之后。
@@ -25,9 +25,6 @@ object Stages {
 
     const val UPDATE = """你是互动小说的记录员，负责在每段新正文之后更新记录表。
 只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。"""
-
-    const val SUMMARY = """你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。
-保留事件因果、人物关系和状态的变化、悬而未决的伏笔，以及关键对白的要义；不评价，不推测后续。"""
 
     /**
      * 阶段的上下文，按稳定程度分段：[stable] 人物卡和不含 EJS 的常驻世界书，整局不变；[history] 最近的正文，只往后长；
@@ -114,12 +111,13 @@ object Stages {
     /**
      * [checks] 是卡设置的检定开关：有建议表时按它注入候选行动的条数和检定分配（[Checks.rules]），开关一改下一轮就变。
      * [round] 是开场白之后的第几轮（0 表示不知道）：表规则里「首轮」「开局」这类按轮次的要求靠它才知道这一轮该不该照做。
+     * [recap] 是这一轮要一并写的定期更新的表（纪要），[span] 是这一段的剧情原文：攒够轮数的那一楼才给，纪要由填表一并写。
      * [stat] 是这一楼结算后的变量快照，MVU 卡才给：填表和结算看同一份状态，表里的数和变量不会是两套。
      */
     fun update(
         context: Context, sheets: List<Sheet>, data: TableData, story: String, guide: String?, feedback: String?,
         entries: List<StagePresets.Entry> = emptyList(), checks: Boolean = false, round: Int = 0,
-        stat: JsonObject? = null,
+        stat: JsonObject? = null, recap: List<Sheet> = emptyList(), span: String? = null,
     ): Prompt = stage(
         UPDATE, entries, guide?.let { "【本卡的填表要求】\n" + it.trim() },
         buildString {
@@ -146,29 +144,6 @@ object Stages {
         else -> "【本轮】开场白之后的第 $round 轮。"
     }
 
-    fun summary(
-        context: Context,
-        previous: String?,
-        story: String,
-        sheets: List<Sheet>,
-        data: TableData,
-        guide: String?,
-        entries: List<StagePresets.Entry> = emptyList(),
-    ): Prompt = stage(
-        SUMMARY, entries, guide?.let { "【本卡的总结要求】\n" + it.trim() },
-        buildString {
-            append("输出 <summary>300-800 字的纪要</summary>。")
-            if (sheets.isNotEmpty()) append("\n\n同时按规则更新下面这些表，SQL 放在 <tableEdit></tableEdit> 里：\n").append(Sheets.rules(sheets, data))
-        },
-        context, null,
-        buildString {
-            append("【任务：总结这一段剧情】\n")
-            previous?.let { append("\n【上一段纪要】\n").append(it.trim()).append("\n") }
-            append("\n【要总结的正文】\n").append(story.trim())
-            if (sheets.isNotEmpty()) append("\n\n【当前表格】\n").append(Sheets.forUpdate(sheets, data))
-        },
-    )
-
     /**
      * 构思和正文附带的记忆：较早的总结和记录表（[TableLights]）。表格的蓝灯全给，绿灯只给关键词出现在 [scan] 里的；
      * [recalled] 是构思召回、另起一段注入的行（[Recall.note]），这里跳过，免得同一行出现两次。
@@ -186,10 +161,6 @@ object Stages {
 
     fun planText(reply: String): String? =
         (Regex("""<plan>([\s\S]*?)(?:</plan>|$)""").find(reply)?.groupValues?.get(1) ?: reply).trim().ifBlank { null }
-
-    fun summaryText(reply: String): String? =
-        Regex("""<summary>([\s\S]*?)(?:</summary>|$)""").find(reply)?.groupValues?.get(1)?.trim()?.ifBlank { null }
-            ?: reply.replace(Regex("""<tableEdit>[\s\S]*?</tableEdit>"""), "").trim().ifBlank { null }
 
     /** 正文和构思看到的剧本片段。 */
     fun script(name: String, excerpt: String, percent: Int) = "【剧本：$name（进度 $percent%）】\n" +

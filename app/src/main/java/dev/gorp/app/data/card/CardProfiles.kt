@@ -28,6 +28,7 @@ class CardProfiles(private val root: File) {
         val plan: String = "",
         val write: String = "",
         val update: String = "",
+        /** 旧版「总结」阶段的本卡要求：总结阶段已取消，读取时并进填表要求（[dev.gorp.app.chat.ChatEngine] 的 updateGuide），不再单独生成或展示。 */
         val summary: String = "",
         /** 按这张卡调整过的记录表；null 用卡设置里选的模板。 */
         val sheets: List<Sheet>? = null,

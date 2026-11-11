@@ -352,7 +352,7 @@ class InitFlow(
         return listOf(
             tool(
                 "edit_guide", "改一段阶段要求，给整段新文字。当场校验，退回会说原因。",
-                mapOf("field" to ("string" to "plan / write / update / summary / review"), "text" to ("string" to "改后的整段")),
+                mapOf("field" to ("string" to "plan / write / update / review"), "text" to ("string" to "改后的整段")),
                 describe = { "改阶段要求：${it.optString("field")}" }, cached = false,
             ) { args -> apply("阶段要求 ${args.string("field")}", JsonObject(mapOf("guidance" to JsonObject(mapOf(args.string("field") to JsonPrimitive(args.string("text"))))))) },
             tool(
@@ -438,7 +438,7 @@ class InitFlow(
         fun fixedAccept(card: CharacterCard, preset: Preset?, template: List<Sheet>): List<String> = buildList {
             val entries = card.book?.entries.orEmpty()
             add(Tags.ACCEPT)
-            add("阶段要求五段（构思、正文、填表、总结、评审）写的都是本卡特有、能直接执行的要求，没有复述预设和表规则")
+            add("阶段要求四段（构思、正文、填表、评审）写的都是本卡特有、能直接执行的要求，没有复述预设和表规则")
             add("记录表跟踪卡里会变的主要状态（主角、重要角色、全局进度、纪要、候选行动），每张表都有读它的地方" + if (template.isNotEmpty()) "，模板里的表没被随手删掉或改列" else "")
             add("填表要求（update）点名具体的表和列，和记录表的列名对得上")
             if (entries.isNotEmpty()) add("世界书只管不变的知识：会变的状态交给变量或记录表，改动的条目原有设定没丢")
@@ -542,9 +542,9 @@ class InitFlow(
             else append("\n\n【目录】\n").append(catalog).append("\n\n【必读全文】\n").append(given)
         }
 
-        /** 记录表与阶段要求一次交出：sheets 同记录表的规划格式，guidance 是五段要求，填表那段对着这里定下的表写。 */
+        /** 记录表与阶段要求一次交出：sheets 同记录表的规划格式，guidance 是四段要求，填表那段对着这里定下的表写。 */
         internal fun sheetsGuideTask(card: CharacterCard, preset: Preset?, template: List<Sheet>, checks: Boolean) = buildString {
-            append("这一步一次交出两样：记录表（sheets）和五个阶段的本卡要求（guidance）。先定表，再按定下来的表写阶段要求——填表（update）那段要点名这里的表名和列名。\n\n")
+            append("这一步一次交出两样：记录表（sheets）和四个阶段的本卡要求（guidance）。先定表，再按定下来的表写阶段要求——填表（update）那段要点名这里的表名和列名。\n\n")
             append("一、记录表\n")
             append(Workbench.sheetsTask(template).substringBefore("只输出 JSON 数组").trimEnd()).append('\n')
             append("\n二、阶段要求\n")
@@ -553,14 +553,14 @@ class InitFlow(
             append(guide.substringBefore("只输出 JSON：").trimEnd()).append('\n')
             append("- update 里候选行动写进上面定的建议表（列名照表里的写），条数和检定分配是建议表 note 开头的${Checks.RULES_HEAD}（程序写的），这里不重复；")
             append(if (checks) "本卡有检定：写清候选行动检定时可用的属性名（用表里已有的）和难度尺度。\n" else "本卡默认不检定，属性和难度点到为止。\n")
-            append("\n程序会当场校验：建表语句能解析、SQLite 能直接执行，索引列都在表里，每张新表或改过的表有填表规则，有候选行动表；阶段要求五段齐全、不超长，write 写明 <content>、人称写 ${PresetTune.PERSON_MACRO}，都用统一标签。不过会把原因交回给你改。\n")
+            append("\n程序会当场校验：建表语句能解析、SQLite 能直接执行，索引列都在表里，每张新表或改过的表有填表规则，有候选行动表；阶段要求四段齐全、不超长，write 写明 <content>、人称写 ${PresetTune.PERSON_MACRO}，都用统一标签。不过会把原因交回给你改。\n")
             append("只输出 JSON 对象：{\"sheets\":[{\"name\":\"人物\",\"action\":\"keep\",\"why\":\"…\"},{\"name\":\"状态\",\"action\":\"new\",\"why\":\"…\",\"sheet\":{\"name\":\"状态\",\"ddl\":\"…\",\"note\":\"…\",\"examples\":\"…\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],")
-            append("\"guidance\":{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"review\":\"…\"}}\n")
+            append("\"guidance\":{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"review\":\"…\"}}\n")
         }
 
         /**
          * 记录表与阶段要求的校验。记录表：规划和建表（[Workbench.design]）、索引列、SQLite 能执行（只看新建和改过的表）、新表和改过的表有规则且没有旧标签、有候选行动表。
-         * 阶段要求：[Workbench.guidance]、write 写明 <content>、五段没有旧标签。哪块过了就交给 [onSheets] / [onGuide]，都过才返回，否则抛出全部错误。
+         * 阶段要求：[Workbench.guidance]、write 写明 <content>、四段没有旧标签。哪块过了就交给 [onSheets] / [onGuide]，都过才返回，否则抛出全部错误。
          */
         fun sheetsAndGuide(
             element: JsonElement, base: List<Sheet>,

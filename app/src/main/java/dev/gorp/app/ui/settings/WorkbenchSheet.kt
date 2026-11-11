@@ -377,23 +377,23 @@ private fun Rounds(fixes: List<Workbench.Fix>) {
     }
 }
 
-/** 能改的产出：阶段要求四段（在记录表一步）、结构分析（在读卡分析一步），改的是存下的改造结果。 */
+/** 能改的产出：阶段要求三段（在记录表一步）、结构分析（在读卡分析一步），改的是存下的改造结果。 */
 private fun fields(profile: CardProfiles.Profile, step: Step): List<Pair<String, String>>? = when (step) {
-    Step.SHEETS -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "总结" to profile.summary, "评审" to profile.reviewGuide)
+    Step.SHEETS -> listOf("构思" to profile.plan, "正文" to profile.write, "填表" to profile.update, "评审" to profile.reviewGuide)
     Step.READ -> listOf("结构分析" to profile.analysis)
     else -> null
 }
 
 private fun apply(profile: CardProfiles.Profile, step: Step, values: List<String>): CardProfiles.Profile = when (step) {
-    Step.SHEETS -> profile.copy(plan = values[0], write = values[1], update = values[2], summary = values[3], reviewGuide = values[4])
+    Step.SHEETS -> profile.copy(plan = values[0], write = values[1], update = values[2], reviewGuide = values[3])
     Step.READ -> profile.copy(analysis = values[0])
     else -> profile
 }
 
 /** 阶段要求全文：存过的以改造结果为准（可能手改过）。 */
 private fun guideText(run: Workbench.Run, profile: CardProfiles.Profile?): String = when {
-    profile != null && profile.write.isNotBlank() -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}\n\n【总结】\n${profile.summary}" + profile.reviewGuide.takeIf(String::isNotBlank)?.let { "\n\n【评审】\n$it" }.orEmpty()
-    else -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【总结】\n${it.summary}\n\n【评审】\n${it.review}" }.orEmpty()
+    profile != null && profile.write.isNotBlank() -> "【构思】\n${profile.plan}\n\n【正文】\n${profile.write}\n\n【填表】\n${profile.update}" + profile.reviewGuide.takeIf(String::isNotBlank)?.let { "\n\n【评审】\n$it" }.orEmpty()
+    else -> run.guidance?.let { "【构思】\n${it.plan}\n\n【正文】\n${it.write}\n\n【填表】\n${it.update}\n\n【评审】\n${it.review}" }.orEmpty()
 }
 
 /** 有改动对照时另外要列的正文：记录表一步的阶段要求；别的步没有。 */

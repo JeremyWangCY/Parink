@@ -132,7 +132,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             // 一行一个设置：左边名称，右边当前值。五个阶段的模型和预设在下一层。
             Group {
-                val others = listOf(setup.plan, setup.review, setup.update, setup.summary).filter { it.enabled && it.model != null }.mapNotNull { app.settings.resolve(it.model).label.takeIf { label -> label != writer.label } }.distinct()
+                val others = listOf(setup.plan, setup.review, setup.update).filter { it.enabled && it.model != null }.mapNotNull { app.settings.resolve(it.model).label.takeIf { label -> label != writer.label } }.distinct()
                 // 右边只写模型短名：「服务商 · 模型」两段一拼就被截断，截掉的恰好是认得出是哪个的那半截。
                 NavRow("模型", (listOf(writer.label) + others).map(::shortModel).distinct().joinToString(" · "), first = true) { staging = true }
                 StepperRow(
@@ -340,7 +340,6 @@ private fun StagesSheet(
             StageRow(if (mvu) "填表·变量" else "填表", StagePresets.UPDATE, setup.update, setup.update.enabled, other, skills, app, Guide(base.update, Stages.UPDATE) { text -> guide { it.copy(update = text) } }) {
                 save { s -> s.copy(update = it) }
             }
-            StageRow("总结", StagePresets.SUMMARY, setup.summary, setup.summary.enabled, other, skills, app, Guide(base.summary, Stages.SUMMARY) { text -> guide { it.copy(summary = text) } }) { stage -> save { it.copy(summary = stage) } }
         }
     }
 }

@@ -29,7 +29,8 @@ class StagePresetsTest {
         assertTrue(store.isBuiltin(StagePresets.WRITE, "输出格式"))
         assertTrue(store.isBuiltin(StagePresets.REVIEW, "评审范围"))
         assertTrue(store.isBuiltin(StagePresets.UPDATE, "填表只记确凿"))
-        assertTrue(store.isBuiltin(StagePresets.SUMMARY, "保留因果和伏笔"))
+        assertTrue("纪要的写法并进填表", store.isBuiltin(StagePresets.UPDATE, "纪要保留因果和伏笔"))
+        assertFalse("没有总结阶段了", "summary" in StagePresets.STAGES)
         assertTrue(store.isBuiltin(StagePresets.PLAN, "构思结构"))
         assertFalse(store.isBuiltin(StagePresets.WRITE, "文风·克制"))
     }
@@ -38,12 +39,12 @@ class StagePresetsTest {
     fun sameNameInTwoStagesDoesNotCollide() {
         val store = StagePresets(temp.newFolder("skills"))
         store.save(StagePresets.WRITE, StagePresets.Entry("节奏", body = "正文版"))
-        store.save(StagePresets.SUMMARY, StagePresets.Entry("节奏", body = "总结版"))
+        store.save(StagePresets.PLAN, StagePresets.Entry("节奏", body = "构思版"))
         assertEquals("正文版", store.get(StagePresets.WRITE, "节奏")!!.body)
-        assertEquals("总结版", store.get(StagePresets.SUMMARY, "节奏")!!.body)
+        assertEquals("构思版", store.get(StagePresets.PLAN, "节奏")!!.body)
         store.delete(StagePresets.WRITE, "节奏")
         assertNull(store.get(StagePresets.WRITE, "节奏"))
-        assertEquals("总结版", store.get(StagePresets.SUMMARY, "节奏")!!.body)
+        assertEquals("构思版", store.get(StagePresets.PLAN, "节奏")!!.body)
     }
 
     @Test

@@ -242,13 +242,18 @@ dsh 的插件是 Node/cordis 模块，搬不过来，GoRP 自己定了一套：
 - **不能被表绑死**：没导入记录表、或这局还没填过表时，面板照常打开，只是退回 MVU / 纯掷骰；表读取抛异常也只会降级，不挡面板。
 - **低数据提示**：表里没有数据时，面板在「检定」下明确提示「先跑一轮正文让 AI 填表，或用显式 targetValue」——记录表是正文每轮填出来的，空表不是 bug；急着检定可以在命令里直接写死目标值，不必等填表。不改掷骰引擎规则、不改默认关闭语义。
 
-### 一轮的五段（2026-11-05 定）
+### 一轮的四段（2026-11-05 定，2026-11-11 去掉总结）
 
-构思 → 正文 → 审核（评审）→ 落楼 → 填表 ∥ 插件（插图）→ 总结
+构思 → 正文 → 审核（评审）→ 落楼 → 填表 ∥ 插件（插图）
+
+- **没有单独的总结阶段**（2026-11-11 删）：纪要由填表写，用户的卡里本来就有「纪要」表。`Stages.SUMMARY` / `Stages.summary` / `Setup.summary` / `StagePresets.SUMMARY` / `ChatEngine.summarize` / `ChronicleRow` 都已删，卡设置和工作台不再有「总结」行 / 段。
+- **`periodic` 表（界面叫「定期更新」）并入填表**：`ChatEngine.periodicDue(round, window, empty)`——每满 `window` 轮（第几轮 = 到这一楼为止玩家发话次数）那一楼，`afterReply` 把 periodic 表和常规表一起交给 `fillTables`，`Stages.update` 多一段「【定期更新的表】」和最近 `window` 轮的原文；其余轮这些表不进提示词、不会被动。periodic 表还一行都没有且已攒够 `window` 轮时补一次（那次填表失败也不会干等到下个整数轮）。「重算纪要表」（`refillPeriodic`）改成在最后一楼强制按到期重填。
+- **长上下文靠表，不靠 `<summary>`**：正文请求只发最近 `window` 轮原文（`recallWindowStart` 不再看旧纪要），更早的由 `TableLights`（纪要表概览常驻、编码索引供 `<recall>` 回查、其余记录表）经 `Stages.memory` 注入。旧对话里已存的 `MemoryStore.Summary` 照旧读出来作【前情纪要】，状态面板「摘要」页照旧能看能改，但不再新增。
+- **旧数据**：旧 `setup.summary` 靠 `ignoreUnknownKeys` 忽略；旧 `Profile.summary` / `Guidance.summary` 字段留着只读，运行时并进填表要求（`ChatEngine.updateGuide`），不丢用户写过的纪要要求。旧总结阶段下用户自建的条目文件留在磁盘上，界面不再显示。
 
 - **审核必须在填表 / 插图之前**：它是唯一允许改正文的阶段。排在后面的话，表记的是改前的正文，插图锚点也会错位。
 - **填表顺手出候选行动**：`Stages.update` 的任务末尾要求把 3-6 条下一步行动写在 `<options>` 里；`fillTables` 解析后存 `MemoryStore.Options(replyId, …)`，解析 SQL 前先用 `Tags.withoutOptions` 把这块切掉，免得被当成语句。选项因此不再有独立 agent（原来的 `OptionsPlugin` / `Stages.options` / 卡设置「候选」行都已删除）。
-- **填表和插件并行**：两者都不改正文、读同一份楼层内容，只是提示词不同；插图那一步要等生图接口，串行就是白等。变量结算仍先做（插件拿到的 `ctx.variables` 是结算后的快照），总结跟在填表后面（它读 `latestTables`）。
+- **填表和插件并行**：两者都不改正文、读同一份楼层内容，只是提示词不同；插图那一步要等生图接口，串行就是白等。变量结算仍先做（插件拿到的 `ctx.variables` 是结算后的快照）。
 - **并行时的用量归属**：`Meter.stage` 是共享字段，两个分支同时跑会记串。`StageName` 挂在协程上下文上，`LlmClient` / `Agent` 发请求时读它，分支各记各的阶段名。
 
 ### 检定建议与行动选项

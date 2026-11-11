@@ -14,7 +14,7 @@ import dev.gorp.app.data.story.StagePresets
 import java.io.File
 
 /**
- * 每张卡自己的运行设置：每轮各阶段（构思、正文、填表、总结）用哪个模型和预设，发几轮原文，用不用工作台的改造结果。
+ * 每张卡自己的运行设置：每轮各阶段（构思、正文、填表）用哪个模型和预设，发几轮原文，用不用工作台的改造结果。
  * 存在 setups/<卡 id>.json；卡挂哪些额外世界书仍记在 [Worldbooks.Binding]。
  */
 class CardSetups(private val root: File) {
@@ -63,10 +63,10 @@ class CardSetups(private val root: File) {
         val write: Stage = Stage(),
         /** 填表和 MVU 变量结算。 */
         val update: Stage = Stage(),
-        val summary: Stage = Stage(),
         /** 正文评审：打分，并就地改掉硬伤、语病、AI 味，统一标签（只输出改动）。默认开：这是比照搬 ST 好的地方。 */
         val review: Stage = Stage(),
-        /** 发几轮原文；更早的用总结和表格代替。每攒够这么多轮也总结一次。 */
+        /** 发几轮原文；更早的用表格（含纪要表）代替。定期更新的表每攒够这么多轮跟填表一起写一次。
+         * 旧版的 summary（总结阶段）字段读取时被忽略（Json ignoreUnknownKeys）。 */
         val window: Int = DEFAULT_WINDOW,
         /** 有工作台改造结果时是否使用。 */
         val profile: Boolean = true,
@@ -163,7 +163,6 @@ class CardSetups(private val root: File) {
                 review = setup.review.aside(StagePresets.REVIEW),
                 plan = setup.plan.aside(StagePresets.PLAN),
                 update = setup.update.aside(StagePresets.UPDATE),
-                summary = setup.summary.aside(StagePresets.SUMMARY),
                 skills = emptyList(),
             )
             if (next != setup) put(id, next)
@@ -180,7 +179,6 @@ class CardSetups(private val root: File) {
             out.getValue(StagePresets.REVIEW) += setup.review.skills
             out.getValue(StagePresets.PLAN) += setup.plan.skills
             out.getValue(StagePresets.UPDATE) += setup.update.skills
-            out.getValue(StagePresets.SUMMARY) += setup.summary.skills
         }
         return out
     }

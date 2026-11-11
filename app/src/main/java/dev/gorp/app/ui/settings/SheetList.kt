@@ -143,7 +143,7 @@ internal fun SheetCard(sheet: Sheet, note: String = sheet.note) {
     Column(Modifier.fillMaxWidth().clip(Radius.lg).background(tones.raised).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(sheet.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (sheet.periodic) Tag("随总结")
+            if (sheet.periodic) Tag("定期更新")
             if (sheet.keyed) Tag("按行触发")
             // 行数上限是规则不是警告：用中性色，红色留给危险和出错。
             sheet.schema.maxRows?.let { Tag("限 $it 行") }

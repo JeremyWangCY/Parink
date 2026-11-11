@@ -662,7 +662,7 @@ class ChatEngine(
     suspend fun edit(messageId: Long, text: String) = messages.updateContent(messageId, text)
 
     /**
-     * 编辑正文「改完重算状态」：把 [replyId] 传进精简版 [afterReply]（只跑填表 / 变量结算 / 总结，
+     * 编辑正文「改完重算状态」：把 [replyId] 传进精简版 [afterReply]（只跑填表 / 变量结算，
      * 跳过正文生成与插件里的插图重画、选项建议）。只允许最后一楼，中间楼由纯函数明确拒绝并提示。
      * 重算前先清该楼旧的表 / 选项快照，并把变量快照退回前一楼，避免拿编辑前算错的结果当起点累加。
      */
@@ -832,9 +832,9 @@ class ChatEngine(
                 val base = FloorVariables.decode(history.dropLast(1).lastOrNull { it.variables != null }?.variables)
                 val card = chatCard(chat.id, chat.cardId)
                 val profile = profile(chat.cardId)
-                // 只发最近几轮原文，更早的由总结和记录表代替。
+                // 只发最近几轮原文，更早的由记录表（含纪要表）代替；旧版遗留的总结文字照旧作为前情纪要。
                 val remembered = withContext(Dispatchers.IO) { memory.load(chatId, history.map { it.id }.toSet()) }
-                val start = windowStart(history, setup.window, remembered)
+                val start = windowStart(history, setup.window)
                 // 窗口按轮算、轮可以很长：再按字符预算裁一次，免得一次请求顶爆上下文。
                 // Turn 走缓存，几千楼时这里不再对每一楼重跑一遍正则。
                 val allTurns = turns(history)
@@ -963,15 +963,9 @@ class ChatEngine(
         messages.updateSwipe(id, content, variables, Swipes.encode(versions), versions.lastIndex)
     }
 
-    /** 从哪一楼起发原文：最近 [window] 轮；总结断档或纪要太多会被截断时往前补。 */
-    private fun windowStart(history: List<MessageEntity>, window: Int, remembered: MemoryStore.Memory): Int =
-        recallWindowStart(
-            history.indices.filter { history[it].role == "user" },
-            history.map { it.id },
-            window,
-            remembered.summaries,
-            Stages.MAX_SUMMARIES,
-        )
+    /** 从哪一楼起发原文：最近 [window] 轮；更早的由纪要表和其它记录表代替。 */
+    private fun windowStart(history: List<MessageEntity>, window: Int): Int =
+        recallWindowStart(history.indices.filter { history[it].role == "user" }, window)
 
     /**
      * 正文评审：打分，就地改掉硬伤、语病和 AI 味（只输出改动），卡适配过就顺手统一标签。失败就用原文，不挡落楼。
@@ -1032,7 +1026,7 @@ class ChatEngine(
     }
 
     /**
-     * 正文落楼之后：填表、结算 MVU 变量、攒够轮数时总结、插件（插图等）。
+     * 正文落楼之后：结算 MVU 变量、填表（攒够轮数时顺带写定期更新的纪要表）、插件（插图等）。
      * [withPlugins] 为 false 时是「编辑重算状态」的精简版：只跑前三步，跳过插件（不重画插图），
      * 也不重新生成正文；[tableBase] 非空时作为重填记录表的起点（编辑重算传纯函数算出的中性基线）。
      *
@@ -1056,13 +1050,18 @@ class ChatEngine(
         if (index < 0) return
         val alive = history.map { it.id }.toSet()
         val regular = sheets.filterNot { it.periodic }
-        val fill = setup.update.enabled && regular.isNotEmpty() &&
-            withContext(Dispatchers.IO) { memory.load(chatId, alive) }.tables.none { it.at == replyId }
+        val periodic = sheets.filter { it.periodic }
+        val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
+        // 定期更新的表（纪要）并入填表：攒够 window 轮的那一楼，填表把它们和常规表一起写。
+        val round = history.take(index + 1).count { it.role == "user" }
+        val recap = periodic.isNotEmpty() && periodicDue(round, setup.window, periodic.all { remembered.latestTables[it.schema.table].isNullOrEmpty() })
+        val targets = if (recap) sheets else regular
+        val fill = setup.update.enabled && targets.isNotEmpty() && remembered.tables.none { it.at == replyId }
         if (Mvu.enabled(card) && replyId !in settled) {
             phase(chatId, "变量结算")
             settle(chatId, cardId, card, replyId)
             settled += replyId
-            // 结算改的是这一楼的消息变量：重新读一遍。填表和总结的模板、提示词都要看结算后的状态，
+            // 结算改的是这一楼的消息变量：重新读一遍。填表的模板、提示词都要看结算后的状态，
             // 拿结算前的列表填空表，等于表按旧变量写、变量按新正文算，两边对不上。
             val fresh = messages.all(chatId)
             val at = fresh.indexOfFirst { it.id == replyId }
@@ -1074,13 +1073,10 @@ class ChatEngine(
         coroutineScope {
             // 阶段名挂在协程上：并行时两边的 token 各记各的，用量面板不会把填表的算进插图。
             val tables = async {
-                val books = if (fill || setup.summary.enabled) books(chatId, card, setup, history.subList(0, index + 1), sheets) else emptyList()
                 if (fill) withContext(StageName("填表")) {
+                    val books = books(chatId, card, setup, history.subList(0, index + 1), sheets)
                     phase(chatId, "填表")
-                    fillTables(chatId, card, setup, regular, history, index, alive, profile?.update, base = tableBase, books = books)
-                }
-                if (setup.summary.enabled) withContext(StageName("总结")) {
-                    summarize(chatId, card, setup, sheets.filter { it.periodic }, history, index, alive, profile?.summary, books)
+                    fillTables(chatId, card, setup, targets, history, index, alive, updateGuide(profile?.update, profile?.summary), base = tableBase, books = books, recap = if (recap) periodic else emptyList())
                 }
             }
             val others = async {
@@ -1197,6 +1193,7 @@ class ChatEngine(
         guidance: String?,
         base: TableData? = null,
         books: List<Agent.Tool> = emptyList(),
+        recap: List<Sheet> = emptyList(),
     ) {
         val replyId = history[index].id
         val config = model(setup, setup.update)
@@ -1216,8 +1213,14 @@ class ChatEngine(
         val checks = chats.get(chatId)?.cardId?.let { checksOn(it, card) } ?: false
         // 第几轮：到这一楼为止玩家发过几次话（开场白不算）。
         val round = history.take(index + 1).count { it.role == "user" }
+        // 定期更新的表要看这一段的整段剧情，不只是最后一楼：取最近 window 轮的原文。
+        val recapSpan = recap.takeIf { it.isNotEmpty() }?.let {
+            val users = history.take(index + 1).withIndex().filter { it.value.role == "user" }.map { it.index }
+            val from = users.getOrNull(users.size - setup.window.coerceAtLeast(1)) ?: 0
+            Stages.transcript(history.subList(from, index + 1).map(::turn), card.name, settings.userName.value)
+        }
         for (attempt in 1..SETTLE_ATTEMPTS) {
-            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round, stat)
+            val prompt = Stages.update(context, sheets, data, story, guidance, feedback, stageSkills(StagePresets.UPDATE, setup.update), checks, round, stat, recap, recapSpan)
             reply = stageAsk(chatId, "填表", config, prompt, books)
             // 回复里除了 SQL 还有候选行动：解析前先把 <options> 切掉，免得那几行被当成语句去执行。
             val applied = TableSql.apply(sheets, data, Sheets.extract(Tags.withoutOptions(reply)).orEmpty())
@@ -1302,9 +1305,8 @@ class ChatEngine(
     }
 
     /**
-     * 重算纪要类周期表（填得不准时让 AI 重新看一遍）：重新跑一次最后一次总结的「表写入」部分，
-     * 只重写记录表，不重复加摘要文字。结果写到最后一楼成为 latestTables，
-     * 避免覆盖中间楼导致后面每一楼的表都对不上。挂 [Meter] 计用量、切 [phase]。
+     * 重算纪要类定期表（填得不准时让 AI 重新看一遍）：在最后一楼按「到期」的方式重填一次记录表，
+     * 定期表和常规表一起重写。起点是最后一楼之前的表，结果覆盖最后一楼的快照。挂 [Meter] 计用量、切 [phase]。
      */
     fun refillPeriodic(chatId: String) {
         launchTableTask(chatId, "重算纪要表") {
@@ -1315,118 +1317,18 @@ class ChatEngine(
             val alive = history.map { it.id }
             val target = alive.lastOrNull() ?: return@launchTableTask
             val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive.toSet()) }
-            val periodic = sheets(chat.cardId).filter { it.periodic }
-            if (periodic.isEmpty()) throw IllegalStateException("这张卡没有纪要类周期表")
-            val last = remembered.summaries.lastOrNull() ?: throw IllegalStateException("还没有纪要，先让对话攒够几轮生成一次总结")
-            val from = history.indexOfFirst { it.id == last.from }.takeIf { it >= 0 }
-                ?: throw IllegalStateException("纪要对应的楼层已被删除，无法重算")
-            val to = history.indexOfFirst { it.id == last.to }.takeIf { it >= 0 }
-                ?: throw IllegalStateException("纪要对应的楼层已被删除，无法重算")
-            if (!model(setup, setup.summary).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
+            val all = sheets(chat.cardId)
+            val periodic = all.filter { it.periodic }
+            if (periodic.isEmpty()) throw IllegalStateException("这张卡没有定期更新的表")
+            val plan = TableRefill.plan(alive, target, remembered)
+            if (!plan.allowed) throw IllegalStateException(plan.reason ?: "这一楼不能重算")
+            if (!model(setup, setup.update).ready) throw IllegalStateException("先在设置里填好模型和 API Key")
             phase(chatId, "重算纪要表")
-            val span = history.subList(from, to + 1)
-            val turns = span.map(::turn)
-            // 和 summarize 相同的提示词，但只取 <tableEdit> 的 SQL：摘要文字已经存在，不重复写。
-            // 以当前最新表为起点，重算后的周期表覆盖旧值，其它表（后续楼填的）原样保留。
-            val data = remembered.latestTables
-            val prompt = Stages.summary(
-                context(chatId, card, staged(card, turns, worldOf(setup, history)), turns, emptyList(), history),
-                remembered.summaries.getOrNull(remembered.summaries.size - 2)?.text,
-                Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, profile(chat.cardId)?.summary, personOf(setup, profile(chat.cardId), card)),
-                stageSkills(StagePresets.SUMMARY, setup.summary),
+            fillTables(
+                chatId, card, setup, all, history, history.lastIndex, alive.toSet(), profile(chat.cardId).let { updateGuide(it?.update, it?.summary) },
+                base = plan.base, books = books(chatId, card, setup, history, all), recap = periodic,
             )
-            val reply = stageAsk(chatId, "重算纪要表", model(setup, setup.summary), prompt, books(chatId, card, setup, history, sheets(chat.cardId)))
-            writePeriodic(chatId, alive.toSet(), target, periodic, data, reply, last.text)
             bumpTables()
-        }
-    }
-
-    /** 从上次总结之后攒够 [CardSetups.Setup.window] 轮就总结一次；纪要类的表跟着一起写。 */
-    private suspend fun summarize(
-        chatId: String,
-        card: CharacterCard,
-        setup: CardSetups.Setup,
-        periodic: List<Sheet>,
-        history: List<MessageEntity>,
-        index: Int,
-        alive: Set<Long>,
-        guidance: String?,
-        books: List<Agent.Tool> = emptyList(),
-    ) {
-        val remembered = withContext(Dispatchers.IO) { memory.load(chatId, alive) }
-        val covered = remembered.summaries.maxOfOrNull { it.to }?.let { id -> history.indexOfFirst { it.id == id } } ?: -1
-        if (covered >= index) return
-        val span = history.subList(covered + 1, index + 1)
-        if (span.count { it.role == "user" } < setup.window) return
-        phase(chatId, "总结")
-        val replyId = history[index].id
-        val turns = span.map(::turn)
-        val data = remembered.latestTables
-        val prompt = Stages.summary(
-            context(chatId, card, staged(card, turns, worldOf(setup, history.take(index + 1))), turns, emptyList(), history.take(index + 1)), remembered.summaries.lastOrNull()?.text,
-            Stages.transcript(turns, card.name, settings.userName.value), periodic, data, guide(setup.summary, guidance, setup.person ?: PresetTune.detectPerson(card)), stageSkills(StagePresets.SUMMARY, setup.summary),
-        )
-        val reply = stageAsk(chatId, "总结", model(setup, setup.summary), prompt, books)
-        val text = Stages.summaryText(reply) ?: throw IllegalStateException("总结没有内容")
-        withContext(Dispatchers.IO) { memory.addSummary(chatId, alive, MemoryStore.Summary(span.first().id, replyId, text)) }
-        writePeriodic(chatId, alive, replyId, periodic, data, reply, text)
-    }
-
-    /**
-     * 把总结结果应用到期表并存成 [replyId] 楼的快照。摘要文字另存 [MemoryStore.Summary]，这里只写表。
-     * 纪要表四列的功能是定式（编码索引 / 时间跨度 / 概览 / 纪要），不能改列或放宽约束来迁就模型：
-     * 模型给的 SQL 没写、或没过 CHECK 时，程序按这四列各自的功能补一行，保证「摘要」在表格里看得到。
-     */
-    private suspend fun writePeriodic(chatId: String, alive: Set<Long>, replyId: Long, periodic: List<Sheet>, data: TableData, reply: String, text: String) {
-        if (periodic.isEmpty()) return
-        var applied = TableSql.apply(periodic, data, Sheets.extract(reply).orEmpty())
-        val table = periodic.firstOrNull { sheet ->
-            runCatching { sheet.schema.columns.map { it.name }.containsAll(ChronicleRow.COLUMNS) }.getOrDefault(false)
-        }
-        if (table != null) {
-            val name = table.schema.table
-            if (applied.data[name].orEmpty().size <= data[name].orEmpty().size) {
-                ChronicleRow.sql(table, applied.data, text)?.let { fallback ->
-                    applied = TableSql.apply(periodic, applied.data, fallback)
-                }
-            }
-        }
-        applied.failures.forEach { Log.w(TAG, "纪要表：$it") }
-        applied.warnings.forEach { Log.w(TAG, "纪要表建表：$it") }
-        withContext(Dispatchers.IO) { memory.putTables(chatId, alive, MemoryStore.Tables(replyId, applied.data)) }
-    }
-
-    /** 纪要表一行该怎么填：只认默认模板那四列，按列的固定功能造 SQL，不碰列定义和 CHECK。 */
-    internal object ChronicleRow {
-        val COLUMNS = listOf("code_index", "time_span", "summary", "chronicle_text")
-        private val TIME = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")
-        private val CODE = Regex("""AM(\d{4})""")
-
-        fun sql(sheet: Sheet, data: TableData, text: String): String? {
-            if (!sheet.schema.columns.map { it.name }.containsAll(COLUMNS)) return null
-            val table = sheet.schema.table
-            val rows = data[table].orEmpty()
-            val now = data["global_state"]?.firstOrNull()?.get("cur_time")?.trim()?.takeIf(TIME::matches) ?: return null
-            // 起点接上一条纪要的结束时间；没有上一条就用当前时间，格式仍按列约束。
-            val from = rows.lastOrNull()?.get("time_span")?.substringAfter("~")?.trim()?.takeIf(TIME::matches) ?: now
-            val body = if (text.length <= 500) text else {
-                val cut = text.take(500)
-                val end = cut.lastIndexOfAny(charArrayOf('。', '！', '？', '…'))
-                if (end >= 100) cut.take(end + 1) else cut
-            }
-            if (body.length < 100) return null // 纪要列要求 100-500 字，不编字凑数
-            // 概览是常驻索引：30 字要断在句读上，硬切会把「雨水漫过旧」这种半句话注进索引。
-            val cut = body.take(30)
-            val stop = cut.lastIndexOfAny(charArrayOf('。', '！', '？', '…', '，', '；', '：'))
-            val summary = (if (stop >= 10) cut.take(stop).trimEnd('，', '；', '：') else cut.trimEnd())
-                .ifBlank { cut }
-            val number = rows.mapNotNull { CODE.find(it["code_index"].orEmpty())?.groupValues?.get(1)?.toIntOrNull() }
-                .maxOrNull()?.plus(1) ?: 1
-            if (number > 9999) return null
-            fun esc(value: String) = value.replace("'", "''")
-            val code = "AM" + number.toString().padStart(4, '0')
-            val columns = listOf(code, "$from ~ $now", summary, body).joinToString(", ") { "'${esc(it)}'" }
-            return "INSERT INTO $table (code_index, time_span, summary, chronicle_text) VALUES ($columns);"
         }
     }
 
@@ -1897,19 +1799,28 @@ class ChatEngine(
             summaries.filter { historyIds.indexOf(it.from) < start }
 
         /**
-         * 从哪一楼起发原文：最近 [window] 轮；纪要断档先补到覆盖之后。纪要超过 [maxSummaries]
-         * （Stages.memory 只注入最后这么多条）时，把起点前移到第 [maxSummaries]+1 条纪要的起点，
-         * 让窗口前的纪要恰好不超过 [maxSummaries] 条、注入不被截断，更早的楼层改由原文补发。
+         * 从哪一楼起发原文：最近 [window] 轮。更早的楼层不再补发：长期记忆靠纪要表（和其它记录表）、
+         * 旧版遗留的 `<summary>` 纪要只作为「前情纪要」注入，不再决定窗口起点。
          */
-        fun recallWindowStart(userIndices: List<Int>, historyIds: List<Long>, window: Int, summaries: List<MemoryStore.Summary>, maxSummaries: Int): Int {
+        fun recallWindowStart(userIndices: List<Int>, window: Int): Int {
             val completed = userIndices.size - 1
             if (completed <= window) return 0
-            val start = userIndices[completed - window]
-            val covered = summaries.maxOfOrNull { it.to }?.let { historyIds.indexOf(it) } ?: -1
-            val byCovered = if (covered >= start - 1) start else covered + 1
-            if (summaries.size <= maxSummaries) return byCovered
-            val boundary = historyIds.indexOf(summaries[maxSummaries].from).takeIf { it >= 0 } ?: return byCovered
-            return minOf(byCovered, boundary)
+            return userIndices[completed - window]
+        }
+
+        /**
+         * 这一轮要不要写定期更新的表：每满 [window] 轮一次；这些表一行都没有且已经攒够 [window] 轮时补一次
+         * （前一次那楼填表失败、或中途才给卡加上这类表，别一直等到下一个整数轮）。
+         */
+        /** 填表阶段的本卡要求：工作台的「填表」段，加上旧版「总结」段（纪要现在归填表写，旧的要求并进来，不丢）。 */
+        fun updateGuide(update: String?, legacySummary: String?): String? =
+            listOfNotNull(update, legacySummary).filter(String::isNotBlank).joinToString("
+
+").ifBlank { null }
+
+        fun periodicDue(round: Int, window: Int, empty: Boolean): Boolean {
+            val every = window.coerceAtLeast(1)
+            return round >= every && (round % every == 0 || empty)
         }
 
         /**

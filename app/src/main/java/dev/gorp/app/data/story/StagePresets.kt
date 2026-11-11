@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * 阶段预设：每个 agent（正文、评审、构思、填表、总结）一份，是一组可开关、可编辑的条目，开着的常驻进这个阶段的提示词。
+ * 阶段预设：每个 agent（正文、评审、构思、填表）一份，是一组可开关、可编辑的条目，开着的常驻进这个阶段的提示词。
  *
  * - 内置条目（[BUILTIN]）写这个 agent 最核心、可复用的规则（正文的输出格式、评审查什么不改什么、填表只记确凿……），
  *   默认开，只读，卡设置里可以关（记在 [CardSetups.Stage.off]）。
@@ -132,10 +132,9 @@ class StagePresets(private val root: File) {
         const val REVIEW = "review"
         const val PLAN = "plan"
         const val UPDATE = "update"
-        const val SUMMARY = "summary"
 
         /** 各阶段的目录名。 */
-        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE, SUMMARY)
+        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE)
 
         /** 列表里「本卡要求」那一条的名字（开关记在 [CardSetups.Stage.off]）。 */
         const val CARD = "本卡要求"
@@ -149,7 +148,6 @@ class StagePresets(private val root: File) {
             REVIEW -> "评审"
             PLAN -> "构思"
             UPDATE -> "填表"
-            SUMMARY -> "总结"
             else -> stage
         }
 
@@ -222,16 +220,14 @@ class StagePresets(private val root: File) {
 """.trimIndent(),
                     builtin = true,
                 ),
-            ),
-            SUMMARY to listOf(
                 Entry(
-                    "保留因果和伏笔",
-                    "纪要要留下后面写作用得上的东西。",
+                    "纪要保留因果和伏笔",
+                    "写纪要类表（定期更新的表）时用：留下后面写作用得上的东西。",
                     """
+- 只在提示里点名「定期更新的表」的那一轮写纪要，其余轮不动它。
 - 按时间顺序写清每件事的起因、经过、结果。
 - 人物关系和状态的变化写明是谁对谁、因为什么。
-- 没解决的伏笔、承诺、悬念单独列出来，一条一行。
-- 关键对白只记要义；不评价，不推测后续。
+- 没解决的伏笔、承诺、悬念单独写明；关键对白只记要义；不评价，不推测后续。
 """.trimIndent(),
                     builtin = true,
                 ),

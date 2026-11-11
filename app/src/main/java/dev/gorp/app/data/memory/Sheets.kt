@@ -16,7 +16,7 @@ typealias TableData = Map<String, List<Row>>
 
 /**
  * 一张记录表，结构沿用 TavernDB（shujuku）模板：建表语句定列和约束，[note] 是填表规则，[examples] 是 SQL 示例。
- * [periodic] 的表（如纪要）跟总结一起写，不在每轮填表时动；[keyed] 的表按行触发：平时只注入 [index] 列做索引，
+ * [periodic] 的表（如纪要）定期更新：每攒够 window 轮由填表一并写，其余轮不动；[keyed] 的表按行触发：平时只注入 [index] 列做索引，
  * 某行的主键在最近的正文里出现时才注入整行，像世界书条目一样省上下文。
  */
 @Serializable
