@@ -200,7 +200,7 @@ class CardSetups(private val root: File) {
             val used = dev.gorp.app.chat.Illustrator.Styles.resolve(setup.imageStyle, styles).name
             if (used !in names) return@forEach
             val skill = StagePresets.storyboardName(used)
-            if (skill !in setup.imageStage.skills) put(id, setup.copy(image = setup.image.copy(skills = setup.imageStage.skills + skill)))
+            if (skill !in setup.imageStage.skills) put(id, setup.copy(imageStage = setup.imageStage.copy(skills = setup.imageStage.skills + skill)))
         }
     }
 
