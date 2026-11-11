@@ -111,7 +111,7 @@ class StateSyncTest {
         assertEquals("一楼原文", log.get("c", 1L)!!.original)
     }
 
-    // —— G14 / G09：拨「改造版」开关换首楼时，首楼变量快照跟着换，只有首楼的对话不残留旧表 ——
+    // —— G14 / G09：老卡升级迁成「档案生效」换首楼时，首楼变量快照跟着换，只有首楼的对话不残留旧表 ——
 
     private fun mvuCard(book: String = "") = dev.gorp.app.data.card.CharacterCard.from(
         kotlinx.serialization.json.Json.parseToJsonElement(

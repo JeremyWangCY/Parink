@@ -136,7 +136,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
             if (viewable.isNotEmpty()) SecondaryAction("查看产出") { viewing = viewable.last() }
             when {
                 status.running -> PrimaryAction("停止") { bench.stop(cardId) }
-                initialized -> PrimaryAction("改造", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online && webOpen) }
+                initialized -> PrimaryAction("适配", enabled = request.isNotBlank()) { started = true; bench.customize(cardId, model, request, online && webOpen) }
                 pending -> PrimaryAction(if (run?.saved == true) "回修" else "继续") { initialize(fresh = false) }
                 else -> PrimaryAction("初始化") { initialize(fresh = true) }
             }
@@ -165,7 +165,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
             textStyle = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (status.running && status.step == Step.CUSTOM) Working(status.action ?: "改造中")
+        if (status.running && status.step == Step.CUSTOM) Working(status.action ?: "适配中")
         status.error?.takeIf { !(steps && run != null) || status.step !in STEPS }?.let { ErrorLine(it) }
         customs.asReversed().forEachIndexed { index, custom ->
             val at = customs.lastIndex - index
@@ -202,7 +202,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     // 回到更早的版本会丢掉之后几次改造的结果，先确认；撤销最近一次沿用原来的直接执行。
     rollbackTo?.let { at ->
         Confirm(
-            "回到第 ${at + 1} 次改造之前？之后 ${customs.size - at} 次改造会一起丢掉",
+            "回到第 ${at + 1} 次适配之前？之后 ${customs.size - at} 次适配会一起丢掉",
             action = "回滚",
             onConfirm = { if (!status.running) scope.launch { bench.undoCustom(cardId, at) } },
             onDismiss = { rollbackTo = null },

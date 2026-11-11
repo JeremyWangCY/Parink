@@ -264,7 +264,7 @@ class Workbench(
         VERIFY("验收修正"),
         SAVE("保存"),
         /** 初始化之后的个人改造，不在初始化的步骤列表里。 */
-        CUSTOM("改造")
+        CUSTOM("适配")
     }
 
     data class Status(val running: Boolean = false, val step: Step? = null, val error: String? = null, val action: String? = null)
@@ -401,7 +401,7 @@ class Workbench(
                 suspend fun make(extra: String): Change {
                     draft = previous
                     meter.stage = Step.CUSTOM.name
-                    state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "改造")) }
+                    state.update { it + (cardId to Status(running = true, step = Step.CUSTOM, action = "适配")) }
                     return agent.run(
                         config, system(web = net), task + extra + "\n\n【卡材料目录】\n" + tools.toc(),
                         tools.readCard + tools.webTools + tools.testBook,
@@ -455,7 +455,7 @@ class Workbench(
                 state.update { it - cardId }
             } catch (e: Exception) {
                 Log.w(TAG, "改造：${e.message}")
-                state.update { it + (cardId to Status(step = Step.CUSTOM, error = Failures.of("改造失败", e))) }
+                state.update { it + (cardId to Status(step = Step.CUSTOM, error = Failures.of("适配失败", e))) }
             } finally {
                 logLast(meter)
                 mark(cardId, null)
@@ -479,19 +479,20 @@ class Workbench(
     }
 
     /**
-     * 卡设置里拨「改造版」开关（[CardSetups.Setup.profile] 已经存好）：打开时已有对话的首楼换成改造后的开场白，
-     * 换下来的原文并进 beforeFloors；关掉时按 beforeFloors 恢复原文（和 [reset] 同一条路），
-     * 改造期间新开的对话不在里面，再按原卡开场白同步一遍。首楼变量快照跟着重算，见 [ChatEngine.syncOpenings]。
+     * 旧版卡设置里有「改造版」开关，已经删了：有档案的卡一律生效。把当年开关关着的老卡迁一下：
+     * 已有对话的首楼换成适配后的开场白（首楼变量快照一并重算，见 [ChatEngine.syncOpenings]），
+     * 换下来的原文并进 beforeFloors，撤销时能恢复。迁完就把设置按新格式重写，只跑一次；某张卡迁失败不影响别的，下次启动再试。
      */
-    suspend fun switchProfile(cardId: String, on: Boolean) = withContext(Dispatchers.IO) {
-        val profile = profiles.get(cardId) ?: return@withContext
-        if (on) {
-            val floors = engine.syncOpenings(cardId)
-            if (floors.isNotEmpty()) profiles.put(cardId, profile.copy(beforeFloors = floors + originalFloors(profile)))
-        } else {
-            val floors = originalFloors(profile)
-            if (floors.isNotEmpty()) engine.syncOpenings(cardId, restore = floors)
-            engine.syncOpenings(cardId, except = floors.keys)
+    suspend fun migrateLegacyProfile() = withContext(Dispatchers.IO) {
+        for (cardId in setups.legacyProfileOff()) {
+            runCatching {
+                val profile = profiles.get(cardId)
+                if (profile != null) {
+                    val floors = engine.syncOpenings(cardId)
+                    if (floors.isNotEmpty()) profiles.put(cardId, profile.copy(beforeFloors = floors + originalFloors(profile)))
+                }
+                setups.dropLegacyProfile(cardId)
+            }.onFailure { Log.w(TAG, "旧「改造版」开关迁移失败 $cardId：${it.message}") }
         }
     }
 
@@ -558,6 +559,7 @@ class Workbench(
      * 连续 [RESUME_LIMIT] 次自动续跑都没往前走（多半是跑着就崩）就不再自动续，留给用户点「继续」。
      */
     fun resume() {
+        scope.launch { migrateLegacyProfile() }
         val all = synchronized(activeFile) { readActives(activeFile) }
         all.forEach { (cardId, active) ->
             if (active.resumes >= RESUME_LIMIT) {

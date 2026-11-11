@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 一张卡的运行设置：每轮五个阶段各用哪个模型、预设和本卡要求、发几轮原文、记录表模板、工作台改造结果、额外挂的世界书。改了立即生效。
+ * 一张卡的运行设置：每轮五个阶段各用哪个模型、预设和本卡要求、发几轮原文、记录表模板、工作台适配档案、额外挂的世界书。改了立即生效。
  * [mvu] 的卡填表阶段同时结算变量。[onAllSettings] 去全局设置。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -108,6 +108,8 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
     // 读走订阅（首读在 IO 线程），写走挂起的 update：点击回调里不碰文件。
     val setup by app.setups.observe(cardId).collectAsStateWithLifecycle(app.setups.peek(cardId) ?: CardSetups.Setup())
     val profile by app.profiles.observe(cardId).collectAsStateWithLifecycle(app.profiles.peek(cardId)?.value)
+    // 「《卡名》适配版」里的卡名：取这张卡的名字，随卡库变化。
+    val cardName by produceState("", cardId) { app.cards.observe().collect { list -> value = list.firstOrNull { it.id == cardId }?.name.orEmpty() } }
     val presetNames by app.presets.all.collectAsStateWithLifecycle()
     val defaultPreset by app.presets.active.collectAsStateWithLifecycle()
     val models by app.settings.profiles.collectAsStateWithLifecycle()
@@ -140,18 +142,18 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     canMinus = setup.window > CardSetups.WINDOWS.first, canPlus = setup.window < CardSetups.WINDOWS.last,
                     onMinus = { save { it.copy(window = it.window - 1) } }, onPlus = { save { it.copy(window = it.window + 1) } },
                 )
-                // 跟随初始化的推荐值；「改造版」关掉时推荐值不生效，显示也不该是它。
-                NavRow("篇幅", (setup.words ?: profile?.takeIf { setup.profile }?.words)?.label ?: "不限") { sizing = true }
+                // 跟随初始化的推荐值。
+                NavRow("篇幅", (setup.words ?: profile?.words)?.label ?: "不限") { sizing = true }
                 ValueRow(
                     "表格",
-                    if (profile?.sheets != null && setup.profile && setup.sheets != "") "改造" else setup.sheets,
+                    if (profile?.sheets != null && setup.sheets != "") ADAPTED else setup.sheets,
                     buildList {
-                        if (profile?.sheets != null && setup.profile) add("改造" to "改造版")
+                        if (profile?.sheets != null) add(ADAPTED to adaptedLabel(cardName))
                         add(null to "默认（${defaultSheets.ifEmpty { "无" }}）")
                         add("" to "不填表")
                         addAll(sheetNames.map { it to it })
                     },
-                ) { choice -> save { it.copy(sheets = choice.takeUnless { c -> c == "改造" }) } }
+                ) { choice -> save { it.copy(sheets = choice.takeUnless { c -> c == ADAPTED }) } }
             }
 
             Group {
@@ -166,7 +168,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                     listOf<Pair<CardSetups.Person?, String>>(null to (profile?.tune?.person?.let { "默认（${it.label}）" } ?: "不指定")) + CardSetups.Person.entries.map { it to it.label },
                 ) { person -> save { it.copy(person = person) } }
                 // 初始化优化过的正文预设：文风和互斥组各一行，切换时对应正则跟着开关。
-                profile?.tune?.takeIf { setup.profile }?.let { tune ->
+                profile?.tune?.let { tune ->
                     fun tuned(change: (PresetTune) -> PresetTune) = saveProfile { p -> p.tune?.let { p.copy(tune = change(it)) } ?: p }
                     if (tune.styles.size > 1) ValueRow("文风", tune.styles.firstOrNull { tune.entries[it] == true }, tune.styles.map { it to (presetItemName(app, setup, it)) }) { id ->
                         id?.let { style -> tuned { it.chooseStyle(style) } }
@@ -203,16 +205,11 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
                 }
             }
 
-            // 没适配过的卡只有初始化入口；初始化过的显示改造版开关和工作台入口。
+            // 没适配过的卡只有初始化入口；初始化过的显示工作台入口（适配档案有就生效，没有开关）。
             Group {
                 if (profile == null) NavRow("初始化", first = true) { bench = true }
                 else {
-                    // 开关连带已有对话的首楼：开了换成改造后的开场白，关了恢复原文，首楼变量快照一起重算。
-                    SwitchRow("改造版", setup.profile, first = true) { on ->
-                        save { it.copy(profile = on) }
-                        scope.launch { app.workbench.switchProfile(cardId, on) }
-                    }
-                    NavRow("工作台", shortModel(profile?.model.orEmpty())) { bench = true }
+                    NavRow("工作台", shortModel(profile?.model.orEmpty()), first = true) { bench = true }
                     // 规则改进 note 之前初始化的卡：不自动迁移，点一下把候选行动规则写进建议表的填表规则（行数上限一并改成 6）。
                     profile?.sheets?.takeIf { sheets -> sheets.any { dev.gorp.app.chat.DiceTables.kindOf(it) == dev.gorp.app.chat.DiceTables.Kind.CHECK && !dev.gorp.app.chat.Checks.hasRules(it) } }?.let { sheets ->
                         NavRow("更新建议表规则", "写进填表规则") { saveProfile { p -> p.sheets?.let { p.copy(sheets = dev.gorp.app.chat.Checks.prepare(it)) } ?: p } }
@@ -266,7 +263,7 @@ fun CardSetupSheet(cardId: String, mvu: Boolean, onDismiss: () -> Unit, onAllSet
             }
         }
     }
-    if (sizing) WordsSheet(setup.words, profile?.takeIf { setup.profile }?.words, onDismiss = { sizing = false }) { words -> save { it.copy(words = words) } }
+    if (sizing) WordsSheet(setup.words, profile?.words, onDismiss = { sizing = false }) { words -> save { it.copy(words = words) } }
 }
 
 /** 每轮正文的字数区间：上下限各填一个数，或点一个常用区间；不填就是不限。 */
@@ -547,3 +544,15 @@ internal fun <T> Pick(
 
 /** 「服务商 · 模型」只留模型名；没有服务商前缀的原样返回。 */
 internal fun shortModel(label: String): String = label.substringAfter(" · ")
+
+/** 表格选项里「适配档案自带的表」的内部键（不会和用户模板名撞上）。 */
+private const val ADAPTED = "\u0000adapted"
+
+/** 「《卡名》适配版」：卡名太长截断加省略号，保证一行放得下。 */
+internal fun adaptedLabel(cardName: String): String {
+    val name = cardName.trim()
+    val shown = if (name.length > ADAPTED_NAME_MAX) name.take(ADAPTED_NAME_MAX) + "…" else name
+    return if (shown.isEmpty()) "适配版" else "《$shown》适配版"
+}
+
+private const val ADAPTED_NAME_MAX = 6

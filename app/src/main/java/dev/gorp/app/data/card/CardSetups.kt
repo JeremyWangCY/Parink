@@ -10,11 +10,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import dev.gorp.app.data.story.StagePresets
 import java.io.File
 
 /**
- * 每张卡自己的运行设置：每轮各阶段（构思、正文、填表、总结）用哪个模型和预设，发几轮原文，用不用工作台的改造结果。
+ * 每张卡自己的运行设置：每轮各阶段（构思、正文、填表、总结）用哪个模型和预设，发几轮原文。工作台的适配档案有就一律生效，没有开关。
  * 存在 setups/<卡 id>.json；卡挂哪些额外世界书仍记在 [Worldbooks.Binding]。
  */
 class CardSetups(private val root: File) {
@@ -68,8 +71,6 @@ class CardSetups(private val root: File) {
         val review: Stage = Stage(),
         /** 发几轮原文；更早的用总结和表格代替。每攒够这么多轮也总结一次。 */
         val window: Int = DEFAULT_WINDOW,
-        /** 有工作台改造结果时是否使用。 */
-        val profile: Boolean = true,
         /** 记录表模板名：null 跟随默认模板，空串不填表。工作台改造过的表优先。 */
         val sheets: String? = null,
         /** 构思和正文按需调工具查世界书、变量、记录表和旧剧情。 */
@@ -125,6 +126,21 @@ class CardSetups(private val root: File) {
         cache[cardId] = setup
         changes.value++
     }
+
+    /**
+     * 旧版有「改造版」开关，磁盘上记成 `"profile": false`。开关已删：读设置时这个字段一律忽略，不再写。
+     * 这里列出当年把开关关着的卡，启动时由工作台把它们迁成「档案生效」（见 [dev.gorp.app.chat.Workbench.migrateLegacyProfile]）。
+     */
+    @Synchronized
+    fun legacyProfileOff(): List<String> = root.listFiles().orEmpty().filter { it.extension == "json" }.filter { file ->
+        runCatching {
+            (Json.parseToJsonElement(file.readText()) as? JsonObject)?.get("profile")?.jsonPrimitive?.booleanOrNull == false
+        }.getOrDefault(false)
+    }.map { it.nameWithoutExtension }
+
+    /** 把这张卡的设置按新格式重写一遍（不带 profile 字段）。 */
+    @Synchronized
+    fun dropLegacyProfile(cardId: String) = put(cardId, get(cardId))
 
     /** 只看内存里已经读过的，不碰磁盘；没读过返回 null。给 [observe] 当初值，界面首帧不用在主线程读文件。 */
     @Synchronized

@@ -70,7 +70,7 @@ class Debugger(
             page(text, args.int("offset") ?: 0)
         }
         val listRegex = tool(
-            "list_regex", "列出这张卡现在生效的正则（改造过就是改造版），带序号。",
+            "list_regex", "列出这张卡现在生效的正则（有适配档案就是适配版），带序号。",
             emptyMap(),
             required = emptyList(),
             describe = { "看正则" },
@@ -99,7 +99,7 @@ class Debugger(
         }
     }
 
-    /** 把诊断给的正则修改写进这张卡的改造结果，并打开「用改造结果」。 */
+    /** 把诊断给的正则修改写进这张卡的适配档案（有档案就生效）。 */
     suspend fun apply(chatId: String, report: Report) {
         val decisions = report.regex ?: return
         val cardId = engine.chat(chatId)?.cardId ?: return
@@ -107,7 +107,6 @@ class Debugger(
         val next = Workbench.regex(decisions, current)
         val profile = profiles.get(cardId) ?: CardProfiles.Profile(model = "调试", createdAt = System.currentTimeMillis())
         profiles.put(cardId, profile.copy(regex = next))
-        setups.get(cardId).takeIf { !it.profile }?.let { setups.put(cardId, it.copy(profile = true)) }
         engine.forgetCards()
     }
 
