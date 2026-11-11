@@ -6,7 +6,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +23,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -164,6 +171,48 @@ class NovelAiMirrorTest {
             assertTrue(e.message.orEmpty().contains("镜像额度用完"))
         }
         assertEquals(1, fake.urls.size)
+    }
+
+    // ---- 响应头回来后读返回内容超时 ----
+    /** 响应头正常（200），读返回内容时抛 SocketTimeoutException；[stall] 为 true 的地址才这样。 */
+    private class Stalling(val stall: (String) -> Boolean, val ok: ByteArray) : Interceptor {
+        val urls = mutableListOf<String>()
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val url = request.url.toString()
+            urls += url
+            val body: ResponseBody = if (stall(url)) object : ResponseBody() {
+                override fun contentType() = "application/zip".toMediaType()
+                override fun contentLength() = -1L
+                override fun source(): BufferedSource = object : Source {
+                    override fun read(sink: Buffer, byteCount: Long): Long = throw SocketTimeoutException("timeout")
+                    override fun timeout() = Timeout.NONE
+                    override fun close() {}
+                }.buffer()
+            } else ok.toResponseBody("application/zip".toMediaType())
+            return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("m").body(body).build()
+        }
+    }
+
+    private fun client(stalling: Stalling) = ImageClient(OkHttpClient.Builder().addInterceptor(stalling).build(), NaiQueue(sleep = {}))
+
+    @Test fun bodyReadTimeoutOnFirstUrlFallsBackToNext() {
+        val fake = Stalling(stall = { standard(it) }, ok = zip)
+        assertArrayEquals(png, draw(client(fake), "https://mirror.test"))
+        assertEquals(listOf("https://mirror.test/ai/generate-image", "https://mirror.test/"), fake.urls)
+    }
+
+    @Test fun bodyReadTimeoutOnEveryUrlListsTriedUrlsInsteadOfRawTimeout() {
+        val fake = Stalling(stall = { true }, ok = zip)
+        try {
+            draw(client(fake), "https://mirror.test")
+            fail()
+        } catch (e: ImageException) {
+            val message = e.message.orEmpty()
+            assertTrue(message.contains("https://mirror.test/ai/generate-image"))
+            assertTrue(message.contains("读取返回内容出错"))
+            assertFalse(message.contains("synthetic-key"))
+        }
     }
 
     // ---- 请求体与请求头 ----

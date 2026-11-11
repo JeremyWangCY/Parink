@@ -39,6 +39,12 @@ class ImageClient(
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
+     * NovelAI 出图专用：读超时放宽到和整次调用的上限一样（3 分钟）。镜像站排队时响应头迟迟不回，
+     * OkHttp 默认的 10 秒读超时会把正常排队的请求掐掉。共用同一个连接池和拦截器。
+     */
+    private val naiHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(3, TimeUnit.MINUTES).build() }
+
+    /**
      * 生成一张图，返回 PNG/JPEG 字节。[characters] 只有 NovelAI V4 以上分开传，其余接口拼进正向描述。
      * [refs] 是 NovelAI 的参考图（Vibe / Character Reference），别的后端用不上。
      * [edit] 不为空是图生图（带遮罩就是局部重绘），宽高跟底图；后端不支持时直接说清楚。
@@ -210,9 +216,12 @@ class ImageClient(
             .apply { if (!official) header("Accept", "*/*") }
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        val response = try { http.newCall(request).execute() } catch (e: IOException) { return NaiTry.Next("网络错误：${e.message ?: e.javaClass.simpleName}") }
+        val response = try { naiHttp.newCall(request).execute() } catch (e: IOException) { return NaiTry.Next("网络错误：${e.message ?: e.javaClass.simpleName}") }
         return response.use {
-            val bytes = it.body?.bytes() ?: ByteArray(0)
+            // 响应头回来后读返回内容也会超时 / 断开：同样算「换下一个」，不能直接抛出去（界面上就只剩一句笼统的「等太久没有回应」，看不到试过哪些地址）。
+            val bytes = try { it.body?.bytes() ?: ByteArray(0) } catch (e: IOException) {
+                return@use NaiTry.Next("读取返回内容出错：${e.message ?: e.javaClass.simpleName}")
+            }
             when {
                 it.code == 429 -> throw NaiRateLimited(NovelAi.retryAfter(it.header("Retry-After")))
                 !it.isSuccessful -> {
