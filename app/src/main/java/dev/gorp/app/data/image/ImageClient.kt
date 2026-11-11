@@ -189,8 +189,8 @@ class ImageClient(
                 }
             }
             NovelAi.forget(config.baseUrl)
-            val detail = "试过的地址：${N}" + tried.joinToString("${N}") + "${N}最后一次：$last"
-            throw ImageException((keyError ?: "NovelAI 出图失败") + "${N}" + detail)
+            val detail = "试过的地址：\n" + tried.joinToString("\n") + "\n最后一次：$last"
+            throw ImageException((keyError ?: "NovelAI 出图失败") + "\n" + detail)
         }
     }
 
