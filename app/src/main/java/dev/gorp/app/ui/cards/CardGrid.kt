@@ -23,6 +23,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.background
+import dev.gorp.app.ui.theme.LabelTone
+import dev.gorp.app.ui.theme.LocalCraft
+import dev.gorp.app.ui.theme.TagPill
+import dev.gorp.app.ui.theme.TapeSpot
+import dev.gorp.app.ui.theme.softShadow
+import dev.gorp.app.ui.theme.tape
+import dev.gorp.app.ui.theme.tilt
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,8 +139,8 @@ fun CardGrid(
                 SearchBox(query, { query = it }, "搜索角色卡", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 if (tags.isNotEmpty()) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item(key = "all") { FilterChip(selected = tag == null, onClick = { tag = null }, label = { Text("全部") }, shape = CircleShape, colors = onChip()) }
-                        items(tags, key = { it }) { item -> FilterChip(selected = tag == item, onClick = { tag = if (tag == item) null else item }, label = { Text(item) }, shape = CircleShape, colors = onChip()) }
+                        item(key = "all") { FilterChip(selected = tag == null, onClick = { tag = null }, label = { Text("全部") }, shape = CircleShape, colors = tagChipColors(null)) }
+                        items(tags, key = { it }) { item -> FilterChip(selected = tag == item, onClick = { tag = if (tag == item) null else item }, label = { Text(item) }, shape = CircleShape, colors = tagChipColors(item)) }
                     }
                 }
                 if (shown.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -138,11 +148,11 @@ fun CardGrid(
                     Blank("没有匹配的角色卡", action = "清除条件", onAction = { query = ""; tag = null })
                 } else LazyVerticalGrid(
                     columns = GridCells.Adaptive(150.dp),
-                    contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(16.dp, 18.dp, 16.dp, 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    items(shown, key = { it.id }) { card -> CardTile(card, card.id in covers, model) { model.open(card.id) } }
+                    itemsIndexed(shown, key = { _, card -> card.id }) { index, card -> CardTile(card, card.id in covers, model, index) { model.open(card.id) } }
                 }
             }
         }
@@ -203,24 +213,46 @@ private fun CardSkeleton() {
 }
 
 @Composable
-private fun CardTile(card: CardEntity, hasCover: Boolean, model: CardLibraryViewModel, onClick: () -> Unit) {
+private fun CardTile(card: CardEntity, hasCover: Boolean, model: CardLibraryViewModel, index: Int, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     val tones = LocalTones.current
-    Column(Modifier.pressScale(press).clip(Radius.xs).clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)) {
+    val craft = LocalCraft.current
+    val paper = Radius.lg
+    // 一张贴在手帐上的卡：纸底、软阴影、顶上一条斜纹胶带，奇偶轻微歪放；按下缩一点。
+    Column(
+        Modifier
+            .tilt(index)
+            .pressScale(press)
+            .softShadow(paper)
+            .tape(craft.tape, TapeSpot.entries[index % TapeSpot.entries.size])
+            .clip(paper)
+            .background(tones.raised)
+            .clickable(interactionSource = press, indication = LocalIndication.current, onClick = onClick)
+            .padding(8.dp),
+    ) {
         Cover(card.id, card.name, hasCover, model, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
         Text(
             card.name,
-            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 15.sp, lineHeight = 22.sp),
+            style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 10.dp),
         )
-        // 一行小字当副标题：有作者写作者，没有就写第一个标签。目录条目总要有个第二行才立得住。
-        val sub = card.creator.ifBlank { card.tags.split(',').firstOrNull { it.isNotBlank() }?.trim().orEmpty() }
-        if (sub.isNotBlank()) {
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+        // 一行小字当副标题：有作者写作者，没有就写第一个标签（标签用柔和色块，同名同色）。
+        val firstTag = card.tags.split(',').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (card.creator.isNotBlank()) {
+            Text(card.creator, style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+        } else if (firstTag.isNotBlank()) {
+            TagPill(firstTag, craft.labelFor(firstTag), Modifier.padding(top = 3.dp))
         }
     }
+}
+
+/** 标签筛选胶囊：选中时换成该标签的柔和色，「全部」固定蜜桃；未选中是纸色描边。 */
+@Composable
+private fun tagChipColors(tag: String?) = LocalCraft.current.let { craft ->
+    val label = craft.label(if (tag == null) LabelTone.Peach else craft.labelFor(tag))
+    FilterChipDefaults.filterChipColors(selectedContainerColor = label.bg, selectedLabelColor = label.ink)
 }
 
 /**
@@ -232,7 +264,7 @@ private fun CardTile(card: CardEntity, hasCover: Boolean, model: CardLibraryView
 @Composable
 internal fun Cover(id: String, name: String, hasCover: Boolean, model: CardLibraryViewModel, modifier: Modifier) {
     val tones = LocalTones.current
-    val shape = RoundedCornerShape(3.dp)
+    val shape = RoundedCornerShape(8.dp)
     if (hasCover) {
         val wash = ColorPainter(tones.tint)
         AsyncImage(

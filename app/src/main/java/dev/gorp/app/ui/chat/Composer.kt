@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import dev.gorp.app.ui.settings.BottomSheet
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.Radius
+import dev.gorp.app.ui.theme.softShadow
 import dev.gorp.app.ui.theme.pressScale
 
 /** 工具箱里的一格。 */
@@ -100,9 +102,10 @@ internal fun Composer(
         modifier
             .padding(16.dp, 6.dp, 16.dp, 10.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(tones.page)
-            .border(1.dp, tones.rule, RoundedCornerShape(10.dp))
+            .softShadow(Radius.lg)
+            .clip(Radius.lg)
+            .background(tones.raised)
+            .border(1.dp, tones.rule, Radius.lg)
             .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
     ) {
         Box(Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 8.dp)) {
@@ -144,17 +147,17 @@ internal fun Composer(
                     .padding(start = 8.dp)
                     .size(MinTouchTarget)
                     .pressScale(sendPress, depth = 0.94f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(CircleShape)
                     .clickable(interactionSource = sendPress, indication = LocalIndication.current, enabled = enabled, onClick = if (running) onStop else onSend),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         // 禁用态：不填底色、只留一圈描边和箭头轮廓，读作「还不能发」，而不是一块空白。
                         .background(if (enabled) colors.primary else Color.Transparent)
-                        .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, RoundedCornerShape(10.dp))),
+                        .then(if (enabled) Modifier else Modifier.border(1.dp, tones.rule, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -173,7 +176,7 @@ internal fun Composer(
 @Composable
 internal fun Toolbox(tools: List<Tool>, onDismiss: () -> Unit) {
     val tones = LocalTones.current
-    BottomSheet(onDismiss = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    BottomSheet(onDismiss = onDismiss) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 28.dp),

@@ -19,7 +19,7 @@ class Appearance(context: Context) {
         Reading(
             size = prefs.getInt(READING_SIZE, Reading().size).coerceIn(Reading.MIN, Reading.MAX),
             leading = Reading.Leading.entries.firstOrNull { it.name == prefs.getString(READING_LEADING, null) } ?: Reading.Leading.NORMAL,
-            serif = prefs.getBoolean(READING_SERIF, false),
+            serif = prefs.getBoolean(READING_SERIF, true),
             collapseImages = prefs.getBoolean(READING_COLLAPSE_IMAGES, false),
         ),
     )

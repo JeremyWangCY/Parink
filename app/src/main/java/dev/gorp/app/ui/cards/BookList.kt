@@ -16,6 +16,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import dev.gorp.app.ui.theme.Radius
+import dev.gorp.app.ui.theme.LabelTone
+import dev.gorp.app.ui.theme.LocalCraft
+import dev.gorp.app.ui.theme.TagPill
+import dev.gorp.app.ui.theme.TapeSpot
+import dev.gorp.app.ui.theme.softShadow
+import dev.gorp.app.ui.theme.tape
+import dev.gorp.app.ui.theme.tilt
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -86,16 +96,15 @@ fun BookList(
             // 导入只留顶栏图标：列表底部再放一行「导入世界书」是重复入口。
             actions = { IconButton(onClick = { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Icon(Icons.Outlined.FileDownload, contentDescription = "导入世界书") } },
         )
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             item(key = "h:chat") { SectionLabel("对话", indent = 0.dp) }
             // 每个对话自己的一本：原书加对话里的改动和记录表。卡名已经显示在每一行，不按卡多走一层。
             item(key = "chat-book") {
-                Column {
-                    Row(Modifier.fillMaxWidth().clickable { picking = true }.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.padding(vertical = 6.dp).softShadow(Radius.lg).clip(Radius.lg).background(tones.raised)) {
+                    Row(Modifier.fillMaxWidth().clickable { picking = true }.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("对话世界书", style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp), modifier = Modifier.weight(1f))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = tones.faint, modifier = Modifier.size(18.dp))
                     }
-                    Hairline()
                 }
             }
             item(key = "h:books") { SectionLabel("独立世界书", count = books.size, indent = 0.dp) }
@@ -103,14 +112,13 @@ fun BookList(
             items(books, key = { it.first }) { (name, count) ->
                 val press = remember { MutableInteractionSource() }
                 Column(
-                    Modifier.pressScale(press)
+                    Modifier.padding(vertical = 6.dp).pressScale(press).softShadow(Radius.lg).clip(Radius.lg).background(tones.raised)
                         .combinedClickable(interactionSource = press, indication = LocalIndication.current, onLongClick = { deleting = name }) { open = name },
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall.serif().copy(fontSize = 17.sp, lineHeight = 24.sp), modifier = Modifier.weight(1f))
-                        Text("$count 条", style = MaterialTheme.typography.labelSmall.tabular(), color = tones.faint)
+                        TagPill("$count 条", LocalCraft.current.labelFor(name))
                     }
-                    Hairline()
                 }
             }
         }
