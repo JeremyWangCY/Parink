@@ -210,7 +210,7 @@ class NovelAiMirrorTest {
         } catch (e: ImageException) {
             val message = e.message.orEmpty()
             assertTrue(message.contains("https://mirror.test/ai/generate-image"))
-            assertTrue(message.contains("读取返回内容出错"))
+            assertTrue(message.contains("超时"))
             assertFalse(message.contains("synthetic-key"))
         }
     }

@@ -497,7 +497,7 @@ private fun Illustration(file: File, record: Record, present: Boolean, onClick: 
     // 先占位再画：还在画的转圈，没画成的给错误原文和重试；画好一张换一张。
     when (record.status) {
         Record.PENDING -> { PendingBlock("画图中"); return }
-        Record.FAILED -> { FailedBlock("这张没画成", record.error, onRetry = { onAction(ImageAction.Retry) }, onDelete = { onAction(ImageAction.Delete) }); return }
+        Record.FAILED -> { FailedBlock("这张没画成", record.error, detail = record.detail, onRetry = { onAction(ImageAction.Retry) }, onDelete = { onAction(ImageAction.Delete) }); return }
     }
     // 文件在不在由 ViewModel 读索引时一并算好（[ChatViewModel.present]），这里不碰磁盘。
     if (!present) return

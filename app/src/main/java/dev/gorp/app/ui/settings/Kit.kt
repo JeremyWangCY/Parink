@@ -1079,15 +1079,26 @@ internal fun PendingBlock(label: String, modifier: Modifier = Modifier) {
 
 /** 没做成的占位：同样大小，标题、错误原文，右下角「重试」（可选「删除」）。 */
 @Composable
-internal fun FailedBlock(title: String, error: String, onRetry: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null) {
+internal fun FailedBlock(title: String, error: String, onRetry: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null, detail: String = "") {
     val ink = MaterialTheme.colorScheme.onErrorContainer
+    var open by rememberSaveable { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(
         modifier.fillMaxWidth().heightIn(min = PlaceholderHeight).clip(Radius.lg).background(MaterialTheme.colorScheme.errorContainer).padding(RowTextPadding),
         verticalArrangement = Arrangement.Center,
     ) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = ink)
-        if (error.isNotBlank()) Text(error, style = MaterialTheme.typography.bodySmall, color = ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (error.isNotBlank()) Text(error, style = MaterialTheme.typography.bodySmall, color = ink, maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+        // 详情：失败环节、试过的每个地址和结果、等待时间、服务返回摘要；已脱敏，可一键复制。
+        if (open && detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = ink, modifier = Modifier.padding(top = 8.dp))
         Row(Modifier.align(Alignment.End)) {
+            if (detail.isNotBlank()) {
+                if (open) TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(detail))
+                    dev.gorp.app.ui.theme.Feedback.show("已复制")
+                }) { Text("复制") }
+                TextButton(onClick = { open = !open }) { Text(if (open) "收起" else "详情") }
+            }
             if (onDelete != null) TextButton(onClick = onDelete) { Text("删除") }
             TextButton(onClick = onRetry) { Text("重试") }
         }

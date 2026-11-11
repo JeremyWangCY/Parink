@@ -137,7 +137,7 @@ class ImagePlugin(
             )
             drawn++
             val size = shot.size.takeIf { style.autoSize }
-            when (val failure = paint(turn.chatId, held) { generate(setup, style, config, positive, negative, composed.captions, seed, size) }) {
+            when (val failure = paint(turn.chatId, held, style.wait, config.apiKey) { generate(setup, style, config, positive, negative, composed.captions, seed, size) }) {
                 null -> "已画好，插在第 ${shot.after} 段后。"
                 else -> "这张没画成（$failure），已在正文里标成失败，玩家可以重试。接着画下一张，或回复「完成」。"
             }
@@ -173,7 +173,7 @@ class ImagePlugin(
         }
         queued.forEach { (payload, held) ->
             turn.phase("插图 · ${payload.title.ifBlank { "${(held.block ?: 0) + 1}" }}")
-            paint(turn.chatId, held) { generate(turn.setup, style, config, held.prompt, held.negative, held.characters, style.seed.takeIf { it != 0L }) }
+            paint(turn.chatId, held, style.wait, config.apiKey) { generate(turn.setup, style, config, held.prompt, held.negative, held.characters, style.seed.takeIf { it != 0L }) }
         }
     }
 
@@ -181,7 +181,7 @@ class ImagePlugin(
      * 给占位 [held] 出图：画好填进去，返回 null；没画成把错误原文记在占位上，返回错误。
      * 停止（取消）也记成失败再往外抛，占位不会一直转圈。
      */
-    private suspend fun paint(chatId: String, held: Record, generate: suspend () -> ByteArray): String? = try {
+    private suspend fun paint(chatId: String, held: Record, wait: Int, key: String, generate: suspend () -> ByteArray): String? = try {
         val bytes = generate()
         withContext(Dispatchers.IO) { illustrations.fill(chatId, held.id, bytes) }
         null
@@ -189,9 +189,9 @@ class ImagePlugin(
         withContext(NonCancellable + Dispatchers.IO) { illustrations.fail(chatId, held.id, "停止了") }
         throw e
     } catch (e: Exception) {
-        // 占位上显示一行字，网络层的英文异常要翻过来；服务方自己的话（HTTP 4xx…）原样留着。
-        val why = Failures.human(e)
-        withContext(Dispatchers.IO) { illustrations.fail(chatId, held.id, why) }
+        // 占位上一行白话 + 可展开的详情（失败环节、试过的地址、等待时间、服务返回摘要，已脱敏）。
+        val (why, detail) = dev.gorp.app.data.image.ImageFailures.describe(e, wait, listOf(key))
+        withContext(Dispatchers.IO) { illustrations.fail(chatId, held.id, why, detail) }
         why
     }
 
@@ -201,7 +201,7 @@ class ImagePlugin(
         val config = configOf(setup)
         check(config.ready) { "先在设置的「插图」页配好插图服务" }
         val held = withContext(Dispatchers.IO) { illustrations.retry(chatId, record.id) } ?: return
-        paint(chatId, held) { generate(setup, style, config, held.prompt, held.negative, held.characters, held.seed) }
+        paint(chatId, held, style.wait, config.apiKey) { generate(setup, style, config, held.prompt, held.negative, held.characters, held.seed) }
     }
 
     /** 改提示词重画：走 [Illustrations.putVersion] 新增一个版本，不覆盖原图，位置不变。 */
@@ -226,7 +226,7 @@ class ImagePlugin(
         val original = withContext(Dispatchers.IO) { runCatching { illustrations.image(chatId, record.id).readBytes() }.getOrNull() }
             ?: throw IllegalStateException("原图不在了")
         val positive = prompt?.trim()?.ifBlank { null } ?: record.prompt
-        val bytes = imageClient.generate(
+        val bytes = imageClient.waiting(style.wait).generate(
             config, positive, record.negative, record.characters, record.seed, references(style),
             dev.gorp.app.data.image.ImageEdit(original, mask, strength),
         )
@@ -283,14 +283,14 @@ class ImagePlugin(
      * 改写只影响这一次请求，记录里的提示词不变（玩家看到的还是原来的画面描述）。
      */
     private suspend fun draw(setup: CardSetups.Setup, config: ImageConfig, prompt: String, negative: String, characters: List<Caption>, seed: Long?, style: Illustrator.Style): ByteArray = try {
-        imageClient.generate(config, prompt, negative, characters, seed, references(style))
+        imageClient.waiting(style.wait).generate(config, prompt, negative, characters, seed, references(style))
     } catch (refused: ImageRefused) {
         val full = (listOf(prompt) + characters.map { it.prompt }).filter(String::isNotBlank).joinToString("\n")
         val rewritten = agent.run(settings.resolve(storyboardOf(setup)), REWRITE, Illustrator.rewriteTask(full, config.api, refused.message.orEmpty()), emptyList(), maxCalls = 0) { reply ->
             reply.trim().removeSurrounding("```").trim().ifBlank { throw IllegalStateException("改写结果是空的") }
         }
         // 改写后人物已经并进正文，不再单独传角色栏。
-        imageClient.generate(config, rewritten, negative, emptyList(), seed)
+        imageClient.waiting(style.wait).generate(config, rewritten, negative, emptyList(), seed)
     }
 
     /** 预设里的参考图读成字节：先按参考图库的 id，旧数据按路径；读不了就跳过，不让一张参考图把整张图卡死。 */

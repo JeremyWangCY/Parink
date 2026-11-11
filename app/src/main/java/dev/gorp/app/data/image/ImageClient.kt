@@ -31,18 +31,20 @@ class ImageRefused(message: String) : ImageException(message)
  * 只返回图片字节，存哪儿、怎么显示由上层决定。
  */
 class ImageClient(
-    private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(3, TimeUnit.MINUTES).build(),
+    private val http: OkHttpClient = withWait(OkHttpClient.Builder().build(), ImageWait.DEFAULT),
     private val naiQueue: NaiQueue = NaiQueue.shared,
     /** 参考图库：编码过的 vibe 缓存在这里；null 时每次都重新编码。 */
     private val references: ImageReferences? = null,
+    /** 等服务回应的秒数（读超时），失败说明里写的就是它；换一个等待时间用 [waiting]。 */
+    private val wait: Int = ImageWait.DEFAULT,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /**
-     * NovelAI 出图专用：读超时放宽到和整次调用的上限一样（3 分钟）。镜像站排队时响应头迟迟不回，
-     * OkHttp 默认的 10 秒读超时会把正常排队的请求掐掉。共用同一个连接池和拦截器。
-     */
-    private val naiHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(3, TimeUnit.MINUTES).build() }
+    /** 按设置里的「等待时间」换一个客户端：共用连接池和拦截器，只改超时（连接 15 秒，读 [seconds] 秒）。 */
+    fun waiting(seconds: Int): ImageClient {
+        val value = ImageWait.clamp(seconds)
+        return if (value == wait) this else ImageClient(withWait(http, value), naiQueue, references, value)
+    }
 
     /**
      * 生成一张图，返回 PNG/JPEG 字节。[characters] 只有 NovelAI V4 以上分开传，其余接口拼进正向描述。
@@ -78,6 +80,13 @@ class ImageClient(
     data class Adapted(val prompt: String, val negative: String, val characters: List<Caption>, val flat: String)
 
     companion object {
+        /** 连接 15 秒；读 [wait] 秒（镜像站排队时响应头会迟迟不回）；整次调用比读多留 30 秒。 */
+        fun withWait(base: OkHttpClient, wait: Int): OkHttpClient = base.newBuilder()
+            .connectTimeout(ImageWait.CONNECT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(wait.toLong(), TimeUnit.SECONDS)
+            .callTimeout(wait + 30L, TimeUnit.SECONDS)
+            .build()
+
         private val JSON_TYPE = "application/json".toMediaType()
 
         fun adapt(api: ImageApi, prompt: String, negative: String, characters: List<Caption>): Adapted {
@@ -184,31 +193,42 @@ class ImageClient(
         val apiKey = config.apiKey.trim()
         val shaped = NovelAi.shapeBody(config.baseUrl, body)
         return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
-            val tried = mutableListOf<String>()
-            var last = ""
-            var keyError: String? = null
+            val secrets = listOf(apiKey)
+            val attempts = mutableListOf<ImageAttempt>()
+            val failures = mutableListOf<NaiTry.Next>()
             for (url in NovelAi.urlsToTry(config.baseUrl)) {
-                tried += url
-                when (val result = naiAttempt(url, shaped, apiKey, NovelAi.isOfficial(config.baseUrl))) {
+                val started = System.nanoTime()
+                val result = naiAttempt(url, shaped, apiKey, NovelAi.isOfficial(config.baseUrl))
+                val seconds = (System.nanoTime() - started) / 1e9
+                when (result) {
                     is NaiTry.Ok -> { NovelAi.remember(config.baseUrl, url); return@run result.bytes }
-                    is NaiTry.Next -> { last = result.note; result.keyError?.let { keyError = it } }
+                    is NaiTry.Next -> { attempts += ImageAttempt(url, result.note, seconds); failures += result }
+                    // 路由是对的、服务端明确拒绝：不再换地址，但同样带上这一次的经过。
+                    is NaiTry.Stop -> {
+                        attempts += ImageAttempt(url, result.note, seconds)
+                        throw ImageFailures.failure(result.kind, wait, attempts, result.code, result.server, secrets)
+                    }
                 }
             }
             NovelAi.forget(config.baseUrl)
-            val detail = "试过的地址：\n" + tried.joinToString("\n") + "\n最后一次：$last"
-            throw ImageException((keyError ?: "NovelAI 出图失败") + "\n" + detail)
+            // 全部失败：有 Key 被拒的先报它，其次限流 / 额度，否则报最后一个。
+            val order = listOf(FailKind.KEY, FailKind.LIMITED)
+            val main = order.firstNotNullOfOrNull { kind -> failures.lastOrNull { it.kind == kind } } ?: failures.last()
+            throw ImageFailures.failure(main.kind, wait, attempts, main.code, main.server, secrets)
         }
     }
 
     private sealed interface NaiTry {
         class Ok(val bytes: ByteArray) : NaiTry
-        /** 这个地址不行，换下一个；[keyError] 是 401 / 402 这类带明确原因的，全部失败时优先报它。 */
-        class Next(val note: String, val keyError: String? = null) : NaiTry
+        /** 这个地址不行，换下一个；[note] 是一句话结果（进详情），[server] 是服务返回的原文。 */
+        class Next(val kind: FailKind, val note: String, val code: Int? = null, val server: String = "") : NaiTry
+        /** 路由对了、服务端明确拒绝（200 里带错误原因）：到此为止。 */
+        class Stop(val kind: FailKind, val note: String, val code: Int? = null, val server: String = "") : NaiTry
     }
 
     /**
-     * 向一个候选地址发一次。网络错误、非 2xx、200 却是网页都算「换下一个」；429 交给排队处理；
-     * 200 的 JSON 里带了错误原因（路由是对的、服务端拒绝）直接报错，不再换地址。
+     * 向一个候选地址发一次。网络错误（连接 / 超时）、非 2xx、200 却是网页都算「换下一个」；429 交给排队处理；
+     * 200 的 JSON 里带了错误原因（路由是对的、服务端拒绝）直接停。
      */
     private fun naiAttempt(url: String, body: JsonObject, apiKey: String, official: Boolean): NaiTry {
         val request = Request.Builder().url(url)
@@ -216,25 +236,31 @@ class ImageClient(
             .apply { if (!official) header("Accept", "*/*") }
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        val response = try { naiHttp.newCall(request).execute() } catch (e: IOException) { return NaiTry.Next("网络错误：${e.message ?: e.javaClass.simpleName}") }
+        val response = try { http.newCall(request).execute() } catch (e: IOException) { return netFailure(e, "") }
         return response.use {
-            // 响应头回来后读返回内容也会超时 / 断开：同样算「换下一个」，不能直接抛出去（界面上就只剩一句笼统的「等太久没有回应」，看不到试过哪些地址）。
-            val bytes = try { it.body?.bytes() ?: ByteArray(0) } catch (e: IOException) {
-                return@use NaiTry.Next("读取返回内容出错：${e.message ?: e.javaClass.simpleName}")
-            }
+            // 响应头回来后读返回内容也会超时 / 断开：同样算「换下一个」，不能直接抛出去。
+            val bytes = try { it.body?.bytes() ?: ByteArray(0) } catch (e: IOException) { return@use netFailure(e, "读返回内容时") }
+            val text = String(bytes)
             when {
                 it.code == 429 -> throw NaiRateLimited(NovelAi.retryAfter(it.header("Retry-After")))
                 !it.isSuccessful -> {
-                    val note = NovelAi.error(it.code, String(bytes))
-                    NaiTry.Next(note.take(200), note.takeIf { _ -> it.code == 401 || it.code == 402 }?.take(200))
+                    val kind = when (it.code) { 401, 403 -> FailKind.KEY; 402 -> FailKind.LIMITED; else -> FailKind.HTTP }
+                    NaiTry.Next(kind, "HTTP ${it.code}", it.code, text)
                 }
                 else -> when (val reply = ImageFormats.decodeNaiReply(bytes, it.header("Content-Type"))) {
                     is ImageFormats.NaiReply.Image -> NaiTry.Ok(reply.bytes)
-                    ImageFormats.NaiReply.Html -> NaiTry.Next("HTTP ${it.code}：接口返回了网页，检查地址 / 路径")
-                    is ImageFormats.NaiReply.Failure -> throw ImageException("NovelAI：" + reply.message)
+                    ImageFormats.NaiReply.Html -> NaiTry.Next(FailKind.HTML, "HTTP ${it.code}：返回了网页", it.code, text)
+                    is ImageFormats.NaiReply.Failure -> NaiTry.Stop(FailKind.UNKNOWN, "HTTP ${it.code}：" + reply.message.take(80), it.code, reply.message)
                 }
             }
         }
+    }
+
+    /** 网络层失败（连不上 / 超时）归类，并记下一句结果。 */
+    private fun netFailure(e: IOException, phase: String): NaiTry.Next {
+        val kind = ImageFailures.kindOf(e)
+        val what = if (kind == FailKind.TIMEOUT) "超时（${wait} 秒没有回应）" else "网络错误：${e.message ?: e.javaClass.simpleName}"
+        return NaiTry.Next(kind, phase + what)
     }
 
     /** gpt-image / DALL·E 2 的编辑接口：multipart 传底图，带遮罩时只改透明处（遮罩由 [openAiMask] 翻成 OpenAI 的约定）。 */

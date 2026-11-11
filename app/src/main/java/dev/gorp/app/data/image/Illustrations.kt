@@ -46,6 +46,8 @@ data class Record(
     val status: String = "",
     /** 没画成时的错误原文。 */
     val error: String = "",
+    /** 没画成时的完整经过（失败环节、试过的地址、等待时间、服务返回摘要），已脱敏、可复制；旧数据为空。 */
+    val detail: String = "",
 ) {
     /** 画好了、有 PNG 的：图库、额度、导出只认这些。 */
     val done get() = status.isEmpty()
@@ -137,7 +139,7 @@ class Illustrations(private val root: File) {
         val all = list(chatId)
         val target = all.firstOrNull { it.id == id && it.status == Record.FAILED } ?: return@locked null
         drawing += id
-        val held = target.copy(status = Record.PENDING, error = "")
+        val held = target.copy(status = Record.PENDING, error = "", detail = "")
         write(chatId, all.map { if (it.id == id) held else it })
         return@locked held
     }
@@ -149,17 +151,17 @@ class Illustrations(private val root: File) {
         val target = all.firstOrNull { it.id == id } ?: return@locked null
         dir(chatId).mkdirs()
         image(chatId, id).writeBytes(bytes)
-        val saved = update(target).copy(id = id, status = "", error = "", createdAt = System.currentTimeMillis())
+        val saved = update(target).copy(id = id, status = "", error = "", detail = "", createdAt = System.currentTimeMillis())
         write(chatId, all.map { if (it.id == id) saved else it })
         return@locked saved
     }
 
     /** 占位没画成：记下错误原文，正文里显示失败和重试。 */
-    fun fail(chatId: String, id: String, error: String) = locked(chatId) {
+    fun fail(chatId: String, id: String, error: String, detail: String = "") = locked(chatId) {
         drawing -= id
         val all = list(chatId)
         if (all.none { it.id == id }) return@locked
-        write(chatId, all.map { if (it.id == id) it.copy(status = Record.FAILED, error = error) else it })
+        write(chatId, all.map { if (it.id == id) it.copy(status = Record.FAILED, error = error, detail = detail) else it })
     }
 
     /** 只认选中版本：正文渲染、小说导出、按楼 / 按楼层查询统一走它。 */

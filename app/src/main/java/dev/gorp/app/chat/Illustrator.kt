@@ -54,6 +54,8 @@ object Illustrator {
         val seed: Long = 0,
         /** 上一张画完后至少等几秒才开下一张，0 不等。 */
         val interval: Int = 0,
+        /** 等生图服务回应的秒数（读超时）；镜像站排队时可能要等几分钟。 */
+        val wait: Int = dev.gorp.app.data.image.ImageWait.DEFAULT,
         /** 步数、CFG（NovelAI 叫 Prompt Guidance）、采样器：0 / 空就是后端默认。 */
         val steps: Int = 0,
         val cfg: Double = 0.0,

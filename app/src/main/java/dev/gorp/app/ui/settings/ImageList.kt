@@ -293,6 +293,7 @@ internal fun PaintingSettings(
             ValueRow("每楼张数", draft.shots, (1..Illustrator.MAX_SHOTS).map { it to "$it 张" }) { draft = draft.copy(shots = it) }
             ValueRow("分镜模型", draft.storyboardId, listOf<Pair<String?, String>>(null to "同正文") + chats.map { it.id to it.label }) { draft = draft.copy(storyboardId = it) }
             ValueRow("间隔", draft.interval, listOf(0 to "不等") + listOf(5, 10, 20, 30, 60).map { it to "$it 秒" }) { draft = draft.copy(interval = it) }
+            ValueRow("等待时间", draft.wait, dev.gorp.app.data.image.ImageWait.CHOICES.map { it to "$it 秒" }) { draft = draft.copy(wait = it) }
             NavRow("种子", if (draft.seed == 0L) "随机" else "${draft.seed}") { seeding = true }
         }
         // 参数按生图模型的后端来：SD、ComfyUI、NovelAI 要步数、CFG 和采样器，NovelAI 还多质量词和负面预设；
