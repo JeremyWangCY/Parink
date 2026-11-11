@@ -123,6 +123,7 @@ object Stages {
         buildString {
             append("【表格规则】\n").append(Sheets.rules(sheets, data))
             sheets.firstOrNull { DiceTables.kindOf(it) == DiceTables.Kind.CHECK }?.let { append("\n\n").append(Checks.rules(it, checks)) }
+            if (recap.isNotEmpty()) append("\n\n【定期更新的表】").append(recap.joinToString("、") { it.name }).append("：这一轮攒够了层数，要按它们各自的规则把【这一段剧情】写进去（纪要类的表追加一行，概括起因经过结果、关系和状态变化、未决的伏笔）；其余表照常只依据新正文。")
             append("\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。")
         },
         context, null,
@@ -133,6 +134,7 @@ object Stages {
             // 变量和记录表常常是同一份状态的两份投影（体力既在变量里又在状态表里）：不看变量就只能从表里猜，两边容易对不上。
             stat?.takeIf { it.isNotEmpty() }?.let { append("\n\n【当前变量】\n").append(Mvu.withoutMeta(it)) }
             append("\n\n【新正文】\n").append(story.trim())
+            span?.takeIf(String::isNotBlank)?.let { append("\n\n【这一段剧情（定期更新的表依据它写）】\n").append(it.trim()) }
             feedback?.let { append("\n\n【上一次提交有误】\n").append(it).append("\n只重新提交出错的语句（已成功的不要重复）。") }
         },
     )

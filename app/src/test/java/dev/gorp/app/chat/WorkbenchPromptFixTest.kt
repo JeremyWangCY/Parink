@@ -48,7 +48,8 @@ class WorkbenchPromptFixTest {
     @Test fun guidanceIsCheckedItemByItem() {
         fun parse(json: String) = Workbench.guidance(Workbench.parseJson(json))
         val ok = parse("""{"plan":"盯主线","write":"人称用{{person}}，正文包在 <content> 里","update":"记好感","summary":"记伏笔","review":"别写崩口癖"}""")
-        assertEquals("记伏笔", ok.summary)
+        assertEquals("别写崩口癖", ok.review)
+        assertEquals("", ok.summary) // 总结段已取消，旧 JSON 里的 summary 被忽略
         val missing = assertThrows(IllegalArgumentException::class.java) { parse("""{"plan":"盯主线","write":"<content>"}""") }.message!!
         assertTrue(missing, "缺 update" in missing && "缺 review" in missing)
         val long = assertThrows(IllegalArgumentException::class.java) {
@@ -66,7 +67,7 @@ class WorkbenchPromptFixTest {
     @Test fun guideTaskTellsTheNewLimitsAndPerson() {
         val card = CharacterCard.from(Json.parseToJsonElement("""{"spec":"chara_card_v2","data":{"name":"合成","first_mes":"开场"}}""").jsonObject)
         val task = Workbench.guideTask(card, null, listOf(Checks.prepare(Sheet("检定建议表", ddl("suggest", "text", "dice", rows = 6)))), checks = true)
-        assertTrue(task, "plan、write 各 80-600 字" in task && "update、summary、review 各 80-300 字" in task)
+        assertTrue(task, "plan、write 各 80-600 字" in task && "update、review 各 80-300 字" in task)
         assertTrue(task, PresetTune.PERSON_MACRO in task && "文风已经由预设调整选好" in task)
         assertTrue(task, Checks.RULES_HEAD in task)
     }
