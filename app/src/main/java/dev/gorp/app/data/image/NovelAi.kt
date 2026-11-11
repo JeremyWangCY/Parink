@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** NovelAI 回了 429：[retryAfterMs] 是 Retry-After 头换成的毫秒，没给就是 null。只在排队里用，不会直接落到占位上。 */
 class NaiRateLimited(val retryAfterMs: Long?) : ImageException("NovelAI 请求太频繁（429）")
 
-/** NovelAI 账户相关的纯函数：错误提示、Anlas 解析、账户接口地址。 */
+/** NovelAI 账户相关的纯函数：错误提示、Anlas 解析、账户接口地址、镜像站的地址候选和请求体。 */
 object NovelAi {
     const val DEFAULT_INTERVAL = 3
     const val MAX_INTERVAL = 60
@@ -35,6 +35,45 @@ object NovelAi {
         429 -> RATE_LIMITED
         else -> "HTTP $code：" + text.replace(Regex("\\s+"), " ").take(300)
     }
+
+    /** 官方域名（novelai.net 及子域）：请求体和请求头保持官方写法；其余当镜像 / 反代站。 */
+    fun isOfficial(baseUrl: String): Boolean {
+        val host = baseUrl.trim().substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+        return host == "novelai.net" || host.endsWith(".novelai.net")
+    }
+
+    /**
+     * 出图地址的候选，按尝试顺序。已经写到 generate-image 的只用原样；
+     * 否则先「根地址 + /ai/generate-image」，再「原样地址」（有些镜像站把整条路径当地址填）。纯函数，不读缓存。
+     */
+    fun candidateUrls(baseUrl: String): List<String> {
+        val base = baseUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return emptyList()
+        if (base.contains("generate-image", ignoreCase = true)) return listOf(base)
+        return listOf("$base/ai/generate-image", base)
+    }
+
+    private val worked = ConcurrentHashMap<String, String>()
+
+    private fun cacheKey(baseUrl: String) = baseUrl.trim().trimEnd('/')
+
+    /**
+     * 这次实际要试的地址：官方域名只用标准路径（行为不变）；镜像站把上次成功的候选排最前。
+     */
+    fun urlsToTry(baseUrl: String): List<String> {
+        val all = candidateUrls(baseUrl)
+        if (isOfficial(baseUrl)) return all.take(1)
+        val hit = worked[cacheKey(baseUrl)]?.takeIf { it in all } ?: return all
+        return listOf(hit) + all.filterNot { it == hit }
+    }
+
+    fun remember(baseUrl: String, url: String) { worked[cacheKey(baseUrl)] = url }
+
+    fun forget(baseUrl: String) { worked.remove(cacheKey(baseUrl)) }
+
+    /** 镜像站的请求体：顶层补 use_new_shared_trial；官方域名原样。 */
+    fun shapeBody(baseUrl: String, body: JsonObject): JsonObject =
+        if (isOfficial(baseUrl)) body else JsonObject(body + ("use_new_shared_trial" to JsonPrimitive(true)))
 
     /** 两张图之间留多少毫秒：设置里填的秒数，0 / 负数用默认，封顶 [MAX_INTERVAL]。 */
     fun gapMs(seconds: Int): Long = (if (seconds <= 0) DEFAULT_INTERVAL else seconds.coerceAtMost(MAX_INTERVAL)) * 1000L

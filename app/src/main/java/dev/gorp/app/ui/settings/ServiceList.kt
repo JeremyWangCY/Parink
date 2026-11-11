@@ -309,7 +309,7 @@ private fun ModelEditor(
                     }
                 }
                 if (!existing) Field("连接名称", connection.name, { connection = connection.copy(name = it) }, placeholder = vendor.label)
-                Field("地址", connection.baseUrl, { connection = connection.copy(baseUrl = it) }, KeyboardType.Uri)
+                Field("地址", connection.baseUrl, { connection = connection.copy(baseUrl = it) }, KeyboardType.Uri, placeholder = if (vendor.image == ImageApi.NOVELAI) "根地址或完整地址" else null)
                 FilledField(
                     value = connection.apiKey,
                     onValueChange = { connection = connection.copy(apiKey = it.trim()) },

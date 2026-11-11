@@ -176,17 +176,54 @@ class ImageClient(
         val prepared = if (refs.isEmpty()) refs else naiRefs(config, refs)
         val body = ImageFormats.novelAiBody(config.model, prompt, negative, width, height, seed ?: ImageOptions.seed(), characters, config.tuning, prepared, naiEdit)
         val apiKey = config.apiKey.trim()
-        val request = Request.Builder()
-            .url("${config.baseUrl.trimEnd('/')}/ai/generate-image")
+        val shaped = NovelAi.shapeBody(config.baseUrl, body)
+        return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
+            val tried = mutableListOf<String>()
+            var last = ""
+            var keyError: String? = null
+            for (url in NovelAi.urlsToTry(config.baseUrl)) {
+                tried += url
+                when (val result = naiAttempt(url, shaped, apiKey, NovelAi.isOfficial(config.baseUrl))) {
+                    is NaiTry.Ok -> { NovelAi.remember(config.baseUrl, url); return@run result.bytes }
+                    is NaiTry.Next -> { last = result.note; result.keyError?.let { keyError = it } }
+                }
+            }
+            NovelAi.forget(config.baseUrl)
+            val detail = "试过的地址：${N}" + tried.joinToString("${N}") + "${N}最后一次：$last"
+            throw ImageException((keyError ?: "NovelAI 出图失败") + "${N}" + detail)
+        }
+    }
+
+    private sealed interface NaiTry {
+        class Ok(val bytes: ByteArray) : NaiTry
+        /** 这个地址不行，换下一个；[keyError] 是 401 / 402 这类带明确原因的，全部失败时优先报它。 */
+        class Next(val note: String, val keyError: String? = null) : NaiTry
+    }
+
+    /**
+     * 向一个候选地址发一次。网络错误、非 2xx、200 却是网页都算「换下一个」；429 交给排队处理；
+     * 200 的 JSON 里带了错误原因（路由是对的、服务端拒绝）直接报错，不再换地址。
+     */
+    private fun naiAttempt(url: String, body: JsonObject, apiKey: String, official: Boolean): NaiTry {
+        val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $apiKey")
+            .apply { if (!official) header("Accept", "*/*") }
             .post(body.toString().toRequestBody(JSON_TYPE))
             .build()
-        return naiQueue.run(NovelAi.laneKey(config.baseUrl, apiKey), NovelAi.gapMs(config.tuning.interval)) {
-            http.newCall(request).execute().use { response ->
-                val bytes = response.body?.bytes() ?: ByteArray(0)
-                if (response.code == 429) throw NaiRateLimited(NovelAi.retryAfter(response.header("Retry-After")))
-                if (!response.isSuccessful) throw ImageException(NovelAi.error(response.code, String(bytes)))
-                ImageFormats.unzipImage(bytes) ?: throw ImageException("NovelAI 返回的压缩包里没有图片")
+        val response = try { http.newCall(request).execute() } catch (e: IOException) { return NaiTry.Next("网络错误：${e.message ?: e.javaClass.simpleName}") }
+        return response.use {
+            val bytes = it.body?.bytes() ?: ByteArray(0)
+            when {
+                it.code == 429 -> throw NaiRateLimited(NovelAi.retryAfter(it.header("Retry-After")))
+                !it.isSuccessful -> {
+                    val note = NovelAi.error(it.code, String(bytes))
+                    NaiTry.Next(note.take(200), note.takeIf { _ -> it.code == 401 || it.code == 402 }?.take(200))
+                }
+                else -> when (val reply = ImageFormats.decodeNaiReply(bytes, it.header("Content-Type"))) {
+                    is ImageFormats.NaiReply.Image -> NaiTry.Ok(reply.bytes)
+                    ImageFormats.NaiReply.Html -> NaiTry.Next("HTTP ${it.code}：接口返回了网页，检查地址 / 路径")
+                    is ImageFormats.NaiReply.Failure -> throw ImageException("NovelAI：" + reply.message)
+                }
             }
         }
     }

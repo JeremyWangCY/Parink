@@ -436,6 +436,58 @@ object ImageFormats {
         }
     }
 
+    /** NovelAI 返回体的识别结果：图、网页（路由没匹配，该换下一个地址）、或能读出原因的失败。 */
+    sealed interface NaiReply {
+        class Image(val bytes: ByteArray) : NaiReply
+        object Html : NaiReply
+        class Failure(val message: String) : NaiReply
+    }
+
+    private val naiJson = Json { ignoreUnknownKeys = true }
+    private val BASE64_TEXT = Regex("^[A-Za-z0-9+/=_\\s-]+$")
+
+    /**
+     * 放宽的返回体识别，依次：网页 → 图片二进制 → zip 二进制 → 文本 base64（zip 或图）→ data:image URI → JSON（images[0] / image，
+     * 或 error / message / detail 当作错误原因）→ 纯 base64。认不出的给一句带前几个字符的说明，不再统一说「压缩包里没有图片」。
+     */
+    fun decodeNaiReply(bytes: ByteArray, contentType: String? = null, depth: Int = 0): NaiReply {
+        if (bytes.isEmpty()) return NaiReply.Failure("接口返回了空内容")
+        val head = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8).trimStart()
+        val htmlType = contentType?.contains("text/html", ignoreCase = true) == true
+        if (htmlType || head.startsWith("<!doctype html", ignoreCase = true) || head.startsWith("<html", ignoreCase = true)) return NaiReply.Html
+        if (isImage(bytes)) return NaiReply.Image(bytes)
+        if (bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
+            return unzipImage(bytes)?.let { NaiReply.Image(it) } ?: NaiReply.Failure("返回的压缩包里没有图片")
+        }
+        val text = String(bytes, Charsets.UTF_8).trim()
+        if (depth < 2) {
+            if (text.startsWith("data:image", ignoreCase = true) && ',' in text) return fromBase64(text.substringAfter(','), depth)
+            if (text.startsWith("{") || text.startsWith("[")) return fromJson(text, depth)
+            if (text.length > 100 && BASE64_TEXT.matches(text)) return fromBase64(text, depth)
+        }
+        return NaiReply.Failure("无法识别接口返回的内容：" + text.replace(Regex("\\s+"), " ").take(120))
+    }
+
+    private fun fromBase64(text: String, depth: Int): NaiReply {
+        val raw = runCatching { java.util.Base64.getMimeDecoder().decode(text.replace('-', '+').replace('_', '/')) }.getOrNull()
+            ?: return NaiReply.Failure("返回的 base64 解不开")
+        return decodeNaiReply(raw, null, depth + 1)
+    }
+
+    private fun fromJson(text: String, depth: Int): NaiReply {
+        val root = runCatching { naiJson.parseToJsonElement(text) }.getOrNull() ?: return NaiReply.Failure("返回的 JSON 解析失败：" + text.take(120))
+        val obj = (root as? JsonObject) ?: (root as? JsonArray)?.firstOrNull() as? JsonObject
+        fun str(e: JsonElement?): String? = (e as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val image = str((obj?.get("images") as? JsonArray)?.firstOrNull()) ?: str(obj?.get("image"))
+            ?: str(((obj?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject)?.let { it["b64_json"] ?: it["image"] })
+        if (image != null) return fromBase64(image.substringAfter(',', image), depth)
+        val reason = listOf("error", "message", "detail").firstNotNullOfOrNull { key ->
+            val v = obj?.get(key)
+            str(v) ?: ((v as? JsonObject)?.get("message"))?.let(::str)
+        }
+        return NaiReply.Failure(reason ?: "返回的 JSON 里没有图片：" + text.take(120))
+    }
+
     /** generateContent 返回里第一段 inlineData 的 base64。 */
     fun geminiImage(response: JsonElement): String? =
         ((response as? JsonObject)?.get("candidates") as? JsonArray).orEmpty().asSequence()
