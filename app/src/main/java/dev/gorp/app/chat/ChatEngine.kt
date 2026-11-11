@@ -1814,9 +1814,7 @@ class ChatEngine(
          */
         /** 填表阶段的本卡要求：工作台的「填表」段，加上旧版「总结」段（纪要现在归填表写，旧的要求并进来，不丢）。 */
         fun updateGuide(update: String?, legacySummary: String?): String? =
-            listOfNotNull(update, legacySummary).filter(String::isNotBlank).joinToString("
-
-").ifBlank { null }
+            listOfNotNull(update, legacySummary).filter(String::isNotBlank).joinToString("\n\n").ifBlank { null }
 
         fun periodicDue(round: Int, window: Int, empty: Boolean): Boolean {
             val every = window.coerceAtLeast(1)
