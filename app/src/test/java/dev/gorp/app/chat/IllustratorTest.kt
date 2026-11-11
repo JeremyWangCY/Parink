@@ -177,10 +177,8 @@ class IllustratorTest {
             entries = listOf(skill), guidance = "本卡主角总是戴红围巾。",
         )
         assertTrue(task.contains("【插图 Skill】"))
-        assertTrue(task.contains("【合成镜头】
-最多 4 张，只画关键帧。"))
-        assertTrue(task.contains("【本卡指引】
-本卡主角总是戴红围巾。"))
+        assertTrue(task.contains("【合成镜头】\n最多 4 张，只画关键帧。"))
+        assertTrue(task.contains("【本卡指引】\n本卡主角总是戴红围巾。"))
         // 挑镜头交给 Skill：内置默认那句不再出现。
         assertFalse(task.contains("1~4 个瞬间"))
         // draw_image 的参数说明（after / characters）始终在。
