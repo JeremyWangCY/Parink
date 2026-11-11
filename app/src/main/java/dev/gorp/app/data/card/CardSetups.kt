@@ -67,7 +67,7 @@ class CardSetups(private val root: File) {
         /** 正文评审：打分，并就地改掉硬伤、语病、AI 味，统一标签（只输出改动）。默认开：这是比照搬 ST 好的地方。 */
         val review: Stage = Stage(),
         /** 插图 agent：模型（null 跟预设里的分镜模型，再跟正文）、Skill、本卡指引。 */
-        val image: Stage = Stage(),
+        val imageStage: Stage = Stage(),
         /** 发几轮原文；更早的用总结和表格代替。每攒够这么多轮也总结一次。 */
         val window: Int = DEFAULT_WINDOW,
         /** 有工作台改造结果时是否使用。 */
@@ -183,7 +183,7 @@ class CardSetups(private val root: File) {
             out.getValue(StagePresets.PLAN) += setup.plan.skills
             out.getValue(StagePresets.UPDATE) += setup.update.skills
             out.getValue(StagePresets.SUMMARY) += setup.summary.skills
-            out.getValue(StagePresets.IMAGE) += setup.image.skills
+            out.getValue(StagePresets.IMAGE) += setup.imageStage.skills
         }
         return out
     }
@@ -200,7 +200,7 @@ class CardSetups(private val root: File) {
             val used = dev.gorp.app.chat.Illustrator.Styles.resolve(setup.imageStyle, styles).name
             if (used !in names) return@forEach
             val skill = StagePresets.storyboardName(used)
-            if (skill !in setup.image.skills) put(id, setup.copy(image = setup.image.copy(skills = setup.image.skills + skill)))
+            if (skill !in setup.imageStage.skills) put(id, setup.copy(image = setup.image.copy(skills = setup.imageStage.skills + skill)))
         }
     }
 

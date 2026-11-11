@@ -75,7 +75,7 @@ class ImagePlugin(
     }
 
     /** 写提示词的分镜模型：预设里选过就用，没选跟卡里正文的模型。 */
-    private fun storyboardOf(setup: CardSetups.Setup): String? = styleOf(setup).storyboardId ?: setup.image.model ?: setup.write.model
+    private fun storyboardOf(setup: CardSetups.Setup): String? = styleOf(setup).storyboardId ?: setup.imageStage.model ?: setup.write.model
 
     override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
         if (!turn.setup.image || !configOf(turn.setup).ready) return
@@ -146,8 +146,8 @@ class ImagePlugin(
         val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user).stable
         val task = Illustrator.agentTask(
             turn.card.name, context, paragraphs, user, config.api, style, null,
-            entries = skills?.enabled(dev.gorp.app.data.story.StagePresets.IMAGE, setup.image).orEmpty(),
-            guidance = guideOf(turn.cardId)?.takeIf { dev.gorp.app.data.story.StagePresets.cardOn(setup.image) },
+            entries = skills?.enabled(dev.gorp.app.data.story.StagePresets.IMAGE, setup.imageStage).orEmpty(),
+            guidance = guideOf(turn.cardId)?.takeIf { dev.gorp.app.data.story.StagePresets.cardOn(setup.imageStage) },
         )
         agent.run(settings.resolve(storyboardOf(setup)), SYSTEM, task, listOf(draw), maxCalls = limit + 2) { it }
     }

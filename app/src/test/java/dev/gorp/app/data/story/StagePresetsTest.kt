@@ -128,10 +128,10 @@ class StagePresetsTest {
         assertEquals(listOf("写实"), cleared.map { it.name })
         val entry = store.get(StagePresets.IMAGE, "分镜·写实")!!
         assertEquals("合成分镜规则 {{count}}", entry.body)
-        assertEquals(listOf("分镜·写实"), setups.get("a").image.skills)
-        assertTrue(setups.get("b").image.skills.isEmpty())
+        assertEquals(listOf("分镜·写实"), setups.get("a").imageStage.skills)
+        assertTrue(setups.get("b").imageStage.skills.isEmpty())
         // 没选预设的卡用内置默认，不是「写实」。
-        assertTrue(setups.get("c").image.skills.isEmpty())
+        assertTrue(setups.get("c").imageStage.skills.isEmpty())
         // 只跑一次；用户之后改了 / 删了条目不会被复活。
         store.delete(StagePresets.IMAGE, "分镜·写实")
         assertTrue(store.migrateStoryboards(styles, setups).isEmpty())
@@ -143,7 +143,7 @@ class StagePresetsTest {
         val dir = temp.newFolder("setups")
         File(dir, "old.json").writeText("""{"write":{"model":"m"}}""")
         val setup = CardSetups(dir).get("old")
-        assertEquals(CardSetups.Stage(), setup.image)
+        assertEquals(CardSetups.Stage(), setup.imageStage)
         assertEquals("m", setup.write.model)
     }
 }
