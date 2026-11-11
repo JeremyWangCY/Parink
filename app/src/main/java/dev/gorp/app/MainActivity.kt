@@ -20,7 +20,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appearance = (application as GoRPApp).appearance
             val mode by appearance.mode.collectAsState()
-            val dynamic by appearance.dynamic.collectAsState()
             val reading by appearance.reading.collectAsState()
             val dark = when (mode) {
                 Appearance.Mode.SYSTEM -> isSystemInDarkTheme()
@@ -41,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides configuration) {
-            GoRPTheme(dark = dark, dynamic = dynamic, reading = reading) {
+            GoRPTheme(dark = dark, reading = reading) {
                 // 路由、宽窄排版都在 GoRPRoot；这里只管主题和系统栏。宿主 insets 传下去给全屏弹窗兜底用。
                 ProvideHostInsets { GoRPRoot() }
             }

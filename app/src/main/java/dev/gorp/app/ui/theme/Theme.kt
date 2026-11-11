@@ -1,6 +1,5 @@
 package dev.gorp.app.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,8 +8,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -276,39 +272,17 @@ fun chartHues(): List<Color> {
 }
 
 /**
- * [dynamic] 时用壁纸取色（Android 12 起），只替换面与强调色，语义色（绿 / 琥珀 / 红）保持固定；
+ * 配色固定：亮色是手札纸面，暗色是台灯夜读；不取壁纸色。
  * [reading] 是正文字号 / 行距 / 字族，由外观设置提供，正文组件从 [LocalReading] 取。
  */
 @Composable
 fun GoRPTheme(
     dark: Boolean = isSystemInDarkTheme(),
-    dynamic: Boolean = false,
     reading: Reading = Reading(),
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val wallpaper = dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val scheme = when {
-        wallpaper && dark -> dynamicDarkColorScheme(context)
-        wallpaper -> dynamicLightColorScheme(context)
-        dark -> DarkScheme
-        else -> LightScheme
-    }
-    val tones = if (!wallpaper) {
-        if (dark) DarkTones else LightTones
-    } else {
-        Tones(
-            page = scheme.surface,
-            raised = scheme.surfaceContainer,
-            rule = scheme.outlineVariant,
-            faint = scheme.onSurfaceVariant,
-            tint = scheme.primaryContainer,
-            good = if (dark) Hue.GoodDark else Hue.Good,
-            warm = if (dark) Hue.WarmDark else Hue.Warm,
-            accent = if (dark) Hue.AccentDark else Hue.Accent,
-            onAccent = if (dark) Hue.OnAccentDark else Hue.OnAccent,
-        )
-    }
+    val scheme = if (dark) DarkScheme else LightScheme
+    val tones = if (dark) DarkTones else LightTones
     CompositionLocalProvider(LocalTones provides tones, LocalCraft provides if (dark) DarkCraft else LightCraft, LocalReading provides reading) {
         MaterialTheme(
             colorScheme = scheme,

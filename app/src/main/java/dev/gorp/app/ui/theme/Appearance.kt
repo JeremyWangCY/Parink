@@ -4,15 +4,17 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** 外观：深浅色跟随系统或固定；Android 12 起可以跟随壁纸取色。 */
+/** 外观：深浅色跟随系统或固定。配色固定是手札（亮色 / 台灯夜读），不取壁纸色。 */
 class Appearance(context: Context) {
     enum class Mode(val label: String) { SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色") }
 
     private val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    init {
+        // 旧版本存过「壁纸取色」开关：功能已删除，清掉遗留字段（读不到也不会出错）。
+        if (prefs.contains("theme_dynamic")) prefs.edit().remove("theme_dynamic").apply()
+    }
     private val modeState = MutableStateFlow(Mode.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: Mode.SYSTEM)
-    private val dynamicState = MutableStateFlow(prefs.getBoolean(DYNAMIC, false))
     val mode: StateFlow<Mode> = modeState
-    val dynamic: StateFlow<Boolean> = dynamicState
 
     /** 正文排版：字号 / 行距 / 衬线。存同一份 ui 首选项，改完立刻作用于所有对话。 */
     private val readingState = MutableStateFlow(
@@ -30,11 +32,6 @@ class Appearance(context: Context) {
         modeState.value = value
     }
 
-    fun setDynamic(value: Boolean) {
-        prefs.edit().putBoolean(DYNAMIC, value).apply()
-        dynamicState.value = value
-    }
-
     fun setReading(value: Reading) {
         val next = value.copy(size = value.size.coerceIn(Reading.MIN, Reading.MAX))
         prefs.edit()
@@ -48,7 +45,6 @@ class Appearance(context: Context) {
 
     private companion object {
         const val MODE = "theme_mode"
-        const val DYNAMIC = "theme_dynamic"
         const val READING_SIZE = "reading_size"
         const val READING_LEADING = "reading_leading"
         const val READING_SERIF = "reading_serif"

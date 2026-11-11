@@ -56,6 +56,12 @@ class DesignRulesTest {
         assertTrue("不用全大写做强调：$caps", caps.isEmpty())
     }
 
+    @Test fun noWallpaperColors() {
+        // 「壁纸取色」已删除：主题固定手札配色。
+        val bad = offenders(Regex("""dynamicLightColorScheme|dynamicDarkColorScheme|setDynamic|appearance\.dynamic"""))
+        assertTrue("不再取壁纸色：$bad", bad.isEmpty())
+    }
+
     @Test fun noBlurNoGlowAndOneShadowExit() {
         val blur = offenders(Regex("""\.blur\(|RenderEffect|BlurEffect"""))
         assertTrue("不用模糊 / 毛玻璃：$blur", blur.isEmpty())
