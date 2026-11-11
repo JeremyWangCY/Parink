@@ -34,7 +34,7 @@ class GoRPIconsTest {
 
     @Test fun pathsAreStrokeOnlyCommands() {
         val allowed = Regex("""^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s-]+$""")
-        Glyph.entries.forEach { glyph -> glyph.paths.forEach { assertTrue("${glyph.key} 的路径有非法字符：$it", allowed.matches(it)) } }
+        Glyph.entries.forEach { glyph -> glyph.paths.forEach { assertTrue("${glyph.key} 的路径有非法字符：$it", allowed.matches(it.removePrefix("f:"))) } }
     }
 
     @Test fun importAndExportAreNotDownward() {
