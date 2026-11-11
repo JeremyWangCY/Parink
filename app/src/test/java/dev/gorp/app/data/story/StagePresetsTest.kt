@@ -101,4 +101,49 @@ class StagePresetsTest {
         StagePresets(root).migrate(setups)
         assertFalse(File(root, "write/收尾留钩.json.bak").exists())
     }
+
+    @Test
+    fun imageStageHasBuiltInPickAndCanBeSwitchedOff() {
+        val store = StagePresets(temp.newFolder("skills"))
+        assertTrue(StagePresets.IMAGE in StagePresets.STAGES)
+        assertTrue(store.isBuiltin(StagePresets.IMAGE, "挑镜头"))
+        assertEquals(listOf("挑镜头"), store.enabled(StagePresets.IMAGE, CardSetups.Stage()).map { it.name })
+        // 关掉内置后没有条目，agent task 回到内置默认文案。
+        assertTrue(store.enabled(StagePresets.IMAGE, CardSetups.Stage(off = listOf("挑镜头"))).isEmpty())
+    }
+
+    @Test
+    fun legacyStoryboardBecomesImageSkillOnCardsUsingThatStyleOnce() {
+        val root = temp.newFolder("skills")
+        val setups = CardSetups(temp.newFolder("setups"))
+        setups.put("a", CardSetups.Setup(imageStyle = "写实"))
+        setups.put("b", CardSetups.Setup(imageStyle = "别的"))
+        setups.put("c", CardSetups.Setup())
+        val styles = listOf(
+            dev.gorp.app.chat.Illustrator.Style(name = "写实", storyboard = "合成分镜规则 {{count}}"),
+            dev.gorp.app.chat.Illustrator.Style(name = "别的"),
+        )
+        val store = StagePresets(root)
+        val cleared = store.migrateStoryboards(styles, setups)
+        assertEquals(listOf("写实"), cleared.map { it.name })
+        val entry = store.get(StagePresets.IMAGE, "分镜·写实")!!
+        assertEquals("合成分镜规则 {{count}}", entry.body)
+        assertEquals(listOf("分镜·写实"), setups.get("a").image.skills)
+        assertTrue(setups.get("b").image.skills.isEmpty())
+        // 没选预设的卡用内置默认，不是「写实」。
+        assertTrue(setups.get("c").image.skills.isEmpty())
+        // 只跑一次；用户之后改了 / 删了条目不会被复活。
+        store.delete(StagePresets.IMAGE, "分镜·写实")
+        assertTrue(store.migrateStoryboards(styles, setups).isEmpty())
+        assertNull(store.get(StagePresets.IMAGE, "分镜·写实"))
+    }
+
+    @Test
+    fun oldSetupJsonWithoutImageStageStillLoads() {
+        val dir = temp.newFolder("setups")
+        File(dir, "old.json").writeText("""{"write":{"model":"m"}}""")
+        val setup = CardSetups(dir).get("old")
+        assertEquals(CardSetups.Stage(), setup.image)
+        assertEquals("m", setup.write.model)
+    }
 }

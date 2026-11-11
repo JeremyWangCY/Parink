@@ -95,6 +95,28 @@ class StagePresets(private val root: File) {
         presets.writeText("1")
     }
 
+    /**
+     * 插图预设里的「分镜指令」文本框没了：非空的转成插图阶段的同名用户条目「分镜·预设名」，
+     * 并在用这套预设的卡里打开（[styleOf] 给出一张卡实际用的预设名）。只跑一次；返回要清空 storyboard 的预设，调用方存回去。
+     * 内容原样保留（条目已存在就不覆盖），所以重复跑、中途被杀都不会丢字。
+     */
+    @Synchronized
+    fun migrateStoryboards(styles: List<dev.gorp.app.chat.Illustrator.Style>, setups: CardSetups): List<dev.gorp.app.chat.Illustrator.Style> {
+        root.mkdirs()
+        val marker = File(root, STORYBOARD_MARKER)
+        if (marker.exists()) return emptyList()
+        val old = styles.filter { it.storyboard.isNotBlank() }
+        old.forEach { style ->
+            val name = storyboardName(style.name)
+            if (get(IMAGE, name) == null) {
+                save(IMAGE, Entry(name, "从插图预设「${style.name}」的分镜指令迁移而来", style.storyboard.trim()))
+            }
+        }
+        if (old.isNotEmpty()) setups.enableImageSkills(styles, old.map { it.name })
+        marker.writeText("1")
+        return old
+    }
+
     private fun moveRoot() {
         val legacy = root.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }
         if (legacy.isEmpty()) return
@@ -133,9 +155,10 @@ class StagePresets(private val root: File) {
         const val PLAN = "plan"
         const val UPDATE = "update"
         const val SUMMARY = "summary"
+        const val IMAGE = "image"
 
         /** 各阶段的目录名。 */
-        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE, SUMMARY)
+        val STAGES = listOf(WRITE, REVIEW, PLAN, UPDATE, SUMMARY, IMAGE)
 
         /** 列表里「本卡要求」那一条的名字（开关记在 [CardSetups.Stage.off]）。 */
         const val CARD = "本卡要求"
@@ -150,6 +173,7 @@ class StagePresets(private val root: File) {
             PLAN -> "构思"
             UPDATE -> "填表"
             SUMMARY -> "总结"
+            IMAGE -> "插图"
             else -> stage
         }
 
@@ -236,7 +260,20 @@ class StagePresets(private val root: File) {
                     builtin = true,
                 ),
             ),
+            IMAGE to listOf(
+                Entry(
+                    "挑镜头",
+                    "插图 agent 怎么挑瞬间：1~N 个、角色一致、有人物时保底一张。",
+                    dev.gorp.app.chat.Illustrator.PICK,
+                    builtin = true,
+                ),
+            ),
         )
+
+        /** 老预设「分镜指令」转成的 Skill 名；一个预设一条。 */
+        fun storyboardName(style: String) = "分镜·$style"
+
+        private const val STORYBOARD_MARKER = ".storyboard"
 
         /** 旧版内置、现在不再内置的条目：迁移时开过的转成用户条目，没开过的留 .bak。 */
         val LEGACY: Map<String, List<Entry>> = mapOf(
