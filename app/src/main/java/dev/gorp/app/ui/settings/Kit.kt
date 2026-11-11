@@ -82,7 +82,6 @@ import androidx.compose.ui.unit.sp
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.MinTouchTarget
 import dev.gorp.app.ui.theme.IconAction
-import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.Radius
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -323,9 +322,6 @@ internal fun <T> SegmentRow(
 @Composable
 internal fun GorpSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val tones = LocalTones.current
-    // 关态：深色下轨道 (rule) 比滑块 (raised) 亮，滑块陷进轨道里，看着像没画出来。
-    // 深色时滑块换成次要文字色（浅灰），轨道保持发丝线的灰。
-    val dark = tones.isDark
     Switch(
         checked = checked,
         onCheckedChange = onChange,
@@ -333,7 +329,7 @@ internal fun GorpSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier:
         colors = androidx.compose.material3.SwitchDefaults.colors(
             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
             checkedTrackColor = MaterialTheme.colorScheme.primary,
-            uncheckedThumbColor = if (dark) tones.faint else Color.White,
+            uncheckedThumbColor = Color.White,
             uncheckedTrackColor = tones.rule,
             uncheckedBorderColor = tones.faint.copy(alpha = 0.55f),
             disabledUncheckedTrackColor = tones.rule.copy(alpha = 0.6f),

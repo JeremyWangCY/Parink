@@ -90,7 +90,6 @@ import dev.gorp.app.ui.theme.LocalReading
 import dev.gorp.app.ui.theme.LocalTones
 import dev.gorp.app.ui.theme.Motion
 import dev.gorp.app.ui.theme.Radius
-import dev.gorp.app.ui.theme.isDark
 import dev.gorp.app.ui.theme.serif
 import dev.gorp.app.ui.theme.tabular
 import dev.gorp.app.ui.theme.tracked
@@ -295,8 +294,7 @@ private fun ScriptButtons(
     extra: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     val tones = LocalTones.current
-    // 描边在纸上是发丝线，在深色里只有 1.6:1——按钮读起来像没有边界。这里按明暗各给一条能看见的线。
-    val outline = if (tones.isDark) tones.faint.copy(alpha = 0.45f) else tones.rule
+    val outline = tones.rule
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),

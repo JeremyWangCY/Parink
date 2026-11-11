@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
- * 手账零件的颜色：点阵底、阴影底色。深浅各一套。
+ * 手账零件的颜色：点阵底、阴影底色。
  * 没有标签五色、胶带、相纸色：全站只有一个强调色，标签和卡片都是暖色中性。
  */
 @Immutable
@@ -32,11 +32,6 @@ internal val LightCraft = Craft(
     shadow = Color(0xFF50391A),
 )
 
-internal val DarkCraft = Craft(
-    dot = Color(0x12FFDCAA),
-    shadow = Color(0xFF000000),
-)
-
 val LocalCraft = staticCompositionLocalOf { LightCraft }
 
 /**
@@ -48,12 +43,8 @@ val LocalCraft = staticCompositionLocalOf { LightCraft }
 @Composable
 fun Modifier.softShadow(shape: Shape, level: Int = 1): Modifier {
     val tint = LocalCraft.current.shadow
-    val dark = LocalTones.current.isDark
     val strong = level >= 2
-    val alpha = when {
-        strong -> if (dark) 0.6f else 0.35f
-        else -> if (dark) 0.35f else 0.14f
-    }
+    val alpha = if (strong) 0.35f else 0.14f
     return shadow(
         elevation = if (strong) 8.dp else 1.5.dp,
         shape = shape,

@@ -1,13 +1,11 @@
 package dev.gorp.app.ui.theme
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,14 +25,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 手札：暖灰点阵手账纸，深色是「台灯夜读」暖棕黑底。
+ * 手札：暖灰点阵手账纸，只有浅色一套。
  *
- * 全站颜色只有一条规矩：**一个强调色**（浅色赭红陶土 / 深色琥珀），只给主操作按钮（保存、发送、生成、确认）；
+ * 全站颜色只有一条规矩：**一个强调色**（赭红陶土），只给主操作按钮（保存、发送、生成、确认）；
  * 其余文字、底、线、选中态、标签、开关、进度一律是偏暖的中性色：
  * - 页（点阵底）/ 纸（卡片，比页亮一档）/ 线：三层；
  * - mark：中性的「墨」，选中项、开关开态、进度、链接这类需要强调但不是主操作的地方（scheme.primary 就是它）；
  * - tint：中性淡底，选中胶囊、引用块、标签；
- * - 危险操作不另起高饱和色：用强调色再深一档（浅色）或琥珀再沉一档（深色）加文案区分。
+ * - 危险操作不另起高饱和色：用强调色再深一档加文案区分。
  * 次要文字在页、纸、淡底三种背景上都过 AA（PaletteTest 钉住）。
  */
 private object Hue {
@@ -54,24 +52,6 @@ private object Hue {
     val Bad = Color(0xFF7C3720)
     val BadWash = Color(0xFFEFDED3)
     val OnBadWash = Color(0xFF5A2412)
-
-    // 深色：台灯夜读。
-    val PageDark = Color(0xFF231B15)
-    val RaisedDark = Color(0xFF2A211A)
-    val LineDark = Color(0xFF40332A)
-    val InkDark = Color(0xFFEDE0CC)
-    val MutedDark = Color(0xFFB8A78F)
-    val AccentDark = Color(0xFFE9A94F)
-    val OnAccentDark = Color(0xFF2A1C08)
-    val MarkDark = Color(0xFFE2D5BE)
-    val OnMarkDark = Color(0xFF231B15)
-    val WashDark = Color(0xFF3A2F26)
-    val GoodDark = Color(0xFFCDBFA6)
-    val WarmDark = Color(0xFF9C8B6E)
-    val BadDark = Color(0xFFD98A55)
-    val OnBadDark = Color(0xFF2A1C08)
-    val BadWashDark = Color(0xFF4A3226)
-    val OnBadWashDark = Color(0xFFF5DCC8)
 }
 
 /**
@@ -111,23 +91,6 @@ internal val LightTones = Tones(
     onAccent = Hue.OnAccent,
 )
 
-internal val DarkTones = Tones(
-    page = Hue.PageDark,
-    raised = Hue.RaisedDark,
-    rule = Hue.LineDark,
-    faint = Hue.MutedDark,
-    tint = Hue.WashDark,
-    good = Hue.GoodDark,
-    warm = Hue.WarmDark,
-    accent = Hue.AccentDark,
-    onAccent = Hue.OnAccentDark,
-)
-
-/**
- * 当前是不是深色那一套。发丝线在纸上够看，在黑上只有 1.6:1，圆形/胶囊描边这种贴着字的线要另给透明度。
- */
-internal val Tones.isDark: Boolean get() = page.luminance() < 0.2f
-
 // scheme.primary 是中性的 mark，不是强调色：开关、进度、选中态、文字按钮都自动是中性色。
 // 主操作按钮显式用 [accentButton]。其余槽位一律指向最近的那一支，不另调色。
 internal val LightScheme = lightColorScheme(
@@ -160,38 +123,6 @@ internal val LightScheme = lightColorScheme(
     onError = Hue.OnAccent,
     errorContainer = Hue.BadWash,
     onErrorContainer = Hue.OnBadWash,
-)
-
-internal val DarkScheme = darkColorScheme(
-    primary = Hue.MarkDark,
-    onPrimary = Hue.OnMarkDark,
-    primaryContainer = Hue.WashDark,
-    onPrimaryContainer = Hue.InkDark,
-    secondary = Hue.MutedDark,
-    onSecondary = Hue.PageDark,
-    secondaryContainer = Hue.LineDark,
-    onSecondaryContainer = Hue.InkDark,
-    tertiary = Hue.GoodDark,
-    onTertiary = Hue.PageDark,
-    background = Hue.PageDark,
-    onBackground = Hue.InkDark,
-    surface = Hue.PageDark,
-    onSurface = Hue.InkDark,
-    surfaceVariant = Hue.RaisedDark,
-    onSurfaceVariant = Hue.MutedDark,
-    surfaceContainerLowest = Hue.PageDark,
-    surfaceContainerLow = Hue.RaisedDark,
-    surfaceContainer = Hue.RaisedDark,
-    surfaceContainerHigh = Hue.RaisedDark,
-    surfaceContainerHighest = Hue.LineDark,
-    surfaceDim = Hue.PageDark,
-    surfaceBright = Hue.RaisedDark,
-    outline = Hue.LineDark,
-    outlineVariant = Hue.LineDark,
-    error = Hue.BadDark,
-    onError = Hue.OnBadDark,
-    errorContainer = Hue.BadWashDark,
-    onErrorContainer = Hue.OnBadWashDark,
 )
 
 /** 主操作按钮的颜色：全站唯一用到强调色的地方。 */
@@ -272,18 +203,16 @@ fun chartHues(): List<Color> {
 }
 
 /**
- * 配色固定：亮色是手札纸面，暗色是台灯夜读；不取壁纸色。
+ * 配色固定：手札浅色，不跟随系统深色，也不取壁纸色。
  * [reading] 是正文字号 / 行距 / 字族，由外观设置提供，正文组件从 [LocalReading] 取。
  */
 @Composable
 fun GoRPTheme(
-    dark: Boolean = isSystemInDarkTheme(),
     reading: Reading = Reading(),
     content: @Composable () -> Unit,
 ) {
-    val scheme = if (dark) DarkScheme else LightScheme
-    val tones = if (dark) DarkTones else LightTones
-    CompositionLocalProvider(LocalTones provides tones, LocalCraft provides if (dark) DarkCraft else LightCraft, LocalReading provides reading) {
+    val scheme = LightScheme
+    CompositionLocalProvider(LocalTones provides LightTones, LocalCraft provides LightCraft, LocalReading provides reading) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Type,

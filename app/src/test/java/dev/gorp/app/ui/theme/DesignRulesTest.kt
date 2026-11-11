@@ -62,6 +62,12 @@ class DesignRulesTest {
         assertTrue("不再取壁纸色：$bad", bad.isEmpty())
     }
 
+    @Test fun lightOnly() {
+        // 深色模式已移除：只有手札浅色。
+        val bad = offenders(Regex("""isSystemInDarkTheme|darkColorScheme|DarkScheme|DarkTones|DarkCraft|\.isDark\b|Appearance\.Mode|UI_MODE_NIGHT_YES"""))
+        assertTrue("不再有深色分支：$bad", bad.isEmpty())
+    }
+
     @Test fun noBlurNoGlowAndOneShadowExit() {
         val blur = offenders(Regex("""\.blur\(|RenderEffect|BlurEffect"""))
         assertTrue("不用模糊 / 毛玻璃：$blur", blur.isEmpty())
