@@ -116,14 +116,8 @@ class StagesTest {
 
     @Test
     fun updatePromptCarriesPeriodicSheetsOnlyWhenDue() {
-        val chronicle = Sheet("纪要表", "CREATE TABLE chronicle (
-  row_id INTEGER PRIMARY KEY,
-  chronicle_text TEXT NOT NULL -- 纪要
-);", periodic = true)
-        val regular = Sheet("状态", "CREATE TABLE status (
-  row_id INTEGER PRIMARY KEY,
-  mood TEXT
-);")
+        val chronicle = Sheet("纪要表", "CREATE TABLE chronicle (\n  row_id INTEGER PRIMARY KEY,\n  chronicle_text TEXT NOT NULL -- 纪要\n);", periodic = true)
+        val regular = Sheet("状态", "CREATE TABLE status (\n  row_id INTEGER PRIMARY KEY,\n  mood TEXT\n);")
         val plain = Stages.update(context, listOf(regular), emptyMap(), "他推开门。", null, null)
         assertFalse("没到期：不提纪要", all(plain).contains("定期更新的表"))
         val due = Stages.update(context, listOf(regular, chronicle), emptyMap(), "他推开门。", null, null, recap = listOf(chronicle), span = "第一段剧情")

@@ -72,9 +72,7 @@ class StateSyncTest {
     }
 
     @Test fun updateGuideFoldsLegacySummaryGuideIntoFill() {
-        assertEquals("填表要求
-
-旧总结要求", ChatEngine.updateGuide("填表要求", "旧总结要求"))
+        assertEquals("填表要求\n\n旧总结要求", ChatEngine.updateGuide("填表要求", "旧总结要求"))
         assertEquals("填表要求", ChatEngine.updateGuide("填表要求", ""))
         assertEquals("旧总结要求", ChatEngine.updateGuide("", "旧总结要求"))
         assertNull(ChatEngine.updateGuide(null, null))
