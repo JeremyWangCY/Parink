@@ -53,7 +53,11 @@ class GoRPApp : Application() {
     val images by lazy { ImageSettings(this, settings) }
     val scripts by lazy { dev.gorp.app.data.story.StoryScripts(File(filesDir, "scripts")) }
     /** 各阶段一个目录；头一次用时把旧版放在根目录的 Skill 迁进正文，并清掉各卡阶段名单里对不上的名字。 */
-    val skills by lazy { dev.gorp.app.data.story.StagePresets(File(filesDir, "skills")).also { it.migrate(setups) } }
+    val skills by lazy { dev.gorp.app.data.story.StagePresets(File(filesDir, "skills")).also { store ->
+        store.migrate(setups)
+        // 旧「分镜指令」文本框转成插图阶段的 Skill，转完把预设里的字段清掉。
+        store.migrateStoryboards(images.styles.value, setups).forEach { images.saveStyle(it.copy(storyboard = "")) }
+    } }
     private val illustrations by lazy { Illustrations(File(filesDir, "illustrations")) }
 
     /** 掷骰与检定的流水。面板、正文注记和卡片脚本的 `AcuDice` 都读这一份。 */
@@ -90,7 +94,7 @@ class GoRPApp : Application() {
     /** 插图的参考图库（vibe、角色参考）；编码过的 vibe 也缓存在这里。 */
     val imageReferences by lazy { dev.gorp.app.data.image.ImageReferences(File(filesDir, "image-refs")) }
     private val pictures by lazy {
-        dev.gorp.app.plugin.ImagePlugin(images, illustrations, settings, client, dev.gorp.app.data.image.ImageClient(references = imageReferences), imageReferences)
+        dev.gorp.app.plugin.ImagePlugin(images, illustrations, settings, client, dev.gorp.app.data.image.ImageClient(references = imageReferences), imageReferences, skills) { profiles.get(it)?.image }
     }
     val chats by lazy { ChatEngine(database.chats(), database.messages(), cards, books, settings, presets, setups, profiles, sheets, memory, client, templates, globals, web, pictures, illustrations, scripts, skills, scope, plugins, File(filesDir, "notes"), branches, filesDir).also { engine -> plugins.bind(pictures) } }
     val workbench by lazy { Workbench(File(filesDir, "workbench"), chats, profiles, setups, sheets, settings, client, web, scope, webGate = ::webGateOn) }

@@ -340,6 +340,7 @@ private fun StagesSheet(
             StageRow(if (mvu) "填表·变量" else "填表", StagePresets.UPDATE, setup.update, setup.update.enabled, other, skills, app, Guide(base.update, Stages.UPDATE) { text -> guide { it.copy(update = text) } }) {
                 save { s -> s.copy(update = it) }
             }
+            StageRow("插图", StagePresets.IMAGE, setup.imageStage, null, other, skills, app, Guide(base.image, dev.gorp.app.plugin.ImagePlugin.SYSTEM) { text -> guide { it.copy(image = text) } }) { stage -> save { it.copy(imageStage = stage) } }
         }
     }
 }

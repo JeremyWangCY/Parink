@@ -416,11 +416,6 @@ internal fun PaintingSettings(
                 label = { Text("替换规则") }, minLines = 3, maxLines = 5, textStyle = MaterialTheme.typography.bodySmall,
                 placeholder = { Text("一行一条，出图前换上：\n1girl => 1girl, solo\n光剑 => glowing sword") },
             )
-            FilledField(
-                draft.storyboard, { draft = draft.copy(storyboard = it) },
-                label = { Text("分镜指令") }, minLines = 3, maxLines = 6, textStyle = MaterialTheme.typography.bodySmall,
-                placeholder = { Text("留空用内置：挑 1~{{count}} 个最精彩的瞬间…") },
-            )
             Group {
                 SwitchRow("提示词清洗", draft.clean, first = true) { draft = draft.copy(clean = it) }
                 SwitchRow("提示词翻译", draft.translate) { draft = draft.copy(translate = it) }

@@ -65,6 +65,8 @@ class CardSetups(private val root: File) {
         val update: Stage = Stage(),
         /** 正文评审：打分，并就地改掉硬伤、语病、AI 味，统一标签（只输出改动）。默认开：这是比照搬 ST 好的地方。 */
         val review: Stage = Stage(),
+        /** 插图 agent：模型（null 跟预设里的分镜模型，再跟正文）、Skill、本卡指引。 */
+        val imageStage: Stage = Stage(),
         /** 发几轮原文；更早的用表格（含纪要表）代替。定期更新的表每攒够这么多轮跟填表一起写一次。
          * 旧版的 summary（总结阶段）字段读取时被忽略（Json ignoreUnknownKeys）。 */
         val window: Int = DEFAULT_WINDOW,
@@ -185,8 +187,25 @@ class CardSetups(private val root: File) {
             out.getValue(StagePresets.REVIEW) += setup.review.skills
             out.getValue(StagePresets.PLAN) += setup.plan.skills
             out.getValue(StagePresets.UPDATE) += setup.update.skills
+            out.getValue(StagePresets.IMAGE) += setup.imageStage.skills
         }
         return out
+    }
+
+    /**
+     * 旧「分镜指令」迁移：实际用 [names] 里某套绘画预设的卡，在插图阶段打开对应的「分镜·预设名」条目。
+     * 卡用哪套按 [Illustrator.Styles.resolve]（没选或找不到回落内置默认）。
+     */
+    @Synchronized
+    fun enableImageSkills(styles: List<dev.gorp.app.chat.Illustrator.Style>, names: List<String>) {
+        root.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
+            val id = file.nameWithoutExtension
+            val setup = get(id)
+            val used = dev.gorp.app.chat.Illustrator.Styles.resolve(setup.imageStyle, styles).name
+            if (used !in names) return@forEach
+            val skill = StagePresets.storyboardName(used)
+            if (skill !in setup.imageStage.skills) put(id, setup.copy(imageStage = setup.imageStage.copy(skills = setup.imageStage.skills + skill)))
+        }
     }
 
     @Synchronized

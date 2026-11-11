@@ -41,6 +41,9 @@ class ImagePlugin(
     private val imageClient: ImageClient = ImageClient(),
     /** 参考图库：预设里按 id 引用的参考图从这里读（旧数据按路径读）。 */
     private val referenceStore: dev.gorp.app.data.image.ImageReferences? = null,
+    /** 插图阶段的 Skill 库和本卡指引（卡 id → 指引文本）；不传就只用内置默认。 */
+    private val skills: dev.gorp.app.data.story.StagePresets? = null,
+    private val guideOf: (String) -> String? = { null },
 ) : BuiltinPlugin {
     override val manifest = Builtins.IMAGE
     private val agent = Agent(client)
@@ -72,7 +75,7 @@ class ImagePlugin(
     }
 
     /** 写提示词的分镜模型：预设里选过就用，没选跟卡里正文的模型。 */
-    private fun storyboardOf(setup: CardSetups.Setup): String? = styleOf(setup).storyboardId ?: setup.write.model
+    private fun storyboardOf(setup: CardSetups.Setup): String? = styleOf(setup).storyboardId ?: setup.imageStage.model ?: setup.write.model
 
     override suspend fun afterReply(turn: BuiltinPlugin.Turn) {
         if (!turn.setup.image || !configOf(turn.setup).ready) return
@@ -141,7 +144,11 @@ class ImagePlugin(
         }
         val user = settings.userName.value
         val context = Stages.context(turn.card, Macros(user, turn.card.name), emptyList(), emptyList(), user).stable
-        val task = Illustrator.agentTask(turn.card.name, context, paragraphs, user, config.api, style, null)
+        val task = Illustrator.agentTask(
+            turn.card.name, context, paragraphs, user, config.api, style, null,
+            entries = skills?.enabled(dev.gorp.app.data.story.StagePresets.IMAGE, setup.imageStage).orEmpty(),
+            guidance = guideOf(turn.cardId)?.takeIf { dev.gorp.app.data.story.StagePresets.cardOn(setup.imageStage) },
+        )
         agent.run(settings.resolve(storyboardOf(setup)), SYSTEM, task, listOf(draw), maxCalls = limit + 2) { it }
     }
 
@@ -308,7 +315,7 @@ class ImagePlugin(
         }.getOrDefault(text)
     }
 
-    private companion object {
+    companion object {
         const val MAX_BLOCKS = 4
         const val REWRITE = "你是生图提示词编辑：把被生图服务拒绝的提示词改写成同一画面、能通过内容审核的版本，只输出改写后的提示词。"
         const val TRANSLATE = "你是提示词翻译：把中文的生图提示词翻成英文，保留原来的分隔符和权重写法，只输出英文。"
