@@ -26,6 +26,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.layout.WindowInsets
@@ -76,7 +77,8 @@ fun ContentPage(
 ) {
     val tones = LocalTones.current
     val page = tones.page
-    var asking by remember { mutableStateOf(false) }
+    // 转屏、进程重建后确认框要还在。
+    var asking by rememberSaveable { mutableStateOf(false) }
     val requestClose = { if (dirty) asking = true else onClose() }
     if (asking) DiscardDialog(onDiscard = onClose, onKeep = { asking = false })
     Dialog(

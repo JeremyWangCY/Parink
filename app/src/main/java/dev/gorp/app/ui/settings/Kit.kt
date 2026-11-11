@@ -17,6 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextAlign
 import dev.gorp.app.ui.theme.ScrollTabs
@@ -424,7 +425,8 @@ internal fun EditSheet(
     containerColor: Color = LocalTones.current.page,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var asking by remember { mutableStateOf(false) }
+    // 转屏、进程重建后确认框要还在：草稿靠调用方保存，问话状态也得跟着存。
+    var asking by rememberSaveable { mutableStateOf(false) }
     val latest by rememberUpdatedState(dirty)
     BottomSheet(
         onDismiss = onDismiss,
