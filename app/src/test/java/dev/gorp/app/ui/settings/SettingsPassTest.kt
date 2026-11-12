@@ -41,15 +41,24 @@ class SettingsPassTest {
         assertEquals(emptyList<String>(), offenders)
     }
 
-    /** 模型编辑：删除 / 取消 / 保存栏在滚动区外面，固定在弹层底部（走查 A2）。 */
+    /**
+     * 模型编辑：删除 / 取消 / 保存栏平时在滚动区外面，固定在弹层底部（走查 A2）；
+     * 只有面板被键盘挤得很矮时（[CompactSheetScope] 给的 compact）才放进滚动区最后一项跟着滚，不然滚动区被压没。
+     */
     @Test fun modelEditorPinsItsActionBar() {
         val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
         val source = File(dir, "ServiceList.kt").readText()
-        val editor = source.substringAfter("private fun ModelEditor(").substringBefore("\n}\n")
+        val editor = source.substringAfter("private fun ModelEditor(").substringBefore("
+}
+")
         val scroll = editor.indexOf("verticalScroll(")
-        val actions = editor.indexOf("SheetActions(")
-        assertTrue(scroll >= 0 && actions > scroll)
-        // 滚动区是 weight(1f, fill = false) 的那一列，SheetActions 不在它里面：它前面那一列已经收口。
-        assertTrue(editor.substring(scroll, actions).contains("weight(1f, fill = false)") || editor.substring(0, scroll).contains("weight(1f, fill = false)"))
+        val pinned = editor.indexOf("if (!imeOpen) actions(false)")
+        val folded = editor.indexOf("if (imeOpen) actions(true)")
+        assertTrue(scroll >= 0 && editor.contains("SheetActions("))
+        // 平时：固定的那一处在滚动区后面；紧凑时：滚动区里最后一项（在固定那处之前、滚动区收口之前）。
+        assertTrue(pinned > scroll)
+        assertTrue(folded in (scroll + 1) until pinned)
+        // 滚动区是 weight(1f, fill = false) 的那一列。
+        assertTrue(editor.substring(0, scroll).contains("weight(1f, fill = false)"))
     }
 }
