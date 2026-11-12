@@ -31,9 +31,6 @@ import dev.gorp.app.R
 /** 图标可用的六个第二色（语义见各图标的注释表；颜色值在 [IconHues]）。 */
 enum class IconHue(val key: String) { Red("red"), Sage("sage"), Peach("peach"), Sky("sky"), Butter("butter"), Gray("gray") }
 
-/** 图标可用的六个第二色（语义见各图标的注释表；颜色值在 [IconHues]）。 */
-enum class IconHue(val key: String) { Red("red"), Sage("sage"), Peach("peach"), Sky("sky"), Butter("butter"), Gray("gray") }
-
 enum class Glyph(val key: String, @StringRes val desc: Int, val paths: List<String>) {
     Back("back", R.string.icon_back, listOf("M19.5 12H5.5", "M11.2 5.8 5.2 12l6 6.2")),
     ChevronRight("chevron_right", R.string.icon_chevron_right, listOf("M9.2 5.8 15.4 12l-6.2 6.2")),
