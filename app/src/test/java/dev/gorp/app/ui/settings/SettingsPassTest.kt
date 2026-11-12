@@ -48,9 +48,7 @@ class SettingsPassTest {
     @Test fun modelEditorPinsItsActionBar() {
         val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
         val source = File(dir, "ServiceList.kt").readText()
-        val editor = source.substringAfter("private fun ModelEditor(").substringBefore("
-}
-")
+        val editor = source.substringAfter("private fun ModelEditor(").substringBefore("\n}\n")
         val scroll = editor.indexOf("verticalScroll(")
         val pinned = editor.indexOf("if (!imeOpen) actions(false)")
         val folded = editor.indexOf("if (imeOpen) actions(true)")
