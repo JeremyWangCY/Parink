@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.cards
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -30,17 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.DataObject
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -227,22 +217,22 @@ private fun CardDetail(
                 contentPadding = PaddingValues(vertical = 12.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(GoRPIcons.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(if (openings.size > 1) "从开场白 ${picked + 1} 开始" else "新对话", modifier = Modifier.padding(start = 8.dp))
             }
-            if (card != null) FilledTonalIconButton(onClick = { configuring = true }) { Icon(Icons.Outlined.Tune, contentDescription = "卡设置") }
+            if (card != null) FilledTonalIconButton(onClick = { configuring = true }) { Icon(GoRPIcons.Sliders, contentDescription = "卡设置") }
             // 导出和删除都是低频操作，收进 ⋮；删除单独一组、标红，点了还要确认。
             Box {
-                FilledTonalIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多") }
+                FilledTonalIconButton(onClick = { menu = true }) { Icon(GoRPIcons.More, contentDescription = "更多") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Radius.md) {
                     if (card != null) {
-                        DropdownMenuItem(text = { Text("导出 PNG") }, leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) }, onClick = { menu = false; model.prepareCardExport(entity.id, png = true, saver::launch) })
-                        DropdownMenuItem(text = { Text("导出 JSON") }, leadingIcon = { Icon(Icons.Outlined.DataObject, contentDescription = null) }, onClick = { menu = false; model.prepareCardExport(entity.id, png = false, saver::launch) })
+                        DropdownMenuItem(text = { Text("导出 PNG") }, leadingIcon = { Icon(GoRPIcons.Picture, contentDescription = null) }, onClick = { menu = false; model.prepareCardExport(entity.id, png = true, saver::launch) })
+                        DropdownMenuItem(text = { Text("导出 JSON") }, leadingIcon = { Icon(GoRPIcons.Braces, contentDescription = null) }, onClick = { menu = false; model.prepareCardExport(entity.id, png = false, saver::launch) })
                         HorizontalDivider()
                     }
                     DropdownMenuItem(
                         text = { Text("删除角色卡", color = scheme.error) },
-                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error) },
+                        leadingIcon = { Icon(GoRPIcons.Trash, contentDescription = null, tint = scheme.error) },
                         onClick = { menu = false; confirming = true },
                     )
                 }
@@ -262,7 +252,7 @@ private fun CardDetail(
             ) {
                 Text(text.trim(), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
                 Icon(
-                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    if (expanded) GoRPIcons.ChevronUp else GoRPIcons.ChevronDown,
                     contentDescription = if (expanded) "收起" else "展开",
                     tint = tones.faint,
                     modifier = Modifier.align(Alignment.CenterHorizontally).size(20.dp),
@@ -312,7 +302,7 @@ private fun OpeningCard(index: Int, opening: Opening, selected: Boolean, width: 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = if (selected) scheme.primary else tones.faint, modifier = Modifier.weight(1f))
-            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+            if (selected) Icon(GoRPIcons.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
         }
         Text(preview.text, style = MaterialTheme.typography.bodySmall, maxLines = 7, overflow = TextOverflow.Ellipsis)
         preview.badge?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.primary) }
@@ -358,7 +348,7 @@ private fun ChatList(
                     enableDismissFromStartToEnd = false,
                     backgroundContent = {
                         Box(Modifier.fillMaxSize().background(scheme.errorContainer).padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error)
+                            Icon(GoRPIcons.Trash, contentDescription = null, tint = scheme.error)
                         }
                     },
                 ) {
@@ -389,7 +379,7 @@ private fun ChatList(
                         DropdownMenu(expanded = menu == chat.id, onDismissRequest = { menu = null }, shape = Radius.md) {
                             DropdownMenuItem(
                                 text = { Text("删除", color = scheme.error) },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = scheme.error) },
+                                leadingIcon = { Icon(GoRPIcons.Trash, contentDescription = null, tint = scheme.error) },
                                 onClick = { menu = null; deleting = chat },
                             )
                         }
@@ -397,7 +387,7 @@ private fun ChatList(
                 }
             }
         }
-        AddRow("导入聊天记录", Icons.Outlined.FileDownload, enabled = enabled, first = chats.isEmpty(), onClick = onImport)
+        AddRow("导入聊天记录", GoRPIcons.Import, enabled = enabled, first = chats.isEmpty(), onClick = onImport)
     }
     deleting?.let { chat ->
         Confirm("删除「${chat.title}」？", onConfirm = { onDelete(chat.id); deleting = null }, onDismiss = { deleting = null })

@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.clickable
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,8 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -241,7 +240,7 @@ private fun SelectPage(message: MessageEntity, onClose: () -> Unit) {
                 clipboard.setText(AnnotatedString(text))
                 Feedback.show("已复制")
                 onClose()
-            }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "复制全部") }
+            }) { Icon(GoRPIcons.Copy, contentDescription = "复制全部") }
         },
     ) {
         SelectionContainer(Modifier.weight(1f)) {

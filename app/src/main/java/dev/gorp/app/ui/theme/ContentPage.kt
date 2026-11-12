@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,7 +92,7 @@ fun ContentPage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = requestClose, modifier = Modifier.semantics { contentDescription = "返回" }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(GoRPIcons.Back, contentDescription = null)
                     }
                     Text(
                         title,

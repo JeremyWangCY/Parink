@@ -1,17 +1,13 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.ui.theme.Feedback
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -76,12 +72,12 @@ fun WritingPanel(app: GoRPApp) {
                         GroupRow(
                             name,
                             first = index == 0,
-                            leading = { Monogram("", Icons.Outlined.MenuBook) },
-                            trailing = { IconButton(onClick = { deleting = name }) { Icon(Icons.Outlined.Delete, contentDescription = "删除", tint = tones.faint) } },
+                            leading = { Monogram("", GoRPIcons.Book) },
+                            trailing = { IconButton(onClick = { deleting = name }) { Icon(GoRPIcons.Trash, contentDescription = "删除", tint = tones.faint) } },
                         )
                     }
                     if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    AddRow("导入剧本（TXT / Markdown / EPUB）", Icons.Outlined.FileDownload, enabled = !importing, first = scripts.isEmpty() && !importing) {
+                    AddRow("导入剧本（TXT / Markdown / EPUB）", GoRPIcons.Import, enabled = !importing, first = scripts.isEmpty() && !importing) {
                         opener.launch(arrayOf("text/*", "application/epub+zip", "application/octet-stream"))
                     }
                 }
@@ -96,7 +92,7 @@ fun WritingPanel(app: GoRPApp) {
                             first = index == 0,
                             subtitle = skill.description,
                             badge = if (skill.builtin) ({ Tag("内置") }) else null,
-                            leading = { Monogram("", Icons.Outlined.EditNote) },
+                            leading = { Monogram("", GoRPIcons.Compose) },
                             onClick = { editing = stage to skill },
                         )
                     }

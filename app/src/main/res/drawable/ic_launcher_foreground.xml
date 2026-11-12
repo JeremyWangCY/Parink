@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  札记本一页：下面叠着两页，最上面一页翻起一角，页上是点阵格，一条赭红书签从页顶垂下（尾端剪燕尾口）。
+  整体缩进 66dp 安全区（自适应图标的蒙版最少露出中心 66dp 的圆）：group 以 (54.5,59) 为中心缩到 0.72，再把中心挪回 (54,54)。
+  赭红是唯一的强调色；书签的暗面只是同一支赭红的明暗，不是第二个颜色。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54.5"
+        android:pivotY="59"
+        android:scaleX="0.72"
+        android:scaleY="0.72"
+        android:translateX="-0.5"
+        android:translateY="-5">
+        <!-- 叠在下面的两页 -->
+        <path
+            android:fillColor="#D9CDB4"
+            android:pathData="M33,36h46a7,7 0,0 1,7 7v42a7,7 0,0 1,-7 7H33a7,7 0,0 1,-7 -7V43a7,7 0,0 1,7 -7z" />
+        <path
+            android:fillColor="#CBBD9F"
+            android:pathData="M31.5,34.5h46a7,7 0,0 1,7 7v42a7,7 0,0 1,-7 7h-46a7,7 0,0 1,-7 -7v-42a7,7 0,0 1,7 -7z" />
+        <!-- 最上面一页 -->
+        <path
+            android:fillColor="#FBF7EC"
+            android:pathData="M30,26h36l17,17v39a7,7 0,0 1,-7 7H30a7,7 0,0 1,-7 -7V33a7,7 0,0 1,7 -7z" />
+        <!-- 翻起的一角 -->
+        <path
+            android:fillColor="#D9CDB4"
+            android:strokeColor="#CBBD9F"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.2"
+            android:pathData="M66,26l17,17H73a7,7 0,0 1,-7 -7z" />
+        <!-- 页上的点阵 -->
+        <path
+            android:fillColor="#B9AB8F"
+            android:pathData="M56.8,52a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM66.8,52a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM76.8,52a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM56.8,62a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM66.8,62a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM76.8,62a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM34.8,72a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM44.8,72a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM54.8,72a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM64.8,72a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0zM74.8,72a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0z" />
+        <!-- 书签 -->
+        <path
+            android:fillColor="#9E4B2D"
+            android:pathData="M36,26h14v36l-7,-6.5L36,62z" />
+        <path
+            android:fillColor="#7E3A20"
+            android:fillAlpha="0.45"
+            android:pathData="M36,26h4v34.2L36,62z" />
+    </group>
+</vector>

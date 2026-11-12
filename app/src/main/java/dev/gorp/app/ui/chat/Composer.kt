@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.LocalIndication
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,12 +21,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
@@ -121,12 +116,12 @@ internal fun Composer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (web != null) IconToggleButton(checked = web, onCheckedChange = onWeb, modifier = Modifier.size(MinTouchTarget)) {
-                Icon(Icons.Outlined.Language, contentDescription = if (web) "联网：开" else "联网：关", tint = if (web) colors.primary else tones.faint)
+                Icon(GoRPIcons.Globe, contentDescription = if (web) "联网：开" else "联网：关", tint = if (web) colors.primary else tones.faint)
             }
             Spacer(Modifier.weight(1f))
             // 底栏这三颗钮挨得最近，一律 48dp 热区、彼此留 8dp：挤在一起时手指会连带按到隔壁。
             if (onDice != null) IconButton(onClick = onDice, modifier = Modifier.size(MinTouchTarget)) {
-                Icon(Icons.Outlined.Casino, contentDescription = "检定", tint = colors.onSurfaceVariant)
+                Icon(GoRPIcons.Dice, contentDescription = "检定", tint = colors.onSurfaceVariant)
             }
             // 只有一个工具就直接放它的图标，省一次弹层；两个以上才收进工具箱（图标用「更多」格子，不用 ⊕——那读作「添加」）。
             when (tools.size) {
@@ -135,7 +130,7 @@ internal fun Composer(
                     Icon(tools[0].icon, contentDescription = tools[0].label, tint = colors.onSurfaceVariant)
                 }
                 else -> IconButton(onClick = onTools, modifier = Modifier.padding(start = 8.dp).size(MinTouchTarget)) {
-                    Icon(Icons.Outlined.GridView, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
+                    Icon(GoRPIcons.Grid, contentDescription = "工具箱", tint = colors.onSurfaceVariant)
                 }
             }
             val enabled = running || text.isNotBlank()
@@ -160,7 +155,7 @@ internal fun Composer(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (running) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
+                        if (running) GoRPIcons.Stop else GoRPIcons.ArrowUp,
                         contentDescription = if (running) "停止" else "发送",
                         tint = if (enabled) tones.onAccent else tones.faint.copy(alpha = 0.6f),
                         modifier = Modifier.size(20.dp),

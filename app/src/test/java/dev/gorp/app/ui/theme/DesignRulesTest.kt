@@ -68,6 +68,12 @@ class DesignRulesTest {
         assertTrue("不再有深色分支：$bad", bad.isEmpty())
     }
 
+    @Test fun iconsComeFromTheGoRPSet() {
+        // 图标统一走 GoRPIcons：不再直接用 Material 的 Icons.*，也不 import material-icons。
+        val bad = offenders(Regex("""Icons\.(Filled|Outlined|AutoMirrored|Rounded|Default)|import androidx\.compose\.material\.icons"""))
+        assertTrue("请用 GoRPIcons：$bad", bad.isEmpty())
+    }
+
     @Test fun noBlurNoGlowAndOneShadowExit() {
         val blur = offenders(Regex("""\.blur\(|RenderEffect|BlurEffect"""))
         assertTrue("不用模糊 / 毛玻璃：$blur", blur.isEmpty())

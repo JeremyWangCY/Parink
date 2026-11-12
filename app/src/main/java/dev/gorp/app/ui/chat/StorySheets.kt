@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.background
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,10 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.CircularProgressIndicator
@@ -284,7 +281,7 @@ private fun ReviewDiff(reviewed: ChatEngine.Reviewed, onRestore: () -> Unit, onR
             color = if (low) removed else MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
-        Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = if (open) "收起对照" else "展开对照", tint = tones.faint)
+        Icon(if (open) GoRPIcons.ChevronUp else GoRPIcons.ChevronDown, contentDescription = if (open) "收起对照" else "展开对照", tint = tones.faint)
     }
     entry.issues.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall, color = if (low) removed else tones.faint) }
     // 「按问题重写」是主操作；「恢复原文」会覆盖当前正文，做成次要样式、点了先确认。
@@ -389,7 +386,7 @@ fun PlanSheet(chatId: String, messageId: Long, onDismiss: () -> Unit) {
                 IconButton(onClick = {
                     clipboard.setText(AnnotatedString(current.raw))
                     Feedback.show("已复制")
-                }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "复制原文") }
+                }) { Icon(GoRPIcons.Copy, contentDescription = "复制原文") }
             }
         },
     ) {

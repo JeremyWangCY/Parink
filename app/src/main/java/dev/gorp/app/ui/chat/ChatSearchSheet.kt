@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.background
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,9 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -99,7 +97,7 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
                     .padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
+                Icon(GoRPIcons.Search, contentDescription = null, tint = tones.faint, modifier = Modifier.size(20.dp))
                 Box(Modifier.weight(1f).padding(start = 10.dp)) {
                     if (query.isEmpty()) {
                         Text("搜索这一局的正文", style = MaterialTheme.typography.bodyMedium, color = tones.faint)
@@ -115,7 +113,7 @@ fun ChatSearchSheet(model: ChatViewModel, onJump: (Long) -> Unit, onDismiss: () 
                         modifier = Modifier.fillMaxWidth().focusRequester(field),
                     )
                 }
-                if (query.isNotEmpty()) IconAction(Icons.Outlined.Close, "清空", { query = "" }, tint = tones.faint)
+                if (query.isNotEmpty()) IconAction(GoRPIcons.Close, "清空", { query = "" }, tint = tones.faint)
             }
 
             val list = hits
