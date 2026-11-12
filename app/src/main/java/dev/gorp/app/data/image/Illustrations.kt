@@ -210,7 +210,11 @@ class Illustrations(private val root: File) {
         val saved = base.copy(id = id, slotId = sid, selected = true, createdAt = System.currentTimeMillis())
         dir(chatId).mkdirs()
         image(chatId, id).writeBytes(bytes)
-        write(chatId, prepared + saved)
+        // 历史有上限：一个位置最多留 [MAX_VERSIONS] 版，超出时淘汰最旧的「未选中」版本（生效的那版和新版本永远留着）。
+        val withNew = prepared + saved
+        val evicted = overflow(withNew.filter { it.slotId == sid })
+        evicted.forEach { image(chatId, it.id).delete() }
+        write(chatId, withNew.filterNot { r -> evicted.any { it.id == r.id } })
         return@locked saved
     }
 
@@ -330,9 +334,18 @@ class Illustrations(private val root: File) {
 
     private inline fun <T> locked(chatId: String, block: () -> T): T = synchronized(locks.computeIfAbsent(chatId) { Any() }) { block() }
 
-    private companion object {
-        const val INTERRUPTED = "上次没画完就中断了"
-        val MEDIA = setOf("png", "jpg", "jpeg", "webp", "mp4")
+    companion object {
+        private const val INTERRUPTED = "上次没画完就中断了"
+        private val MEDIA = setOf("png", "jpg", "jpeg", "webp", "mp4")
+
+        /** 一个插图位置最多保留的历史版本数。重新生成是反复挑图的用法，但磁盘不能无限长。 */
+        const val MAX_VERSIONS = 20
+
+        /** [slotVersions]（同一位置的全部版本）超出上限时该淘汰哪些：最旧的未选中版本，数量刚好让总数回到上限。纯函数，单测直接用。 */
+        fun overflow(slotVersions: List<Record>): List<Record> {
+            val extra = slotVersions.size - MAX_VERSIONS
+            return if (extra <= 0) emptyList() else slotVersions.filter { !it.selected }.sortedBy { it.createdAt }.take(extra)
+        }
     }
 }
 

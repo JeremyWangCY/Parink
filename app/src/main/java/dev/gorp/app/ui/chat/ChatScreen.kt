@@ -88,6 +88,7 @@ private fun ChatContent(
     val gallery by model.gallery.collectAsStateWithLifecycle()
     val detailSlotId by model.detailSlotId.collectAsStateWithLifecycle()
     val detailRecordId by model.detailRecordId.collectAsStateWithLifecycle()
+    val viewerRecord by model.viewerRecord.collectAsStateWithLifecycle()
     val rail by model.rail.collectAsStateWithLifecycle()
     val scripted by model.scripted.collectAsStateWithLifecycle()
     val webOn by model.webOn.collectAsStateWithLifecycle()
@@ -303,6 +304,23 @@ private fun ChatContent(
     }
 
     model.inspector?.let { PromptInspector(it, onDismiss = model::closeInspector, onSave = model::saveEntry) }
+    // 点开正文插图：全屏查看页（同一位置的历史版本左右滑、同一楼多个位置切换、重新生成 / 下载 / 查看参数 / 删除 / 设为当前）。
+    // 长按菜单的「看详情/切版本」才走下面的详情。
+    viewerRecord?.let { opened ->
+        IllustrationViewer(
+            positions = IllustrationPages.positions(gallery, opened),
+            initialSlotId = IllustrationPages.key(opened),
+            initialRecordId = opened.id,
+            fileFor = { fileFor(it.id) },
+            busy = generation?.takeIf { it.running }?.phase == "重新抽卡",
+            failure = generation?.takeIf { it.side }?.error,
+            onReroll = model::reroll,
+            onSelect = model::selectIllustration,
+            onDelete = model::deleteIllustration,
+            onDismissFailure = model::dismissError,
+            onDismiss = model::closeViewer,
+        )
+    }
     // 点开正文插图：共用全屏详情（版本切换 / 重新抽卡 / 删除二次确认 / 回到那一层）。
     detailSlotId?.let { sid ->
         val versions = gallery.filter { it.slotId == sid }.sortedBy { it.createdAt }
