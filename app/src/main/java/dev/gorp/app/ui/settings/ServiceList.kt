@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -228,8 +229,9 @@ private fun ModelEditor(
     var anlasLoading by remember { mutableStateOf(false) }
     val extra = draft.extra
     var showKey by remember { mutableStateOf(false) }
-    var switching by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
+    // 选服务商的面板和删除确认：转屏后要还开着（搜索词也跟着留下），不能用 remember。API Key 的「显示」故意不存，转屏回到隐藏更稳妥。
+    var switching by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     var fetched by remember { mutableStateOf<List<String>?>(null) }
     var fetching by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }

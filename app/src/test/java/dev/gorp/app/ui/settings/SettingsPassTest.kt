@@ -59,4 +59,17 @@ class SettingsPassTest {
         // 滚动区是 weight(1f, fill = false) 的那一列。
         assertTrue(editor.substring(0, scroll).contains("weight(1f, fill = false)"))
     }
+
+    /**
+     * 模型编辑里「选服务商」的面板和删除确认转屏后要还开着：状态要用 rememberSaveable，
+     * 否则转屏后面板直接关掉，选择器里的搜索词也跟着没了。API Key 的「显示」故意不存。
+     */
+    @Test fun modelEditorKeepsPickerAndDeleteConfirmAcrossRotation() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val source = File(dir, "ServiceList.kt").readText()
+        val editor = source.substringAfter("private fun ModelEditor(").substringBefore("\n}\n")
+        assertTrue(editor.contains("var switching by rememberSaveable { mutableStateOf(false) }"))
+        assertTrue(editor.contains("var deleting by rememberSaveable { mutableStateOf(false) }"))
+        assertTrue(editor.contains("var showKey by remember { mutableStateOf(false) }"))
+    }
 }
