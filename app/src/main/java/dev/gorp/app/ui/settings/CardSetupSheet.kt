@@ -432,6 +432,7 @@ private fun StagePresetSheet(
                         skill.name,
                         first = index == 0 && guide.base == null,
                         subtitle = skill.description,
+                        dim = !StagePresets.isOn(skill, stage),
                         badge = if (skill.builtin) ({ Tag("内置") }) else null,
                         leading = { Monogram("", GoRPIcons.Compose) },
                         onClick = { editing = skill },
@@ -448,6 +449,7 @@ private fun StagePresetSheet(
                 GroupRow(
                     StagePresets.CARD,
                     subtitle = guide.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: "空",
+                    dim = !StagePresets.cardOn(stage),
                     leading = { Monogram("", GoRPIcons.Compose) },
                     onClick = { guiding = true },
                     trailing = {
