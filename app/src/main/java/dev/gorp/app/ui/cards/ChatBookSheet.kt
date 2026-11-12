@@ -1,12 +1,12 @@
 package dev.gorp.app.ui.cards
 
 import dev.gorp.app.ui.theme.EditPage
+import dev.gorp.app.ui.theme.GoRPIcons
 import dev.gorp.app.ui.theme.ContentPage
 import dev.gorp.app.ui.settings.TrailingSwitch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
@@ -29,8 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -205,7 +203,7 @@ internal fun ChatBookSheet(
                 ) {
                     val tint = if (sort == BookSort.GROUP) tones.faint else MaterialTheme.colorScheme.primary
                     Text("排序：${sort.label}", style = MaterialTheme.typography.labelMedium, color = tint)
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                    Icon(GoRPIcons.ChevronDown, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
                 }
                 DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
                     BookSort.values().forEach { option ->

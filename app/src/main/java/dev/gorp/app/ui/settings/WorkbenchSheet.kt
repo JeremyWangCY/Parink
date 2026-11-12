@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.Format
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,10 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -111,26 +108,25 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
     CappedSheet(
         onDismiss,
         header = {
-            if (run != null || status.running) {
-                SheetTitle(
-                    // 不带模型名：底栏的模型下拉里已经写着，带上只会把卡名挤成省略号。
-                    listOfNotNull("初始化", cardName?.takeIf(String::isNotBlank)).joinToString(" · "),
-                    aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
-                    menu = if (run == null || status.running) emptyList() else listOfNotNull(
-                        MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },
-                        MenuItem("重新初始化") { confirm = "重新初始化" }.takeIf { initialized },
-                        MenuItem("清除初始化", danger = true) { confirm = "清除初始化" },
-                    ),
-                    onClick = if (run != null && !initRunning) ({ steps = !steps }) else null,
-                )
-                run?.let { r -> SegmentBar(STEPS.map { state(r, status, it) }) }
-            }
+            // 标题行始终显示：没初始化过的卡打开时也要看得出这是哪张卡、哪个面板，不能顶上直接是两个下拉框。
+            SheetTitle(
+                // 不带模型名：底栏的模型下拉里已经写着，带上只会把卡名挤成省略号。
+                listOfNotNull(if (initialized && run == null) "工作台" else "初始化", cardName?.takeIf(String::isNotBlank)).joinToString(" · "),
+                aside = run?.spent?.values?.reduceOrNull(Spent::plus)?.let { "用时 " + it.time() },
+                menu = if (run == null || status.running) emptyList() else listOfNotNull(
+                    MenuItem("回修") { initialize(fresh = false) }.takeIf { initialized && pending },
+                    MenuItem("重新初始化") { confirm = "重新初始化" }.takeIf { initialized },
+                    MenuItem("清除初始化", danger = true) { confirm = "清除初始化" },
+                ),
+                onClick = if (run != null && !initRunning) ({ steps = !steps }) else null,
+            )
+            run?.let { r -> SegmentBar(STEPS.map { state(r, status, it) }) }
         },
         bar = {
             // 开没开靠勾看：只靠浅蓝底，看不出是按钮还是开关。
             if (webOpen) FilterChip(
                 selected = online, onClick = { online = !online }, label = { Text("联网") }, enabled = !status.running, colors = onChip(),
-                leadingIcon = if (online) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
+                leadingIcon = if (online) ({ Icon(GoRPIcons.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
             )
             Pick(model, listOf<Pair<String?, String>>(null to "默认（${app.settings.config.label}）") + models.map { it.id to it.label }, Modifier.weight(1f), !status.running) { model = it }
             if (viewable.isNotEmpty()) SecondaryAction("查看产出") { viewing = viewable.last() }
@@ -182,7 +178,7 @@ fun WorkbenchSheet(cardId: String, onDismiss: () -> Unit) {
                         },
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.Undo,
+                            GoRPIcons.Undo,
                             contentDescription = if (index == 0) "撤销" else "回到这版之前",
                             tint = LocalTones.current.faint,
                         )
@@ -556,7 +552,7 @@ private fun PresetPick(enabled: Boolean) {
             listOf<Pair<String?, String>>(null to "工作台预设：内置") + names.map { it to "工作台预设：$it" } + (NEW_PRESET to "新建工作台预设…"),
             Modifier.weight(1f), enabled,
         ) { if (it == NEW_PRESET) editing = "" else app.workbench.choosePreset(it) }
-        if (chosen != null) IconButton(onClick = { editing = chosen }, enabled = enabled) { Icon(Icons.Outlined.Edit, contentDescription = "编辑预设", tint = tones.faint) }
+        if (chosen != null) IconButton(onClick = { editing = chosen }, enabled = enabled) { Icon(GoRPIcons.Edit, contentDescription = "编辑预设", tint = tones.faint) }
     }
     editing?.let { name -> PresetEditor(name.ifEmpty { null }, names) { editing = null } }
 }

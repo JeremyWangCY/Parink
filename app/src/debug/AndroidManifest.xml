@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 仅 debug 包：图标一览页，release 不带。adb shell am start -n dev.gorp.app/.debug.IconGalleryActivity -->
+        <activity
+            android:name=".debug.IconGalleryActivity"
+            android:exported="true"
+            android:theme="@style/Theme.GoRP" />
+    </application>
+</manifest>

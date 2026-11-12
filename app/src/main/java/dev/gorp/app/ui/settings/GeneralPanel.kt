@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.ui.theme.Feedback
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,12 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.foundation.layout.fillMaxSize
 import dev.gorp.app.ui.theme.fullScreenNavigationPadding
 import dev.gorp.app.ui.theme.fullScreenStatusPadding
@@ -27,12 +22,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.FormatSize
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.clip
@@ -81,7 +70,7 @@ private fun AssetPage(title: String, asset: String, onClose: () -> Unit) {
         Surface(color = LocalTones.current.page, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "关闭") }
+                    IconButton(onClick = onClose) { Icon(GoRPIcons.Close, contentDescription = "关闭") }
                     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
                 }
                 SelectionContainer(Modifier.weight(1f)) {
@@ -143,7 +132,7 @@ internal fun GeneralPanel(app: GoRPApp) {
             GroupRow(
                 "阅读排版",
                 first = true,
-                leading = { Monogram("", Icons.Outlined.FormatSize) },
+                leading = { Monogram("", GoRPIcons.TextSize) },
                 trailing = {
                     Text(
                         readingSummary(readingStyle),
@@ -162,12 +151,12 @@ internal fun GeneralPanel(app: GoRPApp) {
             GroupRow(
                 "备份全部数据",
                 first = true,
-                leading = { Monogram("", Icons.Outlined.Backup) },
+                leading = { Monogram("", GoRPIcons.Backup) },
                 onClick = { if (!busy) exporter.launch("GoRP-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".zip") },
             )
             GroupRow(
                 "从备份恢复",
-                leading = { Monogram("", Icons.Outlined.Restore) },
+                leading = { Monogram("", GoRPIcons.Restore) },
                 onClick = { if (!busy) importer.launch(arrayOf("application/zip", "application/octet-stream")) },
             )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -176,20 +165,20 @@ internal fun GeneralPanel(app: GoRPApp) {
             GroupRow(
                 "导出日志",
                 first = true,
-                leading = { Monogram("", Icons.Outlined.BugReport) },
+                leading = { Monogram("", GoRPIcons.Bug) },
                 onClick = { logExporter.launch("GoRP-log-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".txt") },
             )
             if (hasLicenses) {
                 GroupRow(
                     "开源许可",
-                    leading = { Monogram("", Icons.Outlined.Description) },
+                    leading = { Monogram("", GoRPIcons.Doc) },
                     onClick = { licenses = true },
                 )
             }
             if (hasPrivacy) {
                 GroupRow(
                     "隐私",
-                    leading = { Monogram("", Icons.Outlined.Lock) },
+                    leading = { Monogram("", GoRPIcons.Lock) },
                     onClick = { privacy = true },
                 )
             }

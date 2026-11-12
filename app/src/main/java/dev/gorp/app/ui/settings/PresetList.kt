@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import android.net.Uri
+import dev.gorp.app.ui.theme.GoRPIcons
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,9 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +71,7 @@ fun PresetList(store: PresetStore) {
                 GroupRow(
                     "不用预设",
                     first = true,
-                    leading = { Monogram("", Icons.Outlined.Block) },
+                    leading = { Monogram("", GoRPIcons.NoEntry) },
                     trailing = { DefaultMark(active == null) { store.select(null) } },
                     onClick = { store.select(null) },
                 )
@@ -91,7 +89,7 @@ fun PresetList(store: PresetStore) {
                         onClick = { editing = name },
                     )
                 }
-                AddRow("导入预设", Icons.Outlined.FileDownload) { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
+                AddRow("导入预设", GoRPIcons.Import) { picker.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
             }
         }
     }

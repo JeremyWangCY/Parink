@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -15,12 +16,6 @@ import dev.gorp.app.ui.theme.fullScreenNavigationPadding
 import dev.gorp.app.ui.theme.fullScreenStatusPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Brush
 import dev.gorp.app.ui.settings.Confirm
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -142,7 +137,7 @@ fun IllustrationDetail(
             // 顶栏：半透明底，保证白字落在浅色插图上也能读清。
             Surface(color = scrim, modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                 Row(Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
+                    IconButton(onClick = onDismiss) { Icon(GoRPIcons.Close, contentDescription = "关闭", tint = Color.White) }
                     Column(Modifier.weight(1f).padding(top = 10.dp)) {
                         PromptText(
                             current.prompt,
@@ -164,12 +159,12 @@ fun IllustrationDetail(
                     }
                     if (onInpaint != null) {
                         IconButton(onClick = { inpaintingId = current.id }) {
-                            Icon(Icons.Outlined.Brush, contentDescription = "局部重绘或图生图", tint = Color.White.copy(alpha = 0.85f))
+                            Icon(GoRPIcons.Brush, contentDescription = "局部重绘或图生图", tint = Color.White.copy(alpha = 0.85f))
                         }
                     }
                     if (n > 1) {
                         IconButton(onClick = { confirmSlot = true }) {
-                            Icon(Icons.Filled.DeleteSweep, contentDescription = "删除整个槽位（共 $n 版）", tint = Color.White.copy(alpha = 0.85f))
+                            Icon(GoRPIcons.Sweep, contentDescription = "删除整个槽位（共 $n 版）", tint = Color.White.copy(alpha = 0.85f))
                         }
                     }
                 }
@@ -178,7 +173,7 @@ fun IllustrationDetail(
             Surface(color = scrim, modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
                 Row(Modifier.fillMaxWidth().fullScreenNavigationPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { onReroll(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                        Icon(GoRPIcons.Regenerate, contentDescription = null, tint = Color.White)
                         Text("重画", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     TextButton(onClick = { onNavigate(current) }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
@@ -195,7 +190,7 @@ fun IllustrationDetail(
                         }
                     }
                     TextButton(onClick = { confirmDelete = true }, contentPadding = actionsPadding, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(GoRPIcons.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Text("删除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }

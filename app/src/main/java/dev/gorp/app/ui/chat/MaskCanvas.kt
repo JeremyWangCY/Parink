@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import android.graphics.Bitmap
+import dev.gorp.app.ui.theme.GoRPIcons
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,9 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,10 +88,10 @@ fun InpaintCanvas(file: File, onDismiss: () -> Unit, onConfirm: (mask: ByteArray
                 Modifier.fillMaxWidth().fullScreenStatusPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White) }
+                IconButton(onClick = onDismiss) { Icon(GoRPIcons.Close, contentDescription = "关闭", tint = Color.White) }
                 Text(if (strokes.isEmpty()) "图生图" else "局部重绘", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = { strokes = strokes.dropLast(1) }, enabled = strokes.isNotEmpty()) {
-                    Icon(Icons.Outlined.Undo, contentDescription = "撤销一笔", tint = if (strokes.isEmpty()) Color.White.copy(alpha = 0.3f) else Color.White)
+                    Icon(GoRPIcons.Undo, contentDescription = "撤销一笔", tint = if (strokes.isEmpty()) Color.White.copy(alpha = 0.3f) else Color.White)
                 }
                 TextButton(onClick = { strokes = emptyList() }, enabled = strokes.isNotEmpty()) {
                     Text("清空", color = if (strokes.isEmpty()) Color.White.copy(alpha = 0.3f) else Color.White)

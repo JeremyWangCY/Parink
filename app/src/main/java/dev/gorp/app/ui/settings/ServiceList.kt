@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.foundation.background
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,18 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.NetworkCheck
-import androidx.compose.material.icons.outlined.RecordVoiceOver
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,11 +69,11 @@ import kotlin.math.roundToInt
 
 private val ModelKind.icon: ImageVector
     get() = when (this) {
-        ModelKind.CHAT -> Icons.Outlined.SmartToy
-        ModelKind.IMAGE -> Icons.Outlined.Image
-        ModelKind.EMBEDDING -> Icons.Outlined.Hub
-        ModelKind.RERANK -> Icons.Outlined.Sort
-        ModelKind.TTS -> Icons.Outlined.RecordVoiceOver
+        ModelKind.CHAT -> GoRPIcons.Chip
+        ModelKind.IMAGE -> GoRPIcons.Picture
+        ModelKind.EMBEDDING -> GoRPIcons.Nodes
+        ModelKind.RERANK -> GoRPIcons.Sort
+        ModelKind.TTS -> GoRPIcons.Voice
     }
 
 /** 模型页：所有模型一张表，点进去编辑；添加时先选类型。地址和 Key 存在「连接」里，同一个连接下的模型共用。 */
@@ -267,6 +256,23 @@ private fun ModelEditor(
     // 三段：类型分段钉在顶上、删除/取消/保存钉在底部，中间的表单在两者之间滚。
     // 原来底栏跟着表单一起滚，刚打开只露出半截，得先往下滑才能保存。
     EditSheet(dirty = draft.dirty, onDismiss = onDismiss) {
+        // 键盘开着时面板只剩一小截高度（横屏几乎是一条缝）：固定底栏照旧占高，滚动区就被压没了。
+        // 紧凑时改成底栏跟着内容滚（见 CompactSheetScope）。
+        val actions: @Composable (Boolean) -> Unit = { inScroll ->
+            Column(Modifier.padding(start = if (inScroll) 0.dp else 16.dp, end = if (inScroll) 0.dp else 16.dp, bottom = 8.dp)) {
+                SheetActions(
+                    onDismiss = onDismiss,
+                    saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
+                    onDelete = if (saved != null) ({ deleting = true }) else null,
+                    onSave = {
+                        val edited = current()
+                        // 一起勾选的其他模型用同样的参数，各自一个 id。
+                        onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
+                    },
+                )
+            }
+        }
+        CompactSheetScope { imeOpen ->
         Column(Modifier.imePadding()) {
             // 模型类型五选一：并排一次看完，不用点开下拉。
             InlineSegments(
@@ -310,7 +316,7 @@ private fun ModelEditor(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
                         IconButton(onClick = { showKey = !showKey }) {
-                            Icon(if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = if (showKey) "隐藏" else "显示")
+                            Icon(if (showKey) GoRPIcons.EyeOff else GoRPIcons.Eye, contentDescription = if (showKey) "隐藏" else "显示")
                         }
                     },
                 )
@@ -334,7 +340,7 @@ private fun ModelEditor(
                             },
                         ) {
                             if (fetching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.AutoMirrored.Outlined.List, contentDescription = "获取模型列表")
+                            else Icon(GoRPIcons.List, contentDescription = "获取模型列表")
                         }
                     },
                 )
@@ -423,7 +429,7 @@ private fun ModelEditor(
                                             },
                                         ) {
                                             if (anlasLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                            else Icon(Icons.Outlined.Refresh, contentDescription = "刷新余额")
+                                            else Icon(GoRPIcons.Refresh, contentDescription = "刷新余额")
                                         }
                                     },
                                 )
@@ -463,7 +469,7 @@ private fun ModelEditor(
                             }
                         },
                     ) {
-                        if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(GoRPIcons.Pulse, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("检测", modifier = Modifier.padding(start = 6.dp))
                     }
                     result?.let { (ok, text) ->
@@ -471,19 +477,10 @@ private fun ModelEditor(
                     }
                 }
                 error?.let { Faint(it) }
+                if (imeOpen) actions(true)
             }
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                SheetActions(
-                    onDismiss = onDismiss,
-                    saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
-                    onDelete = if (saved != null) ({ deleting = true }) else null,
-                    onSave = {
-                        val edited = current()
-                        // 一起勾选的其他模型用同样的参数，各自一个 id。
-                        onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
-                    },
-                )
-            }
+            if (!imeOpen) actions(false)
+        }
         }
     }
     if (switching) VendorSheet(kind, onDismiss = { switching = false }) { next ->
@@ -572,5 +569,5 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 /** 服务商的标：一般是名字首字；「自定义」没有品牌，首字「自」像个占位，换成链接图标。 */
 @Composable
 internal fun VendorMark(vendor: Vendor) {
-    if (vendor.id == Vendor.CUSTOM) Monogram("", Icons.Outlined.Link) else Monogram(vendor.label)
+    if (vendor.id == Vendor.CUSTOM) Monogram("", GoRPIcons.Link) else Monogram(vendor.label)
 }

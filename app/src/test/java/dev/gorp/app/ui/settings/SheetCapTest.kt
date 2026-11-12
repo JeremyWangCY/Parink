@@ -21,6 +21,24 @@ class SheetCapTest {
         assertEquals(300, sheetCapPx(screenPx = 600, statusBarPx = 200, gapPx = 200))
     }
 
+    /**
+     * 横屏加软键盘时窗口只剩约 394px：遮罩（147px）和状态栏一扣，面板只剩半屏 197px，输入框和下拉都看不见。
+     * BottomSheet 在窗口矮于四个遮罩高时不留遮罩（scrim = 0），面板能用满状态栏下面的全部高度。
+     */
+    @Test
+    fun veryShortWindowsDropTheScrimStrip() {
+        val gap = 147
+        val screen = 394
+        assertTrue(screen < gap * 4)
+        assertEquals(197, sheetCapPx(screenPx = screen, statusBarPx = 63, gapPx = gap))
+        assertEquals(331, sheetCapPx(screenPx = screen, statusBarPx = 63, gapPx = 0))
+        // 源码里确实有这条判断，且只在矮窗口里生效：普通窗口仍按原来的遮罩算。
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val sheet = File(dir, "BottomSheet.kt").readText()
+        assertTrue(sheet.contains("val scrim = if (constraints.maxHeight < gap * 4) 0 else gap"))
+        assertTrue(sheet.contains("sheetCapPx(constraints.maxHeight, status, scrim)"))
+    }
+
     @Test
     fun noFixedFractionLeftInTheUi() {
         val root = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }

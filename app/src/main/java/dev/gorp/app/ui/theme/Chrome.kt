@@ -38,8 +38,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -103,7 +101,7 @@ fun PageHeader(
             when {
                 leading != null -> leading()
                 onBack != null -> IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = LocalContentColor.current)
+                    Icon(GoRPIcons.Back, contentDescription = "返回", tint = LocalContentColor.current)
                 }
             }
             Column(
@@ -166,6 +164,18 @@ fun SectionLabel(
                 },
             )
         }
+    }
+}
+
+/**
+ * 顶栏里的文字动作：图标 + 一个词（「导入」）。含义容易混的动作（导入 / 导出 / 下载）不用裸图标，旁边写字。
+ */
+@Composable
+fun HeaderAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp)) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 

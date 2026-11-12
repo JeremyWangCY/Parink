@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.settings
 
 import dev.gorp.app.ui.theme.Feedback
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,9 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -109,8 +107,8 @@ fun PluginPanel(app: GoRPApp) {
                     )
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                AddRow("从文件安装", Icons.Outlined.FileUpload, enabled = !loading, first = plugins.isEmpty() && !loading) { opener.launch(arrayOf("*/*")) }
-                AddRow("从网址安装", Icons.Outlined.Link, enabled = !loading) { askingUrl = true }
+                AddRow("从文件安装", GoRPIcons.Import, enabled = !loading, first = plugins.isEmpty() && !loading) { opener.launch(arrayOf("*/*")) }
+                AddRow("从网址安装", GoRPIcons.Link, enabled = !loading) { askingUrl = true }
             }
         }
     }

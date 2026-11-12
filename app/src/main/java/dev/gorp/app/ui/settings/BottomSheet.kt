@@ -79,7 +79,10 @@ internal fun BottomSheet(
             Modifier.fillMaxWidth()
                 .layout { measurable, constraints ->
                     val capped = if (constraints.hasBoundedHeight) {
-                        constraints.copy(maxHeight = sheetCapPx(constraints.maxHeight, status, gap).coerceAtLeast(constraints.minHeight))
+                        // 窗口矮到不足四个遮罩高（横屏加软键盘只剩 400px 上下）时不留遮罩：键盘开着没人去点那截遮罩，
+                        // 留着只是把本来就很矮的面板再挤掉一半。
+                        val scrim = if (constraints.maxHeight < gap * 4) 0 else gap
+                        constraints.copy(maxHeight = sheetCapPx(constraints.maxHeight, status, scrim).coerceAtLeast(constraints.minHeight))
                     } else constraints
                     val placeable = measurable.measure(capped)
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }

@@ -1,6 +1,7 @@
 package dev.gorp.app.ui.chat
 
 import androidx.compose.animation.animateContentSize
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -27,16 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.gorp.app.ui.theme.softShadow
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -194,7 +185,7 @@ internal fun MessageList(
                 onPlan = { onOverlay(ChatOverlay.Plan(message.id)) },
                 images = illustrations[message.id].orEmpty().map { fileFor(it.id) to it },
                 present = present,
-                onImage = { image -> model.openDetail(image.second) },
+                onImage = { image -> model.openViewer(image.second) },
                 onImageAction = { record, action ->
                     when (action) {
                         ImageAction.Reroll -> model.reroll(record)
@@ -249,7 +240,7 @@ private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) ->
         // 右上角「×」：只对这一楼关掉候选选项，下一轮新楼自然重新出现。
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("候选行动", style = MaterialTheme.typography.labelSmall.tracked(0.12f), color = tones.faint, modifier = Modifier.weight(1f))
-            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "关闭候选", tint = tones.faint, modifier = Modifier.size(18.dp)) }
+            IconButton(onClick = onDismiss) { Icon(GoRPIcons.Close, contentDescription = "关闭候选", tint = tones.faint, modifier = Modifier.size(18.dp)) }
         }
         // 做成编号清单而不是一叠卡片：四条候选占的高度少一半，也不会和正文抢注意力。
         Hairline()
@@ -279,7 +270,7 @@ private fun Chips(items: List<String>, checked: Set<String>, onPick: (String) ->
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (all) "收起" else "还有 ${items.size - 4} 条", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Icon(if (all) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                Icon(if (all) GoRPIcons.ChevronUp else GoRPIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -452,20 +443,20 @@ private fun MessageItem(
         }
         if (canRegenerate) {
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (user) Action(Icons.Outlined.Refresh, "重试", onRegenerate)
+                if (user) Action(GoRPIcons.Regenerate, "重试", onRegenerate)
                 else {
-                    Action(Icons.Outlined.ContentCopy, "复制", copy)
-                    Action(Icons.Outlined.EditNote, "按要求重写", onRewrite)
+                    Action(GoRPIcons.Copy, "复制", copy)
+                    Action(GoRPIcons.Compose, "按要求重写", onRewrite)
                     // 「重新生成」和「再生成一版」是同一件事（最后一版往右翻就是再生成），合成一个：
                     // 有多版时 ‹ n/m › 翻页，翻到最后一版，右边那颗换成刷新图标，点了再生成一版。
                     val count = Swipes.decode(message.swipes).size.coerceAtLeast(1)
                     val current = message.swipeId.coerceIn(0, count - 1)
                     if (count > 1) {
-                        Action(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
+                        Action(GoRPIcons.ChevronLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
                         Text("${current + 1}/$count", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.align(Alignment.CenterVertically))
                     }
-                    if (current < count - 1) Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一版", { onSwipe(1) })
-                    else Action(Icons.Outlined.Refresh, "重新生成", { onSwipe(1) })
+                    if (current < count - 1) Action(GoRPIcons.ChevronRight, "下一版", { onSwipe(1) })
+                    else Action(GoRPIcons.Regenerate, "重新生成", { onSwipe(1) })
                 }
             }
         } else if (!user && Swipes.decode(message.swipes).size > 1) {
@@ -473,10 +464,10 @@ private fun MessageItem(
             val count = Swipes.decode(message.swipes).size
             val current = message.swipeId.coerceIn(0, count - 1)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Action(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
+                Action(GoRPIcons.ChevronLeft, "上一版", { onSwipe(-1) }, enabled = current > 0)
                 Text("${current + 1}/$count", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint)
                 // 最后一版往右不调 onSwipe(1)：model.swipe 失败时会去重新生成最后一楼，那是历史楼不该触发的。
-                Action(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一版", { onSwipe(1) }, enabled = current < count - 1)
+                Action(GoRPIcons.ChevronRight, "下一版", { onSwipe(1) }, enabled = current < count - 1)
             }
         }
     }
@@ -502,10 +493,8 @@ private fun Illustration(file: File, record: Record, present: Boolean, onClick: 
     // 文件在不在由 ViewModel 读索引时一并算好（[ChatViewModel.present]），这里不碰磁盘。
     if (!present) return
     var menu by remember { mutableStateOf(false) }
-    // 收起：一楼几张图时正文会被撑得很长，收成一行随时展开。
-    // 初值跟阅读设置走（新图默认折叠），状态再跟着这张图记；玩家手动展开过就不再被设置改回去。
-    val defaultCollapsed = LocalReading.current.collapseImages
-    var collapsed by rememberSaveable(record.id) { mutableStateOf(defaultCollapsed) }
+    // 默认展开；长按菜单里的「收起」把这张收成一行，随时再点开。状态跟着这张图记。
+    var collapsed by rememberSaveable(record.id) { mutableStateOf(false) }
     if (collapsed) {
         Row(
             Modifier
@@ -517,7 +506,7 @@ private fun Illustration(file: File, record: Record, present: Boolean, onClick: 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Outlined.Image, contentDescription = null, tint = LocalTones.current.faint, modifier = Modifier.size(16.dp))
+            Icon(GoRPIcons.Picture, contentDescription = null, tint = LocalTones.current.faint, modifier = Modifier.size(16.dp))
             Text("插图", style = MaterialTheme.typography.labelMedium, color = LocalTones.current.faint, modifier = Modifier.weight(1f))
             Text("展开", style = MaterialTheme.typography.labelSmall, color = LocalTones.current.faint)
         }

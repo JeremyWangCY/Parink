@@ -54,7 +54,7 @@ class TouchTargetTest {
         fun text(path: String) = File(root, path).readText()
         val kit = text("dev/gorp/app/ui/settings/Kit.kt")
         // 搜索框的清空键走 IconAction（48 热区、18 图标），不再自己拼 size + clickable。
-        assertTrue(kit.contains("IconAction(Icons.Outlined.Close"))
+        assertTrue(kit.contains("IconAction(GoRPIcons.Close"))
         // 步进器两端 48×48，胶囊视觉仍是 36，行高靠 verticalPad 收回来。
         assertTrue(kit.contains("verticalPad = 3.dp"))
         assertTrue(kit.contains("width(MinTouchTarget).fillMaxHeight()"))

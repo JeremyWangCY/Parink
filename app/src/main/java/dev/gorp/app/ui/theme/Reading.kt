@@ -17,8 +17,6 @@ data class Reading(
     val leading: Leading = Leading.NORMAL,
     /** 宋体/衬线：长篇连续阅读时比黑体省眼。 */
     val serif: Boolean = false,
-    /** 新出的插图先收成一行，点一下才展开；已经手动展开过的图不再改。 */
-    val collapseImages: Boolean = false,
 ) {
     enum class Leading(val label: String, val ratio: Float) {
         TIGHT("紧凑", 1.5f),
