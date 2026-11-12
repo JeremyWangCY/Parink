@@ -83,7 +83,7 @@ import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Icon
+import dev.gorp.app.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
@@ -108,9 +108,9 @@ class IconGalleryActivity : ComponentActivity() {
             GoRPTheme {
                 val tones = LocalTones.current
                 Column(Modifier.fillMaxSize().page().statusBarsPadding()) {
-                    Text("图标 ${Glyph.entries.size} 个（左旧右新）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+                    Text("图标 ${Glyph.entries.size} 个（左旧 · 中新 · 右新 24dp）", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
+                        columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -122,8 +122,12 @@ class IconGalleryActivity : ComponentActivity() {
                                     Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                                         OLD[glyph.key]?.let { Icon(it, contentDescription = null, tint = tones.faint, modifier = Modifier.size(24.dp)) }
                                     }
-                                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                                        Icon(glyph.vector, contentDescription = glyph.label(), modifier = Modifier.size(24.dp))
+                                    // 新图标两种尺寸：大的看细节，24dp 是界面里的实际大小。
+                                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                        Icon(glyph.vector, contentDescription = glyph.label(), modifier = Modifier.size(40.dp))
+                                    }
+                                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                        Icon(glyph.vector, contentDescription = null, modifier = Modifier.size(24.dp))
                                     }
                                 }
                                 Text(glyph.label(), style = MaterialTheme.typography.labelSmall, color = tones.faint, maxLines = 1)

@@ -74,6 +74,22 @@ class DesignRulesTest {
         assertTrue("请用 GoRPIcons：$bad", bad.isEmpty())
     }
 
+    @Test fun iconPaletteIsAWhitelistedExceptionOnlyIconsMayUse() {
+        // 图标是「全站只有一个强调色」的唯一例外：六个第二色的颜色值只写在 Craft.kt，只有图标代码（GoRPIcons / Icon）能引用，
+        // 界面控件、文字、页面都不许碰（它们仍然只有主强调色 + 暖中性色）。
+        val bad = offenders(Regex("""IconHue|IconHues|\.icons\.of\(|LightCraft\.icons|craft\.icons"""), allowed = setOf("theme/Craft.kt", "theme/GoRPIcons.kt"))
+        assertTrue("图标色板只给图标用：$bad", bad.isEmpty())
+        // 色号只出现在 Theme.kt / Craft.kt（色板在 Craft.kt）；GoRPIcons.kt 里不写任何色号。
+        val literals = offenders(Regex("""Color\(0x"""), allowed = setOf("theme/Theme.kt", "theme/Craft.kt", "chat/MaskCanvas.kt", "cards/CardLibraryViewModel.kt"))
+        assertTrue("色号只许在主题里：$literals", literals.isEmpty())
+    }
+
+    @Test fun everyIconGoesThroughTheThemeIcon() {
+        // 只有 theme.Icon 认得图标的第二色层；直接用 Material 的 Icon 会把第二色刷成单色。
+        val bad = offenders(Regex("""import androidx\.compose\.material3\.Icon\b(?!Button|Toggle)"""), allowed = setOf("theme/Icon.kt"))
+        assertTrue("请用 dev.gorp.app.ui.theme.Icon：$bad", bad.isEmpty())
+    }
+
     @Test fun noBlurNoGlowAndOneShadowExit() {
         val blur = offenders(Regex("""\.blur\(|RenderEffect|BlurEffect"""))
         assertTrue("不用模糊 / 毛玻璃：$blur", blur.isEmpty())
