@@ -77,6 +77,18 @@ class ImageTimeoutTest {
         assertArrayEquals(png, bytes)
     }
 
+    /**
+     * 接近真实的慢：响应头 35 秒才回（NovelAI 队列里 30~50 秒很常见），等待时间 60 秒：照样出图。
+     * 同一个设置下，OkHttp 默认 10 秒读超时必然失败，这里不会。
+     */
+    @Test fun thirtyFiveSecondQueueStillSucceedsWithDefaultishWait() {
+        only("/ai/generate-image") { zipReply().setHeadersDelay(35, TimeUnit.SECONDS) }
+        val started = System.nanoTime()
+        val bytes = runBlocking { client(60).generate(config(), "1girl", seed = 1L) }
+        assertArrayEquals(png, bytes)
+        assertTrue((System.nanoTime() - started) / 1e9 >= 34.5)
+    }
+
     /** 比等待时间还慢：两个候选地址都超时，失败说明写清等了几秒、试过哪些地址。 */
     @Test fun slowerThanWaitFailsWithAccurateDetail() {
         server.dispatcher = object : Dispatcher() {
