@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,6 +162,8 @@ internal fun GroupRow(
     // 分隔线缩进：默认从文字起点画（有 leading 时 60dp）；前导只是小圆点之类时按 60dp 会和别的行对不齐，由调用方指定。
     ruleInset: Dp? = null,
     onClick: (() -> Unit)? = null,
+    // 关着的条目：文字置灰但仍可见、可再打开（开关在 trailing 里，不受影响）。
+    dim: Boolean = false,
 ) {
     val tones = LocalTones.current
     if (!first) Box(Modifier.fillMaxWidth().padding(start = ruleInset ?: if (leading != null) 60.dp else 0.dp).height(1.dp).background(tones.rule))
@@ -173,7 +176,7 @@ internal fun GroupRow(
             leading()
             Spacer(Modifier.size(14.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).then(if (dim) Modifier.alpha(DimAlpha) else Modifier)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 badge?.invoke()
@@ -184,6 +187,9 @@ internal fun GroupRow(
         trailing?.invoke(this)
     }
 }
+
+/** 关着的条目文字的透明度。 */
+private const val DimAlpha = 0.45f
 
 /** 首字标：服务商、插件、Skill 的前导。不用色块，就是一枚墨蓝线稿或一个衬线首字。 */
 @Composable

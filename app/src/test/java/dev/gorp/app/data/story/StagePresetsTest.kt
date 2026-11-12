@@ -147,4 +147,68 @@ class StagePresetsTest {
         assertEquals(CardSetups.Stage(), setup.imageStage)
         assertEquals("m", setup.write.model)
     }
+
+    @Test
+    fun switchedOffEntriesAreSkippedInEveryStagePrompt() {
+        val store = StagePresets(temp.newFolder("skills"))
+        for (stage in StagePresets.STAGES) {
+            val builtin = StagePresets.BUILTIN.getValue(stage).first()
+            store.save(stage, StagePresets.Entry("自写", body = "合成自写内容$stage"))
+            // 默认：内置开、自己写的没勾（不进提示词）。
+            val fresh = CardSetups.Stage()
+            assertTrue(StagePresets.block(store.enabled(stage, fresh))!!.contains(builtin.body.take(12)))
+            assertFalse(StagePresets.block(store.enabled(stage, fresh))!!.contains("合成自写内容"))
+            // 关掉内置：拼出的提示词里没有它；重新打开又出现。
+            val off = CardSetups.Stage(off = listOf(builtin.name))
+            assertFalse(StagePresets.block(store.enabled(stage, off)).orEmpty().contains(builtin.body.take(12)))
+            assertTrue(StagePresets.block(store.enabled(stage, off.copy(off = emptyList())))!!.contains(builtin.body.take(12)))
+            // 自己写的：勾上出现，取消勾选就没了。
+            val on = CardSetups.Stage(skills = listOf("自写"))
+            assertTrue(StagePresets.block(store.enabled(stage, on))!!.contains("合成自写内容$stage"))
+            assertFalse(StagePresets.block(store.enabled(stage, on.copy(skills = emptyList()))).orEmpty().contains("合成自写内容"))
+        }
+    }
+
+    @Test
+    fun builtinEntriesCannotBeDeletedOrOverwritten() {
+        val store = StagePresets(temp.newFolder("skills"))
+        for (stage in StagePresets.STAGES) {
+            val builtin = StagePresets.BUILTIN.getValue(stage).first()
+            assertFalse(store.delete(stage, builtin.name))
+            assertTrue(store.isBuiltin(stage, builtin.name))
+            assertNotNull(store.get(stage, builtin.name))
+            try {
+                store.save(stage, StagePresets.Entry(builtin.name, body = "覆盖"))
+                org.junit.Assert.fail("内置条目不能被同名保存覆盖")
+            } catch (_: IllegalArgumentException) {
+            }
+            assertTrue(store.get(stage, builtin.name)!!.builtin)
+        }
+        // 自己写的可以删。
+        store.save(StagePresets.PLAN, StagePresets.Entry("临时"))
+        assertTrue(store.delete(StagePresets.PLAN, "临时"))
+        assertNull(store.get(StagePresets.PLAN, "临时"))
+    }
+
+    @Test
+    fun oldCardWithoutSwitchFieldsHasEverythingOn() {
+        val dir = temp.newFolder("setups")
+        File(dir, "old.json").writeText("""{"plan":{"model":"m"},"write":{}}""")
+        val setup = CardSetups(dir).get("old")
+        assertTrue(setup.plan.off.isEmpty() && setup.plan.skills.isEmpty())
+        assertTrue(StagePresets.cardOn(setup.plan))
+        val store = StagePresets(temp.newFolder("skills"))
+        assertEquals(StagePresets.BUILTIN.getValue(StagePresets.PLAN).map { it.name }, store.enabled(StagePresets.PLAN, setup.plan).map { it.name })
+    }
+
+    /** 提示词只能经 enabled() 拿条目：谁绕过开关直接读列表，关掉的条目就会偷偷回到提示词里。 */
+    @Test
+    fun engineReadsEntriesOnlyThroughEnabled() {
+        val root = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
+        val offenders = root.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { it.name != "StagePresets.kt" && !it.invariantSeparatorsPath.contains("/ui/") }
+            .filter { Regex("""(skillStore|skills)\.(of|get|all)\(""").containsMatchIn(it.readText()) }
+            .map { it.name }.toList()
+        assertTrue("这些文件绕过了 enabled() 直接读条目：$offenders", offenders.isEmpty())
+    }
 }
