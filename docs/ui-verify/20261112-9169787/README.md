@@ -217,3 +217,29 @@ CI run 43162478265（success）的 app-debug.apk。只在已有卡「怪谈社�
 ## 模拟器状态（已恢复，读回确认）
 - 全局代理 `:0`（无）；`accelerometer_rotation=1`、`user_rotation=0`、传感器 `0:9.81:0`、窗口竖屏；显示 1080x2400 / 420；非深色；已装包仍是 07:24 的 4ad7684；模型都是已配置。
 - 怪谈社的「默认」绘画预设：参考图已删（上一轮），本轮没有再改任何预设。
+
+
+---
+
+# 续测五：纪要表「清空」缺陷修复验证；重新生成 / 历史 / 设为当前
+
+## 纪要表 0 行点「清空」没弹确认框：原因与修复
+- 原因（读源码）：`TableManageSheet.kt` 里「清空」是 `enabled = !busy && row.rows > 0`，0 行或正在生成时按钮被**禁用**，所以点了没反应。禁用本身是设计。
+- 真缺陷：`SecondaryAction`（Kit.kt）在 `danger = true` 时把文字颜色写死成红色，盖过 `TextButton` 自带的禁用灰。结果 0 行的表上被禁用的「清空」仍是红色，和有数据的行一模一样，用户点了没反应也看不出为什么。修前截图：history/bd_clear_enabled_states.png（所有行的「清空」都是红色，包括 0 行的主角信息、物品装备表、任务表）。
+- 修复：禁用时不盖颜色（`if (danger && enabled) error else Unspecified`）。分支 `claude/fix-disabled-danger-action`，commit 16695b7，基于 integrate 4ad7684，CI 绿 run 43194570964，补了结构单测 `SettingsPassTest.disabledDangerActionDoesNotForceErrorColor`。**未合并。**
+- 设备上验证：装 16695b7 的 CI 包（签名与已装的一致，SHA-256 2458bade…，`install -r`，装前装后「模型已配置」状态都无「未填 Key」）。修后：0 行的表（主角信息、物品装备表、任务表）「清空」变灰，有数据的行仍是红色。截图：history/bg_after_fix_gray_clear.png。
+
+## B：重新生成 / 历史 / 设为当前（再出 1 张图，用了额度名额）
+- 出图前探测代理（不带 Key）：3/5、3/5、**4/5**，再预探一次 200 后才给模拟器设全局代理 10.0.2.2:7890。**参考图已去掉**，模型没改。
+- 在查看页点「重新生成」（19:15:44）：按钮立刻变灰（生成中不可再点），页码仍 1 / 1；约 36 秒后页码变 **1 / 2**，新版本进了历史。新图是另一张构图（长椅、树叶、更写实的画风）。截图：history/bj_viewer_before_regen.png、history/bl_after_regen.png、history/bm_viewer_1of2.png。出图成功后立即清掉代理（`:0`）。
+- 左右滑看历史版本：**通过**。向左滑到 **2 / 2**，标签写「历史版本」，底部多出第五个操作「设为当前」。截图：history/bn_swipe_left.png。
+- 设为当前：**通过**。点「设为当前」后，2 / 2 的标签变成「正文里是这一张」，「设为当前」按钮消失。截图：history/bo_after_set_current.png。
+- 「点停止后立刻重试不卡」：**没测**。要再出一张图，而 peer 限定最多再出 1 张，已用。
+
+## 轮询脚本误判（我这边的问题）
+- 之前一轮我用「整页文字匹配」判断成功/失败，会被旧的两张「这张没画成」卡片干扰，一度误以为又失败了。这一轮改成读查看页的页码计数（1 / 1 → 1 / 2），判断可靠。
+
+## 模拟器状态（读回确认，已恢复）
+- 全局代理 `:0`；窗口 `ROTATION_0` 竖屏；虚拟传感器 `0:9.81:0`；显示 1080x2400 / 420；系统深色关。
+- **旋转设置：本轮结束时读到 `accelerometer_rotation=0`、旋转锁 `lock 0`，不是我改的**（我这一轮没动旋转），已按基准恢复成 `accelerometer_rotation=1`、`user_rotation=0`、锁 `free`。
+- 已装包：16695b7 的 CI debug 包（11:06 装的）。三个模型都没有「未填 Key」（我没读 Key）。
