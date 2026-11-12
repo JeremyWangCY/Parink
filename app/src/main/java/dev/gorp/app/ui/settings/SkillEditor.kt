@@ -64,6 +64,30 @@ internal fun SkillEditor(
     // 写法六行起步，点到外面就丢稿太狠：走编辑壳，改过先问。
     val dirty = name != saved.name || description != saved.description || body != saved.body || sample.isNotBlank()
     EditSheet(dirty = dirty, onDismiss = onDismiss) {
+        // 键盘开着时面板只剩一小截高度（横屏几乎是一条缝）：固定底栏照旧占高，滚动区就被压没了。
+        // 紧凑时改成底栏跟着内容滚（见 CompactSheetScope）。
+        val actions: @Composable (Boolean) -> Unit = { inScroll ->
+            Column(Modifier.padding(start = if (inScroll) 0.dp else 16.dp, end = if (inScroll) 0.dp else 16.dp, bottom = 8.dp)) {
+                if (readonly) {
+                    SheetActions(
+                        onDismiss = onDismiss,
+                        onSave = {
+                            name = saved.name + "·改"
+                            readonly = false
+                        },
+                        saveLabel = "另存一份",
+                    )
+                } else {
+                    SheetActions(
+                        onDismiss = onDismiss,
+                        saveEnabled = name.isNotBlank() && body.isNotBlank(),
+                        onDelete = onDelete?.takeIf { saved.name.isNotBlank() && !builtin }?.let { { deleting = true } },
+                        onSave = { onSave(StagePresets.Entry(name.trim(), description.trim(), body.trim())) },
+                    )
+                }
+            }
+        }
+        CompactSheetScope { imeOpen ->
         Column(Modifier.imePadding()) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
@@ -120,26 +144,10 @@ internal fun SkillEditor(
                         }
                     }
                 }
+                if (imeOpen) actions(true)
             }
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                if (readonly) {
-                    SheetActions(
-                        onDismiss = onDismiss,
-                        onSave = {
-                            name = saved.name + "·改"
-                            readonly = false
-                        },
-                        saveLabel = "另存一份",
-                    )
-                } else {
-                    SheetActions(
-                        onDismiss = onDismiss,
-                        saveEnabled = name.isNotBlank() && body.isNotBlank(),
-                        onDelete = onDelete?.takeIf { saved.name.isNotBlank() && !builtin }?.let { { deleting = true } },
-                        onSave = { onSave(StagePresets.Entry(name.trim(), description.trim(), body.trim())) },
-                    )
-                }
-            }
+            if (!imeOpen) actions(false)
+        }
         }
     }
     if (deleting && onDelete != null) Confirm("删除「${saved.name}」？", onConfirm = onDelete, onDismiss = { deleting = false })

@@ -256,6 +256,23 @@ private fun ModelEditor(
     // 三段：类型分段钉在顶上、删除/取消/保存钉在底部，中间的表单在两者之间滚。
     // 原来底栏跟着表单一起滚，刚打开只露出半截，得先往下滑才能保存。
     EditSheet(dirty = draft.dirty, onDismiss = onDismiss) {
+        // 键盘开着时面板只剩一小截高度（横屏几乎是一条缝）：固定底栏照旧占高，滚动区就被压没了。
+        // 紧凑时改成底栏跟着内容滚（见 CompactSheetScope）。
+        val actions: @Composable (Boolean) -> Unit = { inScroll ->
+            Column(Modifier.padding(start = if (inScroll) 0.dp else 16.dp, end = if (inScroll) 0.dp else 16.dp, bottom = 8.dp)) {
+                SheetActions(
+                    onDismiss = onDismiss,
+                    saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
+                    onDelete = if (saved != null) ({ deleting = true }) else null,
+                    onSave = {
+                        val edited = current()
+                        // 一起勾选的其他模型用同样的参数，各自一个 id。
+                        onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
+                    },
+                )
+            }
+        }
+        CompactSheetScope { imeOpen ->
         Column(Modifier.imePadding()) {
             // 模型类型五选一：并排一次看完，不用点开下拉。
             InlineSegments(
@@ -460,19 +477,10 @@ private fun ModelEditor(
                     }
                 }
                 error?.let { Faint(it) }
+                if (imeOpen) actions(true)
             }
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                SheetActions(
-                    onDismiss = onDismiss,
-                    saveEnabled = model.model.isNotBlank() && connection.baseUrl.isNotBlank(),
-                    onDelete = if (saved != null) ({ deleting = true }) else null,
-                    onSave = {
-                        val edited = current()
-                        // 一起勾选的其他模型用同样的参数，各自一个 id。
-                        onSave(connection, edited, extra.filter { it != edited.model }.map { edited.copy(id = java.util.UUID.randomUUID().toString(), model = it) })
-                    },
-                )
-            }
+            if (!imeOpen) actions(false)
+        }
         }
     }
     if (switching) VendorSheet(kind, onDismiss = { switching = false }) { next ->

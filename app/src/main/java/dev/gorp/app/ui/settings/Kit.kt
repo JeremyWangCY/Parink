@@ -1,5 +1,10 @@
 package dev.gorp.app.ui.settings
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+
 import androidx.compose.foundation.layout.heightIn
 import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -781,11 +786,35 @@ internal fun CappedSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BottomSheet(onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            header?.invoke(this)
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-            ActionBar(content = bar)
+        CompactSheetScope { compact ->
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                header?.invoke(this)
+                // 紧凑（横屏加键盘）：底栏进滚动区跟着滚，滚动区拿全部剩余高度；标题行（header）始终固定在顶上。
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    content()
+                    if (compact) ActionBar(content = bar)
+                }
+                if (!compact) ActionBar(content = bar)
+            }
         }
+    }
+}
+
+/** 面板里能用的高度低于这个数，就算「紧凑」：固定底栏改放进滚动区（见 [CompactSheetScope]）。 */
+internal val CompactSheetHeight = 300.dp
+
+/**
+ * 面板高度太小（横屏加软键盘时只剩一条缝）时，[content] 收到 true。固定在底部的操作栏照旧占高，中间的滚动区就被压到几乎没有，
+ * 输入框和下拉都看不见，只剩底栏；紧凑时调用方把底栏放进滚动区跟着滚，滚动区拿全部剩余高度，标题行仍钉在顶上。
+ *
+ * 判断同时看两个数：面板自己拿到的高度（面板已按键盘缩短时）、和 [WindowInsets.ime] 扣掉之后剩的高度
+ * （面板没缩、只由内容自己让键盘时），任一低于 [CompactSheetHeight] 就是紧凑。竖屏键盘开着剩得多，不受影响。
+ */
+@Composable
+internal fun CompactSheetScope(content: @Composable (compact: Boolean) -> Unit) {
+    val ime = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        content(maxHeight < CompactSheetHeight || (ime > 0.dp && maxHeight - ime < CompactSheetHeight))
     }
 }
 
