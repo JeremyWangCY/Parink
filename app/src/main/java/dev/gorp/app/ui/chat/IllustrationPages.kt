@@ -5,39 +5,61 @@ import dev.gorp.app.data.image.ImageFailures
 import dev.gorp.app.data.image.Record
 
 /**
- * 全屏查看页的页：同一楼的全部插图，一个槽位一页。纯函数，不碰界面和磁盘。
+ * 全屏查看页的数据：一楼有几个「位置」（插图槽位），每个位置有它的全部历史版本。纯函数，不碰界面和磁盘。
  *
- * 一个槽位可能有好几个版本（重新生成会新增版本）；查看页只展示每个槽位「当前生效」的那一条，
- * 版本切换留在图库详情里。
+ * - 左右滑翻的是**同一个位置的版本**：新的在前（第 1 张就是最新生成的），往右滑是更旧的，顺序固定。
+ * - 同一楼有多个位置时，查看页顶部用「位置 a / b」的小标记切换，不把不同位置和不同版本混成一个序列。
+ * - 「正文里显示的」永远是被选中（[Record.selected]）的那一版；默认是最新生成的，翻到别的版本可以「设为当前」。
  */
 object IllustrationPages {
-    /** 打开的这张所在那一楼的全部插图：每个槽位取展示的那条，先按「这一楼里的第几张」、再按时间排。 */
-    fun of(all: List<Record>, opened: Record): List<Record> {
+    /** 打开的这张所在那一楼的全部位置，按「这一楼里的第几张」排；每个位置是它的版本列表（[versions]）。 */
+    fun positions(all: List<Record>, opened: Record): List<List<Record>> {
         val floor = floorKey(opened)
         return all.filter { floorKey(it) == floor }
-            .groupBy { it.slotId.ifEmpty { it.id } }
-            .values.map(::shown)
-            .sortedWith(compareBy<Record>({ it.slot }, { it.createdAt }))
+            .groupBy { key(it) }
+            .values.map(::versions)
+            .sortedWith(compareBy({ it.last().slot }, { it.last().createdAt }))
     }
 
     /** 楼的身份：优先用消息 id，旧数据靠楼层序号回退。 */
     private fun floorKey(record: Record): String = record.messageId?.let { "m$it" } ?: "f${record.floor}"
 
-    /** 一个槽位里展示哪一版：生效的那版；都没标生效就取最新的。 */
-    fun shown(versions: List<Record>): Record = versions.firstOrNull { it.selected } ?: versions.maxBy { it.createdAt }
+    /**
+     * 一个位置的版本，新的在前。只列画好的；这个位置一张画好的都没有（占位 / 没画成）时留最新那条，让查看页能显示原因。
+     * 旧数据没有历史：单张图就是只有一个版本的位置。
+     */
+    fun versions(group: List<Record>): List<Record> {
+        val newestFirst = group.sortedByDescending { it.createdAt }
+        return newestFirst.filter { it.done }.ifEmpty { newestFirst.take(1) }
+    }
 
-    /** [slotId] 在页里的位置；找不到回 0。 */
-    fun indexOf(pages: List<Record>, slotId: String): Int =
-        pages.indexOfFirst { it.slotId.ifEmpty { it.id } == slotId }.coerceAtLeast(0)
-
-    /** 页的稳定身份（pager 的 key）。 */
+    /** 位置的稳定身份（pager 的 key、位置切换用）。 */
     fun key(record: Record): String = record.slotId.ifEmpty { record.id }
+
+    /** 位置标记：位置 a / b / c……（第 27 个起用数字，实际上一楼不会有这么多）。 */
+    fun positionLabel(index: Int): String = "位置 " + (if (index < 26) ('a' + index).toString() else (index + 1).toString())
+
+    /** 正文里显示的那一版；都没标就取最新的。 */
+    fun current(versions: List<Record>): Record = versions.firstOrNull { it.selected } ?: versions.first()
+
+    /** 打开时停在哪一页：被点的那张，其次正文里显示的，最后第一张（最新）。 */
+    fun initialIndex(versions: List<Record>, openedId: String?): Int {
+        val byId = openedId?.let { id -> versions.indexOfFirst { it.id == id } } ?: -1
+        if (byId >= 0) return byId
+        return versions.indexOfFirst { it.selected }.takeIf { it >= 0 } ?: 0
+    }
+
+    /** 当前看的这一版能不能「设为当前」：画好了、而且不是正文里显示的那张。 */
+    fun canSetCurrent(record: Record): Boolean = record.done && !record.selected
 
     /** 顶部页码「1 / N」。 */
     fun label(index: Int, size: Int): String = "${index + 1} / $size"
 
-    /** 删掉第 [index] 页之后停在哪：停在原位置（也就是后一张），删的是最后一张就退到前一张；一张不剩返回 null（关闭查看页）。 */
+    /** 删掉第 [index] 页之后停在哪：停在原位置（也就是更旧的一张），删的是最后一张就退到前一张；一张不剩返回 null。 */
     fun afterDelete(index: Int, remaining: Int): Int? = if (remaining <= 0) null else index.coerceIn(0, remaining - 1)
+
+    /** 删除确认框的后果说明：删的是最后一版时说清「该位置回到空位」。 */
+    fun deleteNote(versions: Int): String = if (versions <= 1) VIEWER_LAST_NOTE else VIEWER_DELETE_NOTE
 }
 
 /** 参数弹层里的一行。 */

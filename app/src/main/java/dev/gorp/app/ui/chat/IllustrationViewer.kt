@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -75,60 +76,86 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 删除确认的两句话：写清删的是什么、不能恢复。单测会钉住，别随手改。 */
+/** 删除确认的话：写清删的是什么、不能恢复；删到最后一版时说清该位置回到空位。单测会钉住，别随手改。 */
 const val VIEWER_DELETE_TEXT = "删除这张图？"
 const val VIEWER_DELETE_NOTE = "删除这张图，无法恢复"
+const val VIEWER_LAST_NOTE = "这是最后一张，删除后该位置回到空位"
 
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f
 
 /**
- * 对话里点开插图的全屏查看页：图居中、双指缩放 / 拖动，顶部「1 / N」页码和关闭，可左右滑切换同一楼的多张；
- * 图下面一排四个操作：重新生成、下载、查看参数、删除，每个都是「图标 + 文字」、整格 ≥48dp 可点。
+ * 对话里点开插图的全屏查看页：图居中、双指缩放 / 拖动，顶部「1 / N」页码和关闭；
+ * 左右滑看**同一个位置之前生成过的版本**（新的在前，第 1 张是最新的），同一楼有多个位置时顶部有「位置 a / b」小标记切换。
+ * 图下面一排：重新生成、下载、查看参数、删除（图标 + 文字，整格 ≥48dp），当前看的不是正文里显示的那张时多一个「设为当前」。
  *
- * - [pages] 是同一楼的图（[IllustrationPages.of]），[initialSlotId] 是被点的那张所在的槽位。
- * - 转屏保留页码（pager 自己存）和缩放（rememberSaveable）；返回键 / 右上角叉关闭。
- * - [busy] 为真且是在这一页点的重新生成：原位置盖一层「生成中」，不关查看页；失败时 [failure] 显示在图下方，可复制、可关闭。
- * - 删除走 [Confirm]（destructive）：确认后 [onDelete] 删掉这一张（整个槽位），停在相邻的一张，一张不剩就关闭。
+ * - [positions] 是同一楼的各个位置，每个位置是它的版本（[IllustrationPages.positions]），[initialSlotId] / [initialRecordId] 是被点的那张。
+ * - 转屏保留位置、页码（pager 自己存）和缩放（rememberSaveable）；返回键 / 右上角叉关闭。
+ * - 重新生成：新版本进同一个位置、成为最新一张并自动设为当前（和正文一致），查看页不关，在原位置盖「生成中」，完成后翻到第 1 张；失败时 [failure] 显示在图下方，可复制、可关闭。
+ * - 删除只删当前看的这一版，走 [Confirm]（destructive）；停在更旧的一张，位置删空了就切到相邻位置，一个位置都不剩就关闭。
  */
 @Composable
 fun IllustrationViewer(
-    pages: List<Record>,
+    positions: List<List<Record>>,
     initialSlotId: String,
+    initialRecordId: String?,
     fileFor: (Record) -> File,
     busy: Boolean,
     failure: String?,
     onReroll: (Record) -> Unit,
+    onSelect: (Record) -> Unit,
     onDelete: (Record) -> Unit,
     onDismissFailure: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     // 删空了就关：不在组合期改状态。
-    LaunchedEffect(pages.isEmpty()) { if (pages.isEmpty()) onDismiss() }
-    if (pages.isEmpty()) return
-    val n = pages.size
-    val pager = rememberPagerState(initialPage = IllustrationPages.indexOf(pages, initialSlotId)) { n }
-    val index = pager.currentPage.coerceIn(0, n - 1)
-    val current = pages[index]
+    LaunchedEffect(positions.isEmpty()) { if (positions.isEmpty()) onDismiss() }
+    if (positions.isEmpty()) return
 
-    // 缩放状态：只给当前页用，换页归位；转屏重建时记住的页和现在一致，所以缩放保留。
+    // 当前位置：记 slot id；它被删空了就落到相邻位置。
+    var slotId by rememberSaveable { mutableStateOf(initialSlotId) }
+    var lastPosition by rememberSaveable { mutableStateOf(0) }
+    val found = positions.indexOfFirst { IllustrationPages.key(it.first()) == slotId }
+    val position = if (found >= 0) found else lastPosition.coerceIn(0, positions.size - 1)
+    LaunchedEffect(position, positions.size) {
+        lastPosition = position
+        slotId = IllustrationPages.key(positions[position].first())
+    }
+    val versions = positions[position]
+    val slotKey = IllustrationPages.key(versions.first())
+    val n = versions.size
+
+    // 每个位置各有一个 pager（换位置重建）；首次打开停在被点的那张，之后换位置停在那里正文显示的那张。
+    val pager = key(slotKey) {
+        val start = IllustrationPages.initialIndex(versions, initialRecordId.takeIf { slotKey == initialSlotId })
+        rememberPagerState(initialPage = start) { n }
+    }
+    val index = pager.currentPage.coerceIn(0, n - 1)
+    val current = versions[index]
+
+    // 缩放状态：只给当前页用，换页 / 换位置归位；转屏重建时记住的标记和现在一致，所以缩放保留。
     var scale by rememberSaveable { mutableStateOf(1f) }
     var offsetX by rememberSaveable { mutableStateOf(0f) }
     var offsetY by rememberSaveable { mutableStateOf(0f) }
-    var zoomPage by rememberSaveable { mutableStateOf(index) }
-    LaunchedEffect(index) {
-        if (zoomPage != index) {
+    var zoomMark by rememberSaveable { mutableStateOf("$slotKey:$index") }
+    LaunchedEffect(slotKey, index) {
+        if (zoomMark != "$slotKey:$index") {
             scale = 1f; offsetX = 0f; offsetY = 0f
-            zoomPage = index
+            zoomMark = "$slotKey:$index"
         }
     }
 
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var showParams by rememberSaveable { mutableStateOf(false) }
-    // 在哪一页点了重新生成：生成中的遮罩只盖这一页；转屏后还认得。
+    // 在哪一个位置点了重新生成：生成中的遮罩只盖这个位置的当前页；转屏后还认得。
     var rerolling by rememberSaveable { mutableStateOf<String?>(null) }
-    // 生成结束（成功或失败）就撤掉遮罩。点下去到 busy 变真之前 busy 没变，这个 effect 不会重跑，不会误清。
-    LaunchedEffect(busy) { if (!busy) rerolling = null }
+    // 生成结束（成功或失败）：撤掉遮罩，翻到第 1 张（新版本在最前）。点下去到 busy 变真之前 busy 没变，这个 effect 不会重跑，不会误清。
+    LaunchedEffect(busy) {
+        if (!busy && rerolling != null) {
+            rerolling = null
+            pager.animateScrollToPage(0)
+        }
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -144,33 +171,46 @@ fun IllustrationViewer(
             HorizontalPager(
                 pager, Modifier.fillMaxSize(),
                 userScrollEnabled = scale <= 1.01f,
-                key = { IllustrationPages.key(pages[it.coerceIn(0, pages.size - 1)]) },
+                key = { versions[it.coerceIn(0, versions.size - 1)].id },
             ) { page ->
-                val record = pages[page.coerceIn(0, pages.size - 1)]
+                val record = versions[page.coerceIn(0, versions.size - 1)]
                 ViewerPage(
                     record = record,
                     file = fileFor(record),
                     active = page == index,
                     scale = scale, offsetX = offsetX, offsetY = offsetY,
                     onTransform = { s, x, y -> scale = s; offsetX = x; offsetY = y },
-                    reworking = busy && rerolling == IllustrationPages.key(record),
+                    reworking = busy && rerolling == slotKey && page == index,
                 )
             }
 
-            // 顶栏：页码居中，关闭在右上角。半透明底，保证白字落在浅色插图上也读得清。
-            Row(
-                Modifier.fillMaxWidth().align(Alignment.TopCenter).background(scrim).fullScreenStatusPadding().padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Spacer(Modifier.size(48.dp))
-                Text(
-                    IllustrationPages.label(index, n),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall.tabular(),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss) { Icon(GoRPIcons.Close, contentDescription = "关闭", tint = Color.White) }
+            // 顶栏：页码居中（下面一行小字说这张是不是正文里用的），关闭在右上角；多个位置时再加一排位置标记。
+            Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(scrim).fullScreenStatusPadding().padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.size(48.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            IllustrationPages.label(index, n),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall.tabular(),
+                        )
+                        Text(
+                            if (current.selected) "正文里是这一张" else "历史版本",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) { Icon(GoRPIcons.Close, contentDescription = "关闭", tint = Color.White) }
+                }
+                if (positions.size > 1) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        positions.forEachIndexed { i, group ->
+                            PositionMark(IllustrationPages.positionLabel(i), selected = i == position) {
+                                slotId = IllustrationPages.key(group.first())
+                            }
+                        }
+                    }
+                }
             }
 
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
@@ -180,11 +220,18 @@ fun IllustrationViewer(
                         Feedback.show("已复制")
                     }, onDismiss = onDismissFailure)
                 }
-                // 图下面一排四个操作：四格等宽，每格至少 56dp 高，让开导航栏。
+                // 图下面一排操作：等宽，每格至少 56dp 高，让开导航栏。
                 Row(Modifier.fillMaxWidth().background(scrim).fullScreenNavigationPadding().padding(horizontal = 4.dp)) {
                     ViewerAction(GoRPIcons.Regenerate, "重新生成", enabled = !busy) {
-                        rerolling = IllustrationPages.key(current)
+                        rerolling = slotKey
                         onReroll(current)
+                    }
+                    // 只在需要时出现：正文里现在显示的不是这张。
+                    if (IllustrationPages.canSetCurrent(current)) {
+                        ViewerAction(GoRPIcons.Check, "设为当前") {
+                            onSelect(current)
+                            Feedback.show("正文里换成这一张了")
+                        }
                     }
                     ViewerAction(GoRPIcons.Download, "下载", enabled = current.done) {
                         val file = fileFor(current)
@@ -205,15 +252,35 @@ fun IllustrationViewer(
 
     if (showParams) ParamsSheet(current, fileFor(current)) { showParams = false }
     if (confirmDelete) {
+        val last = n <= 1
         Confirm(
             VIEWER_DELETE_TEXT,
             action = "删除",
             onConfirm = {
                 onDelete(current)
-                Feedback.show("已删除")
+                Feedback.show(if (last) "已删除，该位置回到空位" else "已删除")
             },
             onDismiss = { confirmDelete = false },
-            note = VIEWER_DELETE_NOTE,
+            note = IllustrationPages.deleteNote(n),
+        )
+    }
+}
+
+/** 位置标记：「位置 a」这样的小胶囊，整格 48dp 高好点。 */
+@Composable
+private fun PositionMark(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.Black else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier
+                .clip(MaterialTheme.shapes.large)
+                .background(if (selected) Color.White else Color.White.copy(alpha = 0.18f))
+                .padding(horizontal = 12.dp, vertical = 4.dp),
         )
     }
 }

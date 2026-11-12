@@ -1,11 +1,10 @@
 package dev.gorp.app.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import dev.gorp.app.ui.theme.GoRPIcons
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +78,7 @@ internal fun <T> SearchablePicker(
                                     subtitle = option.hint,
                                     leading = option.leading,
                                     trailing = if (option.key == selected) ({
-                                        Icon(Icons.Filled.Check, contentDescription = "当前", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
+                                        Icon(GoRPIcons.Check, contentDescription = "当前", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
                                     }) else null,
                                     onClick = { onSelect(option.key) },
                                 )
