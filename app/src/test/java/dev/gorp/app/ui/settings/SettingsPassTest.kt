@@ -72,4 +72,16 @@ class SettingsPassTest {
         assertTrue(editor.contains("var deleting by rememberSaveable { mutableStateOf(false) }"))
         assertTrue(editor.contains("var showKey by remember { mutableStateOf(false) }"))
     }
+
+    /**
+     * 带 danger 的次要按钮禁用时不能再盖红色：文字颜色写死成 error 会盖过 TextButton 自带的禁用灰，
+     * 「清空」在 0 行的表上被禁用了还是红的，点了没反应也看不出为什么。
+     */
+    @Test fun disabledDangerActionDoesNotForceErrorColor() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val source = File(dir, "Kit.kt").readText()
+        val action = source.substringAfter("internal fun SecondaryAction(").substringBefore("\n}\n")
+        assertTrue(action.contains("if (danger && enabled) MaterialTheme.colorScheme.error else Color.Unspecified"))
+        assertTrue(!action.contains("if (danger) MaterialTheme.colorScheme.error"))
+    }
 }

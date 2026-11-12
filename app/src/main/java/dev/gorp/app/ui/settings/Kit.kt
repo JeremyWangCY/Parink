@@ -840,7 +840,8 @@ internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () ->
 @Composable
 internal fun SecondaryAction(text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
     TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        Text(text, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified)
+        // 禁用时不盖颜色：TextButton 自己会把文字变灰。显式写红色会盖过它，禁用的「清空」仍是红的，点了没反应也看不出为什么。
+        Text(text, color = if (danger && enabled) MaterialTheme.colorScheme.error else Color.Unspecified)
     }
 }
 
