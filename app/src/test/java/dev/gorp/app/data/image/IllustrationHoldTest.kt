@@ -61,9 +61,7 @@ class IllustrationHoldTest {
         val dir = tmp.newFolder("img")
         val store = Illustrations(dir)
         val held = store.hold("c", rec(0, "段落"))
-        store.fail("c", held.id, "等了 180 秒没有回应", "失败环节：等响应超时
-试过的地址：
-1. https://m.test/ai/generate-image → 超时")
+        store.fail("c", held.id, "等了 180 秒没有回应", "失败环节：等响应超时 | 试过的地址 1. https://m.test/ai/generate-image → 超时")
         // 进程重启后红框和详情都还在，能重试。
         val reopened = Illustrations(dir).list("c").single()
         assertEquals(Record.FAILED, reopened.status)
