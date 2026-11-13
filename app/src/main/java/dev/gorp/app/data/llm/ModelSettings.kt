@@ -198,8 +198,9 @@ class ModelSettings(context: Context) {
         speakers.value = services.flatMap { it.retrieval(ModelKind.TTS) }
     }
 
-    private fun write(services: List<Service>) {
-        val array = JsonArray(
+    /** 服务列表的 JSON；[key] 决定 Key 怎么写（存盘时是 Keystore 密文，导出 API 配置时是空串）。 */
+    private fun toJson(services: List<Service>, key: (String) -> String): JsonArray =
+        JsonArray(
             services.map { service ->
                 buildJsonObject {
                     put("id", service.id)
@@ -207,7 +208,7 @@ class ModelSettings(context: Context) {
                     service.protocol?.let { put("protocol", it.name) }
                     put("name", service.name)
                     put("baseUrl", service.baseUrl)
-                    put("apiKey", if (service.apiKey.isEmpty()) "" else encrypt(service.apiKey))
+                    put("apiKey", if (service.apiKey.isEmpty()) "" else key(service.apiKey))
                     put(
                         "models",
                         JsonArray(
@@ -239,12 +240,48 @@ class ModelSettings(context: Context) {
                 }
             },
         )
-        prefs.edit().putString(SERVICES, array.toString()).apply()
+
+    private fun write(services: List<Service>) {
+        prefs.edit().putString(SERVICES, toJson(services) { encrypt(it) }.toString()).apply()
+    }
+
+    /** 导出用：服务、模型、地址、参数，一个 Key 都不带；另带玩家名字和人设。 */
+    fun exportJson(): String = toJson(all.value) { "" }.toString()
+
+    /** 明文 Key（服务 id → Key），只在用户勾了「包含 API Key」时读，直接进加密载荷。 */
+    fun serviceKeys(): Map<String, String> = all.value.filter { it.apiKey.isNotEmpty() }.associate { it.id to it.apiKey }
+
+    /**
+     * 导入导出的服务列表。同 id 的按 [policy]：覆盖（本机的 Key 保留，除非带了新 Key）、跳过（只给没有 Key 的补上）、
+     * 保留两份（换新 id 另存一份）。返回处理了几个服务。
+     */
+    fun importJson(text: String, policy: dev.gorp.app.data.transfer.ConflictPolicy, keys: Map<String, String>): Int {
+        val array = runCatching { Json.parseToJsonElement(text) as? JsonArray }.getOrNull() ?: return 0
+        var n = 0
+        for (incoming in parse(array)) {
+            val local = all.value.firstOrNull { it.id == incoming.id }
+            val key = keys[incoming.id].orEmpty()
+            when {
+                local == null -> save(incoming.copy(apiKey = key))
+                policy == dev.gorp.app.data.transfer.ConflictPolicy.SKIP -> {
+                    if (key.isNotEmpty() && local.apiKey.isEmpty()) save(local.copy(apiKey = key)) else continue
+                }
+                policy == dev.gorp.app.data.transfer.ConflictPolicy.KEEP_BOTH ->
+                    save(incoming.copy(id = java.util.UUID.randomUUID().toString(), name = incoming.name + " (导入)", apiKey = key, models = incoming.models.map { it.copy(id = java.util.UUID.randomUUID().toString()) }))
+                else -> save(incoming.copy(apiKey = key.ifEmpty { local.apiKey }))
+            }
+            n++
+        }
+        return n
     }
 
     private fun load(): List<Service> {
         val stored = prefs.getString(SERVICES, null) ?: return migrate()
         val array = runCatching { Json.parseToJsonElement(stored) as? JsonArray }.getOrNull() ?: return emptyList()
+        return parse(array)
+    }
+
+    private fun parse(array: JsonArray): List<Service> {
         return array.mapNotNull { element ->
             val item = element as? JsonObject ?: return@mapNotNull null
             val vendor = item.text("vendor") ?: Vendor.CUSTOM

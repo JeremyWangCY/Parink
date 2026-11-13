@@ -92,6 +92,8 @@ internal fun GeneralPanel(app: GoRPApp) {
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf<android.net.Uri?>(null) }
+    var exportOpen by remember { mutableStateOf(false) }
+    var importOpen by remember { mutableStateOf(false) }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -159,6 +161,16 @@ internal fun GeneralPanel(app: GoRPApp) {
                 leading = { Monogram("", GoRPIcons.Restore) },
                 onClick = { if (!busy) importer.launch(arrayOf("application/zip", "application/octet-stream")) },
             )
+            GroupRow(
+                "选择性导出",
+                leading = { Monogram("", GoRPIcons.Export) },
+                onClick = { if (!busy) exportOpen = true },
+            )
+            GroupRow(
+                "选择性导入",
+                leading = { Monogram("", GoRPIcons.Import) },
+                onClick = { if (!busy) importOpen = true },
+            )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         Group {
@@ -189,6 +201,8 @@ internal fun GeneralPanel(app: GoRPApp) {
     if (privacy) AssetPage("隐私", PRIVACY) { privacy = false }
 
     if (reading) ReadingSheet(app.appearance) { reading = false }
+    if (exportOpen) ExportSheet(app) { exportOpen = false }
+    if (importOpen) ImportSheet(app) { importOpen = false }
 
     restoring?.let { uri ->
         Confirm(

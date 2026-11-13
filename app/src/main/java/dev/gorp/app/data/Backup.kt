@@ -200,7 +200,8 @@ object Backup {
         from.deleteRecursively()
     }
 
-    private fun restart(context: Context) {
+    /** 重启 App（导入、恢复后让所有缓存重新读盘）。 */
+    fun restart(context: Context) {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         context.startActivity(Intent.makeRestartActivityTask(launch.component))
         Runtime.getRuntime().exit(0)
