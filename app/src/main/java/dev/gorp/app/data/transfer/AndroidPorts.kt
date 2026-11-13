@@ -98,6 +98,9 @@ class RoomDbPort(private val db: SupportSQLiteDatabase) : DbPort {
 /** [ApiPort] 的 ModelSettings 实现。 */
 class ModelApiPort(private val models: ModelSettings) : ApiPort {
     override fun exportJson() = models.exportJson()
+    override fun profileJson() = models.profileJson()
+    override fun importProfile(json: String, policy: ConflictPolicy) = models.importProfile(json, policy)
+    override fun hasProfile() = models.hasProfile()
     override fun keys() = models.serviceKeys()
     override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>) = models.importJson(json, policy, keys)
     override fun count() = models.services.value.size

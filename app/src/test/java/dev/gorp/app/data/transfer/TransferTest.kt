@@ -51,6 +51,16 @@ class TransferTest {
 
     private class FakeApi(var services: MutableMap<String, String> = mutableMapOf(), val keys: Map<String, String> = emptyMap(), var failImport: Boolean = false) : ApiPort {
         var restoredKeys: Map<String, String> = emptyMap()
+        var player: Pair<String, String> = "" to ""
+        override fun profileJson() = """{"userName":"${player.first}","persona":"${player.second}"}"""
+        override fun hasProfile() = player.first.isNotBlank() || player.second.isNotBlank()
+        override fun importProfile(json: String, policy: ConflictPolicy) {
+            val name = Regex(""""userName":"([^"]*)"""").find(json)?.groupValues?.get(1).orEmpty()
+            val persona = Regex(""""persona":"([^"]*)"""").find(json)?.groupValues?.get(1).orEmpty()
+            val overwrite = policy == ConflictPolicy.OVERWRITE
+            player = (if (name.isNotBlank() && (overwrite || player.first.isBlank())) name else player.first) to
+                (if (persona.isNotBlank() && (overwrite || player.second.isBlank())) persona else player.second)
+        }
         override fun exportJson() = """[${services.keys.joinToString(",") { """{"id":"$it","name":"${services.getValue(it)}"}""" }}]"""
         override fun keys() = keys
         override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): Int {
@@ -86,6 +96,10 @@ class TransferTest {
         put(File(layout.files, "worldbooks/世界.json"), """{"book":"$tag"}""")
         put(File(layout.files, "skills/plan/伏笔.json"), """{"name":"伏笔"}""")
         put(File(layout.files, "illustrations/chat1/1.png"), "PNG-$tag")
+        put(File(layout.files, "presets/ST预设.json"), """{"preset":"$tag"}""")
+        put(File(layout.files, "sheets/记录表.json"), """{"sheet":"$tag"}""")
+        put(File(layout.files, "image-refs/a.bin"), "REF-$tag")
+        put(File(layout.files, "refs/b.png"), "OLD-$tag")
         put(File(layout.files, "crash/crash-1.txt"), "崩溃$tag")
         val db = FakeDb()
         db.tables.getValue("cards") += buildJsonObject { put("id", "c1"); put("name", "$tag 卡") }
@@ -107,7 +121,7 @@ class TransferTest {
     // ---- 往返 ----
     @Test fun everyCategoryRoundTripsOnItsOwn() {
         val (source, sourceDb) = filled("src", "甲")
-        val api = FakeApi(mutableMapOf("s1" to "服务甲"))
+        val api = FakeApi(mutableMapOf("s1" to "服务甲")).also { it.player = "玩家甲" to "人设甲" }
         for (category in Category.entries) {
             val zip = export(source, sourceDb, api, setOf(category))
             val target = device("t-${category.id}")
@@ -117,7 +131,10 @@ class TransferTest {
             assertEquals(listOf(category), opened.categories)
             SelectiveImport.apply(opened, setOf(category), ConflictPolicy.OVERWRITE, target, targetDb, targetApi)
             when (category) {
-                Category.SETTINGS -> assertEquals("<map><string name=\"mode\">甲</string></map>", File(target.prefs, "ui.xml").readText())
+                Category.SETTINGS -> {
+                    assertEquals("<map><string name=\"mode\">甲</string></map>", File(target.prefs, "ui.xml").readText())
+                    assertEquals("玩家甲" to "人设甲", targetApi.player)
+                }
                 Category.CARDS -> {
                     assertEquals("""{"name":"甲 卡"}""", File(target.files, "cards/c1/card.json").readText())
                     assertEquals(setOf("c1"), targetDb.ids("cards"))
@@ -126,11 +143,15 @@ class TransferTest {
                 Category.CHATS -> assertTrue("没有角色卡的对话不导入（外键）", targetDb.ids("chats").isEmpty())
                 Category.DATA -> assertEquals("""{"m":"甲"}""", File(target.files, "memory/chat1/mem.json").readText())
                 Category.TEXTS -> {
+                    assertEquals("""{"preset":"甲"}""", File(target.files, "presets/ST预设.json").readText())
+                    assertEquals("""{"sheet":"甲"}""", File(target.files, "sheets/记录表.json").readText())
                     assertEquals("""{"book":"甲"}""", File(target.files, "worldbooks/世界.json").readText())
                     assertTrue(File(target.files, "skills/plan/伏笔.json").exists())
                     assertTrue(File(target.prefs, "preset.xml").exists())
                 }
                 Category.IMAGE_STYLES -> {
+                    assertEquals("REF-甲", File(target.files, "image-refs/a.bin").readText())
+                    assertEquals("OLD-甲", File(target.files, "refs/b.png").readText())
                     assertTrue(File(target.prefs, "image_styles.xml").exists())
                     assertFalse("image.xml 里的 Key 密文不进导出", File(target.prefs, "image.xml").readText().contains("CIPHERTEXT"))
                 }
@@ -353,6 +374,24 @@ class TransferTest {
         assertEquals(1, estimate.count)
         assertNotNull(SelectiveExport.estimate(source, db)[Category.CHATS])
         assertEquals(2, SelectiveExport.estimate(source, db).getValue(Category.CARDS).let { it.count + 1 })
+    }
+
+    @Test fun playerProfileFollowsConflictPolicy() {
+        val (source, sourceDb) = filled("src", "新")
+        val sourceApi = FakeApi().also { it.player = "新玩家" to "新人设" }
+        val zip = export(source, sourceDb, sourceApi, setOf(Category.SETTINGS))
+        fun import(local: Pair<String, String>, policy: ConflictPolicy): Pair<String, String> {
+            val target = device("t-${policy.name}-${local.first}-${local.second}")
+            val api = FakeApi().also { it.player = local }
+            SelectiveImport.apply(open(zip, target), setOf(Category.SETTINGS), policy, target, FakeDb(), api)
+            return api.player
+        }
+        assertEquals("新玩家" to "新人设", import("" to "", ConflictPolicy.SKIP))
+        assertEquals("新玩家" to "新人设", import("旧玩家" to "旧人设", ConflictPolicy.OVERWRITE))
+        assertEquals("旧玩家" to "旧人设", import("旧玩家" to "旧人设", ConflictPolicy.SKIP))
+        assertEquals("旧玩家" to "旧人设", import("旧玩家" to "旧人设", ConflictPolicy.KEEP_BOTH))
+        // 只有名字、没有人设的本机：补上空着的人设，名字不动。
+        assertEquals("旧玩家" to "新人设", import("旧玩家" to "", ConflictPolicy.SKIP))
     }
 
     @Test fun emptySelectionIsRejected() {

@@ -47,8 +47,11 @@ sealed interface Part {
     /** 数据库一张表。 */
     data class Rows(val table: String) : Part
 
-    /** API 配置（走 [ApiPort]，不碰设置文件，免得覆盖本机的 Key 密文）。 */
+    /** API 配置：服务、模型、默认模型选择（走 [ApiPort]，不碰设置文件，免得覆盖本机的 Key 密文）。 */
     object Api : Part
+
+    /** 玩家资料：{{user}} 的名字和人设（也走 [ApiPort]，它们和服务列表存在同一个设置文件里）。 */
+    object Player : Part
 }
 
 /** 导出、导入要读写的几个位置。测试里换成临时目录。 */
@@ -78,8 +81,17 @@ interface DbPort {
 
 /** API 配置的读写：Android 上由 ModelSettings 实现。 */
 interface ApiPort {
-    /** 服务列表（地址、模型、参数……）的 JSON，不含任何 Key。 */
+    /** 服务列表（地址、模型、参数……）加默认模型选择的 JSON，不含任何 Key。 */
     fun exportJson(): String
+
+    /** 玩家名字和人设的 JSON。 */
+    fun profileJson(): String
+
+    /** 按 [policy] 合并玩家资料：覆盖直接换；跳过 / 保留两份只给本机还空着的项补上。 */
+    fun importProfile(json: String, policy: ConflictPolicy)
+
+    /** 本机有没有填过玩家名字或人设。 */
+    fun hasProfile(): Boolean
 
     /** 服务 id → 明文 Key，只在用户勾了「包含 API Key」时读，只进加密载荷。 */
     fun keys(): Map<String, String>
@@ -122,21 +134,31 @@ object Transfer {
     const val LEGACY_MARKER = "gorp-backup.json"
     const val KEYS_FILE = "keys.enc"
     const val API_FILE = "api/services.json"
+    const val PLAYER_FILE = "settings/player.json"
+
+    /** 本机自己的东西，哪个类别都不带：崩溃记录（files/crash）、没发出去的输入草稿（drafts.xml）。 */
+    val EXCLUDED_FILES = setOf("crash")
+    val EXCLUDED_PREFS = setOf("drafts")
+
+    /** 设置文件里不直接拷、走 [ApiPort] 的：model.xml（服务列表带 Keystore 密文，名字人设默认模型也在里面）。 */
+    val PREFS_VIA_PORT = setOf("model")
 
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /** 每个类别包含哪些东西。崩溃记录、输入草稿是本机自己的，哪个类别都不带。 */
     val PARTS: Map<Category, List<Part>> = mapOf(
-        Category.SETTINGS to listOf(Part.Prefs("ui.xml"), Part.Files("plugins")),
+        Category.SETTINGS to listOf(Part.Prefs("ui.xml"), Part.Files("plugins"), Part.Player),
         Category.CARDS to listOf(Part.Files("cards"), Part.Files("setups"), Part.Files("profiles"), Part.Rows("cards")),
         Category.CHATS to listOf(Part.Rows("chats"), Part.Rows("messages"), Part.Files("chats"), Part.Files("branches.json")),
         Category.DATA to listOf(Part.Files("memory"), Part.Files("variables"), Part.Files("notes"), Part.Files("workbench")),
         Category.TEXTS to listOf(
             Part.Files("worldbooks", named = true), Part.Files("skills", named = true), Part.Files("scripts", named = true),
+            Part.Files("presets", named = true), Part.Files("sheets", named = true),
             Part.Prefs("preset.xml"), Part.Prefs("sheets.xml"),
         ),
-        Category.IMAGE_STYLES to listOf(Part.Prefs("image_styles.xml"), Part.Prefs("image.xml")),
-        Category.IMAGE_FILES to listOf(Part.Files("illustrations"), Part.Files("image-refs")),
+        // 绘画预设按 id 引用参考图库里的参考图（旧数据按 refs/ 下的路径），所以参考图跟预设走，不跟默认不选的图片文件走。
+        Category.IMAGE_STYLES to listOf(Part.Prefs("image_styles.xml"), Part.Prefs("image.xml"), Part.Files("image-refs"), Part.Files("refs")),
+        Category.IMAGE_FILES to listOf(Part.Files("illustrations")),
         Category.API to listOf(Part.Api),
     )
 
@@ -164,6 +186,7 @@ object SelectiveExport {
                 is Part.Prefs -> File(layout.prefs, part.name).let { f -> (if (f.isFile) 1 else 0) to f.length() }
                 is Part.Rows -> db.stats(part.table)
                 Part.Api -> (api?.count() ?: 0) to ((api?.count() ?: 0) * 512L)
+                Part.Player -> 0 to 200L
             }
             bytes += b
             if (index == 0) count = n
@@ -208,6 +231,7 @@ object SelectiveExport {
                         }
                         is Part.Rows -> writer.add("db/${part.table}.jsonl") { sink -> db.rows(part.table).forEach { sink.write((it.toString() + "\n").toByteArray()) } }
                         Part.Api -> api?.let { port -> writer.add(Transfer.API_FILE) { it.write(port.exportJson().toByteArray()) } }
+                        Part.Player -> api?.let { port -> writer.add(Transfer.PLAYER_FILE) { it.write(port.profileJson().toByteArray()) } }
                     }
                 }
                 categories[category.id] = CategoryEntry(estimates.getValue(category).count, files.sumOf(FileEntry::bytes), files.toList())
@@ -357,6 +381,7 @@ object SelectiveImport {
         class Copy(override val category: Category, override val action: Action, val from: File, val to: File) : Op
         class Row(override val category: Category, override val action: Action, val table: String, val row: JsonObject, val chatId: String? = null) : Op
         class ApiOp(override val category: Category, override val action: Action, val count: Int) : Op
+        class ProfileOp(override val category: Category, override val action: Action) : Op
     }
 
     private fun decide(exists: Boolean, policy: ConflictPolicy, named: Boolean): Action = when {
@@ -383,9 +408,12 @@ object SelectiveImport {
                         ops += Op.Copy(category, decide(dest.exists(), policy, false), opened.file(path), dest)
                     }
                     is Part.Rows -> if ("db/${part.table}.jsonl" in has) ops += rowOps(opened, category, part.table, policy, db, ops)
+                    Part.Player -> if (Transfer.PLAYER_FILE in has && api != null) {
+                        ops += Op.ProfileOp(category, if (!api.hasProfile()) Action.ADD else if (policy == ConflictPolicy.OVERWRITE) Action.OVERWRITE else Action.SKIP)
+                    }
                     Part.Api -> if (Transfer.API_FILE in has && api != null) {
                         val incoming = runCatching { Transfer.json.parseToJsonElement(opened.file(Transfer.API_FILE).readText()) }.getOrNull()
-                        val n = (incoming as? kotlinx.serialization.json.JsonArray)?.size ?: 0
+                        val n = ((incoming as? kotlinx.serialization.json.JsonArray) ?: ((incoming as? JsonObject)?.get("services") as? kotlinx.serialization.json.JsonArray))?.size ?: 0
                         ops += Op.ApiOp(category, if (api.count() == 0) Action.ADD else if (policy == ConflictPolicy.SKIP) Action.SKIP else Action.OVERWRITE, n)
                     }
                 }
@@ -488,6 +516,12 @@ object SelectiveImport {
                     }
                     op.to.parentFile?.mkdirs()
                     op.from.copyTo(op.to, overwrite = true)
+                }
+                // 玩家资料：跳过 / 保留两份时 importProfile 只补本机空着的项，所以这里每次都交给它。
+                ops.filterIsInstance<Op.ProfileOp>().forEach {
+                    if (cancelled()) throw CancellationException("已取消导入")
+                    step(it.category.label)
+                    api?.importProfile(opened.file(Transfer.PLAYER_FILE).readText(), policy)
                 }
                 ops.filterIsInstance<Op.ApiOp>().filter { it.action != Action.SKIP }.forEach {
                     if (cancelled()) throw CancellationException("已取消导入")

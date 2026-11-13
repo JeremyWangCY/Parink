@@ -245,8 +245,33 @@ class ModelSettings(context: Context) {
         prefs.edit().putString(SERVICES, toJson(services) { encrypt(it) }.toString()).apply()
     }
 
-    /** 导出用：服务、模型、地址、参数，一个 Key 都不带；另带玩家名字和人设。 */
-    fun exportJson(): String = toJson(all.value) { "" }.toString()
+    /** 导出用：服务、模型、地址、参数和默认模型选择（聊天 / 向量 / 重排 / 语音），一个 Key 都不带。 */
+    fun exportJson(): String {
+        val defaults = JsonObject(
+            buildMap {
+                fallback.value?.let { put("chat", JsonPrimitive(it)) }
+                defaultVector.value?.let { put("embedding", JsonPrimitive(it)) }
+                defaultRanker.value?.let { put("rerank", JsonPrimitive(it)) }
+                defaultSpeaker.value?.let { put("tts", JsonPrimitive(it)) }
+            },
+        )
+        return JsonObject(mapOf("services" to toJson(all.value) { "" }, "defaults" to defaults)).toString()
+    }
+
+    /** 玩家名字（{{user}}）和人设。 */
+    fun profileJson(): String = JsonObject(mapOf("userName" to JsonPrimitive(name.value), "persona" to JsonPrimitive(description.value))).toString()
+
+    fun hasProfile(): Boolean = name.value.isNotBlank() || description.value.isNotBlank()
+
+    /** 覆盖：直接换成导入的（导入的是空的不动本机）；跳过 / 保留两份：只给本机还空着的项补上。 */
+    fun importProfile(text: String, policy: dev.gorp.app.data.transfer.ConflictPolicy) {
+        val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
+        val incomingName = (obj["userName"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val incomingPersona = (obj["persona"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val overwrite = policy == dev.gorp.app.data.transfer.ConflictPolicy.OVERWRITE
+        if (incomingName.isNotBlank() && (overwrite || name.value.isBlank())) setUserName(incomingName)
+        if (incomingPersona.isNotBlank() && (overwrite || description.value.isBlank())) setPersona(incomingPersona)
+    }
 
     /** 明文 Key（服务 id → Key），只在用户勾了「包含 API Key」时读，直接进加密载荷。 */
     fun serviceKeys(): Map<String, String> = all.value.filter { it.apiKey.isNotEmpty() }.associate { it.id to it.apiKey }
@@ -256,7 +281,10 @@ class ModelSettings(context: Context) {
      * 保留两份（换新 id 另存一份）。返回处理了几个服务。
      */
     fun importJson(text: String, policy: dev.gorp.app.data.transfer.ConflictPolicy, keys: Map<String, String>): Int {
-        val array = runCatching { Json.parseToJsonElement(text) as? JsonArray }.getOrNull() ?: return 0
+        val root = runCatching { Json.parseToJsonElement(text) }.getOrNull()
+        // 新格式是 {services, defaults}；只有服务数组的也认。
+        val array = (root as? JsonArray) ?: ((root as? JsonObject)?.get("services") as? JsonArray) ?: return 0
+        val defaults = (root as? JsonObject)?.get("defaults") as? JsonObject
         var n = 0
         for (incoming in parse(array)) {
             val local = all.value.firstOrNull { it.id == incoming.id }
@@ -271,6 +299,15 @@ class ModelSettings(context: Context) {
                 else -> save(incoming.copy(apiKey = key.ifEmpty { local.apiKey }))
             }
             n++
+        }
+        // 默认模型选择：引用的模型在本机存在才设（保留两份时模型 id 换过了，不设）；覆盖直接换，其余只补空着的。
+        if (defaults != null && policy != dev.gorp.app.data.transfer.ConflictPolicy.KEEP_BOTH) {
+            val overwrite = policy == dev.gorp.app.data.transfer.ConflictPolicy.OVERWRITE
+            fun wanted(key: String) = (defaults[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            wanted("chat")?.takeIf { id -> list.value.any { it.id == id } && (overwrite || byId(fallback.value) == null) }?.let { setDefault(it) }
+            wanted("embedding")?.takeIf { id -> vectors.value.any { it.id == id } && (overwrite || defaultVector.value == null) }?.let { setDefaultEmbedding(it) }
+            wanted("rerank")?.takeIf { id -> rankers.value.any { it.id == id } && (overwrite || defaultRanker.value == null) }?.let { setDefaultRerank(it) }
+            wanted("tts")?.takeIf { id -> speakers.value.any { it.id == id } && (overwrite || defaultSpeaker.value == null) }?.let { setDefaultVoice(it) }
         }
         return n
     }
