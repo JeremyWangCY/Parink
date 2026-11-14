@@ -92,7 +92,8 @@ import kotlinx.serialization.json.intOrNull
 internal fun ChatPickSheet(recent: List<RecentChat>, onPick: (RecentChat) -> Unit, onDismiss: () -> Unit) {
     val tones = LocalTones.current
     BottomSheet(onDismiss = onDismiss) {
-        Text("选一个对话", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        // 标题和下面的卡片同一条左边线（16dp）：原来的 24dp 让标题比内容多缩进一截。
+        Text("选一个对话", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
         if (recent.isEmpty()) Faint("无对话", Modifier.padding(24.dp))
         else LazyColumn(Modifier.heightIn(max = rememberSheetBodyCap()).padding(bottom = 24.dp)) {
             item {
@@ -168,7 +169,8 @@ internal fun ChatBookSheet(
         Text(
             title,
             style = MaterialTheme.typography.titleMedium.tight(),
-            modifier = Modifier.padding(start = 24.dp, bottom = 8.dp),
+            // 下面的搜索框、筛选行都是 16dp，标题同一条左边线。
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
         if (view == null) {
             Faint("读取中…", Modifier.padding(24.dp))
