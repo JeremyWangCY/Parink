@@ -381,13 +381,21 @@ internal fun AddRow(label: String, icon: ImageVector = GoRPIcons.Add, enabled: B
 
 /** 面板底部：左边删除，右边取消和保存两颗胶囊。 */
 @Composable
-internal fun SheetActions(onDismiss: () -> Unit, onSave: () -> Unit, saveEnabled: Boolean = true, saveLabel: String = "保存", onDelete: (() -> Unit)? = null) {
+internal fun SheetActions(
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    saveEnabled: Boolean = true,
+    saveLabel: String = "保存",
+    onDelete: (() -> Unit)? = null,
+    // 事情已经办完时（比如导出成功）「取消」不再准确，调用方可以改成「完成」；默认还是「取消」，别的弹层不受影响。
+    dismissLabel: String = "取消",
+) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onDelete != null) {
             IconButton(onClick = onDelete) { Icon(GoRPIcons.Trash, contentDescription = "删除", tint = MaterialTheme.colorScheme.error) }
         }
         Spacer(Modifier.weight(1f))
-        OutlinedButton(onClick = onDismiss, shape = Radius.md) { Text("取消") }
+        OutlinedButton(onClick = onDismiss, shape = Radius.md) { Text(dismissLabel) }
         Button(onClick = onSave, enabled = saveEnabled, shape = Radius.md, colors = accentButton()) { Text(saveLabel) }
     }
 }

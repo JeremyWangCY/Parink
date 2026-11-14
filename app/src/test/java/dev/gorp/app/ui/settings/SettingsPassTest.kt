@@ -89,6 +89,20 @@ class SettingsPassTest {
     }
 
     /**
+     * 导出成功后底部两个按钮要换字：「取消」改「完成」（办完了就不是取消），「导出」改「再导出一份」。
+     * 共享的 SheetActions 加了 dismissLabel，默认还是「取消」，别的弹层不受影响。
+     */
+    @Test fun exportSheetButtonsReflectFinishedState() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val kit = File(dir, "Kit.kt").readText()
+        assertTrue(kit.contains("dismissLabel: String = \"取消\""))
+        assertTrue(kit.contains("Text(dismissLabel)"))
+        val sheets = File(dir, "TransferSheets.kt").readText()
+        assertTrue(sheets.contains("dismissLabel = if (finished != null) \"完成\" else \"取消\""))
+        assertTrue(sheets.contains("saveLabel = if (finished != null) \"再导出一份\" else \"导出\""))
+    }
+
+    /**
      * 导入页的三处细节：取消选择器要清掉旧的错误提示（否则没选新文件还留着上次的红字）；
      * 「同名内容」那段长说明只在所选类别含角色卡 / 对话 / 世界书等时才显示；
      * 合计行写明单位（按文件和数据行计），免得和每类的「N 项」对不上。

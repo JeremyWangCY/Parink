@@ -214,7 +214,9 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
             SheetActions(
                 onDismiss = onDismiss,
                 saveEnabled = !running && selected.isNotEmpty() && passwordOk,
-                saveLabel = "导出",
+                saveLabel = if (finished != null) "再导出一份" else "导出",
+                // 导出成功后这个按钮关的是「已经办完的面板」，写「完成」；还没导出时才是「取消」。
+                dismissLabel = if (finished != null) "完成" else "取消",
                 onSave = { launcher.launch("GoRP-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".zip") },
             )
         }
