@@ -126,4 +126,15 @@ class SettingsPassTest {
         assertTrue(action.contains("if (danger && enabled) MaterialTheme.colorScheme.error else Color.Unspecified"))
         assertTrue(!action.contains("if (danger) MaterialTheme.colorScheme.error"))
     }
+
+    /**
+     * 选对话、对话世界书两个弹层的标题和下面的内容（卡片、搜索框、筛选行）同一条左边线：都是 16dp。
+     * 标题曾经写成 24dp，比内容多缩进 8dp，在截图里一眼能看出没对齐。
+     */
+    @Test fun chatBookSheetTitlesAlignWithTheirContent() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/cards"), File("app/src/main/java/dev/gorp/app/ui/cards")).first { it.isDirectory }
+        val source = File(dir, "ChatBookSheet.kt").readText()
+        assertTrue(!source.contains("padding(start = 24.dp, bottom = 8.dp)"))
+        assertTrue(source.contains("Text(\"选一个对话\", style = MaterialTheme.typography.titleMedium.tight(), modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))"))
+    }
 }
