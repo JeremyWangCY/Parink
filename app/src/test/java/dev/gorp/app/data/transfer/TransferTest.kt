@@ -660,7 +660,7 @@ class TransferTest {
         val (source, db) = filled("src", "甲")
         val zip = export(source, db, twoServices(), setOf(Category.API))
         for (policy in ConflictPolicy.entries) {
-            for (keys in listOf(emptyMap(), mapOf("s1" to ""), mapOf("s1" to "   "))) {
+            for (keys in listOf<Map<String, String>>(emptyMap(), mapOf("s1" to ""), mapOf("s1" to "   "))) {
                 val target = device("t-${policy.name}-${keys.size}-${keys.values.joinToString()}".replace(' ', '_'))
                 val local = twoServices().also { it.localKeys["s1"] = "LOCAL-KEY-1"; it.localKeys["s2"] = "LOCAL-KEY-2" }
                 val report = SelectiveImport.apply(open(zip, target), setOf(Category.API), policy, target, FakeDb(), local, keys)
