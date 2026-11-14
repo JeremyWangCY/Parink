@@ -111,7 +111,7 @@ class SettingsPassTest {
         val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
         val source = File(dir, "TransferSheets.kt").readText()
         assertTrue(source.contains("if (uri != null) load(uri) else problem = null"))
-        assertTrue(source.contains("if (selected.any { it == Category.CARDS || it == Category.CHATS || it == Category.TEXTS }) Faint("))
+        assertTrue(source.contains("if (selected.any { (category, ids) -> ids.isNotEmpty() && (category == Category.CARDS || category == Category.CHATS || category == Category.TEXTS) }) Faint("))
         assertTrue(source.contains("按文件和数据行计"))
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,20 +28,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.gorp.app.GoRPApp
 import dev.gorp.app.data.Backup
+import dev.gorp.app.data.transfer.Catalog
 import dev.gorp.app.data.transfer.Category
 import dev.gorp.app.data.transfer.ConflictPolicy
-import dev.gorp.app.data.transfer.Estimate
+import dev.gorp.app.data.transfer.Item
 import dev.gorp.app.data.transfer.LegacyBackupException
 import dev.gorp.app.data.transfer.Opened
 import dev.gorp.app.data.transfer.Plan
+import dev.gorp.app.data.transfer.Selection
 import dev.gorp.app.data.transfer.SelectiveExport
 import dev.gorp.app.data.transfer.SelectiveImport
+import dev.gorp.app.data.transfer.Transfer
 import dev.gorp.app.data.transfer.TransferEnv
+import dev.gorp.app.data.transfer.Tri
 import dev.gorp.app.data.transfer.WrongPasswordException
 import dev.gorp.app.ui.theme.Feedback
 import dev.gorp.app.ui.theme.GoRPIcons
@@ -81,8 +87,100 @@ internal fun shareIntent(context: android.content.Context, uri: Uri): Intent {
 /** 密码至少这么长才许导出 Key：太短的密码等于没加密。 */
 internal const val MIN_PASSWORD = 6
 
+/** 一类展开后最多画这么多行，再多用搜索缩小范围。 */
+private const val MAX_ROWS = 300
+
+/** 勾选树里的一行：导出页来自 [Item]，导入页来自清单里的条目。 */
+internal class PickRow(val id: String, val label: String, val group: String, val bytes: Long)
+
+/** 一个类别的复选状态：全选 / 半选 / 没选。 */
+internal fun triState(selected: Int, total: Int): Tri = when {
+    selected <= 0 -> Tri.NONE
+    selected >= total -> Tri.ALL
+    else -> Tri.SOME
+}
+
+/** 在 [rows] 里按名称和分组搜索（多个词都要命中，不分大小写）。 */
+internal fun searchRows(rows: List<PickRow>, query: String): List<PickRow> {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return rows
+    return rows.filter { row -> words.all { (row.label + " " + row.group).contains(it, ignoreCase = true) } }
+}
+
 /**
- * 选择性导出：按类别勾选，每类显示条目数和估算大小；图片文件默认不选；「包含 API Key」默认不勾，勾了要设密码。
+ * 两层勾选：类别行带三态复选框（全选 / 半选 / 没选）和「已选 x/y」，点行展开下面的条目；
+ * 条目多了（超过 [SEARCH_THRESHOLD]）顶上给搜索框；有分组的条目（按角色卡、按服务商）在组名下排。
+ * 类别复选框 = 全选 / 清空其下所有条目。
+ */
+@Composable
+internal fun SelectionTree(
+    categories: List<Category>,
+    rows: (Category) -> List<PickRow>,
+    selected: Map<Category, Set<String>>,
+    onChange: (Category, Set<String>) -> Unit,
+    enabled: Boolean = true,
+) {
+    var open by remember { mutableStateOf(setOf<Category>()) }
+    var queries by remember { mutableStateOf(mapOf<Category, String>()) }
+    categories.forEach { category ->
+        val all = rows(category)
+        val chosen = selected[category].orEmpty()
+        val count = all.count { it.id in chosen }
+        val state = triState(count, all.size)
+        val expanded = category in open
+        Group {
+            GroupRow(
+                category.label,
+                first = true,
+                subtitle = "已选 $count/${all.size} · ${sizeText(all.filter { it.id in chosen }.sumOf { it.bytes })}" + (category.hint.takeIf { it.isNotBlank() }?.let { "  $it" }.orEmpty()),
+                onClick = { open = if (expanded) open - category else open + category },
+                trailing = {
+                    TriStateCheckbox(
+                        state = when (state) { Tri.ALL -> ToggleableState.On; Tri.SOME -> ToggleableState.Indeterminate; Tri.NONE -> ToggleableState.Off },
+                        onClick = { if (enabled) onChange(category, if (state == Tri.ALL) emptySet() else all.map { it.id }.toSet()) },
+                        enabled = enabled && all.isNotEmpty(),
+                    )
+                },
+            )
+            if (expanded) {
+                val query = queries[category].orEmpty()
+                if (all.size > SEARCH_THRESHOLD) {
+                    SearchBox(query, { queries = queries + (category to it) }, "在 ${all.size} 项里搜索", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
+                }
+                val shown = searchRows(all, query)
+                if (shown.isEmpty()) Faint(if (all.isEmpty()) "这一类里没有内容" else "没有匹配的", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                var lastGroup: String? = null
+                shown.take(MAX_ROWS).forEach { row ->
+                    if (row.group.isNotBlank() && row.group != lastGroup) Faint(row.group, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+                    lastGroup = row.group
+                    GroupRow(
+                        row.label,
+                        subtitle = sizeText(row.bytes),
+                        onClick = { if (enabled) onChange(category, if (row.id in chosen) chosen - row.id else chosen + row.id) },
+                        trailing = {
+                            TriStateCheckbox(
+                                state = if (row.id in chosen) ToggleableState.On else ToggleableState.Off,
+                                onClick = { if (enabled) onChange(category, if (row.id in chosen) chosen - row.id else chosen + row.id) },
+                                enabled = enabled,
+                            )
+                        },
+                    )
+                }
+                if (shown.size > MAX_ROWS) Faint("只显示前 $MAX_ROWS 项，用搜索缩小范围", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                if (shown.isNotEmpty()) {
+                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onChange(category, chosen + shown.map { it.id }) }, enabled = enabled) { Text(if (query.isBlank()) "全选这一类" else "全选搜索结果") }
+                        TextButton(onClick = { onChange(category, chosen - shown.map { it.id }.toSet()) }, enabled = enabled) { Text("清空") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 选择性导出：每个类别能展开逐项勾选（卡按张、对话按局、世界书按条、API 按模型……）；
+ * 图片文件默认不选；「包含 API Key」默认不勾，勾了要设密码，而且只带已勾选模型所属服务的 Key。
  * 密码和 Key 只在内存里：不进 rememberSaveable（会被存进状态包）、不写日志、不进预览。
  */
 @Composable
@@ -91,8 +189,8 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val tones = LocalTones.current
-    var selected by remember { mutableStateOf(Category.entries.filter { it.defaultOn }.toSet()) }
-    var estimates by remember { mutableStateOf<Map<Category, Estimate>>(emptyMap()) }
+    var catalog by remember { mutableStateOf<Map<Category, List<Item>>>(emptyMap()) }
+    var selected by remember { mutableStateOf<Map<Category, Set<String>>>(emptyMap()) }
     var withKeys by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
@@ -101,11 +199,18 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     val cancel = remember { AtomicBoolean(false) }
 
     LaunchedEffect(Unit) {
-        estimates = withContext(Dispatchers.IO) { runCatching { SelectiveExport.estimate(env.layout, env.db, env.api) }.getOrDefault(emptyMap()) }
+        val built = withContext(Dispatchers.IO) { runCatching { Catalog.build(env.layout, env.db, env.api) }.getOrDefault(emptyMap()) }
+        catalog = built
+        // 默认：默认开的类别全选其下条目；图片文件一项不选。
+        selected = Category.entries.associateWith { c -> if (c.defaultOn) built[c].orEmpty().map { it.id }.toSet() else emptySet() }
     }
-    val keysOn = withKeys && Category.API in selected
+    val apiSelected = catalog[Category.API].orEmpty().filter { it.id in selected[Category.API].orEmpty() }
+    val services = apiSelected.mapNotNull { it.api?.substringBefore('|') }.toSet()
+    val keysOn = withKeys && apiSelected.isNotEmpty()
     val passwordOk = !keysOn || (password.length >= MIN_PASSWORD && password == again)
     val running = phase != null
+    val anySelected = selected.values.any { it.isNotEmpty() }
+    val total = catalog.entries.sumOf { (c, items) -> items.filter { it.id in selected[c].orEmpty() }.sumOf { it.bytes } }
 
     fun start(uri: Uri) {
         cancel.set(false)
@@ -118,7 +223,7 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             SelectiveExport.write(
-                                env.layout, env.db, env.api, selected, out, env.appVersion, env.dbVersion, chars,
+                                env.layout, env.db, env.api, Selection(selected), out, env.appVersion, env.dbVersion, chars,
                                 cancelled = { cancel.get() }, progress = { phase = it },
                             )
                         } ?: error("写不进去")
@@ -148,32 +253,22 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text("选择性导出", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selected = Category.entries.toSet() }, enabled = !running) { Text("全选") }
-                TextButton(onClick = { selected = emptySet(); withKeys = false }, enabled = !running) { Text("全不选") }
+                TextButton(onClick = { selected = catalog.mapValues { (_, items) -> items.map { it.id }.toSet() } }, enabled = !running) { Text("全选") }
+                TextButton(onClick = { selected = emptyMap(); withKeys = false }, enabled = !running) { Text("全不选") }
             }
+            SelectionTree(
+                categories = Category.entries,
+                rows = { c -> catalog[c].orEmpty().map { PickRow(it.id, it.label, it.group, it.bytes) } },
+                selected = selected,
+                onChange = { category, ids -> selected = selected + (category to ids) },
+                enabled = !running,
+            )
+            Faint("已选约 ${sizeText(total)}（估算，压缩后会更小）；点类别展开可以逐项选。", Modifier.padding(horizontal = 16.dp))
             Group {
-                Category.entries.forEachIndexed { index, category ->
-                    val estimate = estimates[category]
-                    GroupRow(
-                        category.label,
-                        first = index == 0,
-                        subtitle = listOfNotNull(estimate?.let { "${it.count} 项 · ${sizeText(it.bytes)}" }, category.hint).joinToString("  "),
-                        onClick = if (running) null else ({ selected = if (category in selected) selected - category else selected + category }),
-                        trailing = {
-                            TrailingSwitch(category in selected, enabled = !running) { on ->
-                                selected = if (on) selected + category else selected - category
-                                if (!on && category == Category.API) withKeys = false
-                            }
-                        },
-                    )
-                }
-            }
-            val total = selected.sumOf { estimates[it]?.bytes ?: 0L }
-            Faint("已选约 ${sizeText(total)}（估算，压缩后会更小）", Modifier.padding(horizontal = 16.dp))
-            Group {
-                SwitchRow("包含 API Key", keysOn, first = true, enabled = Category.API in selected && !running) { withKeys = it }
+                SwitchRow("包含 API Key", keysOn, first = true, enabled = apiSelected.isNotEmpty() && !running) { withKeys = it }
                 if (keysOn) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Faint("只带已勾选模型所属的 ${services.size} 个服务的 Key，没勾的服务的 Key 一个都不会读。")
                         FilledField(
                             password, { password = it }, label = { Text("导出密码（至少 $MIN_PASSWORD 位）") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -213,7 +308,7 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
             }
             SheetActions(
                 onDismiss = onDismiss,
-                saveEnabled = !running && selected.isNotEmpty() && passwordOk,
+                saveEnabled = !running && anySelected && passwordOk,
                 saveLabel = if (finished != null) "再导出一份" else "导出",
                 // 导出成功后这个按钮关的是「已经办完的面板」，写「完成」；还没导出时才是「取消」。
                 dismissLabel = if (finished != null) "完成" else "取消",
@@ -224,8 +319,9 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
 }
 
 /**
- * 选择性导入：选文件 → 看里面有哪些类别（只能勾存在的）→ 选冲突策略 → 预览新增 / 覆盖 / 跳过 → 二次确认 → 执行（失败回滚）。
- * 老的整库备份文件也认：转去走整库恢复。导入会改设置和数据，成功后重启 App 让所有缓存重新读盘。
+ * 选择性导入：选文件 → 按文件里的条目逐项勾选（只能勾存在的）→ 选冲突策略 → 预览新增 / 覆盖 / 跳过 → 二次确认 → 执行（失败回滚）。
+ * 老的整库备份文件也认：转去走整库恢复；第一版导出（没有条目列表）按整类显示。
+ * 导入会改设置和数据，成功后重启 App 让所有缓存重新读盘。
  */
 @Composable
 internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
@@ -236,7 +332,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     var opened by remember { mutableStateOf<Opened?>(null) }
     var legacy by remember { mutableStateOf<Uri?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf(emptySet<Category>()) }
+    var selected by remember { mutableStateOf<Map<Category, Set<String>>>(emptyMap()) }
     var policy by remember { mutableStateOf(ConflictPolicy.SKIP) }
     var withKeys by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -260,7 +356,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
             busy = false
             result.onSuccess { file ->
                 opened = file
-                selected = file.categories.filter { it.defaultOn }.toSet()
+                selected = file.categories.associateWith { c -> if (c.defaultOn) file.items(c).map { it.id }.toSet() else emptySet() }
                 withKeys = false
             }.onFailure { e ->
                 if (e is LegacyBackupException) legacy = uri else problem = e.message ?: "文件读不出来"
@@ -274,9 +370,11 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     val file = opened
     LaunchedEffect(file, selected, policy) {
         plan = if (file == null) null else withContext(Dispatchers.IO) {
-            runCatching { SelectiveImport.plan(file, selected, policy, env.layout, env.db, env.api) }.getOrNull()
+            runCatching { SelectiveImport.plan(file, Selection(selected), policy, env.layout, env.db, env.api) }.getOrNull()
         }
     }
+    val keyServices = file?.items(Category.API).orEmpty().filter { it.id in selected[Category.API].orEmpty() || Transfer.WHOLE in selected[Category.API].orEmpty() }
+    val anySelected = selected.values.any { it.isNotEmpty() }
 
     BottomSheet(onDismiss = { opened?.discard(); onDismiss() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -302,30 +400,25 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                         (if (manifest.appVersion.isNotBlank()) " · GoRP ${manifest.appVersion}" else ""),
                     Modifier.padding(horizontal = 16.dp),
                 )
-                Group {
-                    file.categories.forEachIndexed { index, category ->
-                        val entry = manifest.categories.getValue(category.id)
-                        GroupRow(
-                            category.label,
-                            first = index == 0,
-                            subtitle = "${entry.count} 项 · ${sizeText(entry.bytes)}",
-                            onClick = { selected = if (category in selected) selected - category else selected + category },
-                            trailing = { TrailingSwitch(category in selected) { on -> selected = if (on) selected + category else selected - category } },
-                        )
-                    }
-                }
+                SelectionTree(
+                    categories = file.categories,
+                    rows = { c -> file.items(c).map { PickRow(it.id, it.label, it.group, it.bytes) } },
+                    selected = selected,
+                    onChange = { category, ids -> selected = selected + (category to ids) },
+                    enabled = !busy,
+                )
                 Group {
                     ValueRow("同名内容", policy, ConflictPolicy.entries.map { it to it.label }, first = true) { policy = it }
                 }
                 // 这段说明只和角色卡、对话、世界书等「按 id / 名字认」的类别有关：只导入设置或 API 配置时不显示，免得读着像在说别的东西。
-                if (selected.any { it == Category.CARDS || it == Category.CHATS || it == Category.TEXTS }) Faint(
+                if (selected.any { (category, ids) -> ids.isNotEmpty() && (category == Category.CARDS || category == Category.CHATS || category == Category.TEXTS) }) Faint(
                     "角色卡和对话按 id 认：同 id 的只有「覆盖同名」才会动，「保留两份」对它们等同跳过；世界书、Skill、剧本等按名字存放的可以另存一份。",
                     Modifier.padding(horizontal = 16.dp),
                 )
                 if (manifest.keys.present) {
                     Group {
-                        SwitchRow("导入 API Key", withKeys, first = true, enabled = Category.API in selected) { withKeys = it }
-                        if (withKeys && Category.API in selected) {
+                        SwitchRow("导入 API Key", withKeys, first = true, enabled = keyServices.isNotEmpty()) { withKeys = it }
+                        if (withKeys && keyServices.isNotEmpty()) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 FilledField(
                                     password, { password = it }, label = { Text("导出时设的密码") }, singleLine = true,
@@ -357,7 +450,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                 }
                 SheetActions(
                     onDismiss = { opened?.discard(); onDismiss() },
-                    saveEnabled = !busy && selected.isNotEmpty() && (!withKeys || password.isNotEmpty()),
+                    saveEnabled = !busy && anySelected && (!withKeys || password.isNotEmpty()),
                     saveLabel = "导入…",
                     onSave = { confirming = true },
                 )
@@ -381,7 +474,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                         runCatching {
                             // 密码不对只丢掉 Key，其余类别照常导入。
                             var keysNote: String? = null
-                            val keys = if (withKeys && Category.API in selected) {
+                            val keys = if (withKeys && keyServices.isNotEmpty()) {
                                 try {
                                     SelectiveImport.keys(file, password.toCharArray())
                                 } catch (e: WrongPasswordException) {
@@ -389,7 +482,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                                     emptyMap()
                                 }
                             } else emptyMap()
-                            SelectiveImport.apply(file, selected, policy, env.layout, env.db, env.api, keys, cancelled = { cancel.get() }, step = { phase = it })
+                            SelectiveImport.apply(file, Selection(selected), policy, env.layout, env.db, env.api, keys, cancelled = { cancel.get() }, step = { phase = it })
                             keysNote
                         }
                     }
