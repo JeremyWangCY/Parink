@@ -25,6 +25,11 @@ class RoomDbPort(private val db: SupportSQLiteDatabase) : DbPort {
         return db.query(sql).use { if (it.moveToFirst()) it.getInt(0) to it.getLong(1) else 0 to 0L }
     }
 
+    override fun chatBytes(): Map<String, Long> =
+        db.query("SELECT chatId, COALESCE(SUM(LENGTH(content)), 0) FROM messages GROUP BY chatId").use { c ->
+            buildMap { while (c.moveToNext()) put(c.getString(0), c.getLong(1)) }
+        }
+
     override fun rows(table: String): Sequence<JsonObject> {
         check(table)
         val order = if (table == "messages") "chatId, seq" else "id"
@@ -101,7 +106,7 @@ class ModelApiPort(private val models: ModelSettings) : ApiPort {
     override fun profileJson() = models.profileJson()
     override fun importProfile(json: String, policy: ConflictPolicy) = models.importProfile(json, policy)
     override fun hasProfile() = models.hasProfile()
-    override fun keys() = models.serviceKeys()
+    override fun keys(serviceIds: Set<String>) = models.serviceKeys(serviceIds)
     override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>) = models.importJson(json, policy, keys)
     override fun count() = models.services.value.size
 }

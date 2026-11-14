@@ -273,8 +273,8 @@ class ModelSettings(context: Context) {
         if (incomingPersona.isNotBlank() && (overwrite || description.value.isBlank())) setPersona(incomingPersona)
     }
 
-    /** 明文 Key（服务 id → Key），只在用户勾了「包含 API Key」时读，直接进加密载荷。 */
-    fun serviceKeys(): Map<String, String> = all.value.filter { it.apiKey.isNotEmpty() }.associate { it.id to it.apiKey }
+    /** 明文 Key（服务 id → Key），只读 [ids] 里的服务：用户勾了哪些模型，就只读它们所属服务的 Key，其余的一个都不碰。 */
+    fun serviceKeys(ids: Set<String>): Map<String, String> = all.value.filter { it.id in ids && it.apiKey.isNotEmpty() }.associate { it.id to it.apiKey }
 
     /**
      * 导入导出的服务列表。同 id 的按 [policy]：覆盖（本机的 Key 保留，除非带了新 Key）、跳过（只给没有 Key 的补上）、
@@ -296,7 +296,8 @@ class ModelSettings(context: Context) {
                 }
                 policy == dev.gorp.app.data.transfer.ConflictPolicy.KEEP_BOTH ->
                     save(incoming.copy(id = java.util.UUID.randomUUID().toString(), name = incoming.name + " (导入)", apiKey = key, models = incoming.models.map { it.copy(id = java.util.UUID.randomUUID().toString()) }))
-                else -> save(incoming.copy(apiKey = key.ifEmpty { local.apiKey }))
+                // 覆盖：同 id 的模型换成导入的，本机有而导入里没有的模型留着（只导入了服务下的一部分模型时不能把其余的删了）。
+                else -> save(incoming.copy(apiKey = key.ifEmpty { local.apiKey }, models = local.models.filter { m -> incoming.models.none { it.id == m.id } } + incoming.models))
             }
             n++
         }

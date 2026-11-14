@@ -4,7 +4,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -18,25 +22,29 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * 可勾选的导出 / 导入：一个 zip，`gorp-export.json` 是清单（版本、App 版本、各类别条目数和文件校验和），
+ * 可勾选的导出 / 导入：一个 zip，`gorp-export.json` 是清单（版本、App 版本、各类别的条目列表和文件校验和），
  * 各类别的内容分文件放：`files/…`（App 私有目录里的文件）、`shared_prefs/…`（设置）、`db/<表>.jsonl`（数据库行）、
- * `api/services.json`（API 配置，不含 Key）、`keys.enc`（密码加密的 Key，可选）。
+ * `api/services.json`（API 配置，不含 Key）、`settings/player.json`（玩家资料）、`keys.enc`（密码加密的 Key，可选）。
+ *
+ * 勾选分两层：类别（[Category]）下面是条目（[Item]）——一张卡、一局对话、一条世界书、一个模型……
+ * 类别勾选 = 选中其下全部条目，部分选中是半选。清单里记下每个条目的名称、id、大小和它对应的文件，导入页据此逐项展示。
+ * 没有条目列表的老导出（第一版清单）按「整个类别」导入。
  *
  * 整库备份（[dev.gorp.app.data.Backup]，`gorp-backup.json`）是另一种文件，老备份照旧只能整体恢复；
  * 这里遇到它抛 [LegacyBackupException]，界面据此转去走整库恢复。
  */
 enum class Category(val id: String, val label: String, val hint: String, val defaultOn: Boolean) {
-    SETTINGS("settings", "应用设置", "外观、阅读、插件开关等", true),
+    SETTINGS("settings", "应用设置", "外观、阅读、插件开关、玩家资料", true),
     CARDS("cards", "角色卡", "卡本身、卡设置（含各阶段条目开关）、初始化结果", true),
-    CHATS("chats", "对话楼层文本", "每局的楼层、多版本回复、分支", true),
+    CHATS("chats", "对话楼层文本", "每局的楼层、多版本回复、对话世界书、分支", true),
     DATA("data", "变量、表格、记忆与纪要", "每局的变量、记录表、记忆、纪要、工作台", true),
     TEXTS("texts", "世界书、预设、Skill、剧本", "世界书、提示词预设、记录表模板、Skill、剧本", true),
-    IMAGE_STYLES("image-styles", "插图预设与绘画设置", "绘画预设、默认生图模型", true),
+    IMAGE_STYLES("image-styles", "插图预设与绘画设置", "绘画预设、默认生图模型、参考图库", true),
     IMAGE_FILES("image-files", "插图图片文件与历史版本", "图片可能很大，默认不选", false),
-    API("api", "API 配置", "服务商、模型、地址、参数（不含 Key）", true),
+    API("api", "API 配置", "服务商、模型、地址、参数、默认模型选择（Key 另外勾）", true),
 }
 
-/** 一个类别由哪几块东西组成。 */
+/** 一个类别由哪几块东西组成。这张表是「覆盖盘点」的登记处（[TransferCoverageTest] 对着源码核对），条目的具体划分在 [Catalog]。 */
 sealed interface Part {
     /** `files/` 下的文件或目录；[named] 为 true 是按名字存放的资源，「保留两份」时可以改名另存。 */
     data class Files(val root: String, val named: Boolean = false) : Part
@@ -64,6 +72,9 @@ enum class ConflictPolicy(val label: String) { OVERWRITE("覆盖同名"), SKIP("
 interface DbPort {
     /** （行数, 估算字节数）。 */
     fun stats(table: String): Pair<Int, Long>
+
+    /** 每局对话的楼层文字大小（字节估算），给条目大小用。 */
+    fun chatBytes(): Map<String, Long>
 
     fun rows(table: String): Sequence<JsonObject>
 
@@ -93,8 +104,8 @@ interface ApiPort {
     /** 本机有没有填过玩家名字或人设。 */
     fun hasProfile(): Boolean
 
-    /** 服务 id → 明文 Key，只在用户勾了「包含 API Key」时读，只进加密载荷。 */
-    fun keys(): Map<String, String>
+    /** 只读 [serviceIds] 这几个服务的明文 Key（服务 id → Key），只在用户勾了「包含 API Key」时读，直接进加密载荷；没勾的服务的 Key 一个都不读。 */
+    fun keys(serviceIds: Set<String>): Map<String, String>
 
     /** 按 [policy] 合并进现有服务；[keys] 非空时给对应服务设上 Key。返回处理了几个服务。 */
     fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): Int
@@ -102,11 +113,64 @@ interface ApiPort {
     fun count(): Int
 }
 
+/** 一个条目：导出页和导入页里「一行」。[files] 是 `files/` 下的路径（文件或目录），[prefs] 是设置文件名。 */
+data class Item(
+    val id: String,
+    val label: String,
+    val group: String = "",
+    val bytes: Long = 0,
+    val files: List<String> = emptyList(),
+    val prefs: List<String> = emptyList(),
+    val cardId: String? = null,
+    val chatId: String? = null,
+    /** API 条目：`服务 id|模型 id`（模型 id 为空是没有模型的服务）。 */
+    val api: String? = null,
+    val player: Boolean = false,
+)
+
+/** 勾选结果：类别 → 选中的条目 id。类别下一个都没选就是没选这个类别。 */
+data class Selection(val items: Map<Category, Set<String>>) {
+    val categories: Set<Category> get() = items.filterValues { it.isNotEmpty() }.keys
+
+    /** [category] 是全选、半选还是没选，给界面画复选框。 */
+    fun state(category: Category, total: Int): Tri = when {
+        (items[category]?.size ?: 0) == 0 -> Tri.NONE
+        (items[category]?.size ?: 0) >= total -> Tri.ALL
+        else -> Tri.SOME
+    }
+
+    companion object {
+        /** 把 [categories]（默认全部）下的所有条目都选上。 */
+        fun all(catalog: Map<Category, List<Item>>, categories: Set<Category> = catalog.keys): Selection =
+            Selection(categories.associateWith { c -> catalog[c].orEmpty().map { it.id }.toSet() })
+
+        /** 导入用：文件里有的类别下全部条目。 */
+        fun whole(opened: Opened, categories: Set<Category>): Selection =
+            Selection(categories.filter { it in opened.categories }.associateWith { c -> opened.items(c).map { it.id }.toSet() })
+    }
+}
+
+enum class Tri { NONE, SOME, ALL }
+
 @Serializable
 data class FileEntry(val path: String, val sha256: String, val bytes: Long)
 
+/** 清单里的条目：名称、id、大小和它对应的 zip 文件，导入页据此逐项展示。不含任何 Key 或密文。 */
 @Serializable
-data class CategoryEntry(val count: Int, val bytes: Long, val files: List<FileEntry>)
+data class ItemEntry(
+    val id: String,
+    val label: String,
+    val group: String = "",
+    val bytes: Long = 0,
+    val files: List<String> = emptyList(),
+    val cardId: String? = null,
+    val chatId: String? = null,
+    val api: String? = null,
+    val player: Boolean = false,
+)
+
+@Serializable
+data class CategoryEntry(val count: Int, val bytes: Long, val files: List<FileEntry>, val items: List<ItemEntry> = emptyList())
 
 @Serializable
 data class KeysEntry(val present: Boolean = false, val kdf: String = "", val iterations: Int = 0)
@@ -136,6 +200,9 @@ object Transfer {
     const val API_FILE = "api/services.json"
     const val PLAYER_FILE = "settings/player.json"
 
+    /** 老导出（清单里没有条目列表）里代表「整个类别」的那一个伪条目。 */
+    const val WHOLE = "*"
+
     /** 本机自己的东西，哪个类别都不带：崩溃记录（files/crash）、没发出去的输入草稿（drafts.xml）。 */
     val EXCLUDED_FILES = setOf("crash")
     val EXCLUDED_PREFS = setOf("drafts")
@@ -145,7 +212,7 @@ object Transfer {
 
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    /** 每个类别包含哪些东西。崩溃记录、输入草稿是本机自己的，哪个类别都不带。 */
+    /** 每个类别包含哪些东西（覆盖盘点的登记表）。 */
     val PARTS: Map<Category, List<Part>> = mapOf(
         Category.SETTINGS to listOf(Part.Prefs("ui.xml"), Part.Files("plugins"), Part.Player),
         Category.CARDS to listOf(Part.Files("cards"), Part.Files("setups"), Part.Files("profiles"), Part.Rows("cards")),
@@ -170,41 +237,163 @@ object Transfer {
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     fun category(id: String): Category? = Category.entries.firstOrNull { it.id == id }
+
+    /** 某个路径是否 files/ 下按名字存放的资源（保留两份时可以改名另存）。 */
+    fun named(path: String): Boolean {
+        val root = path.removePrefix("files/").substringBefore('/')
+        return PARTS.values.flatten().filterIsInstance<Part.Files>().any { it.root.substringBefore('/') == root && it.named }
+    }
+
+    /** 服务列表 JSON（数组，或 `{services, defaults}`）里取出服务数组。 */
+    private fun servicesOf(root: JsonElement?): JsonArray? = (root as? JsonArray) ?: ((root as? JsonObject)?.get("services") as? JsonArray)
+
+    /**
+     * 只留 [refs]（`服务 id|模型 id`）选中的服务和模型：服务下没被选中的模型去掉，整个服务都没选的去掉；
+     * 默认模型选择原样保留（导入时只在引用的模型存在才用）。
+     */
+    fun filterApi(text: String, refs: Set<String>): String {
+        val root = runCatching { json.parseToJsonElement(text) }.getOrNull() ?: return text
+        val services = servicesOf(root) ?: return text
+        val kept = services.mapNotNull { element ->
+            val service = element as? JsonObject ?: return@mapNotNull null
+            val sid = (service["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val models = refs.filter { it.substringBefore('|') == sid }.map { it.substringAfter('|', "") }
+            if (models.isEmpty()) return@mapNotNull null
+            val all = (service["models"] as? JsonArray).orEmpty()
+            if (all.isEmpty()) service
+            else JsonObject(service + ("models" to JsonArray(all.filter { m -> ((m as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull in models })))
+        }
+        val array = JsonArray(kept)
+        return if (root is JsonObject) JsonObject(root + ("services" to array)).toString() else array.toString()
+    }
+
+    /** API 的条目：每个模型一条（按服务分组）；没有模型的服务单独一条。 */
+    fun apiItems(text: String): List<Item> {
+        val services = servicesOf(runCatching { json.parseToJsonElement(text) }.getOrNull()).orEmpty()
+        return services.flatMap { element ->
+            val service = element as? JsonObject ?: return@flatMap emptyList()
+            val sid = (service["id"] as? JsonPrimitive)?.contentOrNull ?: return@flatMap emptyList()
+            val name = (service["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: (service["vendor"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { sid.take(8) }
+            val models = (service["models"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            if (models.isEmpty()) listOf(Item("api:$sid|", name, group = name, bytes = 512, api = "$sid|"))
+            else models.mapNotNull { model ->
+                val mid = (model["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val label = (model["model"] as? JsonPrimitive)?.contentOrNull ?: mid
+                Item("api:$sid|$mid", label, group = name, bytes = 512, api = "$sid|$mid")
+            }
+        }
+    }
+}
+
+/** 按类别、按条目列出能导出的东西。 */
+object Catalog {
+    fun build(layout: Layout, db: DbPort, api: ApiPort? = null): Map<Category, List<Item>> {
+        val cards = db.rows("cards").toList()
+        val chats = db.rows("chats").toList()
+        fun text(row: JsonObject, key: String) = (row[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val cardName = cards.associate { text(it, "id") to text(it, "name").ifBlank { text(it, "id").take(8) } }
+        val chatBytes = db.chatBytes()
+        fun path(rel: String) = File(layout.files, rel)
+        fun exists(rel: String) = path(rel).exists()
+        fun size(rel: String): Long = path(rel).let { f -> if (f.isFile) f.length() else f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+        fun rel(file: File) = file.relativeTo(layout.files).invariantSeparatorsPath
+        fun filesUnder(root: String): List<String> = path(root).let { f -> if (f.isFile) listOf(root) else f.walkTopDown().filter { it.isFile }.map(::rel).sorted().toList() }
+        fun chatLabel(row: JsonObject) = text(row, "title").ifBlank { text(row, "id").take(8) }
+        val chatIds = chats.map { text(it, "id") }.toSet()
+        val cardIds = cardName.keys
+
+        val settings = listOfNotNull(
+            Item("set:ui", "外观、阅读等界面设置", bytes = File(layout.prefs, "ui.xml").length(), prefs = listOf("ui.xml")).takeIf { File(layout.prefs, "ui.xml").isFile },
+            Item("set:plugins", "插件及其开关", bytes = size("plugins"), files = listOf("plugins")).takeIf { exists("plugins") },
+            Item("set:player", "玩家名字与人设", bytes = 200, player = true),
+        )
+
+        val cardItems = cards.map { row ->
+            val id = text(row, "id")
+            val files = listOf("cards/$id", "setups/$id.json", "profiles/$id.json").filter(::exists)
+            Item("card:$id", cardName.getValue(id), bytes = files.sumOf(::size) + 400, files = files, cardId = id)
+        }.sortedBy { it.label }
+        // 目录里有、数据库里没有的卡文件（半路退出留下的）：不丢，归到「其他」。
+        val strayCards = listOf("cards", "setups", "profiles").flatMap { root ->
+            path(root).listFiles().orEmpty().filter { it.nameWithoutExtension !in cardIds }.map { rel(it) }
+        }
+        val cardsAll = cardItems + listOfNotNull(Item("card:other", "其他卡文件", bytes = strayCards.sumOf(::size), files = strayCards).takeIf { strayCards.isNotEmpty() })
+
+        val chatItems = chats.map { row ->
+            val id = text(row, "id")
+            val files = listOf("chats/$id").filter(::exists)
+            Item("chat:$id", chatLabel(row), group = cardName[text(row, "cardId")].orEmpty(), bytes = (chatBytes[id] ?: 0L) + files.sumOf(::size), files = files, chatId = id)
+        }.sortedWith(compareBy({ it.group }, { it.label }))
+        val strayChats = path("chats").listFiles().orEmpty().filter { it.name !in chatIds }.map { rel(it) }
+        val chatsAll = chatItems +
+            listOfNotNull(Item("chat:branches", "分支关系", bytes = size("branches.json"), files = listOf("branches.json")).takeIf { exists("branches.json") }) +
+            listOfNotNull(Item("chat:other", "其他对话文件", bytes = strayChats.sumOf(::size), files = strayChats).takeIf { strayChats.isNotEmpty() })
+
+        val perChat = chats.map { row ->
+            val id = text(row, "id")
+            val files = listOf("memory/$id.json", "notes/threads/$id.json", "notes/reviews/$id.json").filter(::exists)
+            Item("data:$id", chatLabel(row), group = cardName[text(row, "cardId")].orEmpty(), bytes = files.sumOf(::size), files = files)
+        }.filter { it.files.isNotEmpty() }.sortedWith(compareBy({ it.group }, { it.label }))
+        val claimed = perChat.flatMap { it.files }.toSet()
+        val globalFiles = (filesUnder("variables") + filesUnder("workbench") + filesUnder("memory") + filesUnder("notes")).filter { it !in claimed }
+        val data = perChat + listOfNotNull(Item("data:global", "全局变量、工作台与其他笔记", bytes = globalFiles.sumOf(::size), files = globalFiles).takeIf { globalFiles.isNotEmpty() })
+
+        val textRoots = listOf("worldbooks" to "世界书", "skills" to "Skill", "scripts" to "剧本", "presets" to "提示词预设", "sheets" to "记录表模板")
+        val texts = textRoots.flatMap { (root, label) ->
+            filesUnder(root).map { rel ->
+                val sub = rel.removePrefix("$root/").substringBeforeLast('/', "")
+                Item("file:$rel", File(rel).nameWithoutExtension, group = if (sub.isEmpty()) label else "$label · $sub", bytes = size(rel), files = listOf(rel))
+            }
+        } + listOfNotNull(
+            Item("pref:preset", "预设选择与偏好", group = "设置文件", bytes = File(layout.prefs, "preset.xml").length(), prefs = listOf("preset.xml")).takeIf { File(layout.prefs, "preset.xml").isFile },
+            Item("pref:sheets", "记录表选择与偏好", group = "设置文件", bytes = File(layout.prefs, "sheets.xml").length(), prefs = listOf("sheets.xml")).takeIf { File(layout.prefs, "sheets.xml").isFile },
+        )
+
+        val imageStyles = listOfNotNull(
+            Item("img:styles", "绘画预设", bytes = File(layout.prefs, "image_styles.xml").length(), prefs = listOf("image_styles.xml")).takeIf { File(layout.prefs, "image_styles.xml").isFile },
+            Item("img:defaults", "默认生图模型等", bytes = File(layout.prefs, "image.xml").length(), prefs = listOf("image.xml")).takeIf { File(layout.prefs, "image.xml").isFile },
+            Item("img:refs", "参考图库", bytes = size("image-refs") + size("refs"), files = listOf("image-refs", "refs").filter(::exists)).takeIf { exists("image-refs") || exists("refs") },
+        )
+
+        val pictures = path("illustrations").listFiles().orEmpty().map { dir ->
+            val chat = chats.firstOrNull { text(it, "id") == dir.name }
+            Item(
+                "pics:${dir.name}", chat?.let(::chatLabel) ?: dir.name,
+                group = chat?.let { cardName[text(it, "cardId")] }.orEmpty().ifBlank { "已删除的对话" },
+                bytes = size(rel(dir)), files = listOf(rel(dir)),
+            )
+        }.sortedWith(compareBy({ it.group }, { it.label }))
+
+        val apiItems = api?.let { Transfer.apiItems(it.exportJson()) }.orEmpty().sortedWith(compareBy({ it.group }, { it.label }))
+
+        return mapOf(
+            Category.SETTINGS to settings, Category.CARDS to cardsAll, Category.CHATS to chatsAll, Category.DATA to data,
+            Category.TEXTS to texts, Category.IMAGE_STYLES to imageStyles, Category.IMAGE_FILES to pictures, Category.API to apiItems,
+        )
+    }
 }
 
 /** 导出：估算、打包。 */
 object SelectiveExport {
-    /** 每类的条目数（第一块的单位数）和估算字节数。 */
-    fun estimate(layout: Layout, db: DbPort, api: ApiPort? = null): Map<Category, Estimate> = Category.entries.associateWith { category ->
-        var bytes = 0L
-        var count = 0
-        Transfer.PARTS.getValue(category).forEachIndexed { index, part ->
-            val (n, b) = when (part) {
-                is Part.Files -> File(layout.files, part.root).let { f ->
-                    (if (f.isDirectory) f.listFiles().orEmpty().size else if (f.exists()) 1 else 0) to size(f)
-                }
-                is Part.Prefs -> File(layout.prefs, part.name).let { f -> (if (f.isFile) 1 else 0) to f.length() }
-                is Part.Rows -> db.stats(part.table)
-                Part.Api -> (api?.count() ?: 0) to ((api?.count() ?: 0) * 512L)
-                Part.Player -> 0 to 200L
-            }
-            bytes += b
-            if (index == 0) count = n
-        }
-        Estimate(count, bytes)
-    }
+    /** 每类的条目数和估算字节数。 */
+    fun estimate(layout: Layout, db: DbPort, api: ApiPort? = null): Map<Category, Estimate> =
+        Catalog.build(layout, db, api).mapValues { (_, items) -> Estimate(items.size, items.sumOf { it.bytes }) }
 
-    private fun size(file: File): Long = if (file.isFile) file.length() else file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    /** 把 [categories] 下所有条目都选上（不分条目的导出，测试和「全选」用）。 */
+    fun everything(layout: Layout, db: DbPort, api: ApiPort?, categories: Set<Category>): Selection =
+        Selection.all(Catalog.build(layout, db, api), categories)
 
     /**
-     * 打包 [selection]。[password] 非空时把 [api] 的 Key 用它加密写进 `keys.enc`（要求勾了 API 类别）。
+     * 打包 [selection] 里选中的条目。[password] 非空时把选中的 API 条目所属服务的 Key 用它加密写进 `keys.enc`
+     * （要求选了 API 条目；没选中的服务的 Key 一个都不读）。
      * [cancelled] 在每个文件之前问一次，返回 true 就抛 [CancellationException]（已写出去的部分由调用方丢弃）。
      */
     fun write(
         layout: Layout,
         db: DbPort,
         api: ApiPort?,
-        selection: Set<Category>,
+        selection: Selection,
         out: OutputStream,
         appVersion: String = "",
         dbVersion: Int = 0,
@@ -213,33 +402,46 @@ object SelectiveExport {
         cancelled: () -> Boolean = { false },
         progress: (String) -> Unit = {},
     ): Manifest {
-        require(selection.isNotEmpty()) { "没有选任何类别" }
-        require(password == null || Category.API in selection) { "包含 Key 要同时导出 API 配置" }
+        val catalog = Catalog.build(layout, db, api)
+        val chosen = Category.entries.associateWith { c -> catalog.getValue(c).filter { it.id in selection.items[c].orEmpty() } }.filterValues { it.isNotEmpty() }
+        require(chosen.isNotEmpty()) { "没有选任何内容" }
+        val apiRefs = chosen[Category.API].orEmpty().mapNotNull { it.api }.toSet()
+        require(password == null || apiRefs.isNotEmpty()) { "包含 Key 要同时选中要导出的模型" }
         val categories = linkedMapOf<String, CategoryEntry>()
         var keys = KeysEntry()
-        val estimates = estimate(layout, db, api)
         ZipOutputStream(out.buffered()).use { zip ->
-            for (category in Category.entries.filter { it in selection }) {
+            for ((category, items) in chosen) {
                 progress(category.label)
                 val files = mutableListOf<FileEntry>()
                 val writer = Writer(zip, files, cancelled)
-                for (part in Transfer.PARTS.getValue(category)) {
-                    when (part) {
-                        is Part.Files -> writeFiles(writer, layout, part)
-                        is Part.Prefs -> File(layout.prefs, part.name).takeIf { it.isFile }?.let { file ->
-                            writer.add("shared_prefs/${part.name}") { it.write(Transfer.stripKeys(file.readText()).toByteArray()) }
+                val written = mutableSetOf<String>()
+                val entries = mutableListOf<ItemEntry>()
+                for (item in items) {
+                    val before = files.size
+                    item.files.forEach { writeFiles(writer, layout, it, written) }
+                    item.prefs.forEach { name ->
+                        File(layout.prefs, name).takeIf { it.isFile }?.let { file ->
+                            writer.add("shared_prefs/$name") { it.write(Transfer.stripKeys(file.readText()).toByteArray()) }
                         }
-                        is Part.Rows -> writer.add("db/${part.table}.jsonl") { sink -> db.rows(part.table).forEach { sink.write((it.toString() + "\n").toByteArray()) } }
-                        Part.Api -> api?.let { port -> writer.add(Transfer.API_FILE) { it.write(port.exportJson().toByteArray()) } }
-                        Part.Player -> api?.let { port -> writer.add(Transfer.PLAYER_FILE) { it.write(port.profileJson().toByteArray()) } }
                     }
+                    entries += ItemEntry(item.id, item.label, item.group, item.bytes, files.subList(before, files.size).map { it.path }, item.cardId, item.chatId, item.api, item.player)
                 }
-                categories[category.id] = CategoryEntry(estimates.getValue(category).count, files.sumOf(FileEntry::bytes), files.toList())
+                val cardIds = items.mapNotNull { it.cardId }.toSet()
+                val chatIds = items.mapNotNull { it.chatId }.toSet()
+                if (cardIds.isNotEmpty()) writer.add("db/cards.jsonl") { sink -> db.rows("cards").filter { rowText(it, "id") in cardIds }.forEach { sink.write((it.toString() + "\n").toByteArray()) } }
+                if (chatIds.isNotEmpty()) {
+                    writer.add("db/chats.jsonl") { sink -> db.rows("chats").filter { rowText(it, "id") in chatIds }.forEach { sink.write((it.toString() + "\n").toByteArray()) } }
+                    writer.add("db/messages.jsonl") { sink -> db.rows("messages").filter { rowText(it, "chatId") in chatIds }.forEach { sink.write((it.toString() + "\n").toByteArray()) } }
+                }
+                if (category == Category.API && api != null) writer.add(Transfer.API_FILE) { it.write(Transfer.filterApi(api.exportJson(), apiRefs).toByteArray()) }
+                if (items.any { it.player } && api != null) writer.add(Transfer.PLAYER_FILE) { it.write(api.profileJson().toByteArray()) }
+                categories[category.id] = CategoryEntry(items.size, files.sumOf(FileEntry::bytes), files.toList(), entries)
             }
             if (password != null && api != null) {
+                val ids = apiRefs.map { it.substringBefore('|') }.toSet()
                 val payload = Transfer.json.encodeToString(
                     MapSerializer(String.serializer(), MapSerializer(String.serializer(), String.serializer())),
-                    mapOf("services" to api.keys()),
+                    mapOf("services" to api.keys(ids)),
                 )
                 val blob = KeyVault.encrypt(payload.toByteArray(), password)
                 zip.putNextEntry(ZipEntry(Transfer.KEYS_FILE))
@@ -256,12 +458,15 @@ object SelectiveExport {
         }
     }
 
-    private fun writeFiles(writer: Writer, layout: Layout, part: Part.Files) {
-        val root = File(layout.files, part.root)
+    private fun rowText(row: JsonObject, key: String) = (row[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+    private fun writeFiles(writer: Writer, layout: Layout, rootPath: String, written: MutableSet<String>) {
+        val root = File(layout.files, rootPath)
         if (!root.exists()) return
         val list = if (root.isFile) listOf(root) else root.walkTopDown().filter { it.isFile }.sortedBy { it.path }.toList()
         list.forEach { file ->
             val rel = file.relativeTo(layout.files).invariantSeparatorsPath
+            if (!written.add(rel)) return@forEach
             writer.add("files/$rel") { sink -> file.inputStream().use { it.copyTo(sink) } }
         }
     }
@@ -287,6 +492,13 @@ object SelectiveExport {
 /** 解开并校验过的导出文件（在 cache 里）。 */
 class Opened(val manifest: Manifest, val dir: File) {
     val categories: List<Category> get() = Category.entries.filter { it.id in manifest.categories }
+
+    /** [category] 里的条目；老导出没有条目列表，就给一个代表整个类别的伪条目（[Transfer.WHOLE]）。 */
+    fun items(category: Category): List<ItemEntry> {
+        val entry = manifest.categories[category.id] ?: return emptyList()
+        return entry.items.ifEmpty { listOf(ItemEntry(Transfer.WHOLE, category.label, bytes = entry.bytes)) }
+    }
+
     fun file(path: String) = File(dir, path)
     fun discard() { dir.deleteRecursively() }
 }
@@ -380,7 +592,7 @@ object SelectiveImport {
 
         class Copy(override val category: Category, override val action: Action, val from: File, val to: File) : Op
         class Row(override val category: Category, override val action: Action, val table: String, val row: JsonObject, val chatId: String? = null) : Op
-        class ApiOp(override val category: Category, override val action: Action, val count: Int) : Op
+        class ApiOp(override val category: Category, override val action: Action, val json: String) : Op
         class ProfileOp(override val category: Category, override val action: Action) : Op
     }
 
@@ -391,30 +603,46 @@ object SelectiveImport {
         else -> Action.SKIP
     }
 
-    private fun operations(opened: Opened, selection: Set<Category>, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort?): List<Op> {
+    /** 一个类别里选中了什么：[all] 为 true 是整类（老导出，或选了伪条目）。 */
+    private class Chosen(val all: Boolean, val paths: Set<String>, val cardIds: Set<String>, val chatIds: Set<String>, val apiRefs: Set<String>, val player: Boolean)
+
+    private fun chosen(opened: Opened, category: Category, ids: Set<String>): Chosen {
+        val entry = opened.manifest.categories.getValue(category.id)
+        if (entry.items.isEmpty() || Transfer.WHOLE in ids) return Chosen(true, emptySet(), emptySet(), emptySet(), emptySet(), true)
+        val picked = entry.items.filter { it.id in ids }
+        return Chosen(
+            false, picked.flatMap { it.files }.toSet(), picked.mapNotNull { it.cardId }.toSet(), picked.mapNotNull { it.chatId }.toSet(),
+            picked.mapNotNull { it.api }.toSet(), picked.any { it.player },
+        )
+    }
+
+    private fun operations(opened: Opened, selection: Selection, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort?): List<Op> {
         val ops = mutableListOf<Op>()
-        for (category in opened.categories.filter { it in selection }) {
-            val has = opened.manifest.categories.getValue(category.id).files.map { it.path }.toSet()
-            for (part in Transfer.PARTS.getValue(category)) {
-                when (part) {
-                    is Part.Files -> has.filter { it == "files/${part.root}" || it.startsWith("files/${part.root}/") }.forEach { path ->
-                        val rel = path.removePrefix("files/")
-                        val dest = File(layout.files, rel)
-                        val action = decide(dest.exists(), policy, part.named)
+        for (category in opened.categories.filter { it in selection.categories }) {
+            val pick = chosen(opened, category, selection.items.getValue(category))
+            val entry = opened.manifest.categories.getValue(category.id)
+            for (file in entry.files) {
+                val path = file.path
+                when {
+                    path.startsWith("files/") -> if (pick.all || path in pick.paths) {
+                        val dest = File(layout.files, path.removePrefix("files/"))
+                        val action = decide(dest.exists(), policy, Transfer.named(path))
                         ops += Op.Copy(category, action, opened.file(path), if (action == Action.KEEP_BOTH) copyName(dest) else dest)
                     }
-                    is Part.Prefs -> "shared_prefs/${part.name}".takeIf { it in has }?.let { path ->
-                        val dest = File(layout.prefs, part.name)
+                    path.startsWith("shared_prefs/") -> if (pick.all || path in pick.paths) {
+                        val dest = File(layout.prefs, path.removePrefix("shared_prefs/"))
                         ops += Op.Copy(category, decide(dest.exists(), policy, false), opened.file(path), dest)
                     }
-                    is Part.Rows -> if ("db/${part.table}.jsonl" in has) ops += rowOps(opened, category, part.table, policy, db, ops)
-                    Part.Player -> if (Transfer.PLAYER_FILE in has && api != null) {
-                        ops += Op.ProfileOp(category, if (!api.hasProfile()) Action.ADD else if (policy == ConflictPolicy.OVERWRITE) Action.OVERWRITE else Action.SKIP)
+                    path == "db/cards.jsonl" -> ops += rowOps(opened, category, "cards", policy, db, ops, pick)
+                    path == "db/chats.jsonl" -> ops += rowOps(opened, category, "chats", policy, db, ops, pick)
+                    path == "db/messages.jsonl" -> ops += rowOps(opened, category, "messages", policy, db, ops, pick)
+                    path == Transfer.PLAYER_FILE -> if (pick.all || pick.player) {
+                        if (api != null) ops += Op.ProfileOp(category, if (!api.hasProfile()) Action.ADD else if (policy == ConflictPolicy.OVERWRITE) Action.OVERWRITE else Action.SKIP)
                     }
-                    Part.Api -> if (Transfer.API_FILE in has && api != null) {
-                        val incoming = runCatching { Transfer.json.parseToJsonElement(opened.file(Transfer.API_FILE).readText()) }.getOrNull()
-                        val n = ((incoming as? kotlinx.serialization.json.JsonArray) ?: ((incoming as? JsonObject)?.get("services") as? kotlinx.serialization.json.JsonArray))?.size ?: 0
-                        ops += Op.ApiOp(category, if (api.count() == 0) Action.ADD else if (policy == ConflictPolicy.SKIP) Action.SKIP else Action.OVERWRITE, n)
+                    path == Transfer.API_FILE -> if (api != null && (pick.all || pick.apiRefs.isNotEmpty())) {
+                        val text = opened.file(path).readText()
+                        val json = if (pick.all) text else Transfer.filterApi(text, pick.apiRefs)
+                        ops += Op.ApiOp(category, if (api.count() == 0) Action.ADD else if (policy == ConflictPolicy.SKIP) Action.SKIP else Action.OVERWRITE, json)
                     }
                 }
             }
@@ -422,19 +650,19 @@ object SelectiveImport {
         return ops
     }
 
-    private fun rowOps(opened: Opened, category: Category, table: String, policy: ConflictPolicy, db: DbPort, already: List<Op>): List<Op> {
+    private fun rowOps(opened: Opened, category: Category, table: String, policy: ConflictPolicy, db: DbPort, already: List<Op>, pick: Chosen): List<Op> {
         val rows = opened.file("db/$table.jsonl").readLines().filter { it.isNotBlank() }.map { Transfer.json.parseToJsonElement(it) as JsonObject }
-        fun text(row: JsonObject, key: String) = (row[key] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        fun text(row: JsonObject, key: String) = (row[key] as? JsonPrimitive)?.content
         return when (table) {
             "cards" -> {
                 val local = db.ids("cards")
                 // 卡和对话按 id 认：同 id 的只有「覆盖」才动，「保留两份」对它们等同跳过（id 连着卡目录、对话目录，换 id 要改一串关联）。
-                rows.map { row -> Op.Row(category, decide(text(row, "id") in local, policy, false), table, row) }
+                rows.filter { pick.all || text(it, "id") in pick.cardIds }.map { row -> Op.Row(category, decide(text(row, "id") in local, policy, false), table, row) }
             }
             "chats" -> {
                 val local = db.ids("chats")
                 val cards = db.ids("cards") + already.filterIsInstance<Op.Row>().filter { it.table == "cards" && it.action != Action.SKIP }.mapNotNull { text(it.row, "id") }
-                rows.map { row ->
+                rows.filter { pick.all || text(it, "id") in pick.chatIds }.map { row ->
                     val orphan = text(row, "cardId") !in cards
                     Op.Row(category, if (orphan) Action.SKIP else decide(text(row, "id") in local, policy, false), table, row, text(row, "id"))
                 }
@@ -442,11 +670,9 @@ object SelectiveImport {
             else -> {
                 // messages：跟着它所在的对话走，对话被跳过它们也跳过。
                 val chats = already.filterIsInstance<Op.Row>().filter { it.table == "chats" }.associate { it.chatId to it.action }
-                val localChats = db.ids("chats")
-                rows.map { row ->
+                rows.filter { pick.all || text(it, "chatId") in pick.chatIds }.map { row ->
                     val chat = text(row, "chatId")
-                    val action = chats[chat] ?: if (chat in localChats) Action.SKIP else Action.SKIP
-                    Op.Row(category, action, table, row, chat)
+                    Op.Row(category, chats[chat] ?: Action.SKIP, table, row, chat)
                 }
             }
         }
@@ -462,9 +688,9 @@ object SelectiveImport {
     }
 
     /** 预览：不动任何东西，只数一遍会发生什么。 */
-    fun plan(opened: Opened, selection: Set<Category>, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort? = null): Plan {
+    fun plan(opened: Opened, selection: Selection, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort? = null): Plan {
         val ops = operations(opened, selection, policy, layout, db, api)
-        val lines = opened.categories.filter { it in selection }.map { category ->
+        val lines = opened.categories.filter { it in selection.categories }.map { category ->
             val mine = ops.filter { it.category == category }
             fun n(vararg actions: Action) = mine.count { op -> op.action in actions }
             val orphans = mine.count { it is Op.Row && it.table == "chats" && it.action == Action.SKIP }
@@ -473,6 +699,22 @@ object SelectiveImport {
         return Plan(lines)
     }
 
+    /** 选整类（每类下全部条目）的便捷写法。 */
+    fun plan(opened: Opened, categories: Set<Category>, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort? = null): Plan =
+        plan(opened, Selection.whole(opened, categories), policy, layout, db, api)
+
+    fun apply(
+        opened: Opened,
+        categories: Set<Category>,
+        policy: ConflictPolicy,
+        layout: Layout,
+        db: DbPort,
+        api: ApiPort? = null,
+        keys: Map<String, String> = emptyMap(),
+        cancelled: () -> Boolean = { false },
+        step: (String) -> Unit = {},
+    ) = apply(opened, Selection.whole(opened, categories), policy, layout, db, api, keys, cancelled, step)
+
     /**
      * 执行。文件操作前先把要被覆盖的原件挪进 cache/transfer-rollback，数据库在一个事务里；
      * 任一步失败：文件全部退回、事务回滚，原样抛出（消息里写明已退回）。成功后清掉临时目录。
@@ -480,7 +722,7 @@ object SelectiveImport {
      */
     fun apply(
         opened: Opened,
-        selection: Set<Category>,
+        selection: Selection,
         policy: ConflictPolicy,
         layout: Layout,
         db: DbPort,
@@ -501,7 +743,6 @@ object SelectiveImport {
                     step(op.category.label)
                     if (op.table == "chats" && op.action == Action.OVERWRITE) db.deleteMessages(op.chatId!!)
                     val row = if (op.table == "messages") JsonObject(op.row - "id") else op.row
-                    // 覆盖的对话的消息：在对话行之后写入，所以 messages 的操作保持原顺序即可。
                     db.upsert(op.table, row)
                 }
                 ops.filterIsInstance<Op.Copy>().filter { it.action != Action.SKIP }.forEach { op ->
@@ -526,7 +767,7 @@ object SelectiveImport {
                 ops.filterIsInstance<Op.ApiOp>().filter { it.action != Action.SKIP }.forEach {
                     if (cancelled()) throw CancellationException("已取消导入")
                     step(it.category.label)
-                    api?.import(opened.file(Transfer.API_FILE).readText(), policy, keys)
+                    api?.import(it.json, policy, keys)
                 }
             }
         } catch (e: Exception) {

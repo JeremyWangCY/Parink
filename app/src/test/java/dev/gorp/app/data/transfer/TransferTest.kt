@@ -32,6 +32,8 @@ class TransferTest {
     private class FakeDb : DbPort {
         val tables = mutableMapOf("cards" to mutableListOf<JsonObject>(), "chats" to mutableListOf(), "messages" to mutableListOf())
         override fun stats(table: String) = tables.getValue(table).size to tables.getValue(table).sumOf { it.toString().length }.toLong()
+        override fun chatBytes(): Map<String, Long> = tables.getValue("messages").groupBy { (it["chatId"] as JsonPrimitive).content }
+            .mapValues { (_, rows) -> rows.sumOf { (it["content"] as? JsonPrimitive)?.content?.length ?: 0 }.toLong() }
         override fun rows(table: String) = tables.getValue(table).asSequence()
         override fun ids(table: String) = tables.getValue(table).mapNotNull { (it["id"] as? JsonPrimitive)?.content }.toSet()
         override fun <T> transaction(block: () -> T): T {
@@ -49,8 +51,17 @@ class TransferTest {
         override fun deleteMessages(chatId: String) { tables.getValue("messages").removeAll { (it["chatId"] as? JsonPrimitive)?.content == chatId } }
     }
 
-    private class FakeApi(var services: MutableMap<String, String> = mutableMapOf(), val keys: Map<String, String> = emptyMap(), var failImport: Boolean = false) : ApiPort {
+    private class FakeApi(
+        var services: MutableMap<String, String> = mutableMapOf(),
+        val keys: Map<String, String> = emptyMap(),
+        var failImport: Boolean = false,
+        /** 服务 id → 它下面的模型（模型 id 到模型名）。 */
+        val models: Map<String, List<Pair<String, String>>> = emptyMap(),
+    ) : ApiPort {
         var restoredKeys: Map<String, String> = emptyMap()
+        /** 每次读 Key 时被问到的服务 id：没勾的服务不该出现在这里。 */
+        val keyReads = mutableListOf<Set<String>>()
+        var lastImported: String = ""
         var player: Pair<String, String> = "" to ""
         override fun profileJson() = """{"userName":"${player.first}","persona":"${player.second}"}"""
         override fun hasProfile() = player.first.isNotBlank() || player.second.isNotBlank()
@@ -61,11 +72,15 @@ class TransferTest {
             player = (if (name.isNotBlank() && (overwrite || player.first.isBlank())) name else player.first) to
                 (if (persona.isNotBlank() && (overwrite || player.second.isBlank())) persona else player.second)
         }
-        override fun exportJson() = """[${services.keys.joinToString(",") { """{"id":"$it","name":"${services.getValue(it)}"}""" }}]"""
-        override fun keys() = keys
+        override fun exportJson() = """[${services.keys.joinToString(",") { id ->
+            val ms = models[id].orEmpty().joinToString(",") { (mid, name) -> """{"id":"$mid","model":"$name"}""" }
+            """{"id":"$id","name":"${services.getValue(id)}","models":[$ms]}"""
+        }}]"""
+        override fun keys(serviceIds: Set<String>): Map<String, String> { keyReads += serviceIds; return keys.filterKeys { it in serviceIds } }
         override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): Int {
             if (failImport) throw IOException("合成的 API 导入失败")
             restoredKeys = keys
+            lastImported = json
             Regex(""""id":"([^"]+)","name":"([^"]*)"""").findAll(json).forEach { m ->
                 if (policy != ConflictPolicy.SKIP || m.groupValues[1] !in services) services[m.groupValues[1]] = m.groupValues[2]
             }
@@ -109,7 +124,10 @@ class TransferTest {
         return layout to db
     }
 
-    private fun export(layout: Layout, db: DbPort, api: ApiPort?, selection: Set<Category>, password: CharArray? = null, cancelled: () -> Boolean = { false }): ByteArray =
+    private fun export(layout: Layout, db: DbPort, api: ApiPort?, categories: Set<Category>, password: CharArray? = null, cancelled: () -> Boolean = { false }): ByteArray =
+        exportSel(layout, db, api, SelectiveExport.everything(layout, db, api, categories), password, cancelled)
+
+    private fun exportSel(layout: Layout, db: DbPort, api: ApiPort?, selection: Selection, password: CharArray? = null, cancelled: () -> Boolean = { false }): ByteArray =
         ByteArrayOutputStream().also { SelectiveExport.write(layout, db, api, selection, it, appVersion = "9.9", dbVersion = 5, password = password, now = 1L, cancelled = cancelled) }.toByteArray()
 
     private fun entries(zip: ByteArray): Map<String, ByteArray> = ZipInputStream(ByteArrayInputStream(zip)).use { input ->
@@ -398,5 +416,196 @@ class TransferTest {
         val (source, db) = filled("src", "甲")
         assertThrows(IllegalArgumentException::class.java) { export(source, db, null, emptySet()) }
         assertArrayEquals(byteArrayOf(), ByteArray(0))
+    }
+
+    // ---- 条目级勾选 ----
+    private fun apiWorld() = FakeApi(
+        services = mutableMapOf("s1" to "服务一", "s2" to "服务二", "s3" to "服务三"),
+        keys = mapOf("s1" to "sk-FAKE-one-111111", "s2" to "sk-FAKE-two-222222", "s3" to "sk-FAKE-three-333333"),
+        models = mapOf("s1" to listOf("m1" to "gpt-a", "m2" to "gpt-b"), "s2" to listOf("m3" to "claude-c"), "s3" to listOf("m4" to "gemini-d")),
+    )
+
+    private fun select(vararg pairs: Pair<Category, Set<String>>) = Selection(mapOf(*pairs))
+
+    @Test fun exportingOneModelWithKeyContainsOnlyThatModelsKey() {
+        val (source, db) = filled("src", "甲")
+        val api = apiWorld()
+        val zip = exportSel(source, db, api, select(Category.API to setOf("api:s2|m3")), password = "pw-pw-pw".toCharArray())
+        // 只读了被勾模型所属服务的 Key，别的服务的 Key 一次都没碰过。
+        assertEquals(listOf(setOf("s2")), api.keyReads)
+        val parts = entries(zip)
+        val services = String(parts.getValue(Transfer.API_FILE))
+        assertTrue(services.contains("\"s2\"") && services.contains("claude-c"))
+        listOf("\"s1\"", "\"s3\"", "gpt-a", "gpt-b", "gemini-d", "m1", "m4").forEach { assertFalse("$it 不该在导出里", services.contains(it)) }
+        val opened = open(zip, device("dst"))
+        assertEquals(mapOf("s2" to "sk-FAKE-two-222222"), SelectiveImport.keys(opened, "pw-pw-pw".toCharArray()))
+        // 其余模型的假 Key 在整个文件里（原始字节和每个条目）都搜不到，被选中的那个也只在密文里。
+        val everything = listOf(String(zip, Charsets.ISO_8859_1)) + parts.values.map { String(it, Charsets.ISO_8859_1) }
+        listOf("sk-FAKE-one-111111", "sk-FAKE-three-333333", "sk-FAKE-two-222222").forEach { key ->
+            everything.forEach { assertFalse("$key 不能明文出现", it.contains(key)) }
+        }
+        assertEquals(1, opened.items(Category.API).size)
+    }
+
+    @Test fun oneModelOfAServiceKeepsServiceButDropsItsOtherModels() {
+        val (source, db) = filled("src", "甲")
+        val api = apiWorld()
+        val zip = exportSel(source, db, api, select(Category.API to setOf("api:s1|m2")), password = "pw-pw-pw".toCharArray())
+        val services = String(entries(zip).getValue(Transfer.API_FILE))
+        assertTrue(services.contains("gpt-b"))
+        assertFalse(services.contains("gpt-a"))
+        assertEquals(listOf(setOf("s1")), api.keyReads)
+        // 导入时也能再从文件里挑：只导入这一个模型（文件里本来就只有它）。
+        val target = FakeApi()
+        SelectiveImport.apply(open(zip, device("dst")), select(Category.API to setOf("api:s1|m2")), ConflictPolicy.OVERWRITE, device("dst2"), FakeDb(), target)
+        assertTrue(target.lastImported.contains("gpt-b") && !target.lastImported.contains("gpt-a"))
+    }
+
+    @Test fun apiItemsAreListedPerModelGroupedByService() {
+        val (source, db) = filled("src", "甲")
+        val items = Catalog.build(source, db, apiWorld()).getValue(Category.API)
+        assertEquals(setOf("api:s1|m1", "api:s1|m2", "api:s2|m3", "api:s3|m4"), items.map { it.id }.toSet())
+        assertEquals(setOf("服务一", "服务二", "服务三"), items.map { it.group }.toSet())
+        assertEquals(setOf("gpt-a", "gpt-b", "claude-c", "gemini-d"), items.map { it.label }.toSet())
+    }
+
+    private fun threeCards(name: String): Pair<Layout, FakeDb> {
+        val layout = device(name)
+        val db = FakeDb()
+        for (n in 1..3) {
+            put(File(layout.files, "cards/c$n/card.json"), """{"name":"卡$n"}""")
+            put(File(layout.files, "setups/c$n.json"), """{"n":$n}""")
+            put(File(layout.files, "memory/chat$n.json"), """{"m":$n}""")
+            put(File(layout.files, "illustrations/chat$n/1.png"), "PNG$n")
+            db.tables.getValue("cards") += buildJsonObject { put("id", "c$n"); put("name", "卡$n") }
+            db.tables.getValue("chats") += buildJsonObject { put("id", "chat$n"); put("cardId", "c$n"); put("title", "局$n") }
+            db.tables.getValue("messages") += buildJsonObject { put("id", n); put("chatId", "chat$n"); put("seq", 0); put("content", "第$n 局开场") }
+        }
+        put(File(layout.files, "memory/stray.json"), """{"x":1}""")
+        put(File(layout.files, "variables/global.json"), """{"g":1}""")
+        return layout to db
+    }
+
+    @Test fun exportingTwoOfThreeCardsLeavesTheThirdOutEverywhere() {
+        val (source, db) = threeCards("src")
+        val zip = exportSel(source, db, null, select(Category.CARDS to setOf("card:c1", "card:c3"), Category.CHATS to setOf("chat:chat1", "chat:chat3")))
+        val parts = entries(zip)
+        assertTrue(parts.keys.none { it.contains("c2") || it.contains("chat2") })
+        assertFalse(String(parts.getValue("db/cards.jsonl")).contains("卡2"))
+        assertFalse(String(parts.getValue("db/messages.jsonl")).contains("第2 局"))
+        val target = device("dst")
+        val targetDb = FakeDb()
+        SelectiveImport.apply(open(zip, target), setOf(Category.CARDS, Category.CHATS), ConflictPolicy.OVERWRITE, target, targetDb)
+        assertEquals(setOf("c1", "c3"), targetDb.ids("cards"))
+        assertEquals(setOf("chat1", "chat3"), targetDb.ids("chats"))
+        assertTrue(File(target.files, "cards/c3/card.json").exists() && !File(target.files, "cards/c2").exists())
+    }
+
+    @Test fun importPageCanPickAmongWhatTheFileHolds() {
+        val (source, db) = threeCards("src")
+        val zip = exportSel(source, db, null, SelectiveExport.everything(source, db, null, setOf(Category.CARDS, Category.CHATS)))
+        val opened = open(zip, device("dst"))
+        assertEquals(setOf("card:c1", "card:c2", "card:c3", "card:other").intersect(opened.items(Category.CARDS).map { it.id }.toSet()), setOf("card:c1", "card:c2", "card:c3"))
+        val target = device("dst2")
+        val targetDb = FakeDb()
+        val only = select(Category.CARDS to setOf("card:c2"), Category.CHATS to setOf("chat:chat2"))
+        val plan = SelectiveImport.plan(opened, only, ConflictPolicy.OVERWRITE, target, targetDb)
+        assertEquals(setOf(Category.CARDS, Category.CHATS), plan.lines.map { it.category }.toSet())
+        SelectiveImport.apply(opened, only, ConflictPolicy.OVERWRITE, target, targetDb)
+        assertEquals(setOf("c2"), targetDb.ids("cards"))
+        assertEquals(setOf("chat2"), targetDb.ids("chats"))
+        assertEquals(1, targetDb.tables.getValue("messages").size)
+        assertFalse(File(target.files, "cards/c1").exists())
+    }
+
+    @Test fun chatItemWithoutItsCardIsSkippedNotCrashed() {
+        val (source, db) = threeCards("src")
+        val zip = exportSel(source, db, null, select(Category.CHATS to setOf("chat:chat1")))
+        val target = device("dst")
+        val targetDb = FakeDb()
+        val opened = open(zip, target)
+        assertTrue(SelectiveImport.plan(opened, setOf(Category.CHATS), ConflictPolicy.OVERWRITE, target, targetDb).lines.single().skip >= 1)
+        SelectiveImport.apply(opened, setOf(Category.CHATS), ConflictPolicy.OVERWRITE, target, targetDb)
+        assertTrue(targetDb.ids("chats").isEmpty())
+    }
+
+    @Test fun dataItemsSplitPerChatAndGlobalLeftovers() {
+        val (source, db) = threeCards("src")
+        val data = Catalog.build(source, db).getValue(Category.DATA)
+        assertEquals(setOf("data:chat1", "data:chat2", "data:chat3", "data:global"), data.map { it.id }.toSet())
+        val global = data.single { it.id == "data:global" }
+        assertTrue(global.files.containsAll(listOf("memory/stray.json", "variables/global.json")))
+        assertEquals(listOf("卡1"), data.single { it.id == "data:chat1" }.group.let { listOf(it) })
+        val zip = exportSel(source, db, null, select(Category.DATA to setOf("data:chat2")))
+        assertEquals(setOf("files/memory/chat2.json"), entries(zip).keys.filter { it.startsWith("files/") }.toSet())
+    }
+
+    @Test fun picturesAreChosenPerChatAndGroupedByCard() {
+        val (source, db) = threeCards("src")
+        val pics = Catalog.build(source, db).getValue(Category.IMAGE_FILES)
+        assertEquals(setOf("pics:chat1", "pics:chat2", "pics:chat3"), pics.map { it.id }.toSet())
+        assertEquals(setOf("卡1", "卡2", "卡3"), pics.map { it.group }.toSet())
+        val zip = exportSel(source, db, null, select(Category.IMAGE_FILES to setOf("pics:chat3")))
+        assertEquals(setOf("files/illustrations/chat3/1.png"), entries(zip).keys.filter { it.startsWith("files/") }.toSet())
+    }
+
+    @Test fun textsAreChosenPerEntryWithGroups() {
+        val (source, db) = filled("src", "甲")
+        put(File(source.files, "worldbooks/第二本.json"), "{}")
+        val texts = Catalog.build(source, db).getValue(Category.TEXTS)
+        assertTrue(texts.any { it.id == "file:worldbooks/世界.json" && it.group == "世界书" })
+        assertTrue(texts.any { it.id == "file:skills/plan/伏笔.json" && it.group == "Skill · plan" })
+        val zip = exportSel(source, db, null, select(Category.TEXTS to setOf("file:worldbooks/第二本.json")))
+        assertEquals(setOf("files/worldbooks/第二本.json"), entries(zip).keys.filter { it.startsWith("files/") }.toSet())
+    }
+
+    @Test fun selectionStateIsNoneSomeOrAll() {
+        val selection = select(Category.CARDS to setOf("card:c1"), Category.CHATS to setOf("a", "b"), Category.DATA to emptySet())
+        assertEquals(Tri.SOME, selection.state(Category.CARDS, 3))
+        assertEquals(Tri.ALL, selection.state(Category.CHATS, 2))
+        assertEquals(Tri.NONE, selection.state(Category.DATA, 4))
+        assertEquals(Tri.NONE, selection.state(Category.TEXTS, 4))
+        assertEquals(setOf(Category.CARDS, Category.CHATS), selection.categories)
+    }
+
+    @Test fun firstVersionExportWithoutItemListFallsBackToWholeCategories() {
+        val (source, db) = threeCards("src")
+        val modern = entries(exportSel(source, db, null, SelectiveExport.everything(source, db, null, setOf(Category.CARDS, Category.DATA))))
+        val manifest = Transfer.json.decodeFromString(Manifest.serializer(), String(modern.getValue(Transfer.MANIFEST)))
+        val old = manifest.copy(categories = manifest.categories.mapValues { it.value.copy(items = emptyList()) })
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                modern.forEach { (name, bytes) ->
+                    z.putNextEntry(ZipEntry(name))
+                    z.write(if (name == Transfer.MANIFEST) Transfer.json.encodeToString(Manifest.serializer(), old).toByteArray() else bytes)
+                    z.closeEntry()
+                }
+            }
+        }.toByteArray()
+        val target = device("dst")
+        val targetDb = FakeDb()
+        val opened = open(zip, target)
+        assertEquals(listOf(Transfer.WHOLE), opened.items(Category.CARDS).map { it.id })
+        val plan = SelectiveImport.plan(opened, setOf(Category.CARDS, Category.DATA), ConflictPolicy.OVERWRITE, target, targetDb)
+        assertTrue(plan.add > 0)
+        SelectiveImport.apply(opened, setOf(Category.CARDS, Category.DATA), ConflictPolicy.OVERWRITE, target, targetDb)
+        assertEquals(setOf("c1", "c2", "c3"), targetDb.ids("cards"))
+        assertTrue(File(target.files, "memory/stray.json").exists() && File(target.files, "variables/global.json").exists())
+    }
+
+    @Test fun everyFileInFilesDirBelongsToSomeItemSoNothingIsSilentlyLeftOut() {
+        val (source, db) = threeCards("src")
+        put(File(source.files, "branches.json"), "[]")
+        put(File(source.files, "chats/chat1/book/1.json"), "{}")
+        put(File(source.files, "chats/ghost/book/1.json"), "{}")
+        put(File(source.files, "plugins/web-chats.json"), "{}")
+        put(File(source.files, "workbench/state.json"), "{}")
+        put(File(source.files, "cards/ghost/card.json"), "{}")
+        put(File(source.files, "crash/x.txt"), "本机")
+        val items = Catalog.build(source, db).values.flatten()
+        val covered = items.flatMap { it.files }
+        val all = source.files.walkTopDown().filter { it.isFile }.map { it.relativeTo(source.files).invariantSeparatorsPath }
+        val missing = all.filter { rel -> rel.substringBefore('/') !in Transfer.EXCLUDED_FILES && covered.none { rel == it || rel.startsWith("$it/") } }.toList()
+        assertTrue("这些文件没归入任何条目：$missing", missing.isEmpty())
     }
 }
