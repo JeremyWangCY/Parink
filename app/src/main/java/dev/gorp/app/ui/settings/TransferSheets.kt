@@ -266,7 +266,8 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) load(uri) }
+    // 取消选择器也清掉上一次的错误提示：没选新文件，页面上还留着旧的红字，会让人以为刚才又出错了。
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) load(uri) else problem = null }
 
     val file = opened
     LaunchedEffect(file, selected, policy) {
@@ -306,7 +307,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                             category.label,
                             first = index == 0,
                             subtitle = "${entry.count} 项 · ${sizeText(entry.bytes)}",
-                                onClick = { selected = if (category in selected) selected - category else selected + category },
+                            onClick = { selected = if (category in selected) selected - category else selected + category },
                             trailing = { TrailingSwitch(category in selected) { on -> selected = if (on) selected + category else selected - category } },
                         )
                     }
@@ -314,7 +315,8 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                 Group {
                     ValueRow("同名内容", policy, ConflictPolicy.entries.map { it to it.label }, first = true) { policy = it }
                 }
-                Faint(
+                // 这段说明只和角色卡、对话、世界书等「按 id / 名字认」的类别有关：只导入设置或 API 配置时不显示，免得读着像在说别的东西。
+                if (selected.any { it == Category.CARDS || it == Category.CHATS || it == Category.TEXTS }) Faint(
                     "角色卡和对话按 id 认：同 id 的只有「覆盖同名」才会动，「保留两份」对它们等同跳过；世界书、Skill、剧本等按名字存放的可以另存一份。",
                     Modifier.padding(horizontal = 16.dp),
                 )
@@ -341,7 +343,8 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                             )
                         }
                     }
-                    Faint("合计：新增 ${shown.add}，覆盖 ${shown.overwrite}，跳过 ${shown.skip}", Modifier.padding(horizontal = 16.dp))
+                    // 上面每类的「1 项」是条目数，这里按文件 / 数据行数：一个类别常由好几个文件组成，两个数不一样，写明单位免得对不上。
+                    Faint("合计：新增 ${shown.add}，覆盖 ${shown.overwrite}，跳过 ${shown.skip}（按文件和数据行计，不是上面的「项」）", Modifier.padding(horizontal = 16.dp))
                 }
                 phase?.let { current ->
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

@@ -89,6 +89,19 @@ class SettingsPassTest {
     }
 
     /**
+     * 导入页的三处细节：取消选择器要清掉旧的错误提示（否则没选新文件还留着上次的红字）；
+     * 「同名内容」那段长说明只在所选类别含角色卡 / 对话 / 世界书等时才显示；
+     * 合计行写明单位（按文件和数据行计），免得和每类的「N 项」对不上。
+     */
+    @Test fun importSheetKeepsMessagesHonest() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val source = File(dir, "TransferSheets.kt").readText()
+        assertTrue(source.contains("if (uri != null) load(uri) else problem = null"))
+        assertTrue(source.contains("if (selected.any { it == Category.CARDS || it == Category.CHATS || it == Category.TEXTS }) Faint("))
+        assertTrue(source.contains("按文件和数据行计"))
+    }
+
+    /**
      * 带 danger 的次要按钮禁用时不能再盖红色：文字颜色写死成 error 会盖过 TextButton 自带的禁用灰，
      * 「清空」在 0 行的表上被禁用了还是红的，点了没反应也看不出为什么。
      */
