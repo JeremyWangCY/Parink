@@ -67,13 +67,15 @@ internal fun sizeText(bytes: Long): String = when {
  */
 internal fun shareIntent(context: android.content.Context, uri: Uri): Intent {
     val name = runCatching { displayName(context, uri) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "GoRP 导出文件.zip"
-    return Intent(Intent.ACTION_SEND)
-        .setType("application/zip")
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .putExtra(Intent.EXTRA_TITLE, name)
-        .putExtra(Intent.EXTRA_SUBJECT, name)
-        .setClipData(android.content.ClipData.newUri(context.contentResolver, name, uri))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "application/zip"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, name)
+        putExtra(Intent.EXTRA_SUBJECT, name)
+        // setClipData 没有返回值，不能接在链式调用里。
+        setClipData(android.content.ClipData.newUri(context.contentResolver, name, uri))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 }
 
 /** 密码至少这么长才许导出 Key：太短的密码等于没加密。 */
