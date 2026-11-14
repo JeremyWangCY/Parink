@@ -74,6 +74,21 @@ class SettingsPassTest {
     }
 
     /**
+     * 分享导出文件的意图要带文件名：只有 EXTRA_STREAM 时系统分享面板拿不到名字，预览显示成文档 Uri 末段的一个数字（「16」）。
+     * 所以 shareIntent 要同时设 ClipData（面板优先取它）、EXTRA_TITLE，并且导出面板里的分享按钮只能走它，不能再手搓意图。
+     */
+    @Test fun exportShareIntentCarriesTheFileName() {
+        val dir = listOf(File("src/main/java/dev/gorp/app/ui/settings"), File("app/src/main/java/dev/gorp/app/ui/settings")).first { it.isDirectory }
+        val source = File(dir, "TransferSheets.kt").readText()
+        val builder = source.substringAfter("internal fun shareIntent(").substringBefore("\n}\n")
+        assertTrue(builder.contains("setClipData(android.content.ClipData.newUri("))
+        assertTrue(builder.contains("Intent.EXTRA_TITLE"))
+        assertTrue(builder.contains("displayName(context, uri)"))
+        assertTrue(source.contains("Intent.createChooser(shareIntent(context, uri)"))
+        assertTrue(!source.contains("Intent(Intent.ACTION_SEND).setType"))
+    }
+
+    /**
      * 带 danger 的次要按钮禁用时不能再盖红色：文字颜色写死成 error 会盖过 TextButton 自带的禁用灰，
      * 「清空」在 0 行的表上被禁用了还是红的，点了没反应也看不出为什么。
      */

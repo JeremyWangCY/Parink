@@ -61,6 +61,21 @@ internal fun sizeText(bytes: Long): String = when {
     else -> "%.1f MB".format(Locale.US, bytes / 1024.0 / 1024.0)
 }
 
+/**
+ * 分享导出文件的意图。只带 EXTRA_STREAM 时，系统分享面板拿不到可读名字，预览退化成文档 Uri 的末段（一个数字，比如「16」），
+ * 用户看不出分享的是哪个文件。这里补上 ClipData（面板优先从它取名字和预览）和 EXTRA_TITLE，都写成文件名。
+ */
+internal fun shareIntent(context: android.content.Context, uri: Uri): Intent {
+    val name = runCatching { displayName(context, uri) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "GoRP 导出文件.zip"
+    return Intent(Intent.ACTION_SEND)
+        .setType("application/zip")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_TITLE, name)
+        .putExtra(Intent.EXTRA_SUBJECT, name)
+        .setClipData(android.content.ClipData.newUri(context.contentResolver, name, uri))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
 /** 密码至少这么长才许导出 Key：太短的密码等于没加密。 */
 internal const val MIN_PASSWORD = 6
 
@@ -189,8 +204,7 @@ internal fun ExportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                         first = true,
                         leading = { Monogram("", GoRPIcons.Export) },
                         onClick = {
-                            val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            runCatching { context.startActivity(Intent.createChooser(send, "分享导出文件")) }
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent(context, uri), "分享导出文件")) }
                         },
                     )
                 }
