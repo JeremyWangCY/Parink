@@ -280,26 +280,39 @@ class ModelSettings(context: Context) {
      * 导入导出的服务列表。同 id 的按 [policy]：覆盖（本机的 Key 保留，除非带了新 Key）、跳过（只给没有 Key 的补上）、
      * 保留两份（换新 id 另存一份）。返回处理了几个服务。
      */
-    fun importJson(text: String, policy: dev.gorp.app.data.transfer.ConflictPolicy, keys: Map<String, String>): Int {
+    fun localServiceIds(): Set<String> = all.value.map { it.id }.toSet()
+
+    fun importJson(text: String, policy: dev.gorp.app.data.transfer.ConflictPolicy, keys: Map<String, String>): dev.gorp.app.data.transfer.ApiResult {
         val root = runCatching { Json.parseToJsonElement(text) }.getOrNull()
         // 新格式是 {services, defaults}；只有服务数组的也认。
-        val array = (root as? JsonArray) ?: ((root as? JsonObject)?.get("services") as? JsonArray) ?: return 0
+        val array = (root as? JsonArray) ?: ((root as? JsonObject)?.get("services") as? JsonArray) ?: return dev.gorp.app.data.transfer.ApiResult()
         val defaults = (root as? JsonObject)?.get("defaults") as? JsonObject
-        var n = 0
+        val results = mutableListOf<dev.gorp.app.data.transfer.ApiServiceResult>()
         for (incoming in parse(array)) {
             val local = all.value.firstOrNull { it.id == incoming.id }
-            val key = keys[incoming.id].orEmpty()
-            when {
-                local == null -> save(incoming.copy(apiKey = key))
-                policy == dev.gorp.app.data.transfer.ConflictPolicy.SKIP -> {
-                    if (key.isNotEmpty() && local.apiKey.isEmpty()) save(local.copy(apiKey = key)) else continue
+            // 空 Key 永远不覆盖本机已有的 Key：导入的 Key 为空就保留本机的。
+            val key = keys[incoming.id].orEmpty().trim()
+            val action = dev.gorp.app.data.transfer.Transfer.serviceAction(local != null, policy)
+            val names = incoming.models.map { it.model }
+            val saved: Service = when (action) {
+                dev.gorp.app.data.transfer.Action.ADD -> incoming.copy(apiKey = key).also { save(it) }
+                // 跳过：服务和模型不动，只在本机还没有 Key、导入带了 Key 时补上。
+                dev.gorp.app.data.transfer.Action.SKIP -> {
+                    val current = local!!
+                    if (key.isNotEmpty() && current.apiKey.isEmpty()) current.copy(apiKey = key).also { save(it) } else current
                 }
-                policy == dev.gorp.app.data.transfer.ConflictPolicy.KEEP_BOTH ->
-                    save(incoming.copy(id = java.util.UUID.randomUUID().toString(), name = incoming.name + " (导入)", apiKey = key, models = incoming.models.map { it.copy(id = java.util.UUID.randomUUID().toString()) }))
+                // 保留两份：换新 id 另存一份「(导入)」；没带 Key 就沿用本机同一服务的 Key。
+                dev.gorp.app.data.transfer.Action.KEEP_BOTH -> incoming.copy(
+                    id = java.util.UUID.randomUUID().toString(), name = incoming.name + " (导入)", apiKey = key.ifEmpty { local!!.apiKey },
+                    models = incoming.models.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+                ).also { save(it) }
                 // 覆盖：同 id 的模型换成导入的，本机有而导入里没有的模型留着（只导入了服务下的一部分模型时不能把其余的删了）。
-                else -> save(incoming.copy(apiKey = key.ifEmpty { local.apiKey }, models = local.models.filter { m -> incoming.models.none { it.id == m.id } } + incoming.models))
+                dev.gorp.app.data.transfer.Action.OVERWRITE -> {
+                    val current = local!!
+                    incoming.copy(apiKey = key.ifEmpty { current.apiKey }, models = current.models.filter { m -> incoming.models.none { it.id == m.id } } + incoming.models).also { save(it) }
+                }
             }
-            n++
+            results += dev.gorp.app.data.transfer.ApiServiceResult(incoming.id, incoming.label, action, names, missingKey = saved.missingKey)
         }
         // 默认模型选择：引用的模型在本机存在才设（保留两份时模型 id 换过了，不设）；覆盖直接换，其余只补空着的。
         if (defaults != null && policy != dev.gorp.app.data.transfer.ConflictPolicy.KEEP_BOTH) {
@@ -310,7 +323,7 @@ class ModelSettings(context: Context) {
             wanted("rerank")?.takeIf { id -> rankers.value.any { it.id == id } && (overwrite || defaultRanker.value == null) }?.let { setDefaultRerank(it) }
             wanted("tts")?.takeIf { id -> speakers.value.any { it.id == id } && (overwrite || defaultSpeaker.value == null) }?.let { setDefaultVoice(it) }
         }
-        return n
+        return dev.gorp.app.data.transfer.ApiResult(results)
     }
 
     private fun load(): List<Service> {

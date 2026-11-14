@@ -107,10 +107,25 @@ interface ApiPort {
     /** 只读 [serviceIds] 这几个服务的明文 Key（服务 id → Key），只在用户勾了「包含 API Key」时读，直接进加密载荷；没勾的服务的 Key 一个都不读。 */
     fun keys(serviceIds: Set<String>): Map<String, String>
 
-    /** 按 [policy] 合并进现有服务；[keys] 非空时给对应服务设上 Key。返回处理了几个服务。 */
-    fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): Int
+    /**
+     * 按 [policy] 合并进现有服务，逐个服务的处理方式见 [Transfer.serviceAction]（本机没有就新增；同 id 按策略覆盖、跳过或另存一份）。
+     * [keys] 里的 Key 设给对应服务；**空 Key 永远不覆盖本机已有的 Key**。返回每个服务实际怎么处理的、哪些没有 Key。
+     */
+    fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): ApiResult
+
+    /** 本机现有的服务 id，预览按它判断哪些是新增、哪些同 id。 */
+    fun localIds(): Set<String>
 
     fun count(): Int
+}
+
+/** 一个服务实际的导入结果：[models] 是它带来的模型名，[missingKey] 为 true 是导入后这个服务没有 Key（需要手动填）。 */
+data class ApiServiceResult(val id: String, val name: String, val action: Action, val models: List<String>, val missingKey: Boolean)
+
+data class ApiResult(val services: List<ApiServiceResult> = emptyList()) {
+    /** 没有 Key 的模型名（服务下的模型），结果页说「X 个模型没有 Key，需要手动填写」。 */
+    val missingKeyModels: List<String> get() = services.filter { it.missingKey }.flatMap { it.models.ifEmpty { listOf(it.name) } }
+    fun count(vararg actions: Action) = services.count { it.action in actions }
 }
 
 /** 一个条目：导出页和导入页里「一行」。[files] 是 `files/` 下的路径（文件或目录），[prefs] 是设置文件名。 */
@@ -237,6 +252,30 @@ object Transfer {
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     fun category(id: String): Category? = Category.entries.firstOrNull { it.id == id }
+
+    /** 导入时一个东西怎么处理：本机没有就新增；有的按策略覆盖、跳过，按名字存放的资源「保留两份」可以另存。 */
+    fun decide(exists: Boolean, policy: ConflictPolicy, named: Boolean): Action = when {
+        !exists -> Action.ADD
+        policy == ConflictPolicy.OVERWRITE -> Action.OVERWRITE
+        policy == ConflictPolicy.KEEP_BOTH && named -> Action.KEEP_BOTH
+        else -> Action.SKIP
+    }
+
+    /** 一个服务的处理方式：预览和 [ApiPort.import] 都用这一个函数，数字才对得上。服务可以另存（换新 id 存一份「(导入)」）。 */
+    fun serviceAction(existsLocally: Boolean, policy: ConflictPolicy): Action = decide(existsLocally, policy, named = true)
+
+    /** 服务列表 JSON 里每个服务的（id, 显示名, 模型名）。 */
+    fun serviceList(text: String): List<Triple<String, String, List<String>>> {
+        val services = servicesOf(runCatching { json.parseToJsonElement(text) }.getOrNull()).orEmpty()
+        return services.mapNotNull { element ->
+            val service = element as? JsonObject ?: return@mapNotNull null
+            val sid = (service["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val name = (service["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: (service["vendor"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { sid.take(8) }
+            val models = (service["models"] as? JsonArray).orEmpty().mapNotNull { ((it as? JsonObject)?.get("model") as? JsonPrimitive)?.contentOrNull }
+            Triple(sid, name, models)
+        }
+    }
 
     /** 某个路径是否 files/ 下按名字存放的资源（保留两份时可以改名另存）。 */
     fun named(path: String): Boolean {
@@ -507,12 +546,21 @@ class Opened(val manifest: Manifest, val dir: File) {
 enum class Action { ADD, OVERWRITE, SKIP, KEEP_BOTH }
 
 /** 预览：每个类别新增、覆盖、跳过各多少项（文件或数据库行）。 */
-data class PlanLine(val category: Category, val add: Int, val overwrite: Int, val skip: Int, val note: String = "")
+data class PlanLine(val category: Category, val add: Int, val saved: Int, val overwrite: Int, val skip: Int, val note: String = "") {
+    /** 「新增 N · 另存 N · 覆盖 N · 跳过 N」，预览和结果页同一句话。 */
+    val text: String get() = "新增 $add · 另存 $saved · 覆盖 $overwrite · 跳过 $skip"
+}
 
 data class Plan(val lines: List<PlanLine>) {
     val add get() = lines.sumOf { it.add }
+    val saved get() = lines.sumOf { it.saved }
     val overwrite get() = lines.sumOf { it.overwrite }
     val skip get() = lines.sumOf { it.skip }
+}
+
+/** 导入完成后的结果摘要：每类实际新增、另存、覆盖、跳过各多少；API 类按服务统计，并列出没有 Key 的模型。 */
+data class ImportReport(val lines: List<PlanLine>, val api: ApiResult? = null) {
+    val missingKeyModels: List<String> get() = api?.missingKeyModels.orEmpty()
 }
 
 /** 导入：打开校验、预览、执行（失败回滚）。 */
@@ -577,7 +625,7 @@ object SelectiveImport {
     /** 解开 `keys.enc`：密码不对抛 [WrongPasswordException]。 */
     fun keys(opened: Opened, password: CharArray): Map<String, String> {
         val file = opened.file(Transfer.KEYS_FILE)
-        if (!file.isFile) return emptyMap()
+        if (!file.isFile) throw IOException("这份文件里没有 Key 数据")
         val plain = KeyVault.decrypt(file.readBytes(), password)
         val map = runCatching {
             Transfer.json.decodeFromString(MapSerializer(String.serializer(), MapSerializer(String.serializer(), String.serializer())), String(plain))
@@ -592,16 +640,13 @@ object SelectiveImport {
 
         class Copy(override val category: Category, override val action: Action, val from: File, val to: File) : Op
         class Row(override val category: Category, override val action: Action, val table: String, val row: JsonObject, val chatId: String? = null) : Op
-        class ApiOp(override val category: Category, override val action: Action, val json: String) : Op
+        /** 一个服务的处理（只用来数预览和结果，真正的导入是下面的 [ApiRun] 一次做完）。 */
+        class ApiService(override val category: Category, override val action: Action, val id: String, val name: String, val models: List<String>) : Op
+        class ApiRun(override val category: Category, override val action: Action, val json: String) : Op
         class ProfileOp(override val category: Category, override val action: Action) : Op
     }
 
-    private fun decide(exists: Boolean, policy: ConflictPolicy, named: Boolean): Action = when {
-        !exists -> Action.ADD
-        policy == ConflictPolicy.OVERWRITE -> Action.OVERWRITE
-        policy == ConflictPolicy.KEEP_BOTH && named -> Action.KEEP_BOTH
-        else -> Action.SKIP
-    }
+    private fun decide(exists: Boolean, policy: ConflictPolicy, named: Boolean) = Transfer.decide(exists, policy, named)
 
     /** 一个类别里选中了什么：[all] 为 true 是整类（老导出，或选了伪条目）。 */
     private class Chosen(val all: Boolean, val paths: Set<String>, val cardIds: Set<String>, val chatIds: Set<String>, val apiRefs: Set<String>, val player: Boolean)
@@ -642,7 +687,11 @@ object SelectiveImport {
                     path == Transfer.API_FILE -> if (api != null && (pick.all || pick.apiRefs.isNotEmpty())) {
                         val text = opened.file(path).readText()
                         val json = if (pick.all) text else Transfer.filterApi(text, pick.apiRefs)
-                        ops += Op.ApiOp(category, if (api.count() == 0) Action.ADD else if (policy == ConflictPolicy.SKIP) Action.SKIP else Action.OVERWRITE, json)
+                        val local = api.localIds()
+                        val services = Transfer.serviceList(json).map { (id, name, models) -> Op.ApiService(category, Transfer.serviceAction(id in local, policy), id, name, models) }
+                        ops += services
+                        // 只有有事可做才跑一次导入（全是「跳过」且没有 Key 要补就不用）。
+                        ops += Op.ApiRun(category, if (services.all { it.action == Action.SKIP }) Action.SKIP else Action.ADD, json)
                     }
                 }
             }
@@ -691,10 +740,10 @@ object SelectiveImport {
     fun plan(opened: Opened, selection: Selection, policy: ConflictPolicy, layout: Layout, db: DbPort, api: ApiPort? = null): Plan {
         val ops = operations(opened, selection, policy, layout, db, api)
         val lines = opened.categories.filter { it in selection.categories }.map { category ->
-            val mine = ops.filter { it.category == category }
+            val mine = ops.filter { it.category == category && it !is Op.ApiRun }
             fun n(vararg actions: Action) = mine.count { op -> op.action in actions }
             val orphans = mine.count { it is Op.Row && it.table == "chats" && it.action == Action.SKIP }
-            PlanLine(category, n(Action.ADD, Action.KEEP_BOTH), n(Action.OVERWRITE), n(Action.SKIP), if (orphans > 0 && category == Category.CHATS) "同 id 或缺少对应角色卡的对话会跳过" else "")
+            PlanLine(category, n(Action.ADD), n(Action.KEEP_BOTH), n(Action.OVERWRITE), n(Action.SKIP), if (orphans > 0 && category == Category.CHATS) "同 id 或缺少对应角色卡的对话会跳过" else "")
         }
         return Plan(lines)
     }
@@ -713,7 +762,7 @@ object SelectiveImport {
         keys: Map<String, String> = emptyMap(),
         cancelled: () -> Boolean = { false },
         step: (String) -> Unit = {},
-    ) = apply(opened, Selection.whole(opened, categories), policy, layout, db, api, keys, cancelled, step)
+    ): ImportReport = apply(opened, Selection.whole(opened, categories), policy, layout, db, api, keys, cancelled, step)
 
     /**
      * 执行。文件操作前先把要被覆盖的原件挪进 cache/transfer-rollback，数据库在一个事务里；
@@ -730,8 +779,9 @@ object SelectiveImport {
         keys: Map<String, String> = emptyMap(),
         cancelled: () -> Boolean = { false },
         step: (String) -> Unit = {},
-    ) {
+    ): ImportReport {
         val ops = operations(opened, selection, policy, layout, db, api)
+        var apiResult: ApiResult? = null
         val rollback = File(layout.cache, "transfer-rollback").apply { deleteRecursively(); mkdirs() }
         val replaced = mutableListOf<Pair<File, File>>()
         val created = mutableListOf<File>()
@@ -764,10 +814,13 @@ object SelectiveImport {
                     step(it.category.label)
                     api?.importProfile(opened.file(Transfer.PLAYER_FILE).readText(), policy)
                 }
-                ops.filterIsInstance<Op.ApiOp>().filter { it.action != Action.SKIP }.forEach {
+                // 空 Key 永远不交给导入：没解开、没填、解不开的 Key 一律当没有，本机已有的 Key 不会被覆盖成空。
+                val usable = keys.filterValues { it.isNotBlank() }
+                // 全是「跳过」也要跑一次：带了 Key 时给本机还没有 Key 的服务补上。
+                ops.filterIsInstance<Op.ApiRun>().filter { it.action != Action.SKIP || usable.isNotEmpty() }.forEach {
                     if (cancelled()) throw CancellationException("已取消导入")
                     step(it.category.label)
-                    api?.import(it.json, policy, keys)
+                    apiResult = api?.import(it.json, policy, usable)
                 }
             }
         } catch (e: Exception) {
@@ -781,5 +834,23 @@ object SelectiveImport {
         }
         rollback.deleteRecursively()
         opened.discard()
+        return report(opened, selection, ops, apiResult)
+    }
+
+    /** 实际做完的结果摘要：文件和数据库行按操作数，API 类按 [ApiPort.import] 实际返回的逐服务结果。 */
+    private fun report(opened: Opened, selection: Selection, ops: List<Op>, api: ApiResult?): ImportReport {
+        val lines = opened.categories.filter { it in selection.categories }.map { category ->
+            val mine = ops.filter { it.category == category && it !is Op.ApiService && it !is Op.ApiRun }
+            fun n(vararg actions: Action) = mine.count { op -> op.action in actions }
+            if (category == Category.API && api != null) {
+                PlanLine(category, api.count(Action.ADD), api.count(Action.KEEP_BOTH), api.count(Action.OVERWRITE), api.count(Action.SKIP))
+            } else if (category == Category.API) {
+                val planned = ops.filterIsInstance<Op.ApiService>().filter { it.category == category }
+                PlanLine(category, planned.count { it.action == Action.ADD }, planned.count { it.action == Action.KEEP_BOTH }, planned.count { it.action == Action.OVERWRITE }, planned.count { it.action == Action.SKIP })
+            } else {
+                PlanLine(category, n(Action.ADD), n(Action.KEEP_BOTH), n(Action.OVERWRITE), n(Action.SKIP))
+            }
+        }
+        return ImportReport(lines, api)
     }
 }

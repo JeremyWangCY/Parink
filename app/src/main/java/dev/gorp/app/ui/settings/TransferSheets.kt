@@ -37,6 +37,7 @@ import dev.gorp.app.data.Backup
 import dev.gorp.app.data.transfer.Catalog
 import dev.gorp.app.data.transfer.Category
 import dev.gorp.app.data.transfer.ConflictPolicy
+import dev.gorp.app.data.transfer.ImportReport
 import dev.gorp.app.data.transfer.Item
 import dev.gorp.app.data.transfer.LegacyBackupException
 import dev.gorp.app.data.transfer.Opened
@@ -339,6 +340,10 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     var plan by remember { mutableStateOf<Plan?>(null) }
     var confirming by remember { mutableStateOf(false) }
     var restoringLegacy by remember { mutableStateOf(false) }
+    // Key 密码在点「导入…」时就校验：错了当场在密码框下面提示，不进确认；校验过的 Key 只留在内存里直到导入完成。
+    var keyError by remember { mutableStateOf<String?>(null) }
+    var verified by remember { mutableStateOf<Map<String, String>?>(null) }
+    var report by remember { mutableStateOf<ImportReport?>(null) }
     var busy by remember { mutableStateOf(false) }
     var phase by remember { mutableStateOf<String?>(null) }
     val cancel = remember { AtomicBoolean(false) }
@@ -376,8 +381,29 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
     val keyServices = file?.items(Category.API).orEmpty().filter { it.id in selected[Category.API].orEmpty() || Transfer.WHOLE in selected[Category.API].orEmpty() }
     val anySelected = selected.values.any { it.isNotEmpty() }
 
-    BottomSheet(onDismiss = { opened?.discard(); onDismiss() }) {
+    BottomSheet(onDismiss = { if (report != null) Backup.restart(app) else { opened?.discard(); onDismiss() } }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            val done = report
+            if (done != null) {
+                // 结果页：每类实际新增 / 另存 / 覆盖 / 跳过多少，哪些模型没有 Key。导入改了设置和数据，要重启才生效。
+                Text("导入完成", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Group {
+                    done.lines.forEachIndexed { index, line -> GroupRow(line.category.label, first = index == 0, subtitle = line.text + (if (line.note.isNotBlank()) "  ${line.note}" else "")) }
+                }
+                val missing = done.missingKeyModels
+                if (missing.isNotEmpty()) {
+                    Text(
+                        "${missing.size} 个模型没有 Key，需要手动填写：" + missing.take(8).joinToString("、") + (if (missing.size > 8) " 等" else ""),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                } else if (done.api != null) {
+                    Faint("API 配置里的服务都有 Key。", Modifier.padding(horizontal = 16.dp))
+                }
+                Faint("本机已有的服务的 Key 不会被覆盖成空。重启后导入的内容才生效。", Modifier.padding(horizontal = 16.dp))
+                TextButton(onClick = { Backup.restart(app) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("重启 App") }
+                return@Column
+            }
             Text("选择性导入", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Group {
                 GroupRow(
@@ -417,13 +443,17 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                 )
                 if (manifest.keys.present) {
                     Group {
-                        SwitchRow("导入 API Key", withKeys, first = true, enabled = keyServices.isNotEmpty()) { withKeys = it }
+                        SwitchRow("导入 API Key", withKeys, first = true, enabled = keyServices.isNotEmpty()) { withKeys = it; keyError = null; verified = null }
                         if (withKeys && keyServices.isNotEmpty()) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                 FilledField(
-                                    password, { password = it }, label = { Text("导出时设的密码") }, singleLine = true,
+                                    password, { password = it; keyError = null; verified = null }, label = { Text("导出时设的密码") }, singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 )
+                                keyError?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                                    Faint("可以改正密码重试，或关掉上面的「导入 API Key」继续导入其他内容。")
+                                }
                             }
                         }
                     }
@@ -434,12 +464,15 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                             GroupRow(
                                 line.category.label,
                                 first = index == 0,
-                                subtitle = "新增 ${line.add} · 覆盖 ${line.overwrite} · 跳过 ${line.skip}" + (if (line.note.isNotBlank()) "  ${line.note}" else ""),
+                                subtitle = line.text + (if (line.note.isNotBlank()) "  ${line.note}" else ""),
                             )
                         }
                     }
                     // 上面每类的「1 项」是条目数，这里按文件 / 数据行数：一个类别常由好几个文件组成，两个数不一样，写明单位免得对不上。
-                    Faint("合计：新增 ${shown.add}，覆盖 ${shown.overwrite}，跳过 ${shown.skip}（按文件和数据行计，不是上面的「项」）", Modifier.padding(horizontal = 16.dp))
+                    Faint("合计：新增 ${shown.add}，另存 ${shown.saved}，覆盖 ${shown.overwrite}，跳过 ${shown.skip}（按文件和数据行计，不是上面的「项」）", Modifier.padding(horizontal = 16.dp))
+                    if (Category.API in shown.lines.map { it.category } && !(withKeys && keyServices.isNotEmpty())) {
+                        Faint("没有导入 Key：本机已有的服务保留原来的 Key；新增的服务导入后会标「未填 Key」，要手动填。", Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 phase?.let { current ->
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -450,9 +483,23 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                 }
                 SheetActions(
                     onDismiss = { opened?.discard(); onDismiss() },
-                    saveEnabled = !busy && anySelected && (!withKeys || password.isNotEmpty()),
+                    saveEnabled = !busy && anySelected && (!withKeys || keyServices.isEmpty() || password.isNotEmpty()),
                     saveLabel = "导入…",
-                    onSave = { confirming = true },
+                    onSave = {
+                        if (withKeys && keyServices.isNotEmpty()) {
+                            // 进确认之前先用密码解一遍：GCM 认证失败就是密码不对（或文件坏了），当场提示，不往下走。
+                            busy = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { runCatching { SelectiveImport.keys(file, password.toCharArray()) } }
+                                busy = false
+                                result.onSuccess { verified = it; keyError = null; confirming = true }
+                                    .onFailure { e -> keyError = if (e is WrongPasswordException) "密码不对（或 Key 文件已损坏）" else (e.message ?: "Key 文件不可用") }
+                            }
+                        } else {
+                            verified = emptyMap()
+                            confirming = true
+                        }
+                    },
                 )
             }
         }
@@ -462,7 +509,7 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
         Confirm(
             "导入所选内容？",
             action = "导入并重启",
-            note = (plan?.let { "新增 ${it.add}，覆盖 ${it.overwrite}，跳过 ${it.skip}。" }.orEmpty()) + "失败会退回原样；成功后 App 会重启。",
+            note = (plan?.let { "新增 ${it.add}，另存 ${it.saved}，覆盖 ${it.overwrite}，跳过 ${it.skip}。" }.orEmpty()) + "失败会退回原样；成功后在结果页重启 App。",
             destructive = policy == ConflictPolicy.OVERWRITE,
             onConfirm = {
                 confirming = false
@@ -472,27 +519,17 @@ internal fun ImportSheet(app: GoRPApp, onDismiss: () -> Unit) {
                 scope.launch {
                     val outcome = withContext(Dispatchers.IO) {
                         runCatching {
-                            // 密码不对只丢掉 Key，其余类别照常导入。
-                            var keysNote: String? = null
-                            val keys = if (withKeys && keyServices.isNotEmpty()) {
-                                try {
-                                    SelectiveImport.keys(file, password.toCharArray())
-                                } catch (e: WrongPasswordException) {
-                                    keysNote = "密码不对，API Key 没有导入，其余内容已导入"
-                                    emptyMap()
-                                }
-                            } else emptyMap()
-                            SelectiveImport.apply(file, Selection(selected), policy, env.layout, env.db, env.api, keys, cancelled = { cancel.get() }, step = { phase = it })
-                            keysNote
+                            // Key 在点「导入…」时已经校验过；这里只用校验过的，没校验就不带 Key（空 Key 不会覆盖本机已有的）。
+                            SelectiveImport.apply(file, Selection(selected), policy, env.layout, env.db, env.api, verified.orEmpty(), cancelled = { cancel.get() }, step = { phase = it })
                         }
                     }
                     busy = false
                     phase = null
                     password = ""
-                    outcome.onSuccess { note ->
+                    verified = null
+                    outcome.onSuccess { result ->
                         opened = null
-                        if (note != null) Feedback.show(note)
-                        Backup.restart(app)
+                        report = result
                     }.onFailure { e ->
                         if (e is CancellationException) Feedback.show("已取消导入，原来的数据没动") else Feedback.failure("导入失败", e)
                     }

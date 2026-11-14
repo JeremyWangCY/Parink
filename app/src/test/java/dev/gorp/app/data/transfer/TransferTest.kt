@@ -77,14 +77,32 @@ class TransferTest {
             """{"id":"$id","name":"${services.getValue(id)}","models":[$ms]}"""
         }}]"""
         override fun keys(serviceIds: Set<String>): Map<String, String> { keyReads += serviceIds; return keys.filterKeys { it in serviceIds } }
-        override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): Int {
+        /** 本机现在存着的 Key（服务 id → Key）；导入按和 ModelSettings 一样的规则改它。 */
+        val localKeys = mutableMapOf<String, String>()
+        override fun localIds() = services.keys.toSet()
+        override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>): ApiResult {
             if (failImport) throw IOException("合成的 API 导入失败")
             restoredKeys = keys
             lastImported = json
-            Regex(""""id":"([^"]+)","name":"([^"]*)"""").findAll(json).forEach { m ->
-                if (policy != ConflictPolicy.SKIP || m.groupValues[1] !in services) services[m.groupValues[1]] = m.groupValues[2]
-            }
-            return services.size
+            return ApiResult(
+                Transfer.serviceList(json).map { (id, name, modelNames) ->
+                    val action = Transfer.serviceAction(id in services, policy)
+                    val key = keys[id].orEmpty()
+                    val finalKey: String
+                    when (action) {
+                        Action.ADD -> { services[id] = name; localKeys[id] = key; finalKey = key }
+                        Action.SKIP -> { if (key.isNotEmpty() && localKeys[id].isNullOrEmpty()) localKeys[id] = key; finalKey = localKeys[id].orEmpty() }
+                        Action.KEEP_BOTH -> {
+                            val copy = "$id#copy"
+                            services[copy] = "$name (导入)"
+                            finalKey = key.ifEmpty { localKeys[id].orEmpty() }
+                            localKeys[copy] = finalKey
+                        }
+                        Action.OVERWRITE -> { services[id] = name; if (key.isNotEmpty()) localKeys[id] = key; finalKey = localKeys[id].orEmpty() }
+                    }
+                    ApiServiceResult(id, name, action, modelNames, missingKey = finalKey.isEmpty())
+                },
+            )
         }
         override fun count() = services.size
     }
@@ -607,5 +625,136 @@ class TransferTest {
         val all = source.files.walkTopDown().filter { it.isFile }.map { it.relativeTo(source.files).invariantSeparatorsPath }
         val missing = all.filter { rel -> rel.substringBefore('/') !in Transfer.EXCLUDED_FILES && covered.none { rel == it || rel.startsWith("$it/") } }.toList()
         assertTrue("这些文件没归入任何条目：$missing", missing.isEmpty())
+    }
+
+    // ---- Key 安全与预览一致 ----
+    private fun twoServices(keys: Map<String, String> = emptyMap()) = FakeApi(
+        services = mutableMapOf("s1" to "服务一", "s2" to "服务二"),
+        keys = keys,
+        models = mapOf("s1" to listOf("m1" to "gpt-a", "m2" to "gpt-b"), "s2" to listOf("m3" to "claude-c")),
+    )
+
+    @Test fun wrongEmptyAndCorruptKeyFilesAreRejectedNotSilentlyIgnored() {
+        val (source, db) = filled("src", "甲")
+        val api = twoServices(mapOf("s1" to "sk-FAKE-aaa", "s2" to "sk-FAKE-bbb"))
+        val zip = export(source, db, api, setOf(Category.API), password = "right-pass".toCharArray())
+        val opened = open(zip, device("dst"))
+        assertThrows(WrongPasswordException::class.java) { SelectiveImport.keys(opened, "wrong-pass".toCharArray()) }
+        assertThrows(WrongPasswordException::class.java) { SelectiveImport.keys(opened, CharArray(0)) }
+        val keysFile = opened.file(Transfer.KEYS_FILE)
+        val good = keysFile.readBytes()
+        // 密文被改：GCM 认证失败，和密码错同一个异常。
+        keysFile.writeBytes(good.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0x55).toByte() })
+        assertThrows(WrongPasswordException::class.java) { SelectiveImport.keys(opened, "right-pass".toCharArray()) }
+        // 文件头坏了：认不出格式。
+        keysFile.writeBytes("乱码".toByteArray())
+        assertThrows(IOException::class.java) { SelectiveImport.keys(opened, "right-pass".toCharArray()) }
+        // 文件没了。
+        keysFile.delete()
+        assertTrue(assertThrows(IOException::class.java) { SelectiveImport.keys(opened, "right-pass".toCharArray()) }.message!!.contains("没有 Key"))
+        keysFile.writeBytes(good)
+        assertEquals(setOf("s1", "s2"), SelectiveImport.keys(opened, "right-pass".toCharArray()).keys)
+    }
+
+    @Test fun importNeverOverwritesALocalKeyWithAnEmptyOne() {
+        val (source, db) = filled("src", "甲")
+        val zip = export(source, db, twoServices(), setOf(Category.API))
+        for (policy in ConflictPolicy.entries) {
+            for (keys in listOf(emptyMap(), mapOf("s1" to ""), mapOf("s1" to "   "))) {
+                val target = device("t-${policy.name}-${keys.size}-${keys.values.joinToString()}".replace(' ', '_'))
+                val local = twoServices().also { it.localKeys["s1"] = "LOCAL-KEY-1"; it.localKeys["s2"] = "LOCAL-KEY-2" }
+                val report = SelectiveImport.apply(open(zip, target), setOf(Category.API), policy, target, FakeDb(), local, keys)
+                assertEquals("LOCAL-KEY-1", local.localKeys["s1"])
+                assertEquals("LOCAL-KEY-2", local.localKeys["s2"])
+                // 本机已有的服务保留原 Key，所以不会被标成「没有 Key」。
+                assertTrue("$policy $keys", report.missingKeyModels.isEmpty())
+            }
+        }
+    }
+
+    @Test fun newServiceWithoutKeyIsFlaggedAndNamedInTheReport() {
+        val (source, db) = filled("src", "甲")
+        val zip = export(source, db, twoServices(), setOf(Category.API))
+        val target = device("dst")
+        val empty = FakeApi()
+        val report = SelectiveImport.apply(open(zip, target), setOf(Category.API), ConflictPolicy.SKIP, target, FakeDb(), empty)
+        assertEquals(setOf("gpt-a", "gpt-b", "claude-c"), report.missingKeyModels.toSet())
+        assertEquals("", empty.localKeys["s1"])
+        // 同一份文件带 Key 导入：不再有没 Key 的模型。
+        val again = device("dst2")
+        val withKeys = FakeApi()
+        val ok = SelectiveImport.apply(open(zip, again), setOf(Category.API), ConflictPolicy.SKIP, again, FakeDb(), withKeys, mapOf("s1" to "sk-FAKE-1", "s2" to "sk-FAKE-2"))
+        assertTrue(ok.missingKeyModels.isEmpty())
+        assertEquals("sk-FAKE-1", withKeys.localKeys["s1"])
+    }
+
+    @Test fun skipFillsAMissingLocalKeyButNeverReplacesOne() {
+        val (source, db) = filled("src", "甲")
+        val zip = export(source, db, twoServices(), setOf(Category.API))
+        val target = device("dst")
+        val local = twoServices().also { it.localKeys["s1"] = "KEEP-ME" }
+        SelectiveImport.apply(open(zip, target), setOf(Category.API), ConflictPolicy.SKIP, target, FakeDb(), local, mapOf("s1" to "NEW-1", "s2" to "NEW-2"))
+        assertEquals("KEEP-ME", local.localKeys["s1"])
+        assertEquals("NEW-2", local.localKeys["s2"])
+    }
+
+    @Test fun previewCountsMatchWhatApiImportActuallyDoesForEveryPolicy() {
+        val (source, db) = filled("src", "甲")
+        val zip = export(source, db, twoServices(), setOf(Category.API))
+        fun run(policy: ConflictPolicy): Triple<PlanLine, PlanLine, FakeApi> {
+            val target = device("t-${policy.name}")
+            val local = FakeApi(services = mutableMapOf("s1" to "旧服务一"))
+            val opened = open(zip, target)
+            val planned = SelectiveImport.plan(opened, setOf(Category.API), policy, target, FakeDb(), local).lines.single()
+            val report = SelectiveImport.apply(opened, setOf(Category.API), policy, target, FakeDb(), local)
+            return Triple(planned, report.lines.single(), local)
+        }
+        // 本机有 s1、没有 s2：s2 一定是新增；s1 按策略。
+        run(ConflictPolicy.OVERWRITE).let { (plan, done, local) ->
+            assertEquals("新增 1 · 另存 0 · 覆盖 1 · 跳过 0", plan.text)
+            assertEquals(plan.text, done.text)
+            assertEquals("服务一", local.services["s1"])
+        }
+        run(ConflictPolicy.SKIP).let { (plan, done, local) ->
+            assertEquals("新增 1 · 另存 0 · 覆盖 0 · 跳过 1", plan.text)
+            assertEquals(plan.text, done.text)
+            assertEquals("旧服务一", local.services["s1"])
+        }
+        run(ConflictPolicy.KEEP_BOTH).let { (plan, done, local) ->
+            assertEquals("新增 1 · 另存 1 · 覆盖 0 · 跳过 0", plan.text)
+            assertEquals(plan.text, done.text)
+            assertEquals("旧服务一", local.services["s1"])
+            assertEquals("服务一 (导入)", local.services["s1#copy"])
+        }
+    }
+
+    @Test fun previewCountsMatchForFilesToo() {
+        val (source, sourceDb) = filled("src", "新")
+        val zip = export(source, sourceDb, null, setOf(Category.TEXTS))
+        for (policy in ConflictPolicy.entries) {
+            val (layout, db) = filled("old-${policy.name}", "旧")
+            File(layout.files, "worldbooks/世界.json").delete()
+            val opened = open(zip, layout)
+            val planned = SelectiveImport.plan(opened, setOf(Category.TEXTS), policy, layout, db).lines.single()
+            val done = SelectiveImport.apply(opened, setOf(Category.TEXTS), policy, layout, db).lines.single()
+            assertEquals("$policy", planned.text, done.text)
+            // 世界书本机没有 → 新增；同名的 Skill / 预设按策略；保留两份时按名字存放的另存，设置文件（不按名字）跳过。
+            assertEquals(1, done.add)
+        }
+        val (layout, db) = filled("old-both", "旧")
+        val opened = open(zip, layout)
+        val line = SelectiveImport.plan(opened, setOf(Category.TEXTS), ConflictPolicy.KEEP_BOTH, layout, db).lines.single()
+        assertTrue("按名字存放的资源另存，单独成一列", line.saved >= 3)
+        assertEquals(1, line.skip)
+    }
+
+    @Test fun reportListsCategoriesAndSkips() {
+        val (source, sourceDb) = threeCards("src")
+        val zip = exportSel(source, sourceDb, null, SelectiveExport.everything(source, sourceDb, null, setOf(Category.CARDS, Category.CHATS)))
+        val (layout, db) = threeCards("dst")
+        val report = SelectiveImport.apply(open(zip, layout), setOf(Category.CARDS, Category.CHATS), ConflictPolicy.SKIP, layout, db)
+        assertEquals(setOf(Category.CARDS, Category.CHATS), report.lines.map { it.category }.toSet())
+        assertTrue(report.lines.all { it.skip > 0 && it.add == 0 })
+        assertTrue(report.missingKeyModels.isEmpty())
     }
 }

@@ -61,6 +61,8 @@ object KeyVault {
 
     /** 解密；密码错误或密文被改动抛 [WrongPasswordException]，文件格式不对抛 [IOException]。 */
     fun decrypt(blob: ByteArray, password: CharArray): ByteArray {
+        // 加密时不允许空密码，所以空密码一定不对；也不把空数组交给 PBKDF2（有的实现会直接抛异常）。
+        if (password.isEmpty()) throw WrongPasswordException()
         val magic = MAGIC.toByteArray()
         if (blob.size < magic.size + 2 || !blob.copyOfRange(0, magic.size).contentEquals(magic)) throw IOException("不是 GoRP 的 Key 文件")
         val end = blob.indexOf('\n'.code.toByte(), magic.size)

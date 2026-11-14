@@ -108,6 +108,7 @@ class ModelApiPort(private val models: ModelSettings) : ApiPort {
     override fun hasProfile() = models.hasProfile()
     override fun keys(serviceIds: Set<String>) = models.serviceKeys(serviceIds)
     override fun import(json: String, policy: ConflictPolicy, keys: Map<String, String>) = models.importJson(json, policy, keys)
+    override fun localIds() = models.localServiceIds()
     override fun count() = models.services.value.size
 }
 
