@@ -1,83 +1,99 @@
 package dev.gorp.app.chat
 
-import dev.gorp.app.data.db.ChatDao
+import android.content.Context
+import androidx.room.withTransaction
+import dev.gorp.app.data.db.BranchEntity
 import dev.gorp.app.data.db.ChatEntity
-import dev.gorp.app.data.db.MessageDao
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import dev.gorp.app.data.db.GoRPDatabase
+import dev.gorp.app.data.db.MessageEntity
+import dev.gorp.app.data.db.StateDao
+import dev.gorp.app.data.db.copyTo
+import dev.gorp.app.data.store.JsonFileStore
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
-/**
- * 分支：从某一楼复制出一局新对话接着玩，原对话不动。父子关系记在 branches.json 里（不改数据库表），
- * 对话页按它画成一棵树。记录表、纪要、选项、剧本按楼层 id 记，伏笔、评审、插图按对话 id 分文件；
- * 复制楼层的同时按「旧楼 id → 新楼 id」重写并复制这些状态（见 [StateBundle]），右侧状态面板才不会空掉。
- */
-class Branches(private val file: File, private val chats: ChatDao, private val messages: MessageDao, private val files: File? = null) {
-    @Serializable
-    data class Link(val child: String, val parent: String, val floor: Int, val at: Long)
+@Serializable
+data class BranchLink(val parent: String, val fromFloor: Int, val label: String = "")
 
-    /** 树上的一个节点：[depth] 从 0 起。 */
-    data class Node(val chatId: String, val title: String, val depth: Int, val floor: Int?, val current: Boolean)
+@Serializable
+data class BranchNode(val id: String, val title: String, val link: BranchLink? = null)
 
+/** 树形分支：fork 快照复制 + 边关系；promote 仅重指楼层入口。 */
+class Branches(
+    private val context: Context,
+    private val db: GoRPDatabase,
+) {
     private val json = Json { ignoreUnknownKeys = true }
+    private fun dir(cardId: String) = File(File(context.filesDir, "branches"), cardId).apply { mkdirs() }
+    private fun store(cardId: String) = JsonFileStore(
+        file = File(dir(cardId), "tree.json"),
+        serializer = BranchLink.serializer(),
+        json = json,
+        defaultValue = { BranchLink(parent = "", fromFloor = 0) },
+    )
 
-    @Synchronized fun links(): List<Link> = runCatching { json.decodeFromString<List<Link>>(file.readText()) }.getOrDefault(emptyList())
-
-    @Synchronized private fun save(links: List<Link>) {
-        file.parentFile?.mkdirs()
-        file.writeText(json.encodeToString(links))
+    /** 记录根节点。根链接无 parent。 */
+    fun buildTree(root: ChatEntity) {
+        store(root.id).write(BranchLink(parent = "", fromFloor = 0, label = root.title))
     }
 
-    /** 复制第 0..[floor] 楼到新对话，返回新对话 id。 */
-    suspend fun fork(chatId: String, floor: Int): String = withContext(Dispatchers.IO) {
-        val chat = chats.get(chatId) ?: throw IllegalArgumentException("对话不存在")
-        val history = messages.all(chatId)
-        require(floor in history.indices) { "楼层越界" }
+    fun links(chatId: String): BranchLink? =
+        runCatching { store(chatId).read() }.getOrNull()?.takeIf { it.parent.isNotEmpty() }
+
+    fun link(child: String, parent: String, fromFloor: Int, label: String) {
+        store(child).write(BranchLink(parent, fromFloor, label))
+    }
+
+    fun detach(chatId: String) {
+        store(chatId).write(BranchLink(parent = "", fromFloor = 0))
+    }
+
+    /** 从指定楼之前复制全部楼层/状态/聊天元数据到新对话；调用方负责取消当前生成。 */
+    suspend fun fork(src: ChatEntity, toFloor: Int, label: String = "分支"): ChatEntity {
         val id = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val siblings = links().count { it.parent == chatId } + 1
-        chats.insert(ChatEntity(id, chat.cardId, "${chat.title} · 分支 $siblings", chat.openingId, now, now))
-        val kept = history.take(floor + 1)
-        val oldIds = kept.map { it.id }
-        val newIds = kept.map { messages.insert(it.copy(id = 0, chatId = id)) }
-        files?.let { StateBundle.forkState(it, chatId, id, StateBundle.buildIdMap(oldIds, newIds), floor) }
-        save(links() + Link(id, chatId, floor, now))
-        id
-    }
-
-    /** 删对话时把它从树上摘掉，孩子挂到它的父亲下面。 */
-    fun forget(chatId: String) {
-        val all = links()
-        val parent = all.firstOrNull { it.child == chatId }
-        save(all.filter { it.child != chatId }.map { if (it.parent == chatId && parent != null) it.copy(parent = parent.parent) else it }.filter { it.parent != chatId })
-    }
-
-    suspend fun tree(chatId: String): List<Node> = withContext(Dispatchers.IO) {
-        val all = links()
-        val titles = (all.flatMap { listOf(it.child, it.parent) } + chatId).distinct().associateWith { chats.get(it)?.title }
-        tree(all, chatId) { titles[it] }
-    }
-
-    companion object {
-        /** 找到 [chatId] 所在的整棵树，先序排开。[title] 返回 null 的（已删的）跳过。 */
-        fun tree(links: List<Link>, chatId: String, title: (String) -> String?): List<Node> {
-            val parentOf = links.associate { it.child to it }
-            var root = chatId
-            val seen = mutableSetOf(root)
-            while (true) root = parentOf[root]?.parent?.takeIf(seen::add) ?: break
-            val children = links.groupBy { it.parent }
-            val out = mutableListOf<Node>()
-            fun walk(id: String, depth: Int, floor: Int?) {
-                val name = title(id) ?: return
-                out += Node(id, name, depth, floor, id == chatId)
-                children[id].orEmpty().sortedBy { it.at }.forEach { walk(it.child, depth + 1, it.floor) }
+        val title = "${src.title} · $label"
+        return db.withTransaction {
+            val chat = src.copy(
+                id = id,
+                title = title,
+                floor = toFloor,
+                updatedAt = System.currentTimeMillis(),
+            )
+            db.chats().insert(chat)
+            db.messages().forChat(src.id).filter { it.seq <= toFloor }.forEach { message ->
+                db.messages().insert(message.copyTo(chatId = id))
+                db.states().get(src.id, message.seq)?.let { state ->
+                    db.states().insert(state.copy(chatId = id))
+                }
             }
-            walk(root, 0, null)
-            return out
-        }
+            chat
+        }.also { link(id, src.id, toFloor, label) }
     }
+
+    /** 主对话重指到某分支的最新楼。 */
+    suspend fun promote(target: ChatEntity, branch: ChatEntity) {
+        db.chats().update(
+            target.copy(
+                floor = branch.floor,
+                updatedAt = System.currentTimeMillis(),
+                cardId = branch.cardId,
+            ),
+        )
+        detach(branch.id)
+    }
+
+    private fun MessageEntity.copyTo(chatId: String) =
+        MessageEntity(
+            id = UUID.randomUUID().toString(),
+            chatId = chatId,
+            seq = seq,
+            role = role,
+            content = content,
+            variablesJson = variablesJson,
+            swipes = swipes,
+            createdAt = createdAt,
+            imageMeta = imageMeta,
+        )
 }

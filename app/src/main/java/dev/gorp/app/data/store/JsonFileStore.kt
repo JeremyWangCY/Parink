@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 /** A small JSON document with strict decoding, atomic publication and one last-known-good backup. */
 class JsonFileStore<T>(
@@ -19,9 +20,19 @@ class JsonFileStore<T>(
     private val backup = File(file.parentFile, "${file.name}.bak")
     private val temporary = File(file.parentFile, "${file.name}.tmp")
     private val backupTemporary = File(file.parentFile, "${file.name}.bak.tmp")
+    private val lock = locks.getOrPut(file.absolutePath) { Any() }
 
-    @Synchronized
-    fun read(): T {
+    fun read(): T = synchronized(lock) { readLocked() }
+
+    fun write(value: T) = synchronized(lock) { writeLocked(value) }
+
+    fun update(transform: (T) -> T): T = synchronized(lock) {
+        val updated = transform(readLocked())
+        writeLocked(updated)
+        updated
+    }
+
+    private fun readLocked(): T {
         if (file.exists()) {
             try {
                 return decode(file)
@@ -46,8 +57,7 @@ class JsonFileStore<T>(
         return defaultValue()
     }
 
-    @Synchronized
-    fun write(value: T) {
+    private fun writeLocked(value: T) {
         val parent = file.parentFile
         if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
             throw JsonStoreException("无法创建 JSON 目录：${parent.absolutePath}")
@@ -65,13 +75,6 @@ class JsonFileStore<T>(
             temporary.delete()
             backupTemporary.delete()
         }
-    }
-
-    @Synchronized
-    fun update(transform: (T) -> T): T {
-        val updated = transform(read())
-        write(updated)
-        return updated
     }
 
     private fun decode(source: File): T = json.decodeFromString(serializer, strictUtf8(source))
@@ -98,6 +101,10 @@ class JsonFileStore<T>(
             StandardCopyOption.ATOMIC_MOVE,
             StandardCopyOption.REPLACE_EXISTING,
         )
+    }
+
+    private companion object {
+        val locks = ConcurrentHashMap<String, Any>()
     }
 }
 
