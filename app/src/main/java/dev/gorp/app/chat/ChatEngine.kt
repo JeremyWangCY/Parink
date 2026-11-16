@@ -163,7 +163,6 @@ class ChatEngine(
         rounds.remove(chatId)
         scriptCache.remove(chatId)
         meters.remove(chatId)
-        raws.remove(chatId)
     }
 
     suspend fun create(cardId: String, title: String, opening: String): ChatEntity {
@@ -266,62 +265,50 @@ class ChatEngine(
     private suspend fun launchTurn(chatId: String, mode: SendMode) {
         state.update { it + (chatId to Generation(phase = TurnPhase.ANALYZE)) }
         val turn = prepare(chatId, mode)
-        val seq = turn.seq
+        val (_, seq) = turn
         val card = card(chatId)
         val preset = presets.active()
         val theme = LlmTheme(preset)
         val client = clientFor(chatId)
         val plugins = plugins.enabled(card.id)
-        val builder = StringBuilder()
-        var lastPublish = 0L
-
-        fun publish(force: Boolean = false) {
-            val now = System.currentTimeMillis()
-            if (!force && now - lastPublish < GENERATION_PUBLISH_MS) return
-            lastPublish = now
-            val snapshot = builder.toString()
-            state.update {
-                it + (chatId to Generation(snapshot, TurnPhase.GENERATE))
-            }
-        }
-
+        var text = ""
         try {
             state.update { it + (chatId to Generation(phase = TurnPhase.ASSEMBLE)) }
             val messages = prompt(chatId, mode.text, turn, card, preset)
             state.update { it + (chatId to Generation(phase = TurnPhase.REQUEST)) }
-            val reply = if (plugins.isEmpty()) {
+            if (plugins.isEmpty()) {
                 client.stream(messages).collect { delta ->
-                    builder.append(delta)
-                    publish()
+                    text += delta
+                    state.update { it + (chatId to Generation(text, TurnPhase.GENERATE)) }
                 }
-                builder.toString()
             } else {
-                val host = PluginHost(plugins)
-                val tools = host.tools()
-                var text = client.stream(messages, tools).collect { delta ->
-                    builder.append(delta)
-                    publish()
-                }
-                builder.toString()
-                var calls = client.lastToolCalls()
-                var steps = 0
-                val variables = {
-                    FloorVariables.decode(recent(chatId).lastOrNull()?.variablesJson ?: "{}")
-                }
-                while (calls.isNotEmpty() && steps++ < 6) {
-                    val results = host.call(calls, variables)
-                    val follow = messages + LlmMessage("assistant", text, calls) + results
-                    text = client.stream(follow, tools).collect { delta ->
-                        builder.append(delta)
-                        publish()
-                    }
-                    builder.toString()
-                    calls = client.lastToolCalls()
-                }
-                text
+                Agent(client, PluginHost(plugins), card, models.json).run(
+                    preset = preset,
+                    theme = theme,
+                    turns = toolsTurnLimit(),
+                    meter = meters.getValue(chatId),
+                    history = recent(chatId),
+                    input = mode.text,
+                    cardRaw = rawCard(chatId),
+                    variables = beforeVariables(chatId, turn.base, recent(chatId).lastOrNull()),
+                    prompt = messages,
+                    onPhase = { phase ->
+                        val mapped = when (phase) {
+                            Agent.Phase.DIRECT, Agent.Phase.WRITE -> TurnPhase.GENERATE
+                            else -> TurnPhase.ANALYZE
+                        }
+                        state.update { it + (chatId to Generation(text, mapped)) }
+                    },
+                    onText = { delta ->
+                        text = delta
+                        state.update { it + (chatId to Generation(text, TurnPhase.GENERATE)) }
+                    },
+                    onCalls = { /* 工具轨迹保存在最后楼层 */ },
+                )
             }
-            if (reply.isBlank()) error("模型没有返回正文")
-            val entity = repository.commitGenerated(chatId, seq, turn.replace, reply)
+            if (text.isBlank()) error("模型没有返回正文")
+            state.update { it + (chatId to Generation(text, TurnPhase.SETTLE)) }
+            val entity = repository.commitGenerated(chatId, seq, turn.replace, text)
             if (turn.replace != null) {
                 settled.remove(seq)
                 turns.remove(chatId)
@@ -329,20 +316,15 @@ class ChatEngine(
             afterReply(chatId, entity.seq)
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
-                if (builder.isNotEmpty()) {
-                    repository.commitGenerated(chatId, seq, turn.replace, builder.toString())
+                if (text.isNotBlank()) {
+                    repository.commitGenerated(chatId, seq, turn.replace, text)
                     if (turn.replace != null) turns.remove(chatId)
                 }
                 state.update { it - chatId }
             }
             throw e
         } catch (e: Exception) {
-            state.update {
-                it + (chatId to Generation(
-                    builder.toString(), TurnPhase.GENERATE,
-                    e.message ?: "生成失败",
-                ))
-            }
+            state.update { it + (chatId to Generation(text, TurnPhase.GENERATE, e.message ?: "生成失败")) }
         }
     }
 
@@ -352,7 +334,7 @@ class ChatEngine(
         val replace: MessageEntity? = null,
     )
 
-    /** 重新生成与新 swipe 不再提前删除旧回复；只有提交成功后才替换当前槽。 */
+    /** 生成成功前不删除旧回复；新正文和旧版本在同一事务中替换。 */
     private suspend fun prepare(chatId: String, mode: SendMode): Turn {
         val last = recent(chatId).lastOrNull()
         return when {
@@ -716,12 +698,9 @@ class ChatEngine(
 
     fun forgetCards() {
         loaded.clear()
-        raws.clear()
-        scriptCache.clear()
     }
 
     private companion object {
         const val SETTLE_ATTEMPTS = 3
-        const val GENERATION_PUBLISH_MS = 70L
     }
 }
