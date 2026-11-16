@@ -6,8 +6,6 @@ import dev.gorp.app.data.db.BranchEntity
 import dev.gorp.app.data.db.ChatEntity
 import dev.gorp.app.data.db.GoRPDatabase
 import dev.gorp.app.data.db.MessageEntity
-import dev.gorp.app.data.db.StateDao
-import dev.gorp.app.data.db.copyTo
 import dev.gorp.app.data.store.JsonFileStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -40,7 +38,7 @@ class Branches(
     }
 
     fun links(chatId: String): BranchLink? =
-        runCatching { store(chatId).read() }.getOrNull()?.takeIf { it.parent.isNotEmpty() }
+        store(chatId).read().takeIf { it.parent.isNotEmpty() }
 
     fun link(child: String, parent: String, fromFloor: Int, label: String) {
         store(child).write(BranchLink(parent, fromFloor, label))

@@ -30,7 +30,7 @@ class Illustrations(private val context: Context) {
         file = index(chatId),
         serializer = ListSerializer(Record.serializer()),
         json = json,
-        defaultValue = ::emptyList,
+        defaultValue = { emptyList() },
     )
 
     fun list(chatId: String): List<Record> = store(chatId).read()
