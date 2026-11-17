@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { BookOpen, Braces, Download, ImageUp, Images, Plus, Save, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry } from '../types';
+import { WorldEntryFields } from './WorldEntryFields';
+import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
 
 interface Props {
   open: boolean;
@@ -11,6 +13,7 @@ interface Props {
   onChanged: (summary: CardSummary) => void;
   onReload: () => Promise<void>;
   notify: (message: string) => void;
+  onOpenWorldbooks?: () => void;
 }
 
 type Tab = 'profile' | 'world' | 'regex' | 'advanced' | 'settings';
@@ -59,7 +62,7 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   return diff;
 }
 
-export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify }: Props) {
+export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify, onOpenWorldbooks }: Props) {
   const [card, setCard] = useState<CharacterCard | null>(null);
   const [tab, setTab] = useState<Tab>('profile');
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -69,6 +72,8 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify 
   const [recursive, setRecursive] = useState(false);
   const [entries, setEntries] = useState<WorldEntry[]>([]);
   const [selected, setSelected] = useState(0);
+  const [bookBinding, setBookBinding] = useState<WorldbookBinding>({ primary: null, additional: [] });
+  const [worldbooks, setWorldbooks] = useState<WorldbookSummary[]>([]);
   const [regexJson, setRegexJson] = useState('[]');
   const [advanced, setAdvanced] = useState('{}');
   const [error, setError] = useState('');
@@ -110,6 +115,9 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify 
       .catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
     void api.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     void api.cardCover(cardId).then(setCoverUrl).catch(() => setCoverUrl(null));
+    void api.getWorldbookBinding(cardId).then((binding) => setBookBinding(parseBinding(binding)))
+      .catch((reason) => setActionMessage(`读取世界书绑定失败：${String(reason)}`));
+    void api.listWorldbooks().then(setWorldbooks).catch(() => setWorldbooks([]));
   }, [open, cardId]);
 
   if (!open || !card || !cardId) return null;
@@ -144,16 +152,18 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify 
   const patchEntry = (patch: Partial<WorldEntry>) => {
     setEntries((current) => current.map((item, index) => index === selected ? { ...item, ...patch } : item));
   };
-  const rawNumber = (key: string, fallback: number) => {
-    const value = entry?.raw?.extensions as Record<string, unknown> | undefined;
-    return Number(value?.[key] ?? fallback);
-  };
-  const patchExtension = (key: string, value: unknown) => {
-    if (!entry) return;
-    const raw = { ...(entry.raw ?? {}) } as Record<string, unknown>;
-    const extensions = { ...((raw.extensions as Record<string, unknown>) ?? {}), [key]: value };
-    raw.extensions = extensions;
-    patchEntry({ raw });
+  const toggleBinding = async (name: string) => {
+    if (!cardId) return;
+    const previous = bookBinding;
+    const next = toggleAdditional(previous, name);
+    setBookBinding(next);
+    try {
+      setBookBinding(parseBinding(await api.setWorldbookBinding(cardId, next)));
+      notify(`已${next.additional.includes(name) ? '挂载' : '取下'}附加世界书「${name}」`);
+    } catch (reason) {
+      setBookBinding(previous);
+      setError(`保存世界书绑定失败：${String(reason)}`);
+    }
   };
 
   // ---- 卡级设置 ----
@@ -324,14 +334,22 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify 
           <div className="card-studio-scroll">
             <div className="world-settings"><label>世界书名称<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label><label>扫描深度<input type="number" min="0" max="20" value={scanDepth} onChange={(event) => setScanDepth(Number(event.target.value))} /></label><label>Token 预算<input type="number" min="0" max="50000" value={tokenBudget} onChange={(event) => setTokenBudget(Number(event.target.value))} /></label><label className="switch-inline"><input type="checkbox" checked={recursive} onChange={(event) => setRecursive(event.target.checked)} />递归扫描</label><button onClick={() => { setEntries([...entries, { ...emptyEntry, id: null, comment: `条目 ${entries.length + 1}` }]); setSelected(entries.length); }}><Plus size={14} />新增条目</button><button className="primary" onClick={() => void saveBook()}><Save size={14} />保存世界书</button></div>
             <div className="world-list">{entries.map((item, index) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
+            <div className="world-binding">
+              <div className="panel-heading"><span>世界书绑定</span><span>{bookBinding.additional.length} 本附加</span></div>
+              <p className="muted small">主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）</p>
+              {worldbooks.map((book) => {
+                const primary = book.name === primaryName(bookBinding, card);
+                return <label className="switch-row world-binding-row" key={book.name}>
+                  <span><strong>{book.name}</strong><small>{book.entries} 条 · {primary ? '主世界书' : '附加'}</small></span>
+                  <input type="checkbox" checked={primary || bookBinding.additional.includes(book.name)} disabled={primary} onChange={() => void toggleBinding(book.name)} />
+                </label>;
+              })}
+              {worldbooks.length === 0 && <p className="muted small">世界书库还没有独立世界书；可在侧栏打开世界书库创建。</p>}
+              {onOpenWorldbooks && <button className="secondary full" onClick={onOpenWorldbooks}><BookOpen size={14} />打开世界书库</button>}
+            </div>
           </div>
           <div className="world-detail">{entry ? <>
-            <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => patchEntry({ comment: event.target.value })} /></label><label>插入顺序<input type="number" value={entry.insertionOrder} onChange={(event) => patchEntry({ insertionOrder: Number(event.target.value) })} /></label></div>
-            <label>主关键词（逗号分隔）<input value={entry.keys.join(', ')} onChange={(event) => patchEntry({ keys: splitKeys(event.target.value) })} /></label>
-            <label>次关键词（逗号分隔）<input value={entry.secondaryKeys.join(', ')} onChange={(event) => patchEntry({ secondaryKeys: splitKeys(event.target.value) })} /></label>
-            <div className="form-grid three"><label>位置<select value={entry.position} onChange={(event) => patchEntry({ position: event.target.value })}><option value="before_char">角色前</option><option value="after_char">角色后</option><option value="depth">按深度插入</option></select></label><label>深度<input type="number" min="0" max="20" value={rawNumber('depth', 4)} onChange={(event) => patchExtension('depth', Number(event.target.value))} /></label><label>角色<select value={rawNumber('role', 0)} onChange={(event) => patchExtension('role', Number(event.target.value))}><option value={0}>system</option><option value={1}>user</option><option value={2}>assistant</option></select></label></div>
-            <div className="check-row"><label><input type="checkbox" checked={entry.enabled} onChange={(event) => patchEntry({ enabled: event.target.checked })} />启用</label><label><input type="checkbox" checked={entry.constant} onChange={(event) => patchEntry({ constant: event.target.checked })} />常驻</label><label><input type="checkbox" checked={entry.selective} onChange={(event) => patchEntry({ selective: event.target.checked })} />需要次关键词</label><label><input type="checkbox" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(event) => patchExtension('ignore_budget', event.target.checked)} />忽略预算</label></div>
-            <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => patchEntry({ content: event.target.value })} /></label>
+            <WorldEntryFields entry={entry} onPatch={patchEntry} />
             <button className="danger-button" onClick={() => { setEntries(entries.filter((_, index) => index !== selected)); setSelected(Math.max(0, selected - 1)); }}><Trash2 size={14} />删除条目</button>
           </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3><p>新增条目，关键词命中和常驻条目会按位置/深度进入提示词。</p></div>}</div>
         </div>}
@@ -363,8 +381,4 @@ function CoverGalleryThumb({ item, onPick }: { item: DocumentSummary; onPick: ()
     <div className="gallery-image">{source ? <img src={source} alt={item.name} loading="lazy" /> : <div className="gallery-placeholder"><Images size={22} /></div>}</div>
     <strong>{item.name}</strong>
   </article>;
-}
-
-function splitKeys(text: string): string[] {
-  return text.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
 }

@@ -17,6 +17,15 @@ export interface WorldEntry {
   insertionOrder: number; position: string; raw?: Record<string, unknown>;
 }
 export interface CharacterBook { name: string; entries: WorldEntry[]; scanDepth: number; tokenBudget: number; recursive: boolean }
+export interface WorldbookSummary { name: string; entries: number }
+export interface WorldbookDetail { name: string; entries: WorldEntry[] }
+/** 与 Kotlin Worldbooks.Binding 一致，不新增字段。 */
+export interface WorldbookBinding { primary: string | null; additional: string[] }
+export interface WorldbookUsageCard {
+  cardId: string; cardName: string; primaryName: string;
+  primary: boolean; additional: boolean; chats: ChatSummary[];
+}
+export interface WorldbookUsage { name: string; cards: WorldbookUsageCard[] }
 export interface CharacterCard {
   raw: unknown; spec: string; name: string; description: string; personality: string;
   scenario: string; firstMes: string; mesExample: string; systemPrompt: string;

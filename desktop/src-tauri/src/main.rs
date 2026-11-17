@@ -12,6 +12,7 @@ mod plugin;
 mod sandbox;
 mod webtools;
 mod workbench;
+mod worldbooks;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -155,6 +156,13 @@ fn main() {
             features::save_preset_sampling,
             features::save_preset_raw,
             features::update_card_book,
+            worldbooks::list_worldbooks,
+            worldbooks::read_worldbook,
+            worldbooks::write_worldbook,
+            worldbooks::delete_worldbook,
+            worldbooks::get_worldbook_binding,
+            worldbooks::set_worldbook_binding,
+            worldbooks::worldbook_usage,
             features::update_card_fields,
             features::update_card_extensions,
             features::list_sheets,

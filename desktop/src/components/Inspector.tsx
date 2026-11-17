@@ -14,11 +14,12 @@ interface Props {
   generation: GenerationEvent | null;
   onSaveVariables: (messageId: number, variables: string | null) => Promise<void>;
   onOpenCardStudio: () => void;
+  onOpenWorldbooks: () => void;
 }
 
 type Tab = 'state' | 'table' | 'memory' | 'prompt' | 'card' | 'run';
 
-export function Inspector({ chat, card, messages, generation, onSaveVariables, onOpenCardStudio }: Props) {
+export function Inspector({ chat, card, messages, generation, onSaveVariables, onOpenCardStudio, onOpenWorldbooks }: Props) {
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
   const [variables, setVariables] = useState('');
@@ -170,7 +171,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     </div>}
     {tab === 'card' && <div className="inspector-content prose-panel">
       <span className="eyebrow">CHARACTER</span><h3>{card?.name ?? '未选择角色'}</h3><p>{card?.description || '导入角色卡后，描述与世界书会在这里显示。'}</p>
-      <button className="secondary full" disabled={!card} onClick={onOpenCardStudio}><BookOpen size={14} />打开角色卡工坊</button>
+      <div className="form-grid two"><button className="secondary" disabled={!card} onClick={onOpenCardStudio}><BookOpen size={14} />打开角色卡工坊</button><button className="secondary" onClick={onOpenWorldbooks}><BookOpen size={14} />打开世界书库</button></div>
       {card?.personality && <><h4>性格</h4><p>{card.personality}</p></>}
       {card?.book && <><h4>世界书 · {card.book.entries.length}</h4><div className="entry-list">{card.book.entries.slice(0, 20).map((entry, index) => <div key={entry.id ?? index}><strong>{entry.comment || `条目 ${index + 1}`}</strong><span>{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'} · {entry.enabled ? '启用' : '关闭'}</span></div>)}</div></>}
     </div>}

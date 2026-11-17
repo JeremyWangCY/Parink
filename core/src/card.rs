@@ -71,54 +71,58 @@ pub fn parse_card(raw: Value) -> Result<CharacterCard> {
     })
 }
 
+/// 解析角色卡 `character_book.entries`（世界书文件使用同一格式）。
+/// `raw` 保留原始对象，编辑后由 `worldbooks::entry_to_raw` 合并写回。
+pub fn parse_world_entries(items: &[Value]) -> Vec<WorldEntry> {
+    items
+        .iter()
+        .filter_map(Value::as_object)
+        .map(|entry| WorldEntry {
+            id: entry.get("id").and_then(Value::as_i64),
+            comment: entry
+                .get("comment")
+                .or_else(|| entry.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            keys: string_list(entry.get("keys")),
+            secondary_keys: string_list(entry.get("secondary_keys")),
+            content: entry
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            enabled: entry
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            constant: entry
+                .get("constant")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            selective: entry
+                .get("selective")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            insertion_order: entry
+                .get("insertion_order")
+                .and_then(Value::as_i64)
+                .unwrap_or(100),
+            position: entry
+                .get("position")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            raw: Value::Object(entry.clone()),
+        })
+        .collect()
+}
+
 fn parse_book(book: &serde_json::Map<String, Value>) -> CharacterBook {
     let entries = book
         .get("entries")
         .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_object)
-                .map(|entry| WorldEntry {
-                    id: entry.get("id").and_then(Value::as_i64),
-                    comment: entry
-                        .get("comment")
-                        .or_else(|| entry.get("name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    keys: string_list(entry.get("keys")),
-                    secondary_keys: string_list(entry.get("secondary_keys")),
-                    content: entry
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    enabled: entry
-                        .get("enabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true),
-                    constant: entry
-                        .get("constant")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    selective: entry
-                        .get("selective")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    insertion_order: entry
-                        .get("insertion_order")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(100),
-                    position: entry
-                        .get("position")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    raw: Value::Object(entry.clone()),
-                })
-                .collect()
-        })
+        .map(|items| parse_world_entries(items))
         .unwrap_or_default();
     CharacterBook {
         name: book

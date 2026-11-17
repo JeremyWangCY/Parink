@@ -493,6 +493,41 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 @media (max-width: 1100px) { .card-studio { grid-template-columns: 180px minmax(0, 1fr); } .world-editor { grid-template-columns: 260px minmax(0, 1fr); } }
 .row-action.edit:hover { color: var(--text); }
 
+/* ---- Standalone worldbook library & bindings ---- */
+.world-binding { display: flex; flex-direction: column; gap: 4px; padding: 10px; background: #2e2720; border: 1px solid var(--soft-line); border-radius: 8px; }
+.world-binding .panel-heading { margin: 0 0 2px; }
+.world-binding-row { padding: 7px 0; }
+.worldbook-library .world-settings label { flex: 1; min-width: 150px; }
+.worldbook-library .world-settings input:not([type="checkbox"]) { width: 100%; }
+.worldbook-create { display: flex; gap: 6px; padding: 12px 10px; border-bottom: 1px solid var(--soft-line); }
+.worldbook-create input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #26272a; color: var(--text); font-size: var(--fs-help); }
+.worldbook-create button { min-height: 32px; padding: 0 9px; font-size: var(--fs-help); }
+.worldbook-books { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 12px 9px; }
+.worldbook-book-row { display: flex; align-items: center; border: 1px solid transparent; border-radius: 7px; }
+.worldbook-book-row:hover { background: #3b3228; }
+.worldbook-book-row.selected { background: #3b2b20; border-color: #6d5340; }
+.worldbook-book-row:hover .row-action { display: grid; }
+.worldbook-book { flex: 1; min-width: 0; padding: 10px; text-align: left; color: var(--muted); background: transparent; border: 0; }
+.worldbook-book span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.worldbook-book strong { overflow: hidden; color: #f3e7d6; font-size: var(--fs-body); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.worldbook-book small { color: var(--faint); font-size: var(--fs-help); }
+.worldbook-title-actions { display: flex; align-items: center; gap: 6px; }
+.worldbook-title-actions button:not(.icon-button) { display: inline-flex; align-items: center; gap: 5px; min-height: 31px; padding: 0 10px; color: var(--muted); background: #2e2720; border: 1px solid var(--line); border-radius: 6px; font-size: var(--fs-help); }
+.worldbook-title-actions button.active { color: var(--text); background: #3b2b20; border-color: #6d5340; }
+.worldbook-bindings { display: flex; flex-direction: column; gap: 10px; }
+.worldbook-binding-card { padding: 12px; background: #2e2720; border: 1px solid var(--soft-line); border-radius: 8px; }
+.worldbook-binding-card.bound { border-color: #6d5340; }
+.worldbook-binding-card header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.worldbook-binding-card header div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.worldbook-binding-card header strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; }
+.worldbook-binding-card header small { color: var(--muted); font-size: var(--fs-help); }
+.binding-badge { flex: 0 0 auto; padding: 3px 7px; color: var(--muted); background: #26272a; border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-help); }
+.worldbook-binding-card.bound .binding-badge { color: var(--warn); border-color: #6d5340; }
+.worldbook-chats { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--soft-line); }
+.worldbook-chats > div { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: var(--fs-help); }
+.worldbook-chats > div strong { overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.worldbook-chats > div small { flex: 0 0 auto; color: var(--faint); }
+
 /* ---- Right inspector: state, tables, memory, prompt ---- */
 .inspector-tabs { grid-template-columns: repeat(6, 1fr); }
 .inspector-tabs button { gap: 4px; padding: 9px 3px; font-size: var(--fs-help); }

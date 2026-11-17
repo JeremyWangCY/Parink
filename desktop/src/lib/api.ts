@@ -6,7 +6,7 @@ import type {
   GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
   SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
-  WorkbenchResult, WritingSkill,
+  WorkbenchResult, WorldbookBinding, WorldbookDetail, WorldbookSummary, WorldbookUsage, WritingSkill,
 } from '../types';
 
 export const api = {
@@ -93,6 +93,16 @@ export const api = {
 
   updateCardBook: (cardId: string, entries: unknown[], name?: string, scanDepth?: number, tokenBudget?: number, recursive?: boolean) =>
     invoke<CardSummary>('update_card_book', { cardId, entries, name, scanDepth, tokenBudget, recursive }),
+
+  listWorldbooks: () => invoke<WorldbookSummary[]>('list_worldbooks'),
+  readWorldbook: (name: string) => invoke<WorldbookDetail | null>('read_worldbook', { name }),
+  writeWorldbook: (name: string, entries: unknown[]) =>
+    invoke<WorldbookDetail>('write_worldbook', { name, entries }),
+  deleteWorldbook: (name: string) => invoke<boolean>('delete_worldbook', { name }),
+  getWorldbookBinding: (cardId: string) => invoke<WorldbookBinding>('get_worldbook_binding', { cardId }),
+  setWorldbookBinding: (cardId: string, binding: WorldbookBinding) =>
+    invoke<WorldbookBinding>('set_worldbook_binding', { cardId, binding }),
+  worldbookUsage: (name: string) => invoke<WorldbookUsage>('worldbook_usage', { name }),
   updateCardFields: (cardId: string, fields: Record<string, string>) => invoke<CardSummary>('update_card_fields', { cardId, fields }),
   updateCardExtensions: (cardId: string, extensions: unknown) => invoke<CardSummary>('update_card_extensions', { cardId, extensions }),
 

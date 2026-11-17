@@ -23,6 +23,7 @@ pub mod story;
 pub mod toolbudget;
 pub mod usage;
 pub mod worldbook;
+pub mod worldbooks;
 pub mod writing;
 
 pub use cardsetup::{CardSettings, StageModels};

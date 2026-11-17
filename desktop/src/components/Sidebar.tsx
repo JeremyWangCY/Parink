@@ -16,6 +16,7 @@ interface Props {
   onDeleteCard: (card: CardSummary) => void;
   onEditCard: (card: CardSummary) => void;
   onOpenSettings: () => void;
+  onOpenWorldbooks: () => void;
   /** 对话列表被本组件改动后通知上层刷新（可选；未传入时本组件只更新本地列表）。 */
   onChatsChanged?: () => void;
   /** 当前选中对话被删除时通知上层清空对话视图。 */
@@ -83,6 +84,7 @@ export function Sidebar(props: Props) {
       <button className="icon-button" title="导入 JSON / PNG 角色卡" onClick={() => void props.onImport()}><Import size={17} /></button>
     </div>
     <button className="secondary settings-entry" onClick={props.onOpenSettings}><Settings2 size={15} />设置与 API Key</button>
+    <button className="secondary settings-entry" onClick={props.onOpenWorldbooks}><BookOpen size={15} />世界书库</button>
     <label className="search-field"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色与标签" /></label>
     <div className="sidebar-scroll">
       <div className="section-label"><span>角色卡</span><span>{cards.length}</span></div>

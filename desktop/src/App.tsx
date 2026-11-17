@@ -9,6 +9,7 @@ import { ChatView } from './components/ChatView';
 import { Inspector } from './components/Inspector';
 import { SettingsCenter } from './components/SettingsCenter';
 import { CardStudio } from './components/CardStudio';
+import { WorldbookLibrary } from './components/WorldbookLibrary';
 import { Workbench } from './components/Workbench';
 import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
@@ -33,6 +34,7 @@ export default function App() {
   const [regeneratingId, setRegeneratingId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cardStudioId, setCardStudioId] = useState<string | null>(null);
+  const [worldbookOpen, setWorldbookOpen] = useState(false);
   const [openingPicker, setOpeningPicker] = useState(false);
   const [notice, setNotice] = useState('');
   const [workbenchId, setWorkbenchId] = useState<string | null>(null);
@@ -315,6 +317,7 @@ export default function App() {
         onSelectCard={(next) => void selectCard(next)} onSelectChat={(next) => void openChat(next)} onImport={importCard}
         onNewChat={() => void newChat()} onDeleteCard={(target) => void deleteCard(target)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenWorldbooks={() => setWorldbookOpen(true)}
         onEditCard={(target) => { setSelectedCard(target); setCardStudioId(target.id); void selectCard(target); }}
         onChatsChanged={() => { if (selectedCard) void refreshChats(selectedCard.id); }}
         onCurrentChatDeleted={() => { setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); }}
@@ -327,7 +330,7 @@ export default function App() {
         onEditMessage={editMessage} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
-      <Inspector chat={chat} card={card} messages={messages} generation={generation} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} />
+      <Inspector chat={chat} card={card} messages={messages} generation={generation} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
       </div>
     </div>
     <WindowGrips />
@@ -340,8 +343,10 @@ export default function App() {
       setProfiles((current) => [profile, ...current.filter((item) => item.id !== profile.id)]); chooseProfile(profile.id);
     }} />
     <CardStudio open={Boolean(cardStudioId)} cardId={cardStudioId} onClose={() => setCardStudioId(null)} notify={setNotice}
+      onOpenWorldbooks={() => { setCardStudioId(null); setWorldbookOpen(true); }}
       onChanged={(summary) => setCards((current) => current.map((item) => item.id === summary.id ? summary : item))}
       onReload={async () => { if (cardStudioId) setCard(await api.readCard(cardStudioId)); }} />
+    <WorldbookLibrary open={worldbookOpen} onClose={() => setWorldbookOpen(false)} notify={setNotice} />
     {openingPicker && card && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpeningPicker(false); }}><section className="opening-dialog"><header><div><span className="eyebrow">NEW CONVERSATION</span><h2>选择开场白</h2></div><button className="icon-button" onClick={() => setOpeningPicker(false)}><X size={18} /></button></header><div className="opening-list">
       {[{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()).map((opening, index) => <button key={opening.id} onClick={() => void createChat(opening.id)}><span>{index === 0 ? '主开场' : `备选 ${index}`}</span><p>{opening.text.slice(0, 240)}</p></button>)}
     </div></section></div>}
