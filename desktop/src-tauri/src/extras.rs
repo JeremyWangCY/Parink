@@ -7,14 +7,16 @@ use gorp_core::model::{CharacterCard, Message, ModelConfig, ModelProfile, Prompt
 use gorp_core::review::{self, Fix};
 use gorp_core::sheets::{Sheet, TableData};
 use gorp_core::story::StoryState;
+use gorp_core::toolbudget::ToolBudget;
 use gorp_core::usage::Usage;
 use gorp_core::CardSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 use tokio_util::sync::CancellationToken;
 
-use crate::commands::read_secret;
+use crate::agent::{AgentOutcome, AgentTool, ToolDispatcher};
+use crate::commands::{agent_dispatch_context, build_write_tools, read_secret, AgentDispatcher};
 use crate::features;
 use crate::workbench;
 use crate::AppState;
@@ -365,6 +367,7 @@ pub async fn plan_turn(
     chat_id: String,
     profile_id: String,
     input: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let chat = state
@@ -373,13 +376,37 @@ pub async fn plan_turn(
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
-    let plan = plan_turn_inner(&state, &chat_id, &profile_id, &input, &settings).await?;
+    let plan = plan_turn_inner(&state, &app, &chat_id, &profile_id, &input, &settings).await?;
     // 回前端的构思文本不带 <recall> 块；召回核对在 generate 链路里做。
     Ok(recall_strip(&plan))
 }
 
+/// 构思阶段工具循环：与正文共用同一套工具与派发器，但持独立预算实例
+/// [`ToolBudget::plan()`]（本地查资料 20 次；联网 / 骰子 / 插件另计），
+/// 与正文 [`ToolBudget::write()`] 的计数互不影响。
+pub(crate) async fn run_plan_agent<D: ToolDispatcher>(
+    config: &ModelConfig,
+    messages: &[PromptMessage],
+    tools: &[AgentTool],
+    dispatcher: &D,
+    chat_id: &str,
+) -> Result<AgentOutcome, gorp_core::CoreError> {
+    crate::agent::run(
+        config,
+        messages,
+        tools,
+        ToolBudget::plan(),
+        CancellationToken::new(),
+        dispatcher,
+        chat_id,
+        |_| {},
+    )
+    .await
+}
+
 pub(crate) async fn plan_turn_inner(
     state: &AppState,
+    app: &AppHandle,
     chat_id: &str,
     profile_id: &str,
     input: &str,
@@ -393,8 +420,12 @@ pub(crate) async fn plan_turn_inner(
     let card = state.store.read_card(&chat.card_id).map_err(text)?;
     let profile = workbench::load_profile(&state.store, &chat.card_id)?;
     let story = story_state(&state.store, chat_id);
-    let messages = state.store.all_messages(chat_id).map_err(text)?;
-    let transcript = transcript(&messages, settings.window() as usize);
+    let history = state.store.all_messages(chat_id).map_err(text)?;
+    let transcript = transcript(&history, settings.window() as usize);
+    // 构思工具与正文同一套；预算实例独立（见 run_plan_agent）。
+    let (memory, stat, user_name) =
+        agent_dispatch_context(&state.store, &card, &chat.card_id, chat_id, &history)?;
+    let tools = build_write_tools(&state.store, state, Some(&card), stat.as_ref(), &history);
     let plan_guidance = profile.guidance.plan;
     let story_prompt = story.prompt().unwrap_or_default();
     let system = format!(
@@ -409,6 +440,14 @@ pub(crate) async fn plan_turn_inner(
         transcript,
         input.trim()
     );
+    // 有工具时补一句用法（对齐 Kotlin Stages.plan 的 tools 提示），没有就保持原提示词。
+    let user = if tools.is_empty() {
+        user
+    } else {
+        format!(
+            "{user}\n\n上面没有的资料（世界书条目全文、变量、更早的剧情原文）可以调工具查，需要时也能联网核对设定；够用了就停。"
+        )
+    };
     let user = format!(
         "{}\n\n<recall>S0012（理由）, 名字（理由）</recall>\n\
          记忆召回：先看纪要索引和人物、地点、物品等表格行，判断本轮牵涉哪些过往事件和人物，写进 <recall>；分号前写纪要编码（形如 S0012），分号后写人物/地点/物品等表格行名字或别名，每项括号里写一句为什么相关。确实没有就写空的 <recall></recall>，不要编造。",
@@ -417,9 +456,24 @@ pub(crate) async fn plan_turn_inner(
     let stage_profile = resolve_profile(&state.store, profile_id, "plan", settings)?;
     let config = model_config(&state.store, &stage_profile.id, 0.4, 1200)?;
     let messages = vec![PromptMessage::system(system), PromptMessage::user(user)];
-    let reply = stream_model(&config, &messages, CancellationToken::new(), |_| {})
+    let dispatcher = AgentDispatcher::new(
+        app.clone(),
+        state,
+        chat_id.to_owned(),
+        stage_profile.id.clone(),
+        &card,
+        memory,
+        stat,
+        history,
+        user_name,
+    );
+    let outcome = run_plan_agent(&config, &messages, &tools, &dispatcher, chat_id)
         .await
         .map_err(text)?;
+    let reply = outcome.text;
+    if reply.trim().is_empty() {
+        return Err("模型没有返回正文".into());
+    }
     // 构思正文与召回块一起返回；commands.rs 再把 <recall> 剥出核对表行。
     let plan_body = plan_text(&reply);
     let recall_raw = recall_tag(&reply);
@@ -1956,5 +2010,421 @@ mod ejs_aux_tests {
         assert!(context.contains("艾琳 是一名游侠"));
         assert!(context.contains("据点：艾琳 的小屋"));
         assert!(!context.contains("<%"));
+    }
+}
+
+/// 构思 / 正文工具预算的端到端回归：用本地假 HTTP 模型（OpenAI SSE）驱动真实的
+/// [`crate::agent::run`] 工具循环，验证本地 20 次上限、超额回灌 LOCAL_SPENT、
+/// 构思与正文独立计数，以及联网调用不占本地额度。
+#[cfg(test)]
+mod budget_loop_tests {
+    use super::*;
+    use crate::agent::{self, AgentTool, ToolKind, ToolDispatcher};
+    use crate::webtools::WebSearchRuntime;
+    use gorp_core::model::{ModelConfig, ToolSpec};
+    use gorp_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS, LOCAL_SPENT};
+    use serde_json::{json, Value};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    type Handler = Arc<dyn Fn(&str, &Value) -> String + Send + Sync>;
+
+    /// 起一个本地假 HTTP 服务：`/v1/chat/completions` 回模型 SSE，其余路径回检索 JSON。
+    /// 返回基础地址和已收到的请求（路径 + body），用来断言模型每轮看到的工具。
+    fn spawn_server(handler: Handler) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded = requests.clone();
+        tokio::spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let (path, body) = read_request(&mut socket).await;
+                recorded.lock().unwrap().push((path.clone(), body.clone()));
+                let response = handler(&path, &body);
+                let content_type = if path.starts_with("/v1") {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                };
+                let http = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                );
+                let _ = socket.write_all(http.as_bytes()).await;
+            }
+        });
+        (format!("http://{address}"), requests)
+    }
+
+    async fn read_request(socket: &mut tokio::net::TcpStream) -> (String, Value) {
+        let mut buffer: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buffer[..end]).into_owned();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while buffer.len() < end + 4 + length {
+                    let read = socket.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                }
+                let body_start = end + 4;
+                let body_end = (body_start + length).min(buffer.len());
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_owned();
+                let body = if body_end > body_start {
+                    serde_json::from_slice(&buffer[body_start..body_end]).unwrap_or(Value::Null)
+                } else {
+                    Value::Null
+                };
+                return (path, body);
+            }
+            let read = socket.read(&mut chunk).await.unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..read]);
+        }
+        (String::new(), Value::Null)
+    }
+
+    fn sse(events: &[Value]) -> String {
+        let mut out = String::new();
+        for event in events {
+            out.push_str("data: ");
+            out.push_str(&event.to_string());
+            out.push_str("\n\n");
+        }
+        out.push_str("data: [DONE]\n\n");
+        out
+    }
+
+    fn text_reply(text: &str) -> String {
+        sse(&[json!({"choices":[{"delta":{"content":text}}]})])
+    }
+
+    fn calls_reply(calls: &[(&str, Value)]) -> String {
+        let tool_calls: Vec<Value> = calls
+            .iter()
+            .enumerate()
+            .map(|(index, (name, arguments))| {
+                json!({
+                    "index": index,
+                    "id": format!("call_{index}"),
+                    "function": {"name": name, "arguments": arguments.to_string()},
+                })
+            })
+            .collect();
+        sse(&[json!({"choices":[{"delta":{"tool_calls":tool_calls}}]})])
+    }
+
+    fn config(base: &str) -> ModelConfig {
+        ModelConfig {
+            kind: "openai".into(),
+            endpoint: format!("{base}/v1"),
+            model: "fake".into(),
+            api_key: String::new(),
+            temperature: 0.4,
+            max_tokens: 200,
+        }
+    }
+
+    fn tool(name: &str, kind: ToolKind, flags: ToolFlags) -> AgentTool {
+        AgentTool {
+            spec: ToolSpec {
+                name: name.into(),
+                description: name.into(),
+                parameters: json!({"type": "object", "properties": {}}),
+            },
+            kind,
+            flags,
+        }
+    }
+
+    struct FakeDispatcher {
+        local_hits: Arc<AtomicUsize>,
+        web_endpoint: String,
+    }
+
+    impl FakeDispatcher {
+        fn new(web_endpoint: impl Into<String>) -> (Self, Arc<AtomicUsize>) {
+            let hits = Arc::new(AtomicUsize::new(0));
+            (
+                Self {
+                    local_hits: hits.clone(),
+                    web_endpoint: web_endpoint.into(),
+                },
+                hits,
+            )
+        }
+    }
+
+    impl ToolDispatcher for FakeDispatcher {
+        fn plugin_tool<'a>(
+            &'a self,
+            _plugin_id: &str,
+            _tool_name: &str,
+            _args: &Value,
+            _chat_id: &str,
+        ) -> Pin<Box<dyn Future<Output = String> + Send + 'a>> {
+            Box::pin(async { "插件结果".to_owned() })
+        }
+
+        fn roll_dice(&self, _expression: &str) -> String {
+            "1d20=12".to_owned()
+        }
+
+        fn list_book(&self, _args: &Value) -> String {
+            "目录".to_owned()
+        }
+
+        fn read_entries(&self, _args: &Value) -> String {
+            "条目".to_owned()
+        }
+
+        fn search_book(&self, _args: &Value) -> String {
+            "命中".to_owned()
+        }
+
+        fn read_variables(&self, _args: &Value) -> String {
+            self.local_hits.fetch_add(1, Ordering::SeqCst);
+            "变量".to_owned()
+        }
+
+        fn recall_history(&self, _args: &Value) -> String {
+            self.local_hits.fetch_add(1, Ordering::SeqCst);
+            "历史".to_owned()
+        }
+
+        fn web_search_runtime(&self) -> WebSearchRuntime {
+            WebSearchRuntime {
+                endpoint: self.web_endpoint.clone(),
+                ..Default::default()
+            }
+        }
+    }
+
+    fn tool_names(body: &Value) -> Vec<String> {
+        body.get("tools")
+            .and_then(Value::as_array)
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(|tool| tool.pointer("/function/name").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn tool_results(body: &Value) -> Vec<String> {
+        body.get("messages")
+            .and_then(Value::as_array)
+            .map(|messages| {
+                messages
+                    .iter()
+                    .filter(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
+                    .filter_map(|message| message.get("content").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 正文路径：ToolBudget::write() 下第 21 次本地调用回灌 LOCAL_SPENT，额度用尽后工具从 offer 剔除。
+    #[tokio::test]
+    async fn write_path_caps_local_calls_at_twenty() {
+        let round = Arc::new(AtomicUsize::new(0));
+        let counter = round.clone();
+        let (base, requests) = spawn_server(Arc::new(move |path, _body| {
+            if !path.starts_with("/v1") {
+                return String::new();
+            }
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                let pairs: Vec<(&str, Value)> = (0..=LOCAL_CALLS as usize)
+                    .map(|index| ("read_variables", json!({"path": format!("v{index}")})))
+                    .collect();
+                calls_reply(&pairs)
+            } else {
+                text_reply("构思完成")
+            }
+        }));
+        let (dispatcher, _hits) = FakeDispatcher::new("");
+        let tools = vec![
+            tool(
+                "read_variables",
+                ToolKind::ReadVariables,
+                ToolFlags::local(),
+            ),
+            tool("roll_dice", ToolKind::RollDice, ToolFlags::other()),
+        ];
+        let outcome = agent::run(
+            &config(&base),
+            &[PromptMessage::user("写正文")],
+            &tools,
+            ToolBudget::write(),
+            CancellationToken::new(),
+            &dispatcher,
+            "chat-write",
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+        let requests = requests.lock().unwrap();
+        let model_requests: Vec<&Value> = requests
+            .iter()
+            .filter(|(path, _)| path.starts_with("/v1"))
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(model_requests.len(), 2);
+        assert!(tool_names(model_requests[0]).contains(&"read_variables".to_owned()));
+        assert!(!tool_names(model_requests[1]).contains(&"read_variables".to_owned()));
+        assert_eq!(outcome.tool_calls, LOCAL_CALLS + 1);
+        let results = tool_results(model_requests[1]);
+        assert_eq!(results.len(), (LOCAL_CALLS + 1) as usize);
+        assert!(results[..LOCAL_CALLS as usize]
+            .iter()
+            .all(|text| text == "变量"));
+        assert_eq!(results[LOCAL_CALLS as usize], LOCAL_SPENT);
+    }
+
+    /// 构思路径：run_plan_agent 用独立的 ToolBudget::plan()，同样 20 次上限与明确文案；
+    /// 构思用尽后正文的新预算仍能调用本地工具。
+    #[tokio::test]
+    async fn plan_path_caps_local_calls_at_twenty_and_write_stays_independent() {
+        let round = Arc::new(AtomicUsize::new(0));
+        let counter = round.clone();
+        let (base, requests) = spawn_server(Arc::new(move |path, _body| {
+            if !path.starts_with("/v1") {
+                return String::new();
+            }
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                let pairs: Vec<(&str, Value)> = (0..=LOCAL_CALLS as usize)
+                    .map(|index| ("read_variables", json!({"path": format!("v{index}")})))
+                    .collect();
+                calls_reply(&pairs)
+            } else {
+                text_reply("构思完成")
+            }
+        }));
+        let (dispatcher, hits) = FakeDispatcher::new("");
+        let tools = vec![
+            tool(
+                "read_variables",
+                ToolKind::ReadVariables,
+                ToolFlags::local(),
+            ),
+            tool("roll_dice", ToolKind::RollDice, ToolFlags::other()),
+        ];
+        let outcome = run_plan_agent(
+            &config(&base),
+            &[PromptMessage::user("构思下一段")],
+            &tools,
+            &dispatcher,
+            "chat-plan",
+        )
+        .await
+        .unwrap();
+
+        let requests = requests.lock().unwrap();
+        let model_requests: Vec<&Value> = requests
+            .iter()
+            .filter(|(path, _)| path.starts_with("/v1"))
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(model_requests.len(), 2);
+        assert!(tool_names(model_requests[0]).contains(&"read_variables".to_owned()));
+        assert!(!tool_names(model_requests[1]).contains(&"read_variables".to_owned()));
+        assert_eq!(outcome.tool_calls, LOCAL_CALLS + 1);
+        let results = tool_results(model_requests[1]);
+        assert_eq!(results[LOCAL_CALLS as usize], LOCAL_SPENT);
+        assert_eq!(hits.load(Ordering::SeqCst), LOCAL_CALLS as usize);
+
+        // 构思预算用尽不影响正文预算：新实例 locals 从 0 起算。
+        let write = ToolBudget::write();
+        assert!(write.open(ToolFlags::local()));
+        assert_eq!(write.locals, 0);
+        assert!(ToolBudget::plan().local_calls == Some(LOCAL_CALLS));
+    }
+
+    /// 联网路径：web_search 计入 other，不占本地额度；连打 25 次后本地工具仍开放且可执行。
+    #[tokio::test]
+    async fn web_path_does_not_consume_local_quota() {
+        let round = Arc::new(AtomicUsize::new(0));
+        let counter = round.clone();
+        let search_hits = Arc::new(AtomicUsize::new(0));
+        let hits = search_hits.clone();
+        let (base, requests) = spawn_server(Arc::new(move |path, _body| {
+            if !path.starts_with("/v1") {
+                hits.fetch_add(1, Ordering::SeqCst);
+                return json!({"results": [{"title": "资料", "url": "https://example.com/a", "snippet": "摘要"}]})
+                    .to_string();
+            }
+            match counter.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    let pairs: Vec<(&str, Value)> = (0..25)
+                        .map(|index| ("web_search", json!({"query": format!("问题{index}")})))
+                        .collect();
+                    calls_reply(&pairs)
+                }
+                1 => calls_reply(&[("read_variables", json!({"path": ""}))]),
+                _ => text_reply("构思完成"),
+            }
+        }));
+        let (dispatcher, local_hits) = FakeDispatcher::new(format!("{base}/search"));
+        let tools = vec![
+            tool("web_search", ToolKind::WebSearch, ToolFlags::other()),
+            tool(
+                "read_variables",
+                ToolKind::ReadVariables,
+                ToolFlags::local(),
+            ),
+        ];
+        let outcome = run_plan_agent(
+            &config(&base),
+            &[PromptMessage::user("构思下一段")],
+            &tools,
+            &dispatcher,
+            "chat-web",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(search_hits.load(Ordering::SeqCst), 25);
+        assert_eq!(local_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(outcome.tool_calls, 26);
+        let requests = requests.lock().unwrap();
+        let model_requests: Vec<&Value> = requests
+            .iter()
+            .filter(|(path, _)| path.starts_with("/v1"))
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(model_requests.len(), 3);
+        // 25 次联网后，本地工具仍在本轮 offer 里（未被联网消耗）。
+        assert!(tool_names(model_requests[1]).contains(&"read_variables".to_owned()));
+        assert!(tool_names(model_requests[2]).contains(&"read_variables".to_owned()));
     }
 }

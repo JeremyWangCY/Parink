@@ -659,9 +659,10 @@ fn resolve_stage_profile(
         .ok_or_else(|| "请选择模型配置".to_owned())
 }
 
-/// 组装正文阶段开放的工具：联网（`web-search` 内置插件启用态）、骰子（plugin_dice 开关）、启用插件的 manifest tools。
-/// 这几类都不计本地额度（[`ToolFlags::other`]）；查书/本地资料工具后续接入时分别挂
-/// [`ToolFlags::book`] / [`ToolFlags::local`]，由 [`ToolBudget`] 分层计数。
+/// 组装构思/正文阶段开放的工具：联网（`web-search` 内置插件启用态）、骰子（plugin_dice 开关）、
+/// 启用插件的 manifest tools。这几类都不计本地额度（[`ToolFlags::other`]）；查书挂
+/// [`ToolFlags::book`]，本地资料（变量、历史）挂 [`ToolFlags::local`]，由 [`ToolBudget`] 分层计数。
+/// 构思与正文共用这套工具表，但各持独立预算实例。
 /// 布尔设置：仅显式 `"true"`/`"1"` 视为开；键缺失或其他值一律视为关（对齐 UI 默认关闭）。
 fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
     matches!(
@@ -670,7 +671,7 @@ fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
     )
 }
 
-fn build_write_tools(
+pub(crate) fn build_write_tools(
     store: &gorp_core::Store,
     state: &AppState,
     card: Option<&CharacterCard>,
@@ -831,6 +832,19 @@ fn build_write_tools(
     tools
 }
 
+/// 构思/正文 agent 共用的派发上下文：记忆、变量快照、玩家称呼。
+/// 两个阶段各持独立 [`ToolBudget`] 实例，但派发时看到的资料口径一致。
+pub(crate) fn agent_dispatch_context(
+    store: &gorp_core::Store,
+    card: &CharacterCard,
+    card_id: &str,
+    chat_id: &str,
+    history: &[Message],
+) -> Result<(ChatMemory, Option<Value>, String), String> {
+    let feature = load_generation_features(store, card, card_id, chat_id, history)?;
+    Ok((feature.memory, feature.stat, feature.user_name))
+}
+
 /// 检定开启时写进正文 note 的规则段（对齐 Kotlin `Checks.kt` writeNote 语义，COC 1d100）。
 fn check_note(sheets: &[Sheet]) -> String {
     let attrs = crate::extras::check_attributes(sheets);
@@ -933,7 +947,7 @@ fn process_checks(
 
 /// 工具循环派发钩子：插件工具回跑沙箱，骰子本地掷骰并落骰志；原生查书 / 本地工具
 /// 直接读本实例持有的卡、纪要、变量快照与历史楼层，不发网络。
-struct AgentDispatcher<'a> {
+pub(crate) struct AgentDispatcher<'a> {
     app: AppHandle,
     state: &'a AppState,
     chat_id: String,
@@ -947,7 +961,34 @@ struct AgentDispatcher<'a> {
     rendered: Mutex<Option<HashMap<String, String>>>,
 }
 
-impl AgentDispatcher<'_> {
+impl<'a> AgentDispatcher<'a> {
+    /// 构造派发器：构思与正文共用同一套原生工具 / 插件派发逻辑。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        app: AppHandle,
+        state: &'a AppState,
+        chat_id: String,
+        profile_id: String,
+        card: &'a CharacterCard,
+        memory: ChatMemory,
+        stat: Option<Value>,
+        history: Vec<Message>,
+        user_name: String,
+    ) -> Self {
+        Self {
+            app,
+            state,
+            chat_id,
+            profile_id,
+            card,
+            memory,
+            stat,
+            history,
+            user_name,
+            rendered: Mutex::new(None),
+        }
+    }
+
     /// 取参数里的分页偏移；非整数 / 负数一律归 0。
     fn arg_offset(args: &Value) -> usize {
         args.get("offset")
@@ -1353,14 +1394,13 @@ pub async fn generate(
         .filter(|message| Some(message.id) != request.replace_message_id)
         .collect::<Vec<_>>();
 
-    // 构思阶段（plan）：失败只记录错误事件，不中断正文链路。
+    // 构思阶段（plan）：自带独立工具预算（`ToolBudget::plan()`，本地查资料 20 次），
+    // 与正文的 `ToolBudget::write()` 计数互不影响；失败只记录错误事件，不中断正文链路。
     let plan_profile = resolve_stage_profile(&store, &request.profile_id, "plan", &settings)?;
-    // 构思阶段预算实例（对齐 Kotlin PLAN_CALLS / PLAN_LOCAL_CALLS）。构思入口目前仍是
-    // extras.rs 里的单轮流式请求、未接工具循环；实例在此预留，待构思改走 agent::run 后传入。
-    let _plan_budget = ToolBudget::plan();
     let plan_started = Instant::now();
     let plan_text: Option<String> = match crate::extras::plan_turn_inner(
         &state,
+        &app,
         &chat.id,
         &plan_profile.id,
         &input_text,
@@ -1530,18 +1570,17 @@ pub async fn generate(
     let callback_chat = request.chat_id.clone();
     let callback_generation = generation_id.clone();
     let mut last_emit = Instant::now();
-    let dispatcher = AgentDispatcher {
-        app: app.clone(),
-        state: &state,
-        chat_id: chat.id.clone(),
-        profile_id: request.profile_id.clone(),
-        card: &card,
-        memory: feature.memory.clone(),
-        stat: feature.stat.clone(),
-        history: history_full.clone(),
-        user_name: feature.user_name.clone(),
-        rendered: Mutex::new(None),
-    };
+    let dispatcher = AgentDispatcher::new(
+        app.clone(),
+        &state,
+        chat.id.clone(),
+        request.profile_id.clone(),
+        &card,
+        feature.memory.clone(),
+        feature.stat.clone(),
+        history_full.clone(),
+        feature.user_name.clone(),
+    );
     let write_started = Instant::now();
     // 正文阶段持独立预算实例：一般安全阀 64、查书 64、本地查资料 20（对齐 Kotlin WRITE_CALLS / WRITE_LOCAL_CALLS）。
     let budget = ToolBudget::write();
@@ -2664,7 +2703,7 @@ mod tests {
         assert!(!tools.iter().any(|tool| tool.spec.name == "fetch_url"));
     }
 
-    /// 联网插件启用后：web_search / fetch_url 进入工具表。
+    /// 联网插件启用后：web_search / fetch_url 进入工具表，挂 `other` 标记（不占本地额度）。
     #[test]
     fn web_search_tools_present_when_plugin_enabled() {
         let store = temp_store("tools-on");
@@ -2672,8 +2711,15 @@ mod tests {
         set_web_search_enabled(&store, true);
         let state = test_state(store);
         let tools = super::build_write_tools(&state.store, &state, None, None, &[]);
-        assert!(tools.iter().any(|tool| tool.spec.name == "web_search"));
-        assert!(tools.iter().any(|tool| tool.spec.name == "fetch_url"));
+        for name in ["web_search", "fetch_url"] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool.spec.name == name)
+                .unwrap_or_else(|| panic!("应开放 {name}"));
+            assert_eq!(tool.flags, ToolFlags::other());
+            assert!(!tool.flags.local);
+            assert!(!tool.flags.book);
+        }
     }
 
     fn test_card_with_entry() -> CharacterCard {

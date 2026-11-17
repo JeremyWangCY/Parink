@@ -177,6 +177,7 @@ mod tests {
 
     #[test]
     fn local_tool_rejected_on_twenty_first_call_returns_spent_text() {
+        // 正文路径（ToolBudget::write）：第 21 次本地调用回灌 LOCAL_SPENT。
         let mut budget = ToolBudget::write();
         for _ in 0..LOCAL_CALLS {
             assert!(budget.open(ToolFlags::local()));
@@ -187,6 +188,23 @@ mod tests {
         assert!(!budget.open(ToolFlags::local()));
         assert!(budget.local_blocked(ToolFlags::local()));
         assert_eq!(LOCAL_SPENT, "本地查询次数已用完，直接用已有资料继续。");
+    }
+
+    #[test]
+    fn plan_path_caps_local_at_twenty_and_returns_spent_text() {
+        // 构思路径独立实例：同样 20 次上限，第 21 次不执行、回灌 LOCAL_SPENT。
+        let mut plan = ToolBudget::plan();
+        for _ in 0..LOCAL_CALLS {
+            assert!(plan.open(ToolFlags::local()));
+            assert!(!plan.local_blocked(ToolFlags::local()));
+            plan.record(ToolFlags::local());
+        }
+        assert_eq!(plan.locals, LOCAL_CALLS);
+        assert!(!plan.open(ToolFlags::local()));
+        assert!(plan.local_blocked(ToolFlags::local()));
+        assert_eq!(LOCAL_SPENT, "本地查询次数已用完，直接用已有资料继续。");
+        // 联网等 other 工具不占本地额度，仍开放。
+        assert!(plan.open(ToolFlags::other()));
     }
 
     #[test]
