@@ -1,0 +1,233 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod agent;
+mod api_transfer;
+mod commands;
+mod ejs;
+mod extras;
+mod features;
+mod illustrations;
+mod media;
+mod plugin;
+mod sandbox;
+mod webtools;
+mod workbench;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use gorp_core::Store;
+use tauri::Manager;
+use tokio_util::sync::CancellationToken;
+
+pub struct AppState {
+    pub store: Arc<Store>,
+    pub cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub sandbox: sandbox::SandboxState,
+    pub plugin_budget: Arc<Mutex<HashMap<String, (usize, usize)>>>,
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let root = app
+                .path()
+                .app_data_dir()
+                .expect("application data directory");
+            let store = Store::open(root).map_err(|error| error.to_string())?;
+            if let Err(error) = store.ensure_default_sheets() {
+                eprintln!("default sheets seed failed: {error}");
+            }
+            if let Err(error) = crate::plugin::seed_builtin_plugin(&store) {
+                eprintln!("builtin illustration plugin seed failed: {error}");
+            }
+            app.manage(AppState {
+                store: Arc::new(store),
+                cancellations: Arc::new(Mutex::new(HashMap::new())),
+                sandbox: sandbox::SandboxState::default(),
+                plugin_budget: Arc::new(Mutex::new(HashMap::new())),
+            });
+            if let Err(error) = sandbox::create(app.handle()) {
+                eprintln!("template sandbox unavailable: {error}");
+            }
+            if std::env::var_os("GORP_SANDBOX_SELFTEST").is_none() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_theme(Some(tauri::Theme::Dark));
+                    let _ = window.center();
+                    let _ = window.show();
+                }
+            }
+            if std::env::var_os("GORP_SANDBOX_SELFTEST").is_some() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    let state = handle.state::<AppState>();
+                    let job = serde_json::json!({
+                        "userName": "玩家",
+                        "charName": "角色",
+                        "card": {"name": "角色"},
+                        "entries": [],
+                        "messages": [],
+                        "variables": {"global": {}, "local": {}, "message": {}},
+                        "templates": [{"id": "selftest", "text": "<% if (userName === \"玩家\") { %>EJS OK <%= charName %><% } %>"}],
+                        "world": "",
+                        "chatId": "",
+                        "model": "",
+                        "runType": "generate",
+                        "messageId": null
+                    });
+                    let result = sandbox::render(&handle, &state, job).await;
+                    let mut diagnostics = serde_json::Map::new();
+                    if let Some(window) = handle.get_webview_window("gorp-template-sandbox") {
+                        let _ = window.eval(
+                            "document.title = 'GORPDBG ' + typeof window.__TAURI_INTERNALS__ + ' ' + typeof window.GoRPTemplate + ' ' + document.readyState + ' ' + document.body.innerHTML.length;",
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                        diagnostics.insert("title".into(), serde_json::json!(window.title().unwrap_or_default()));
+                        diagnostics.insert("url".into(), serde_json::json!(window.url().map(|url| url.to_string()).unwrap_or_default()));
+                    }
+                    let payload = match result {
+                        Ok(value) => serde_json::json!({"ok": true, "value": value, "diag": diagnostics}),
+                        Err(error) => serde_json::json!({"ok": false, "error": error, "diag": diagnostics}),
+                    };
+                    let _ = std::fs::write(
+                        std::env::temp_dir().join("gorp-sandbox-selftest.json"),
+                        serde_json::to_vec_pretty(&payload).unwrap_or_default(),
+                    );
+                    handle.exit(0);
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_cards,
+            commands::import_card,
+            commands::import_card_file,
+            commands::card_cover,
+            commands::test_profile,
+            commands::list_profile_models,
+            commands::save_image_key,
+            commands::save_image_service_key,
+            commands::save_tts_service_key,
+            commands::media_key_present,
+            commands::speak_text,
+            commands::profile_key_present,
+            commands::import_key_file,
+            commands::generate_image,
+            commands::image_data,
+            commands::delete_image,
+            commands::read_card,
+            commands::delete_card,
+            commands::list_chats,
+            commands::recent_chats,
+            commands::create_chat,
+            commands::rename_chat,
+            commands::delete_chat,
+            commands::list_messages,
+            commands::search_messages,
+            commands::generate,
+            commands::roll_dice,
+            commands::dice_log,
+            commands::settle_variables,
+            commands::summarize_memory,
+            commands::stop_generation,
+            commands::select_swipe,
+            commands::update_variables,
+            commands::fork_chat,
+            commands::export_chat,
+            commands::list_profiles,
+            commands::save_profile,
+            commands::delete_profile,
+            commands::preview_prompt,
+            features::settings_bundle,
+            features::setting_set,
+            features::list_presets,
+            features::import_preset_file,
+            features::preset_detail,
+            features::select_preset,
+            features::delete_preset,
+            features::toggle_preset_item,
+            features::move_preset_item,
+            features::save_preset_sampling,
+            features::save_preset_raw,
+            features::update_card_book,
+            features::update_card_fields,
+            features::update_card_extensions,
+            features::list_sheets,
+            features::import_sheets_file,
+            features::sheet_detail,
+            features::select_sheets,
+            features::delete_sheets,
+            features::get_memory,
+            features::save_memory_summary,
+            features::delete_memory_summary,
+            features::get_table_data,
+            features::save_table_data,
+            features::run_table_sql,
+            features::list_styles,
+            features::save_style,
+            features::delete_style,
+            features::list_plugins,
+            features::save_plugin,
+            features::read_plugin,
+            features::delete_plugin,
+            features::list_gallery,
+            features::export_backup,
+            features::restore_backup,
+            api_transfer::export_api_bundle,
+            api_transfer::import_api_bundle,
+            extras::export_selected_bundle,
+            features::data_directory,
+            extras::list_writing_skills,
+            extras::save_writing_skills,
+            extras::story_get,
+            extras::story_save,
+            extras::plan_turn,
+            extras::get_review,
+            extras::review_message,
+            extras::restore_review,
+            extras::update_tables,
+            extras::export_novel,
+            extras::export_card,
+            extras::update_message_content,
+            extras::delete_after,
+            extras::dice_check,
+            extras::dice_opposed,
+            extras::dice_stats,
+            extras::import_android_backup,
+            extras::android_backup_probe,
+            extras::set_card_cover,
+            extras::text_diff,
+            workbench::workbench_profile,
+            workbench::workbench_save,
+            workbench::workbench_inventory,
+            workbench::workbench_run,
+            workbench::workbench_init,
+            sandbox::sandbox_ready,
+            sandbox::sandbox_debug,
+            sandbox::template_result,
+            sandbox::plugin_result,
+            plugin::plugin_run,
+            plugin::plugin_requests,
+            plugin::plugin_set_enabled,
+            plugin::web_search_config,
+            plugin::web_search_save_config,
+            plugin::web_search_test,
+            extras::import_card_cover,
+            features::card_settings_get,
+            features::card_settings_save,
+            features::usage_stats,
+            illustrations::list_illustrations,
+            illustrations::list_all_illustrations,
+            illustrations::illustration_data,
+            illustrations::generate_illustration,
+            illustrations::delete_illustration,
+            illustrations::select_illustration,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running GoRP");
+}

@@ -1,0 +1,216 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub builtin: bool,
+    /// write / review / plan / update / image；旧数据没有这个字段时按正文阶段。
+    #[serde(default = "default_stage")]
+    pub stage: String,
+}
+
+fn default_stage() -> String {
+    "write".into()
+}
+
+impl Skill {
+    fn builtin(name: &str, description: &str, stage: &str, body: &str) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            body: body.trim().into(),
+            builtin: true,
+            stage: stage.into(),
+        }
+    }
+}
+
+/// 五个阶段的桌面内置 Skill：正文、评审、构思、填表、插图。它们只读，
+/// 但可以按阶段开关；与 Kotlin `StagePresets.BUILTIN` 的规则一致。
+pub fn builtins() -> Vec<Skill> {
+    vec![
+        Skill::builtin(
+            "输出格式",
+            "正文的输出格式和统一标签。",
+            "write",
+            r#"- 小说正文包在 <content></content> 里；要先想就把思考写在最前面的 <think></think> 里，界面不显示也不回传。
+- 候选行动由填表写进记录表，正文里不输出 <options>；变量更新、状态栏、出图块照卡的规则写，名字不改。
+- 不输出标题、说明、免责声明，也不替玩家说话或做决定。"#,
+        ),
+        Skill::builtin(
+            "文风·克制",
+            "写正文时用。句子短、形容词少，情绪靠动作和对白带出来。",
+            "write",
+            r#"- 一段只做一件事：人物动一下、说一句、看一个地方，不要一段里连翻三件事。
+- 情绪不直说。「他很难过」改成他做了什么、没做成什么。
+- 形容词一次最多连用两个；比喻一年难得用一次，用就用生活里的东西。
+- 对白像说话：句子可以断，可以答非所问；不要每句都带解释性的后缀。
+- 不总结。段落收在动作或一句话上，不写「这一刻他明白了……」这类收束。"#,
+        ),
+        Skill::builtin(
+            "收尾留钩",
+            "写正文的最后两段时用。不要收束，留一个没做完的动作或没答完的话。",
+            "write",
+            r#"- 最后一段不解决问题：留一个动作没做完、一句问话没回答、一个东西刚出现还没看清。
+- 不要用「于是」「从这天起」「他不知道的是」这类预告句式，钩子要落在具体画面上。
+- 结尾那一句尽量短，五个字到二十个字之间。
+- 想收的时候先停一拍：把最有分量的信息放在倒数第二段，最后一段只给反应。"#,
+        ),
+        Skill::builtin(
+            "评审范围",
+            "评审该查什么、不能改什么。",
+            "review",
+            r#"- 查：错别字、病句、指代不清、重复用词、翻译腔和总结腔、成段排比；和设定或前文矛盾的地方；替玩家说话或行动的越权。
+- 不改：情节走向、人物对白的原意、场景顺序、作者刻意留的含糊；标签和协议块（变量、状态栏、选项、出图块）一个字都不动。
+- 正文里的 <options> 选项块不归评审管：有记录表时候选行动以表为准、程序不显示这一块，不用当问题提，也不要删。
+- 改动尽量小，能删一个词就不重写一句；改完读起来要还是同一段故事。"#,
+        ),
+        Skill::builtin(
+            "评审只改硬伤",
+            "评审阶段用。只改错字、病句、指代不清和机器味，情节人物不动。",
+            "review",
+            r#"- 可以改：错别字、标点、病句、重复用词、指代不清、生硬的翻译腔、成段的排比和总结腔。
+- 不要改：情节走向、人物说的话的意思、场景顺序、作者刻意留的含糊。
+- 一次改动尽量小，能删一个词就不重写一句。
+- 改完判断：读者读起来和原来是不是同一段故事。不是就退回去。"#,
+        ),
+        Skill::builtin(
+            "构思结构",
+            "构思要给出的结构。",
+            "plan",
+            r#"- 本轮走向写清起点、冲突或阻碍、转折、落点，一轮只推进一件主要的事。
+- 在场的人各写一句动机和接下来的反应，不替玩家决定。
+- 用到的世界书、前情要点写在相关前情里，正文只看构思不再查资料。
+- 收在一个留给玩家的选择点上。"#,
+        ),
+        Skill::builtin(
+            "填表只记确凿",
+            "只记录正文里明确发生的变化，不推测、不补完。",
+            "update",
+            r#"- 只写正文里写出来的事：说出口的话、做出来的动作、明确给出的时间地点。
+- 内心活动、猜测、暗示不写进表；没提到的人物状态保持原样，不要顺手补全。
+- 数值只在正文有依据时改；一次只改确实动了的那几列。
+- 表里已有的行只更新、不重复插入；拿不准就不写这一行。"#,
+        ),
+        Skill::builtin(
+            "纪要保留因果和伏笔",
+            "写纪要类表（定期更新的表）时用：留下后面写作用得上的东西。",
+            "update",
+            r#"- 只在提示里点名「定期更新的表」的那一轮写纪要，其余轮不动它。
+- 按时间顺序写清每件事的起因、经过、结果。
+- 人物关系和状态的变化写明是谁对谁、因为什么。
+- 没解决的伏笔、承诺、悬念单独写明；关键对白只记要义；不评价，不推测后续。"#,
+        ),
+        Skill::builtin(
+            "挑镜头",
+            "插图 agent 怎么挑瞬间：1~N 个、角色一致、有人物时保底一张。",
+            "image",
+            r#"- 只挑这一轮里真正发生、且画出来能让人一眼看懂的瞬间；没有就不出图。
+- 人物外观、服装、发型要和角色卡、前文一致；同一场景里的光线和时间不能跳。
+- 有玩家人物出场时至少保底一张；没有人物也可以出一张环境或道具特写。
+- 一张图只讲一件事，不把几个动作硬塞进同一个画面。"#,
+        ),
+        Skill::builtin(
+            "NAI V5 提示词",
+            "仅 NovelAI V5 生效：danbooru 标签骨架 + 中文自然语言、分角色栏、权重语法；其他后端自动不套用。",
+            "image",
+            r#"- 标签为骨、中文为肉：人数、景别、发色瞳色服装等离散属性、场景名词用英文 danbooru 标签；复杂动作链、「A 对 B 做了什么」、氛围、英文难译的概念可以用一句中文。
+- 人数标签只写在 scene；每个人物各写一行 characters，只写自己的外貌、服装、动作、表情和朝向，用 boy / girl，不写人数。人物之间的动作用 source# / target# / mutual# 标明谁对谁。
+- 人物名字用固定的英文标识，写在这个人物提示词开头，不加权重，不进 scene 和负面词；同一个人物每张图拼写一致，外貌每次写全。
+- 权重：1.1~1.3 是常用强调区，1.5 以上少用；{} 约 ×1.05，[] 约 ×0.95；数字权重必须写闭合 ::。
+- 质量词由预设按模型版本自动加，不要自己写；negative 只补这张图特有的要避开的东西。
+- 每段别写太长：scene 一两句加几个标签，每个人物三四十到一百字，越重要的越靠前。"#,
+        ),
+    ]
+}
+
+/// Parse a user-editable list. Built-ins are always available; a supplied
+/// object with the same name only changes whether it is selected.
+pub fn catalog(custom: &[Skill]) -> Vec<Skill> {
+    let mut out = builtins();
+    for skill in custom {
+        if skill.name.trim().is_empty() {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|item| item.name == skill.name) {
+            // Built-ins are read-only in Android; a same-name custom entry must not
+            // rewrite their instructions, it only exists to be selected.
+            if !existing.builtin {
+                existing.description = skill.description.clone();
+                existing.body = skill.body.clone();
+            }
+        } else {
+            out.push(Skill {
+                builtin: false,
+                ..skill.clone()
+            });
+        }
+    }
+    out
+}
+
+pub fn prompt(skills: &[Skill], tools: bool) -> Option<String> {
+    if skills.is_empty() {
+        return None;
+    }
+    if tools {
+        return Some(
+            "【写作 Skills】下面是可用的写作方法简介。本轮场景用得上哪个，就先调 read_skill 读全文再写；用不上就不读。正文里不要提到 Skill。\n".to_owned()
+                + &skills
+                    .iter()
+                    .map(|skill| format!("- {}：{}", skill.name, skill.description))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+        );
+    }
+    Some(
+        "【写作 Skills】按本轮场景取用适合的写作方法，用不上的忽略；正文里不要提到 Skill。\n\n"
+            .to_owned()
+            + &skills
+                .iter()
+                .map(|skill| {
+                    format!(
+                        "## {}\n适用：{}\n{}",
+                        skill.name, skill.description, skill.body
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+    )
+}
+
+pub const PLAN: &str = "你是长篇互动小说的剧情策划，只做构思，不写正文。\n根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。\n人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。";
+
+pub const UPDATE: &str = "你是互动小说的记录员，负责在每段新正文之后更新记录表。\n只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。";
+
+pub const SUMMARY: &str = "你是互动小说的记录员，负责把一段已经发生的剧情压缩成可供后续写作参考的纪要。\n保留事件因果、人物关系和状态的变化、悬而未决的伏笔，以及关键对白的要义；不评价，不推测后续。";
+
+pub const DISTILL: &str = "你是写作教练，负责从样文里提炼可执行的写作方法，整理成给小说写手看的写作 Skill。\n只总结样文里确实体现出来的手法，不自行发明；不评价好坏，不复述剧情。";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_builtins_read_only_and_renders_prompt() {
+        let catalog = catalog(&[Skill {
+            name: "文风·克制".into(),
+            description: "覆盖说明".into(),
+            body: "不应覆盖内置正文".into(),
+            builtin: false,
+            stage: "write".into(),
+        }]);
+        let builtin = catalog
+            .iter()
+            .find(|item| item.name == "文风·克制")
+            .unwrap();
+        assert!(builtin.builtin);
+        assert!(!builtin.body.contains("不应覆盖"));
+        let prompt = prompt(&catalog, false).unwrap();
+        assert!(prompt.contains("## 文风·克制"));
+        assert!(prompt.contains("评审只改硬伤"));
+    }
+}

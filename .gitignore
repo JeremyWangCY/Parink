@@ -48,3 +48,20 @@ google-services.json
 *izumi*
 *插图*.json
 private/
+
+# Rust / desktop frontend
+target/
+node_modules/
+desktop/dist/
+*.local
+
+# 本地评审产物 / 临时构建目录 / 运行日志（发布前不随仓库公开）
+.verify/
+target-check/
+target-msvc-check/
+.history/
+.keycheck/
+.keydump/
+icons-before-*/
+*.log
+

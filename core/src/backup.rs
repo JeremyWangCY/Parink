@@ -1,0 +1,1712 @@
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::{json, Value};
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
+
+use crate::{CoreError, Result, Store};
+
+/// Android 原版恢复入口要求标记文件与 databases/gorp.db 同时存在。
+const MARKER: &str = "gorp-backup.json";
+const DB_ENTRY: &str = "databases/gorp.db";
+/// 桌面自己的完整快照。Android 不读它，但桌面恢复优先用它，避免重建时丢字段。
+const SNAPSHOT: &str = "gorp-snapshot.json";
+const EXTRAS: &str = "gorp-desktop-docs.json";
+/// Android Room 2 版的 identity hash；桌面导出的数据库要能被原版 App 直接打开。
+const ROOM_HASH: &str = "280f369204be6b1ccbcc185fdc49a193";
+const ROOM_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS `cards` (
+    `id` TEXT NOT NULL, `name` TEXT NOT NULL, `creator` TEXT NOT NULL, `tags` TEXT NOT NULL,
+    `hasCover` INTEGER NOT NULL, `sourceSha256` TEXT NOT NULL, `cardSha256` TEXT NOT NULL,
+    `importedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`)
+);
+CREATE INDEX IF NOT EXISTS `index_cards_sourceSha256` ON `cards` (`sourceSha256`);
+CREATE TABLE IF NOT EXISTS `chats` (
+    `id` TEXT NOT NULL, `cardId` TEXT NOT NULL, `title` TEXT NOT NULL, `openingId` TEXT NOT NULL,
+    `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`),
+    FOREIGN KEY(`cardId`) REFERENCES `cards`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS `index_chats_cardId` ON `chats` (`cardId`);
+CREATE TABLE IF NOT EXISTS `messages` (
+    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `chatId` TEXT NOT NULL, `seq` INTEGER NOT NULL,
+    `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAt` INTEGER NOT NULL,
+    `variables` TEXT, `swipes` TEXT, `swipeId` INTEGER NOT NULL,
+    FOREIGN KEY(`chatId`) REFERENCES `chats`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_messages_chatId_seq` ON `messages` (`chatId`, `seq`);
+CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT);
+INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '__ROOM_HASH__');
+"#;
+
+/// One archive usable by both Windows and Android.
+///
+/// Layout:
+/// - `gorp-backup.json` marker (Android restore requirement)
+/// - `databases/gorp.db` a Room-compatible database for the Android app
+/// - `files/` cards, covers, images and every other private file
+/// - `gorp-snapshot.json` desktop's lossless snapshot
+pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
+    let snapshot = store.snapshot_json()?;
+    let snapshot_data = serde_json::to_vec(&snapshot)?;
+    let work = std::env::temp_dir().join(format!("gorp-export-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&work)?;
+    let portable_db = build_portable_db(&snapshot, &work)?;
+
+    let file = File::create(path)?;
+    let mut zip = ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    zip.start_file(MARKER, options)
+        .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
+    zip.write_all(format!(r#"{{"version":1,"at":{now}}}"#).as_bytes())?;
+    zip.start_file(SNAPSHOT, options)
+        .map_err(|error| CoreError::Invalid(format!("无法写入备份快照：{error}")))?;
+    zip.write_all(&snapshot_data)?;
+
+    let extras = serde_json::json!({
+        "documents": snapshot.get("documents").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "settings": snapshot.get("settings").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "profiles": snapshot.get("profiles").cloned().unwrap_or_else(|| serde_json::json!([])),
+    });
+    zip.start_file(format!("files/{EXTRAS}"), options)
+        .map_err(|error| CoreError::Invalid(format!("无法写入桌面扩展数据：{error}")))?;
+    zip.write_all(&serde_json::to_vec(&extras)?)?;
+
+    let mut database = File::open(&portable_db)?;
+    zip.start_file(DB_ENTRY, options)
+        .map_err(|error| CoreError::Invalid(format!("无法写入备份数据库：{error}")))?;
+    std::io::copy(&mut database, &mut zip)?;
+
+    let mut written = HashSet::new();
+    add_files(store.root(), store.root(), &mut zip, options, &mut written)?;
+    add_android_covers(store.root(), &mut zip, options)?;
+    add_android_documents(store, &mut zip, options, &mut written)?;
+    zip.finish()
+        .map_err(|error| CoreError::Invalid(format!("无法完成备份：{error}")))?;
+    let _ = fs::remove_dir_all(&work);
+    Ok(snapshot_data.len())
+}
+
+// ── 选择性导出 ────────────────────────────────────────────────────────────────
+
+/// 勾选导出分类。前端按 camelCase 传入；字段语义见 [`export_selected`]。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSelection {
+    /// 全局设置（非敏感键）+ 预设 / 记录表模板 / 文风 / 插件等配置类文档。
+    pub settings: bool,
+    /// 对话与消息、记忆纪要、剧情 / 评审 / 掷骰等文本文档。
+    pub texts: bool,
+    /// 插图目录与图库图片、图库索引。
+    pub illustrations: bool,
+    /// 模型服务 / API 配置（仅服务参数，不含 Key；Key 留在系统凭据库）。
+    pub api: bool,
+    /// 角色卡与封面（含旧版 `setups/` 卡级设置）。
+    pub cards: bool,
+}
+
+impl ExportSelection {
+    fn any_selected(&self) -> bool {
+        self.settings || self.texts || self.illustrations || self.api || self.cards
+    }
+}
+
+/// 单个分类的导出统计。
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSectionReport {
+    pub selected: bool,
+    pub entries: usize,
+    pub bytes: u64,
+}
+
+/// 选择性导出结果：各分类选中 / 写出条目数 + 压缩包总字节数。
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportReport {
+    pub settings: ExportSectionReport,
+    pub texts: ExportSectionReport,
+    pub illustrations: ExportSectionReport,
+    pub api: ExportSectionReport,
+    pub cards: ExportSectionReport,
+    pub entries: usize,
+    pub bytes: u64,
+}
+
+/// 配置类文档 kind：随 `settings` 分类导出。
+const SETTINGS_DOC_KINDS: [&str; 4] = ["preset", "sheet", "style", "plugin"];
+/// 文本类文档 kind：随 `texts` 分类导出。
+const TEXT_DOC_KINDS: [&str; 4] = ["memory", "story", "review", "dice"];
+/// 图库索引文档 kind：随 `illustrations` 分类导出。
+const GALLERY_DOC_KIND: &str = "gallery";
+
+/// 设置表键名命中这些敏感词时整条跳过，不进导出包。
+fn sensitive_setting(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    ["key", "secret", "token", "password", "apikey", "credential"]
+        .iter()
+        .any(|tag| lower.contains(tag))
+}
+
+/// JSON 字段名命中这些敏感词时整条剔除（递归清理嵌套对象 / 数组）。
+fn sensitive_field(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    [
+        "apikey",
+        "api_key",
+        "key",
+        "secret",
+        "token",
+        "password",
+        "credential",
+    ]
+    .iter()
+    .any(|tag| lower == *tag || lower.ends_with("_key"))
+}
+
+fn redact_value(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !sensitive_field(key));
+            for child in map.values_mut() {
+                redact_value(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 按勾选分类切分全量快照；未勾选分类对应的数组置空，敏感键 / 字段被剔除。
+fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Value> {
+    let array = |key: &str| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let cards: Vec<Value> = if selection.cards {
+        array("cards")
+    } else {
+        Vec::new()
+    };
+    let chats: Vec<Value> = if selection.texts {
+        array("chats")
+    } else {
+        Vec::new()
+    };
+    let messages: Vec<Value> = if selection.texts {
+        array("messages")
+    } else {
+        Vec::new()
+    };
+
+    let mut settings: Vec<Value> = Vec::new();
+    if selection.settings {
+        for mut setting in array("settings") {
+            let key = setting
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if sensitive_setting(key) {
+                continue;
+            }
+            if let Some(value) = setting.get_mut("value") {
+                redact_value(value);
+            }
+            settings.push(setting);
+        }
+    }
+
+    let mut documents: Vec<Value> = Vec::new();
+    for doc in array("documents") {
+        let kind = doc.get("kind").and_then(Value::as_str).unwrap_or_default();
+        let keep = if SETTINGS_DOC_KINDS.contains(&kind) {
+            selection.settings
+        } else if TEXT_DOC_KINDS.contains(&kind) {
+            selection.texts
+        } else if kind == GALLERY_DOC_KIND {
+            selection.illustrations
+        } else {
+            // 未归类文档不进任何分类，避免漏出。
+            false
+        };
+        if keep {
+            let mut doc = doc;
+            if let Some(data) = doc.get_mut("data") {
+                redact_value(data);
+            }
+            documents.push(doc);
+        }
+    }
+
+    let mut profiles: Vec<Value> = Vec::new();
+    if selection.api {
+        for mut profile in array("profiles") {
+            redact_value(&mut profile);
+            if let Some(map) = profile.as_object_mut() {
+                for key in ["apiKey", "api_key", "key", "secret", "token", "password"] {
+                    map.remove(key);
+                }
+            }
+            profiles.push(profile);
+        }
+    }
+
+    Ok(json!({
+        "format": "gorp-backup/1",
+        "exportedAt": snapshot.get("exportedAt").cloned().unwrap_or(json!(0)),
+        "cards": cards,
+        "chats": chats,
+        "messages": messages,
+        "documents": documents,
+        "settings": settings,
+        "profiles": profiles,
+    }))
+}
+
+/// 按勾选分类导出 zip；未勾选的分类不会出现在压缩包里。
+///
+/// - `root`：数据根目录（`cards/`、`setups/`、`illustrations/`、`images/` 等）。
+/// - `db_path`：线上数据库路径（约定 `root/gorp.db`）。
+/// - `selection`：要导出的分类。
+/// - `out`：输出 zip 路径，文件名由调用方决定。
+///
+/// **Key 策略**：模型 Key 只存在系统凭据库，不写入数据库快照；本函数导出的
+/// API 配置只含服务 / 模型参数，任何 `apiKey/key/secret/token/password` 字段
+/// 都会被剔除，设置表里键名命中敏感词的条目整条跳过。需要迁移 Key 时走
+/// `api_transfer` 的密码加密 `keys.enc` 流程，本入口不落明文。
+pub fn export_selected(
+    root: &Path,
+    db_path: &Path,
+    selection: &ExportSelection,
+    out: &Path,
+) -> Result<ExportReport> {
+    if !selection.any_selected() {
+        return Err(CoreError::Invalid("没有勾选任何导出分类".into()));
+    }
+    let store = Store::open(root)?;
+    // db_path 由调用方传入，约定即 root/gorp.db；这里二次连接只做只读快照。
+    let _ = db_path;
+
+    let snapshot = store.snapshot_json()?;
+    let filtered = filter_snapshot(&snapshot, selection)?;
+
+    let work = std::env::temp_dir().join(format!("gorp-selective-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&work)?;
+    let portable_db = if selection.cards || selection.texts {
+        Some(build_portable_db(&filtered, &work)?)
+    } else {
+        None
+    };
+
+    let file = File::create(out)?;
+    let mut zip = ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let mut entries = 0usize;
+
+    zip.start_file(MARKER, options)
+        .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
+    zip.write_all(format!(r#"{{"version":1,"at":{now},"selective":true}}"#).as_bytes())?;
+    entries += 1;
+
+    let snapshot_data = serde_json::to_vec(&filtered)?;
+    zip.start_file(SNAPSHOT, options)
+        .map_err(|error| CoreError::Invalid(format!("无法写入备份快照：{error}")))?;
+    zip.write_all(&snapshot_data)?;
+    entries += 1;
+
+    let extras = json!({
+        "documents": filtered.get("documents").cloned().unwrap_or(json!([])),
+        "settings": filtered.get("settings").cloned().unwrap_or(json!([])),
+        "profiles": filtered.get("profiles").cloned().unwrap_or(json!([])),
+    });
+    zip.start_file(format!("files/{EXTRAS}"), options)
+        .map_err(|error| CoreError::Invalid(format!("无法写入桌面扩展数据：{error}")))?;
+    zip.write_all(&serde_json::to_vec(&extras)?)?;
+    entries += 1;
+
+    if let Some(database) = &portable_db {
+        let mut database = File::open(database)?;
+        zip.start_file(DB_ENTRY, options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入备份数据库：{error}")))?;
+        std::io::copy(&mut database, &mut zip)?;
+        entries += 1;
+    }
+
+    let mut written = HashSet::new();
+
+    let cards_entries = if selection.cards {
+        let files = add_files_filtered(
+            root,
+            root,
+            &mut zip,
+            options,
+            &mut written,
+            &["cards", "setups"],
+        )?;
+        let covers = add_android_covers(root, &mut zip, options)?;
+        files + covers
+    } else {
+        0
+    };
+
+    let illustrations_entries = if selection.illustrations {
+        add_files_filtered(
+            root,
+            root,
+            &mut zip,
+            options,
+            &mut written,
+            &["illustrations", "images"],
+        )?
+    } else {
+        0
+    };
+
+    let (settings_doc_entries, texts_doc_entries) = add_android_documents_filtered(
+        &store,
+        &mut zip,
+        options,
+        &mut written,
+        selection.settings,
+        selection.texts,
+    )?;
+
+    let api_entries = filtered
+        .get("profiles")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+
+    let file_entries =
+        cards_entries + illustrations_entries + settings_doc_entries + texts_doc_entries;
+    entries += file_entries;
+
+    zip.finish()
+        .map_err(|error| CoreError::Invalid(format!("无法完成导出：{error}")))?;
+    let _ = fs::remove_dir_all(&work);
+    let bytes = fs::metadata(out)?.len();
+
+    Ok(ExportReport {
+        settings: ExportSectionReport {
+            selected: selection.settings,
+            entries: settings_doc_entries,
+            bytes: 0,
+        },
+        texts: ExportSectionReport {
+            selected: selection.texts,
+            entries: texts_doc_entries,
+            bytes: 0,
+        },
+        illustrations: ExportSectionReport {
+            selected: selection.illustrations,
+            entries: illustrations_entries,
+            bytes: 0,
+        },
+        api: ExportSectionReport {
+            selected: selection.api,
+            entries: api_entries,
+            bytes: 0,
+        },
+        cards: ExportSectionReport {
+            selected: selection.cards,
+            entries: cards_entries,
+            bytes: 0,
+        },
+        entries,
+        bytes,
+    })
+}
+
+/// Accept all three generations:
+/// - desktop `.gorpbackup` snapshot (old)
+/// - portable archive written above
+/// - Android's original `.zip` (`gorp-backup.json` + `databases/gorp.db` + `files/`)
+///
+/// 事务安全（对齐 Kotlin `Backup.kt:148-152`）：恢复前把现有 `cards/` 目录与
+/// `gorp.db`（含 `-wal`/`-shm`/`-journal`）整体挪到 `rollback/<timestamp>/`；
+/// 任何一步失败都把 rollback 原样挪回再返回错误，不会出现“目录已删、库没换上”的空窗。
+/// 成功后保留 rollback 目录，返回其路径供调用方留存。
+pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
+    // ── 阶段一：只读校验 + 解压到临时暂存目录，不碰线上数据 ──────────────
+    let file = File::open(path)?;
+    let mut zip = ZipArchive::new(file)
+        .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
+    let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
+    let has_android = zip.by_name(MARKER).is_ok() && zip.by_name(DB_ENTRY).is_ok();
+    if !has_snapshot && !has_android {
+        return Err(CoreError::Invalid(
+            "备份里既没有桌面快照，也没有 Android 原版 gorp-backup.json + databases/gorp.db".into(),
+        ));
+    }
+
+    let work = std::env::temp_dir().join(format!("gorp-restore-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&work)?;
+    let staged = (|| -> Result<Value> {
+        extract_files(&mut zip, &work)?;
+        let snapshot = if has_snapshot {
+            read_entry(&mut zip, SNAPSHOT)?
+        } else {
+            let database = read_bytes(&mut zip, DB_ENTRY)?;
+            let staged_db = work.join("gorp.db");
+            fs::write(&staged_db, database)?;
+            normalize_android_cards(&work)?;
+            let android = Store::open(&work)?;
+            android.snapshot_json()?
+        };
+        let mut snapshot = snapshot;
+        merge_extras(&work.join(EXTRAS), &mut snapshot)?;
+        if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
+            return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
+        }
+        Ok(snapshot)
+    })();
+
+    let snapshot = match staged {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&work);
+            return Err(error);
+        }
+    };
+
+    // ── 阶段二：建立 rollback 目录，把线上 cards/ 与库文件整体挪过去 ──────
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    let rollback = store.root().join("rollback").join(format!("{timestamp}"));
+    fs::create_dir_all(&rollback)?;
+
+    let install = (|| -> Result<()> {
+        store.move_live_to_rollback(&rollback)?;
+        store.reopen_connection()?;
+        store.restore_json(&snapshot)?;
+        copy_files(&work, store.root())?;
+        import_android_documents(store, &work)?;
+        Ok(())
+    })();
+
+    if let Err(error) = install {
+        // 补偿：装了一半的新数据清掉，rollback 里的原件原样挪回。
+        let _ = store.restore_from_rollback(&rollback);
+        let _ = fs::remove_dir_all(&rollback);
+        let _ = fs::remove_dir_all(&work);
+        return Err(error);
+    }
+
+    let _ = fs::remove_dir_all(&work);
+    // 成功后保留 rollback 目录（原 cards/ 与库文件都在里面）。
+    Ok(rollback)
+}
+
+fn merge_extras(path: &Path, snapshot: &mut Value) -> Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let extras: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let Some(object) = snapshot.as_object_mut() else {
+        return Ok(());
+    };
+    for key in ["documents", "settings", "profiles"] {
+        let empty = object
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.is_empty())
+            .unwrap_or(true);
+        if empty {
+            if let Some(value) = extras.get(key) {
+                object.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_bytes(zip: &mut ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
+    let mut entry = zip
+        .by_name(name)
+        .map_err(|_| CoreError::Invalid(format!("备份里缺少 {name}")))?;
+    let mut bytes = Vec::new();
+    entry.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_entry(zip: &mut ZipArchive<File>, name: &str) -> Result<Value> {
+    let bytes = read_bytes(zip, name)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn build_portable_db(snapshot: &Value, directory: &Path) -> Result<PathBuf> {
+    let path = directory.join("gorp.db");
+    let connection = rusqlite::Connection::open(&path)?;
+    // 便携库是临时重建的只读快照：关闭建库期外键约束，允许选择性导出里
+    // 只带对话 / 消息而不带父卡片；数据完整性以源库为准。
+    connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF;")?;
+    connection.execute_batch(&ROOM_SCHEMA.replace("__ROOM_HASH__", ROOM_HASH))?;
+    let transaction = connection.unchecked_transaction()?;
+    for card in snapshot
+        .get("cards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let summary = card.get("summary").unwrap_or(card);
+        let tags = summary.get("tags").cloned().unwrap_or(Value::Null);
+        let tags = if let Some(items) = tags.as_array() {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        } else {
+            tags.as_str().unwrap_or_default().to_owned()
+        };
+        transaction.execute(
+            "INSERT INTO cards (id,name,creator,tags,hasCover,sourceSha256,cardSha256,importedAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![
+                summary.get("id").and_then(Value::as_str).unwrap_or_default(),
+                summary.get("name").and_then(Value::as_str).unwrap_or_default(),
+                summary.get("creator").and_then(Value::as_str).unwrap_or_default(),
+                tags,
+                summary.get("hasCover").and_then(Value::as_bool).unwrap_or(false) as i64,
+                summary.get("sourceSha256").and_then(Value::as_str).unwrap_or_default(),
+                summary.get("cardSha256").and_then(Value::as_str).unwrap_or_default(),
+                summary.get("importedAt").and_then(Value::as_i64).unwrap_or(0),
+                summary.get("updatedAt").and_then(Value::as_i64).unwrap_or(0),
+            ],
+        )?;
+    }
+    for chat in snapshot
+        .get("chats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        transaction.execute(
+            "INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)",
+            rusqlite::params![
+                chat.get("id").and_then(Value::as_str).unwrap_or_default(),
+                chat.get("cardId").and_then(Value::as_str).unwrap_or_default(),
+                chat.get("title").and_then(Value::as_str).unwrap_or_default(),
+                chat.get("openingId").and_then(Value::as_str).unwrap_or_default(),
+                chat.get("createdAt").and_then(Value::as_i64).unwrap_or(0),
+                chat.get("updatedAt").and_then(Value::as_i64).unwrap_or(0),
+            ],
+        )?;
+    }
+    for message in snapshot
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        transaction.execute(
+            "INSERT INTO messages (chatId,seq,role,content,createdAt,variables,swipes,swipeId) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            rusqlite::params![
+                message.get("chatId").and_then(Value::as_str).unwrap_or_default(),
+                message.get("seq").and_then(Value::as_i64).unwrap_or(0),
+                message.get("role").and_then(Value::as_str).unwrap_or_default(),
+                message.get("content").and_then(Value::as_str).unwrap_or_default(),
+                message.get("createdAt").and_then(Value::as_i64).unwrap_or(0),
+                message.get("variables").and_then(Value::as_str),
+                message.get("swipes").and_then(Value::as_str),
+                message.get("swipeId").and_then(Value::as_i64).unwrap_or(0),
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    connection.pragma_update(None, "user_version", 2)?;
+    Ok(path)
+}
+
+fn add_files(
+    root: &Path,
+    current: &Path,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+    written: &mut HashSet<String>,
+) -> Result<()> {
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if name == "android-import" || name == "restore" {
+                continue;
+            }
+            add_files(root, &path, zip, options, written)?;
+        } else if path.is_file() && include_file(&path) {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| CoreError::Invalid("备份路径不在数据目录内".into()))?;
+            let name = format!("files/{}", relative.to_string_lossy().replace('\\', "/"));
+            if !written.insert(name.clone()) {
+                continue;
+            }
+            zip.start_file(name, options)
+                .map_err(|error| CoreError::Invalid(format!("无法写入备份文件：{error}")))?;
+            let mut file = File::open(&path)?;
+            std::io::copy(&mut file, zip)?;
+        }
+    }
+    Ok(())
+}
+
+fn add_android_covers(
+    root: &Path,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+) -> Result<usize> {
+    let mut count = 0usize;
+    let cards = root.join("cards");
+    if !cards.is_dir() {
+        return Ok(count);
+    }
+    for entry in fs::read_dir(cards)? {
+        let entry = entry?;
+        let cover = entry.path().join("cover.png");
+        if !cover.is_file() || entry.path().join("cover").is_file() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().into_owned();
+        zip.start_file(format!("files/cards/{id}/cover"), options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入 Android 封面：{error}")))?;
+        let mut file = File::open(&cover)?;
+        std::io::copy(&mut file, zip)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// 选择性导出用的文件遍历：只打包相对路径命中 `prefixes` 的文件。
+fn add_files_filtered(
+    root: &Path,
+    current: &Path,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+    written: &mut HashSet<String>,
+    prefixes: &[&str],
+) -> Result<usize> {
+    let mut count = 0usize;
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if name == "android-import" || name == "restore" || name == "rollback" {
+                continue;
+            }
+            count += add_files_filtered(root, &path, zip, options, written, prefixes)?;
+        } else if path.is_file() && include_file(&path) && in_prefix(root, &path, prefixes) {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| CoreError::Invalid("备份路径不在数据目录内".into()))?;
+            let name = format!("files/{}", relative.to_string_lossy().replace('\\', "/"));
+            if !written.insert(name.clone()) {
+                continue;
+            }
+            zip.start_file(name, options)
+                .map_err(|error| CoreError::Invalid(format!("无法写入备份文件：{error}")))?;
+            let mut file = File::open(&path)?;
+            std::io::copy(&mut file, zip)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn in_prefix(root: &Path, path: &Path, prefixes: &[&str]) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let text = relative.to_string_lossy().replace('\\', "/");
+    prefixes
+        .iter()
+        .any(|prefix| text == *prefix || text.starts_with(&format!("{prefix}/")))
+}
+
+fn include_name(name: &str) -> bool {
+    !matches!(
+        name,
+        "gorp.db" | "gorp.db-wal" | "gorp.db-shm" | "gorp.db-journal"
+    )
+}
+
+fn include_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(include_name)
+        .unwrap_or(true)
+}
+
+fn extract_files(zip: &mut ZipArchive<File>, work: &Path) -> Result<()> {
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|error| CoreError::Invalid(format!("备份条目损坏：{error}")))?;
+        let name = entry.name().to_owned();
+        let Some(relative) = name.strip_prefix("files/") else {
+            continue;
+        };
+        if relative
+            .split('/')
+            .any(|part| part == ".." || part.is_empty())
+        {
+            continue;
+        }
+        if relative
+            .rsplit('/')
+            .next()
+            .map(|name| !include_name(name))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let target = work.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if !entry.is_dir() {
+            let mut file = File::create(&target)?;
+            std::io::copy(&mut entry, &mut file)?;
+        }
+    }
+    Ok(())
+}
+
+fn normalize_android_cards(work: &Path) -> Result<()> {
+    let cards = work.join("cards");
+    if !cards.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(cards)? {
+        let entry = entry?;
+        let directory = entry.path();
+        let android_cover = directory.join("cover");
+        let desktop_cover = directory.join("cover.png");
+        if android_cover.is_file() && !desktop_cover.exists() {
+            fs::copy(&android_cover, &desktop_cover)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_files(source: &Path, destination: &Path) -> Result<()> {
+    if !source.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() {
+            copy_files(&path, &target)?;
+        } else if path.is_file() && include_file(&path) {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Android keeps presets, sheets, memory, skills and plugins as files under `files/`.
+/// Desktop keeps the same payloads in SQLite documents. This maps the Android side
+/// after a restore so the desktop UI can actually see them.
+fn import_android_documents(store: &Store, work: &Path) -> Result<()> {
+    import_json_documents(store, work, "presets", "preset")?;
+    import_json_documents(store, work, "sheets", "sheet")?;
+    import_json_documents(store, work, "memory", "memory")?;
+
+    let skills = work.join("skills");
+    if skills.is_dir() {
+        let mut custom: Vec<Value> = store
+            .setting("writing_skills")?
+            .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+            .unwrap_or_default();
+        for entry in fs::read_dir(&skills)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let name = value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    path.file_stem()
+                        .and_then(|value| value.to_str())
+                        .unwrap_or("Android Skill")
+                        .to_owned()
+                });
+            if value
+                .get("builtin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if !custom
+                .iter()
+                .any(|item| item.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            {
+                custom.push(json!({
+                    "name": name,
+                    "description": value.get("description").and_then(Value::as_str).unwrap_or_default(),
+                    "body": value.get("body").and_then(Value::as_str).unwrap_or_default(),
+                    "builtin": false,
+                }));
+            }
+        }
+        custom.sort_by(|left, right| {
+            left.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .cmp(
+                    right
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                )
+        });
+        store.set_setting("writing_skills", Some(&serde_json::to_string(&custom)?))?;
+    }
+
+    let plugins = work.join("plugins");
+    if plugins.is_dir() {
+        for entry in fs::read_dir(&plugins)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("js") {
+                continue;
+            }
+            let id = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let source = fs::read_to_string(&path)?;
+            store.doc_put("plugin", id, id, &json!({ "source": source }).to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn import_json_documents(store: &Store, work: &Path, directory: &str, kind: &str) -> Result<()> {
+    let path = work.join(directory);
+    if !path.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&path)? {
+        let entry = entry?;
+        let file = entry.path();
+        if file.extension().and_then(|value| value.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(id) = file.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        // Only import payloads that the desktop parser can understand.
+        let valid = match kind {
+            "preset" => serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|value| value.get("prompts").cloned())
+                .is_some(),
+            "sheet" | "memory" => serde_json::from_str::<Value>(&text).is_ok(),
+            _ => false,
+        };
+        if valid {
+            store.doc_put(kind, id, id, &text)?;
+        }
+    }
+    Ok(())
+}
+
+/// Put desktop documents back into the Android file layout inside `files/`.
+/// Android ignores desktop documents otherwise; a round trip would lose them.
+fn add_android_documents(
+    store: &Store,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+    written: &mut HashSet<String>,
+) -> Result<()> {
+    let mut used = HashSet::new();
+    for doc in store.doc_list("preset")? {
+        let Some(text) = store.doc_get("preset", &doc.id)? else {
+            continue;
+        };
+        if serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|value| value.get("prompts").cloned())
+            .is_none()
+        {
+            continue;
+        }
+        let name = unique_android_name(&doc.name, &doc.id, &mut used);
+        let path = format!("files/presets/{name}.json");
+        if !written.insert(path.clone()) {
+            continue;
+        }
+        zip.start_file(path, options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入预设文件：{error}")))?;
+        zip.write_all(text.as_bytes())?;
+    }
+    for doc in store.doc_list("sheet")? {
+        let Some(text) = store.doc_get("sheet", &doc.id)? else {
+            continue;
+        };
+        if serde_json::from_str::<Value>(&text).is_err() {
+            continue;
+        }
+        let name = unique_android_name(&doc.name, &doc.id, &mut used);
+        let path = format!("files/sheets/{name}.json");
+        if !written.insert(path.clone()) {
+            continue;
+        }
+        zip.start_file(path, options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入记录表文件：{error}")))?;
+        zip.write_all(text.as_bytes())?;
+    }
+    for doc in store.doc_list("memory")? {
+        let Some(text) = store.doc_get("memory", &doc.id)? else {
+            continue;
+        };
+        if serde_json::from_str::<Value>(&text).is_err() {
+            continue;
+        }
+        let id = unique_android_name(&doc.name, &doc.id, &mut used);
+        let path = format!("files/memory/{id}.json");
+        if !written.insert(path.clone()) {
+            continue;
+        }
+        zip.start_file(path, options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入记忆文件：{error}")))?;
+        zip.write_all(text.as_bytes())?;
+    }
+    for doc in store.doc_list("plugin")? {
+        let Some(text) = store.doc_get("plugin", &doc.id)? else {
+            continue;
+        };
+        let Some(source) = serde_json::from_str::<Value>(&text).ok().and_then(|value| {
+            value
+                .get("source")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        }) else {
+            continue;
+        };
+        let name = android_file_name(&doc.id);
+        let path = format!("files/plugins/{name}.js");
+        if !written.insert(path.clone()) {
+            continue;
+        }
+        zip.start_file(path, options)
+            .map_err(|error| CoreError::Invalid(format!("无法写入插件文件：{error}")))?;
+        zip.write_all(source.as_bytes())?;
+    }
+    if let Some(raw) = store.setting("writing_skills")? {
+        if let Ok(skills) = serde_json::from_str::<Vec<Value>>(&raw) {
+            for skill in skills {
+                let Some(name) = skill.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let id = skill.get("id").and_then(Value::as_str).unwrap_or(name);
+                let name = unique_android_name(name, id, &mut used);
+                let path = format!("files/skills/{name}.json");
+                if !written.insert(path.clone()) {
+                    continue;
+                }
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入 Skill 文件：{error}")))?;
+                zip.write_all(serde_json::to_string(&skill)?.as_bytes())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 选择性导出：按分类把桌面文档写成 Android 文件布局。
+/// 返回（配置类条目数, 文本类条目数）。
+fn add_android_documents_filtered(
+    store: &Store,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+    written: &mut HashSet<String>,
+    include_settings: bool,
+    include_texts: bool,
+) -> Result<(usize, usize)> {
+    let mut settings_count = 0usize;
+    let mut texts_count = 0usize;
+    let mut used = HashSet::new();
+
+    if include_settings {
+        for doc in store.doc_list("preset")? {
+            let Some(text) = store.doc_get("preset", &doc.id)? else {
+                continue;
+            };
+            if serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|value| value.get("prompts").cloned())
+                .is_none()
+            {
+                continue;
+            }
+            let name = unique_android_name(&doc.name, &doc.id, &mut used);
+            let path = format!("files/presets/{name}.json");
+            if written.insert(path.clone()) {
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入预设文件：{error}")))?;
+                zip.write_all(text.as_bytes())?;
+                settings_count += 1;
+            }
+        }
+        for doc in store.doc_list("sheet")? {
+            let Some(text) = store.doc_get("sheet", &doc.id)? else {
+                continue;
+            };
+            if serde_json::from_str::<Value>(&text).is_err() {
+                continue;
+            }
+            let name = unique_android_name(&doc.name, &doc.id, &mut used);
+            let path = format!("files/sheets/{name}.json");
+            if written.insert(path.clone()) {
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入记录表文件：{error}")))?;
+                zip.write_all(text.as_bytes())?;
+                settings_count += 1;
+            }
+        }
+        for doc in store.doc_list("style")? {
+            let Some(text) = store.doc_get("style", &doc.id)? else {
+                continue;
+            };
+            if serde_json::from_str::<Value>(&text).is_err() {
+                continue;
+            }
+            let name = unique_android_name(&doc.name, &doc.id, &mut used);
+            let path = format!("files/styles/{name}.json");
+            if written.insert(path.clone()) {
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入文风文件：{error}")))?;
+                zip.write_all(text.as_bytes())?;
+                settings_count += 1;
+            }
+        }
+        for doc in store.doc_list("plugin")? {
+            let Some(text) = store.doc_get("plugin", &doc.id)? else {
+                continue;
+            };
+            let Some(source) = serde_json::from_str::<Value>(&text).ok().and_then(|value| {
+                value
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            }) else {
+                continue;
+            };
+            let name = android_file_name(&doc.id);
+            let path = format!("files/plugins/{name}.js");
+            if written.insert(path.clone()) {
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入插件文件：{error}")))?;
+                zip.write_all(source.as_bytes())?;
+                settings_count += 1;
+            }
+        }
+        if let Some(raw) = store.setting("writing_skills")? {
+            if let Ok(skills) = serde_json::from_str::<Vec<Value>>(&raw) {
+                for skill in skills {
+                    let Some(name) = skill.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let id = skill.get("id").and_then(Value::as_str).unwrap_or(name);
+                    let name = unique_android_name(name, id, &mut used);
+                    let path = format!("files/skills/{name}.json");
+                    if written.insert(path.clone()) {
+                        zip.start_file(path, options).map_err(|error| {
+                            CoreError::Invalid(format!("无法写入 Skill 文件：{error}"))
+                        })?;
+                        zip.write_all(serde_json::to_string(&skill)?.as_bytes())?;
+                        settings_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if include_texts {
+        for doc in store.doc_list("memory")? {
+            let Some(text) = store.doc_get("memory", &doc.id)? else {
+                continue;
+            };
+            if serde_json::from_str::<Value>(&text).is_err() {
+                continue;
+            }
+            let id = unique_android_name(&doc.name, &doc.id, &mut used);
+            let path = format!("files/memory/{id}.json");
+            if written.insert(path.clone()) {
+                zip.start_file(path, options)
+                    .map_err(|error| CoreError::Invalid(format!("无法写入记忆文件：{error}")))?;
+                zip.write_all(text.as_bytes())?;
+                texts_count += 1;
+            }
+        }
+    }
+
+    Ok((settings_count, texts_count))
+}
+
+fn unique_android_name(name: &str, id: &str, used: &mut HashSet<String>) -> String {
+    let base = android_file_name(name);
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let suffix = android_file_name(id);
+    let candidate = format!("{base}-{suffix}");
+    if used.insert(candidate.clone()) {
+        return candidate;
+    }
+    let mut index = 2;
+    loop {
+        let candidate = format!("{base}-{suffix}-{index}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn android_file_name(value: &str) -> String {
+    let cleaned = value
+        .chars()
+        .map(|character| match character {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            other => other,
+        })
+        .collect::<String>();
+    if cleaned.trim().is_empty() {
+        "未命名".into()
+    } else {
+        cleaned.trim().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn portable_backup_is_android_readable_and_roundtrips() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"备份卡","first_mes":"你好","tags":["测试","备份"]}}))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "继续").unwrap();
+        store.commit_assistant(&chat.id, "回复", None).unwrap();
+        store
+            .doc_put("preset", "示例", "示例", "{\"prompts\":[]}")
+            .unwrap();
+        let archive = source.path().join("backup.zip");
+        export_backup(&store, archive.to_str().unwrap()).unwrap();
+
+        let file = File::open(&archive).unwrap();
+        let mut zip = ZipArchive::new(file).unwrap();
+        assert!(zip.by_name(MARKER).is_ok());
+        assert!(zip.by_name(DB_ENTRY).is_ok());
+        assert!(zip.by_name(SNAPSHOT).is_ok());
+        assert!(zip.by_name("files/gorp-desktop-docs.json").is_ok());
+        assert!(zip
+            .by_name(&format!("files/cards/{}/card.json", card.id))
+            .is_ok());
+        assert!(zip.by_name("files/presets/示例.json").is_ok());
+        drop(zip);
+
+        let portable = tempfile::tempdir().unwrap();
+        let file = File::open(&archive).unwrap();
+        let mut zip = ZipArchive::new(file).unwrap();
+        let mut database = zip.by_name(DB_ENTRY).unwrap();
+        let mut bytes = Vec::new();
+        database.read_to_end(&mut bytes).unwrap();
+        fs::write(portable.path().join("gorp.db"), bytes).unwrap();
+        let connection = rusqlite::Connection::open(portable.path().join("gorp.db")).unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        let hash: String = connection
+            .query_row(
+                "SELECT identity_hash FROM room_master_table WHERE id=42",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(hash, ROOM_HASH);
+        let tags: String = connection
+            .query_row("SELECT tags FROM cards WHERE id=?1", [&card.id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(tags, "测试,备份");
+
+        let target = tempfile::tempdir().unwrap();
+        let restored = Store::open(target.path()).unwrap();
+        restore_backup(&restored, archive.to_str().unwrap()).unwrap();
+        assert_eq!(restored.list_cards().unwrap().len(), 1);
+        assert_eq!(restored.all_messages(&chat.id).unwrap().len(), 3);
+        assert!(target
+            .path()
+            .join("cards")
+            .join(&card.id)
+            .join("card.json")
+            .is_file());
+        assert!(restored.doc_get("preset", "示例").unwrap().is_some());
+    }
+
+    #[test]
+    fn restores_android_export_without_desktop_snapshot() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"安卓卡","first_mes":"开始","tags":["a","b"]}}))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "你好").unwrap();
+        for (dir, name, body) in [
+            ("presets", "安卓预设", r#"{"prompts":[]}"#),
+            ("sheets", "安卓表格", "[]"),
+            (
+                "memory",
+                &chat.id,
+                r#"{"summaries":[],"tables":[],"options":null,"script":[]}"#,
+            ),
+            (
+                "skills",
+                "安卓写法",
+                r#"{"name":"安卓写法","description":"","body":"正文"}"#,
+            ),
+            (
+                "plugins",
+                "安卓插件",
+                "/*@gorp {\"id\":\"android\",\"name\":\"安卓插件\"} */\n0;",
+            ),
+        ] {
+            let path = source.path().join(dir);
+            fs::create_dir_all(&path).unwrap();
+            let extension = if dir == "plugins" { "js" } else { "json" };
+            fs::write(path.join(format!("{name}.{extension}")), body).unwrap();
+        }
+        let snapshot = store.snapshot_json().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let portable = build_portable_db(&snapshot, work.path()).unwrap();
+        let archive = source.path().join("android.zip");
+        let file = File::create(&archive).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file(MARKER, options).unwrap();
+        zip.write_all(b"{\"version\":1}").unwrap();
+        let mut database = File::open(portable).unwrap();
+        zip.start_file(DB_ENTRY, options).unwrap();
+        std::io::copy(&mut database, &mut zip).unwrap();
+        add_files(
+            source.path(),
+            source.path(),
+            &mut zip,
+            options,
+            &mut HashSet::new(),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let restored = Store::open(target.path()).unwrap();
+        restore_backup(&restored, archive.to_str().unwrap()).unwrap();
+        let cards = restored.list_cards().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].tags, vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(restored.all_messages(&chat.id).unwrap().len(), 2);
+        assert!(restored.doc_get("preset", "安卓预设").unwrap().is_some());
+        assert!(restored.doc_get("sheet", "安卓表格").unwrap().is_some());
+        assert!(restored.doc_get("memory", &chat.id).unwrap().is_some());
+        assert!(restored.doc_get("plugin", "安卓插件").unwrap().is_some());
+        assert!(restored
+            .setting("writing_skills")
+            .unwrap()
+            .unwrap_or_default()
+            .contains("安卓写法"));
+    }
+
+    #[test]
+    fn duplicate_document_names_get_unique_android_files() {
+        let mut used = HashSet::new();
+        assert_eq!(unique_android_name("izumi", "a", &mut used), "izumi");
+        assert_eq!(unique_android_name("izumi", "b", &mut used), "izumi-b");
+        assert_eq!(unique_android_name("izumi", "b", &mut used), "izumi-b-2");
+    }
+
+    #[test]
+    fn corrupt_backup_leaves_original_data_readable() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"原卡","first_mes":"你好"}}))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "继续").unwrap();
+        store.commit_assistant(&chat.id, "原回复", None).unwrap();
+
+        let broken = source.path().join("broken.zip");
+        fs::write(&broken, b"not a zip archive").unwrap();
+        let result = restore_backup(&store, broken.to_str().unwrap());
+        assert!(result.is_err(), "损坏压缩包必须返回错误");
+
+        // 原卡片、消息、卡文件都还在，没有被删空。
+        assert_eq!(store.list_cards().unwrap().len(), 1);
+        assert_eq!(store.all_messages(&chat.id).unwrap().len(), 3);
+        assert!(source
+            .path()
+            .join("cards")
+            .join(&card.id)
+            .join("card.json")
+            .is_file());
+    }
+
+    #[test]
+    fn rollback_restores_cards_and_database_after_failure() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let card = store
+            .import_card(
+                json!({"spec":"chara_card_v2","data":{"name":"回滚卡","first_mes":"开场"}}),
+            )
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "继续").unwrap();
+        store.commit_assistant(&chat.id, "回复", None).unwrap();
+        store
+            .doc_put("preset", "保留", "保留", "{\"prompts\":[]}")
+            .unwrap();
+
+        let rollback = source.path().join("rollback").join("1700000000000");
+        fs::create_dir_all(&rollback).unwrap();
+        store.move_live_to_rollback(&rollback).unwrap();
+        // 模拟安装中途失败：线上 cards 目录已被挪走，新库是空的。
+        assert!(!source.path().join("cards").exists());
+
+        store.restore_from_rollback(&rollback).unwrap();
+        assert_eq!(store.list_cards().unwrap().len(), 1);
+        assert_eq!(store.all_messages(&chat.id).unwrap().len(), 3);
+        assert!(store.doc_get("preset", "保留").unwrap().is_some());
+        assert!(source
+            .path()
+            .join("cards")
+            .join(&card.id)
+            .join("card.json")
+            .is_file());
+    }
+
+    #[test]
+    fn malformed_snapshot_archive_does_not_touch_live_data() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"旧卡"}}))
+            .unwrap();
+
+        // 合法 zip，但既没有桌面快照也没有 Android 库文件。
+        let archive = source.path().join("empty.zip");
+        let file = File::create(&archive).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("files/readme.txt", options).unwrap();
+        writer.write_all(b"hi").unwrap();
+        writer.finish().unwrap();
+
+        assert!(restore_backup(&store, archive.to_str().unwrap()).is_err());
+        assert_eq!(store.list_cards().unwrap().len(), 1);
+        assert_eq!(store.list_cards().unwrap()[0].id, card.id);
+    }
+
+    fn sample_profile() -> crate::model::ModelProfile {
+        crate::model::ModelProfile {
+            id: "prof-1".into(),
+            name: "测试模型".into(),
+            kind: "openai".into(),
+            endpoint: "https://example.test/v1".into(),
+            model: "gorp-m1".into(),
+            temperature: 0.7,
+            max_tokens: 4096,
+            updated_at: 0,
+            service_id: "prof-1".into(),
+            service_name: "测试模型".into(),
+            size: "1024x1024".into(),
+            style: String::new(),
+            voice: String::new(),
+        }
+    }
+
+    fn seed_selective_data(
+        store: &Store,
+        root: &Path,
+    ) -> (crate::model::CardSummary, crate::model::ChatSummary) {
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"勾选卡","first_mes":"开场","tags":["a"]}}))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "玩家说").unwrap();
+        store.commit_assistant(&chat.id, "角色回", None).unwrap();
+        store
+            .doc_put("preset", "预设一", "预设一", r#"{"prompts":[]}"#)
+            .unwrap();
+        store
+            .doc_put(
+                "memory",
+                &chat.id,
+                "纪要",
+                r#"{"summaries":[],"tables":[],"options":null,"script":[]}"#,
+            )
+            .unwrap();
+        let illus_dir = root.join("illustrations").join(&chat.id);
+        fs::create_dir_all(&illus_dir).unwrap();
+        fs::write(illus_dir.join("index.json"), "[]").unwrap();
+        fs::create_dir_all(root.join("images")).unwrap();
+        fs::write(root.join("images").join("img1.png"), b"\x89PNG fake").unwrap();
+        store.save_profile(&sample_profile()).unwrap();
+        (card, chat)
+    }
+
+    fn zip_entry_names(archive: &Path) -> Vec<String> {
+        let file = File::open(archive).unwrap();
+        let mut zip = ZipArchive::new(file).unwrap();
+        (0..zip.len())
+            .filter_map(|index| {
+                zip.by_index(index)
+                    .ok()
+                    .map(|entry| entry.name().to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn export_selected_only_includes_checked() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let (_card, chat) = seed_selective_data(&store, source.path());
+
+        let selection = ExportSelection {
+            settings: false,
+            texts: true,
+            illustrations: false,
+            api: false,
+            cards: false,
+        };
+        let archive = source.path().join("texts.zip");
+        let report = export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &selection,
+            &archive,
+        )
+        .unwrap();
+
+        let names = zip_entry_names(&archive);
+        assert!(
+            names.iter().all(|name| !name.starts_with("files/cards/")),
+            "未勾选项不应出现在包内"
+        );
+        assert!(names.iter().all(|name| !name.starts_with("files/setups/")));
+        assert!(names
+            .iter()
+            .all(|name| !name.starts_with("files/illustrations/")));
+        assert!(names.iter().all(|name| !name.starts_with("files/images/")));
+        assert!(names.iter().all(|name| !name.starts_with("files/presets/")));
+        assert!(names.iter().any(|name| name.starts_with("files/memory/")));
+        assert!(names.iter().any(|name| name.as_str() == DB_ENTRY));
+
+        assert!(report.texts.selected);
+        assert!(!report.cards.selected);
+        assert!(!report.illustrations.selected);
+        assert!(!report.api.selected);
+        assert!(!report.settings.selected);
+        assert_eq!(report.entries, names.len());
+        assert!(report.bytes > 0);
+        // 文本分类条目数与包内 memory 文件一致。
+        assert_eq!(
+            report.texts.entries,
+            names
+                .iter()
+                .filter(|name| name.starts_with("files/memory/"))
+                .count()
+        );
+        assert!(!chat.id.is_empty());
+    }
+
+    #[test]
+    fn export_selected_all_sections() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        let (card, chat) = seed_selective_data(&store, source.path());
+
+        let selection = ExportSelection {
+            settings: true,
+            texts: true,
+            illustrations: true,
+            api: true,
+            cards: true,
+        };
+        let archive = source.path().join("all.zip");
+        let report = export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &selection,
+            &archive,
+        )
+        .unwrap();
+
+        let names = zip_entry_names(&archive);
+        assert!(names
+            .iter()
+            .any(|name| name == &format!("files/cards/{}/card.json", card.id)));
+        assert!(names
+            .iter()
+            .any(|name| name.starts_with("files/illustrations/")));
+        assert!(names.iter().any(|name| name.starts_with("files/images/")));
+        assert!(names.iter().any(|name| name.starts_with("files/presets/")));
+        assert!(names.iter().any(|name| name.starts_with("files/memory/")));
+
+        let file = File::open(&archive).unwrap();
+        let mut zip = ZipArchive::new(file).unwrap();
+        let extras = read_entry(&mut zip, &format!("files/{EXTRAS}")).unwrap();
+        let profiles = extras.get("profiles").and_then(Value::as_array).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0]["id"], "prof-1");
+
+        assert!(report.cards.entries > 0);
+        assert!(report.illustrations.entries > 0);
+        assert!(report.settings.entries > 0);
+        assert!(report.texts.entries > 0);
+        assert_eq!(report.api.entries, 1);
+        assert_eq!(report.entries, names.len());
+        assert!(!chat.id.is_empty());
+    }
+
+    #[test]
+    fn api_section_has_no_plaintext_key() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        seed_selective_data(&store, source.path());
+        let fake_key = "sk-fake-secret-9f8e7d6c5b4a";
+        let fake_token = "tok-abcdef-123456";
+        store.set_setting("api_key", Some(fake_key)).unwrap();
+        store
+            .set_setting("service_secret", Some(fake_token))
+            .unwrap();
+
+        let selection = ExportSelection {
+            settings: false,
+            texts: false,
+            illustrations: false,
+            api: true,
+            cards: false,
+        };
+        let archive = source.path().join("api.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &selection,
+            &archive,
+        )
+        .unwrap();
+
+        let file = File::open(&archive).unwrap();
+        let mut zip = ZipArchive::new(file).unwrap();
+        for index in 0..zip.len() {
+            let mut entry = zip.by_index(index).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(fake_key), "明文 Key 不得进入导出包");
+            assert!(!text.contains(fake_token), "明文 Token 不得进入导出包");
+            assert!(!text.contains("apiKey"), "API 配置不应带 Key 字段");
+        }
+
+        let extras = read_entry(&mut zip, &format!("files/{EXTRAS}")).unwrap();
+        let profiles = extras.get("profiles").and_then(Value::as_array).unwrap();
+        assert_eq!(profiles.len(), 1);
+        let profile = &profiles[0];
+        assert!(profile.get("apiKey").is_none());
+        assert!(profile.get("key").is_none());
+        assert_eq!(profile["model"], "gorp-m1");
+    }
+
+    #[test]
+    fn export_selected_empty_selection_is_error_or_empty_zip() {
+        let source = tempfile::tempdir().unwrap();
+        let store = Store::open(source.path()).unwrap();
+        seed_selective_data(&store, source.path());
+
+        let selection = ExportSelection::default();
+        let archive = source.path().join("empty.zip");
+        let result = export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &selection,
+            &archive,
+        );
+        // 行为选定：什么都不勾直接报错，不产出空包。
+        assert!(result.is_err());
+        assert!(!archive.exists());
+    }
+}

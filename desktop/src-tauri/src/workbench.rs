@@ -1,0 +1,1480 @@
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gorp_core::llm::stream_model;
+use gorp_core::model::{CharacterCard, ModelConfig, PromptMessage};
+use gorp_core::sheets::Sheet;
+use gorp_core::CoreError;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::State;
+use tokio_util::sync::CancellationToken;
+
+use crate::commands::read_secret;
+use crate::features;
+use crate::AppState;
+
+pub const PROFILE_KIND: &str = "card_profile";
+
+/// 单步最大尝试次数（首次 + 重试 1 次，共 2 次）。
+pub const STEP_MAX_ATTEMPTS: u8 = 2;
+/// 模型可在程序固定清单之外追加的验收项上限。
+pub const MAX_APPENDED_ACCEPT: usize = 8;
+
+// ---- 工作台步骤 id（顺序对齐用户验收：盘点 → 读卡分析 → 记录表+阶段 → 世界书 → 正则+预设+开场白 → 验收修正 → 保存）----
+pub const STEP_INVENTORY: &str = "inventory";
+pub const STEP_READ_ANALYZE: &str = "read_analyze";
+pub const STEP_SHEETS_GUIDE: &str = "sheets_guide";
+pub const STEP_BOOK: &str = "book";
+pub const STEP_REGEX_OPENING: &str = "regex_opening";
+pub const STEP_REVIEW_FIX: &str = "review_fix";
+pub const STEP_SAVE: &str = "save";
+
+/// 初始化流水线的步骤顺序（保存步由前端落盘按钮触发，这里只登记顺序）。
+pub fn step_order() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (STEP_INVENTORY, "盘点"),
+        (STEP_READ_ANALYZE, "读卡分析"),
+        (STEP_SHEETS_GUIDE, "记录表+阶段"),
+        (STEP_BOOK, "世界书"),
+        (STEP_REGEX_OPENING, "正则+预设+开场白"),
+        (STEP_REVIEW_FIX, "验收修正"),
+        (STEP_SAVE, "保存"),
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Guidance {
+    pub plan: String,
+    pub write: String,
+    pub update: String,
+    pub summary: String,
+}
+
+/// 程序内置的固定验收项：代码给出，不依赖模型发挥。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptItem {
+    pub id: String,
+    pub title: String,
+    pub check: String,
+    pub required: bool,
+}
+
+/// 被拒绝的模型追加项：条目原文 + 拒绝原因。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectedItem {
+    pub item: String,
+    pub reason: String,
+}
+
+/// 一条验收结论。source：fixed=程序固定项 / added=模型追加项 / rejected=被拒项。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewItem {
+    pub item: String,
+    pub pass: bool,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default = "default_source")]
+    pub source: String,
+    #[serde(default)]
+    pub id: String,
+}
+
+fn default_source() -> String {
+    "fixed".to_owned()
+}
+
+/// 单步状态：running / success / degraded / failed。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StepStatus {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub attempts: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardProfile {
+    pub analysis: String,
+    pub contract: Value,
+    pub guidance: Guidance,
+    pub sheets: Option<Vec<Sheet>>,
+    pub regex: Value,
+    pub book: Value,
+    pub openings: HashMap<String, String>,
+    pub review: Vec<ReviewItem>,
+    pub model: String,
+    pub updated_at: i64,
+    pub customs: Vec<String>,
+    #[serde(default)]
+    pub accept_added: Vec<String>,
+    #[serde(default)]
+    pub accept_rejected: Vec<RejectedItem>,
+    #[serde(default)]
+    pub step_statuses: Vec<StepStatus>,
+}
+
+impl Default for CardProfile {
+    fn default() -> Self {
+        Self {
+            analysis: String::new(),
+            contract: json!({ "goal": "", "keep": [], "accept": [] }),
+            guidance: Guidance::default(),
+            sheets: None,
+            regex: Value::Null,
+            book: Value::Null,
+            openings: HashMap::new(),
+            review: Vec::new(),
+            model: String::new(),
+            updated_at: 0,
+            customs: Vec::new(),
+            accept_added: Vec::new(),
+            accept_rejected: Vec::new(),
+            step_statuses: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchResult {
+    pub profile: CardProfile,
+    pub step: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventory {
+    pub kind: String,
+    pub facts: Vec<String>,
+    pub markers: Vec<String>,
+    pub entries: usize,
+    pub openings: usize,
+    pub regex: usize,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+pub fn load_profile(store: &gorp_core::Store, card_id: &str) -> Result<CardProfile, String> {
+    let text = store
+        .doc_get(PROFILE_KIND, card_id)
+        .map_err(|error| error.to_string())?;
+    Ok(text
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<CardProfile>(text).ok())
+        .unwrap_or_default())
+}
+
+fn save_profile(
+    store: &gorp_core::Store,
+    card_id: &str,
+    profile: &CardProfile,
+) -> Result<(), String> {
+    store
+        .doc_put(
+            PROFILE_KIND,
+            card_id,
+            card_id,
+            &serde_json::to_string(profile).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn workbench_profile(
+    card_id: String,
+    state: State<'_, AppState>,
+) -> Result<CardProfile, String> {
+    load_profile(&state.store, &card_id)
+}
+
+#[tauri::command]
+pub fn workbench_save(
+    card_id: String,
+    profile: CardProfile,
+    state: State<'_, AppState>,
+) -> Result<CardProfile, String> {
+    let mut profile = profile;
+    profile.updated_at = now();
+    set_status(&mut profile, STEP_SAVE, "保存", "success", None, 1);
+    save_profile(&state.store, &card_id, &profile)?;
+    Ok(profile)
+}
+
+fn inventory(card: &CharacterCard) -> Inventory {
+    let mut facts = Vec::new();
+    facts.push(format!("角色：{}", card.name));
+    if !card.creator.trim().is_empty() {
+        facts.push(format!("作者：{}", card.creator));
+    }
+    for (label, value) in [
+        ("描述", &card.description),
+        ("性格", &card.personality),
+        ("场景", &card.scenario),
+        ("示例对话", &card.mes_example),
+    ] {
+        if !value.trim().is_empty() {
+            facts.push(format!("{label}：{} 字", value.chars().count()));
+        }
+    }
+    let mut markers = Vec::new();
+    for token in [
+        "UpdateVariable",
+        "initvar",
+        "StatusPlaceHolderImpl",
+        "<status",
+        "<options",
+        "<think",
+        "<plan",
+        "<recap",
+        "<imgthink",
+        "image###",
+        "<tableEdit",
+    ] {
+        if card.raw.to_string().contains(token) {
+            markers.push(token.trim_start_matches('<').to_string());
+        }
+    }
+    let kind = if card
+        .tags
+        .iter()
+        .any(|tag| tag.to_lowercase().contains("character"))
+    {
+        "角色卡"
+    } else if card
+        .book
+        .as_ref()
+        .map(|book| !book.entries.is_empty())
+        .unwrap_or(false)
+    {
+        "世界书角色卡"
+    } else {
+        "普通角色卡"
+    };
+    Inventory {
+        kind: kind.into(),
+        facts,
+        markers,
+        entries: card
+            .book
+            .as_ref()
+            .map(|book| book.entries.len())
+            .unwrap_or(0),
+        openings: card.alternate_greetings.len() + usize::from(!card.first_mes.trim().is_empty()),
+        regex: card
+            .extensions
+            .get("regex_scripts")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0),
+    }
+}
+
+#[tauri::command]
+pub fn workbench_inventory(
+    card_id: String,
+    state: State<'_, AppState>,
+) -> Result<Inventory, String> {
+    let card = state
+        .store
+        .read_card(&card_id)
+        .map_err(|error| error.to_string())?;
+    Ok(inventory(&card))
+}
+
+fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("【角色卡：{}】\n", card.name));
+    for (label, value) in [
+        ("描述", &card.description),
+        ("性格", &card.personality),
+        ("场景", &card.scenario),
+        ("示例对话", &card.mes_example),
+        ("系统提示", &card.system_prompt),
+        ("历史后指令", &card.post_history_instructions),
+        ("作者备注", &card.creator_notes),
+    ] {
+        if !value.trim().is_empty() {
+            out.push_str(&format!("\n## {label}\n{}\n", value.trim()));
+        }
+    }
+    if !card.first_mes.trim().is_empty() {
+        out.push_str("\n## 开场白\n");
+        out.push_str(&card.first_mes);
+        out.push('\n');
+    }
+    for (index, greeting) in card.alternate_greetings.iter().enumerate() {
+        if !greeting.trim().is_empty() {
+            out.push_str(&format!("\n## 备选开场 {}\n{}\n", index + 1, greeting));
+        }
+    }
+    if let Some(book) = card.book.as_ref().filter(|book| !book.entries.is_empty()) {
+        out.push_str("\n【世界书】\n");
+        for (index, entry) in book.entries.iter().enumerate() {
+            out.push_str(&format!(
+                "\n### {}「{}」关键词：{}\n{}\n",
+                index,
+                if entry.comment.trim().is_empty() {
+                    entry.content.chars().take(20).collect::<String>()
+                } else {
+                    entry.comment.clone()
+                },
+                entry.keys.join("、"),
+                entry.content.trim()
+            ));
+        }
+    }
+    if !sheets.is_empty() {
+        out.push_str("\n【当前记录表模板】\n");
+        for sheet in sheets {
+            out.push_str(&format!(
+                "\n### {}\n{}\n规则：{}\n",
+                sheet.name, sheet.ddl, sheet.note
+            ));
+        }
+    }
+    out
+}
+
+async fn call_model(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    system: &str,
+    user: &str,
+    max_tokens: i64,
+) -> Result<String, String> {
+    let profile = state
+        .store
+        .profile(profile_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "请选择工作台模型".to_owned())?;
+    let config = ModelConfig {
+        kind: profile.kind,
+        endpoint: profile.endpoint,
+        model: profile.model,
+        api_key: read_secret(&profile.id)?,
+        temperature: 0.35,
+        max_tokens,
+    };
+    let messages = vec![
+        PromptMessage::system(system.to_owned()),
+        PromptMessage::user(user.to_owned()),
+    ];
+    stream_model(&config, &messages, CancellationToken::new(), |_| {})
+        .await
+        .map_err(|error| match error {
+            CoreError::Cancelled => "工作台已取消".to_owned(),
+            other => other.to_string(),
+        })
+}
+
+fn parse_json_reply(reply: &str) -> Value {
+    let start = reply.find('{');
+    let end = reply.rfind('}');
+    if let (Some(start), Some(end)) = (start, end) {
+        if end > start {
+            if let Ok(value) = serde_json::from_str::<Value>(&reply[start..=end]) {
+                return value;
+            }
+        }
+    }
+    json!({ "text": reply.trim() })
+}
+
+fn parse_json_array(reply: &str) -> Result<Vec<Value>, String> {
+    let start = reply.find('[');
+    let end = reply.rfind(']');
+    let slice = start
+        .zip(end)
+        .filter(|(start, end)| end > start)
+        .map(|(start, end)| &reply[start..=end]);
+    match slice {
+        Some(slice) => serde_json::from_str::<Vec<Value>>(slice)
+            .map_err(|error| format!("JSON 数组解析失败：{error}")),
+        None => Err("没有找到 JSON 数组".to_owned()),
+    }
+}
+
+fn guidance_from_value(value: &Value) -> Guidance {
+    Guidance {
+        plan: value
+            .get("plan")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        write: value
+            .get("write")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        update: value
+            .get("update")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        summary: value
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    }
+}
+
+const BENCH: &str = "你是 GoRP 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。";
+
+// ---- 固定验收清单（程序内置，模型不可增删）----
+
+/// 统一标签之外的旧写法别名（对齐 Kotlin Tags.kt 别名表，长名在前）。
+const OLD_TAG_NAMES: [&str; 12] = [
+    "main_text",
+    "maintext",
+    "choices",
+    "act_options",
+    "status_bar",
+    "current_event",
+    "game",
+    "story",
+    "choice",
+    "actions",
+    "statusbar",
+    "summarization",
+];
+
+fn has_old_tag(text: &str, name: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut needle = String::from('<');
+    needle.push_str(name);
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find(&needle) {
+        let idx = from + pos + needle.len();
+        match lower.as_bytes().get(idx).copied() {
+            Some(b) if b == b' ' || b == b'/' || b == b'>' || b == b'\n' => return true,
+            _ => {}
+        }
+        from = idx;
+    }
+    false
+}
+
+fn leftover_old_tags(text: &str) -> Vec<String> {
+    OLD_TAG_NAMES
+        .iter()
+        .copied()
+        .filter(|name| has_old_tag(text, name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 程序内置固定验收清单：结构化数据，由代码给出，模型不能删除或替换。
+pub fn fixed_accept_items() -> Vec<AcceptItem> {
+    vec![
+        AcceptItem {
+            id: "f_stage_complete".into(),
+            title: "阶段要求齐全".into(),
+            check: "构思、正文、填表、总结四段阶段要求都非空".into(),
+            required: true,
+        },
+        AcceptItem {
+            id: "f_sheet_rules".into(),
+            title: "每张表有填表规则".into(),
+            check: "每张记录表的 note（填表规则）非空".into(),
+            required: true,
+        },
+        AcceptItem {
+            id: "f_sheet_index".into(),
+            title: "索引列都在表里".into(),
+            check: "记录表 index 里的列名都能在本表列中找到".into(),
+            required: true,
+        },
+        AcceptItem {
+            id: "f_content_tag".into(),
+            title: "正文要求写明 <content>".into(),
+            check: "正文阶段要求里写明正文包在 <content>…</content> 里".into(),
+            required: true,
+        },
+        AcceptItem {
+            id: "f_unified_tags".into(),
+            title: "阶段要求和世界书用统一标签".into(),
+            check: "阶段要求与世界书改动里没有 <game>/<choice> 等旧标签残留".into(),
+            required: true,
+        },
+        AcceptItem {
+            id: "f_opening_tags".into(),
+            title: "开场白没有旧标签".into(),
+            check: "改写后的开场白里没有旧标签残留".into(),
+            required: false,
+        },
+    ]
+}
+
+/// 程序检查：对照固定清单逐项判定，输出带 source=fixed 的验收结论。
+pub fn evaluate_fixed(profile: &CardProfile) -> Vec<ReviewItem> {
+    let mut out = Vec::new();
+    let g = &profile.guidance;
+
+    let blank: Vec<&str> = [
+        ("构思", g.plan.as_str()),
+        ("正文", g.write.as_str()),
+        ("填表", g.update.as_str()),
+        ("总结", g.summary.as_str()),
+    ]
+    .iter()
+    .filter(|(_, value)| value.trim().is_empty())
+    .map(|(label, _)| *label)
+    .collect();
+    out.push(ReviewItem {
+        id: "f_stage_complete".into(),
+        item: "阶段要求齐全".into(),
+        pass: blank.is_empty(),
+        note: if blank.is_empty() {
+            String::new()
+        } else {
+            format!("缺：{}", blank.join("、"))
+        },
+        source: "fixed".into(),
+    });
+
+    match &profile.sheets {
+        Some(sheets) if !sheets.is_empty() => {
+            let no_note: Vec<&str> = sheets
+                .iter()
+                .filter(|sheet| sheet.note.trim().is_empty())
+                .map(|sheet| sheet.name.as_str())
+                .collect();
+            out.push(ReviewItem {
+                id: "f_sheet_rules".into(),
+                item: "每张表有填表规则".into(),
+                pass: no_note.is_empty(),
+                note: if no_note.is_empty() {
+                    String::new()
+                } else {
+                    format!("缺：{}", no_note.join("、"))
+                },
+                source: "fixed".into(),
+            });
+
+            let mut bad_index: Vec<String> = Vec::new();
+            for sheet in sheets {
+                if let Some(schema) = &sheet.schema {
+                    let labels: std::collections::HashSet<&str> = schema
+                        .columns
+                        .iter()
+                        .map(|column| column.label.as_str())
+                        .collect();
+                    for index in &sheet.index {
+                        if !labels.contains(index.as_str()) {
+                            bad_index.push(format!("{}.{}", sheet.name, index));
+                        }
+                    }
+                }
+            }
+            out.push(ReviewItem {
+                id: "f_sheet_index".into(),
+                item: "索引列都在表里".into(),
+                pass: bad_index.is_empty(),
+                note: bad_index.join("、"),
+                source: "fixed".into(),
+            });
+        }
+        _ => out.push(ReviewItem {
+            id: "f_sheet_rules".into(),
+            item: "每张表有填表规则".into(),
+            pass: true,
+            note: "沿用模板，未生成新表".into(),
+            source: "fixed".into(),
+        }),
+    }
+
+    out.push(ReviewItem {
+        id: "f_content_tag".into(),
+        item: "正文要求写明 <content>".into(),
+        pass: g.write.contains("<content>"),
+        note: if g.write.contains("<content>") {
+            String::new()
+        } else {
+            "缺：<content>".into()
+        },
+        source: "fixed".into(),
+    });
+
+    let mut texts: Vec<&str> = vec![&g.plan, &g.write, &g.update, &g.summary];
+    if let Some(entries) = profile.book.as_array() {
+        for entry in entries {
+            if let Some(content) = entry.get("content").and_then(Value::as_str) {
+                texts.push(content);
+            }
+        }
+    }
+    let left = leftover_old_tags(&texts.join("\n"));
+    out.push(ReviewItem {
+        id: "f_unified_tags".into(),
+        item: "阶段要求和世界书用统一标签".into(),
+        pass: left.is_empty(),
+        note: if left.is_empty() {
+            String::new()
+        } else {
+            format!("还有旧标签：{}", left.join(" "))
+        },
+        source: "fixed".into(),
+    });
+
+    let opening_text = profile
+        .openings
+        .values()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let left_open = leftover_old_tags(&opening_text);
+    out.push(ReviewItem {
+        id: "f_opening_tags".into(),
+        item: "开场白没有旧标签".into(),
+        pass: left_open.is_empty(),
+        note: if left_open.is_empty() {
+            String::new()
+        } else {
+            format!("还有旧标签：{}", left_open.join(" "))
+        },
+        source: "fixed".into(),
+    });
+
+    out
+}
+
+// ---- 模型追加验收项的校验与拒绝 ----
+
+const OUT_OF_SCOPE_PRESET: &str = "聊天预设";
+const OUT_OF_SCOPE_OPENING_STORY: [&str; 4] = ["初遇剧情", "新增剧情", "改写剧情", "开场白剧情"];
+const OUT_OF_SCOPE_VARIABLE: [&str; 3] = ["变量结构", "新增变量", "MVU 结构"];
+const OUT_OF_SCOPE_IMAGE: [&str; 4] = ["出图", "立绘", "画风", "插图"];
+
+/// 验收项允许落地的产出对象关键词；不含任一关键词的条目视为不可执行的模糊项。
+const CONCRETE_TARGETS: [&str; 20] = [
+    "阶段要求",
+    "构思",
+    "正文",
+    "填表",
+    "总结",
+    "记录表",
+    "表",
+    "世界书",
+    "条目",
+    "关键词",
+    "正则",
+    "标签",
+    "content",
+    "options",
+    "status",
+    "开场白",
+    "选项",
+    "状态栏",
+    "变量",
+    "列",
+];
+
+fn out_of_scope_reason(item: &str) -> Option<String> {
+    if item.contains(OUT_OF_SCOPE_PRESET) {
+        return Some("聊天预设文件（条目与预设正则）不在工作台产出范围".into());
+    }
+    if OUT_OF_SCOPE_OPENING_STORY
+        .iter()
+        .any(|keyword| item.contains(keyword))
+    {
+        return Some("开场白剧情文字与原卡内容不归本步改".into());
+    }
+    if OUT_OF_SCOPE_VARIABLE
+        .iter()
+        .any(|keyword| item.contains(keyword))
+    {
+        return Some("变量结构不在改造范围".into());
+    }
+    if OUT_OF_SCOPE_IMAGE
+        .iter()
+        .any(|keyword| item.contains(keyword))
+    {
+        return Some("出图不在工作台产出范围".into());
+    }
+    None
+}
+
+fn has_concrete_target(item: &str) -> bool {
+    CONCRETE_TARGETS
+        .iter()
+        .any(|keyword| item.contains(keyword))
+}
+
+pub struct AcceptVerdict {
+    pub accepted: Vec<String>,
+    pub rejected: Vec<RejectedItem>,
+}
+
+/// 校验模型提议的追加验收项：固定清单之外最多 8 条；模糊、超范围、重复项拒绝并记录原因。
+pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
+    let fixed_titles: Vec<String> = fixed_accept_items()
+        .iter()
+        .map(|item| item.title.clone())
+        .collect();
+    let mut accepted = Vec::new();
+    let mut rejected = Vec::new();
+
+    for raw in proposed {
+        let item = raw.trim().to_owned();
+        if item.is_empty() {
+            rejected.push(RejectedItem {
+                item: raw.trim().to_owned(),
+                reason: "验收项为空".into(),
+            });
+            continue;
+        }
+        if accepted.len() >= MAX_APPENDED_ACCEPT {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: format!("追加数量超过上限 {} 条", MAX_APPENDED_ACCEPT),
+            });
+            continue;
+        }
+        if fixed_titles.iter().any(|title| title == &item) {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: "与程序固定项重复".into(),
+            });
+            continue;
+        }
+        if item.chars().count() < 8 {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: "过于简短模糊，无法对照产出判断".into(),
+            });
+            continue;
+        }
+        if let Some(reason) = out_of_scope_reason(&item) {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason,
+            });
+            continue;
+        }
+        if !has_concrete_target(&item) {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: "缺少可落地的检查对象（阶段要求/记录表/世界书/正则/标签/开场白/选项/状态栏/变量列）".into(),
+            });
+            continue;
+        }
+        accepted.push(item);
+    }
+
+    AcceptVerdict { accepted, rejected }
+}
+
+fn set_status(
+    profile: &mut CardProfile,
+    id: &str,
+    label: &str,
+    state: &str,
+    reason: Option<String>,
+    attempts: u8,
+) {
+    if let Some(existing) = profile
+        .step_statuses
+        .iter_mut()
+        .find(|status| status.id == id)
+    {
+        existing.state = state.into();
+        existing.label = label.into();
+        existing.reason = reason;
+        existing.attempts = attempts;
+    } else {
+        profile.step_statuses.push(StepStatus {
+            id: id.into(),
+            label: label.into(),
+            state: state.into(),
+            reason,
+            attempts,
+        });
+    }
+}
+
+// ---- 各步骤模型调用 ----
+
+async fn step_read_analyze(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let prompt = format!(
+        "{context}{extra}\n\n请通读上面材料，先写结构分析，再定本卡契约。只输出 JSON：\n{{\"analysis\":\"2000 字以内结构分析：1.卡的类型与玩法；2.世界观与人物要点；3.输出格式约定（旧标签到统一标签的改写表）；4.变量系统要点；5.正则与显示；6.适合跟踪的状态；7.改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
+    );
+    let reply = call_model(state, profile_id, BENCH, &prompt, 2000).await?;
+    let value = parse_json_reply(&reply);
+    if value.get("text").is_some() {
+        return Err("模型未返回 JSON 结构".into());
+    }
+    let mut draft = profile.clone();
+    if let Some(analysis) = value.get("analysis").and_then(Value::as_str) {
+        draft.analysis = analysis.trim().to_owned();
+    }
+    let goal = value
+        .get("goal")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let keep = value
+        .get("keep")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default();
+    let proposed = value
+        .get("accept")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default();
+    let verdict = classify_accept_items(&proposed);
+    draft.accept_added = verdict.accepted;
+    draft.accept_rejected = verdict.rejected;
+    let mut accept = fixed_accept_items()
+        .iter()
+        .map(|item| item.title.clone())
+        .collect::<Vec<_>>();
+    accept.extend(draft.accept_added.iter().cloned());
+    draft.contract = json!({ "goal": goal, "keep": keep, "accept": accept });
+    *profile = draft;
+    Ok(reply)
+}
+
+async fn step_sheets_guide(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let prompt = format!(
+        "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么；write 正文要求（必须写明正文包在 <content>…</content> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
+        profile.analysis
+    );
+    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let value = parse_json_reply(&reply);
+    if value.get("text").is_some() {
+        return Err("模型未返回 JSON 结构".into());
+    }
+    let mut draft = profile.clone();
+    if let Some(items) = value.get("sheets").and_then(Value::as_array) {
+        let sheets: Vec<Sheet> = serde_json::from_value(Value::Array(items.clone()))
+            .map_err(|error| format!("记录表解析失败：{error}"))?;
+        draft.sheets = Some(sheets);
+    }
+    if let Some(guidance) = value.get("guidance") {
+        draft.guidance = guidance_from_value(guidance);
+    }
+    *profile = draft;
+    Ok(reply)
+}
+
+async fn step_book(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let prompt = format!(
+        "{context}{extra}\n\n根据结构分析检查这张卡的世界书是否合用，只改必须改的。世界书只管不变的知识：常驻条目每轮都发，关键词条目最近几轮提到才发；会变的状态交给变量或记录表，条目只留不变设定；关键词太宽（单字/常用词）或太窄都要调；条目里规定输出格式用了旧标签的改写成统一标签。没有要改的就输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]"
+    );
+    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let items = parse_json_array(&reply)?;
+    let mut draft = profile.clone();
+    draft.book = Value::Array(items);
+    *profile = draft;
+    Ok(reply)
+}
+
+async fn step_regex_opening(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    card: &CharacterCard,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let mut openings_hint = String::new();
+    if !card.first_mes.trim().is_empty() {
+        openings_hint.push_str(&format!("\n【primary】\n{}\n", card.first_mes));
+    }
+    for (index, greeting) in card.alternate_greetings.iter().enumerate() {
+        if !greeting.trim().is_empty() {
+            openings_hint.push_str(&format!("\n【alternate:{index}】\n{}\n", greeting));
+        }
+    }
+    let prompt = format!(
+        "{context}{extra}\n\n两部分一起产出：\n1) 正则：逐条判断 keep/edit/drop/add，findRegex 用 /…/flags；替换串里 {{变量名}} 直接取变量值；认旧标签的正则要新旧两种都认，不能整条 drop。聊天预设不归工作台改。\n2) 开场白：剧情事实一字不改、不增删、不换顺序，只把正文包进 <content>…</content>，选项包进 <options>…</options>；变量块、状态栏、HTML 和出图块放在 <content> 外面原样保留。\n只输出 JSON：{{\"regex\":[{{\"index\":0,\"action\":\"keep\",\"reason\":\"\"}},{{\"action\":\"add\",\"scriptName\":\"\",\"findRegex\":\"\",\"replaceString\":\"\",\"reason\":\"\"}}],\"openings\":{{\"primary\":\"全文\",\"alternate:0\":\"全文\"}}}}\n{openings_hint}"
+    );
+    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let value = parse_json_reply(&reply);
+    if value.get("text").is_some() {
+        return Err("模型未返回 JSON 结构".into());
+    }
+    let mut draft = profile.clone();
+    if let Some(regex) = value.get("regex") {
+        draft.regex = regex.clone();
+    }
+    if let Some(object) = value.get("openings").and_then(Value::as_object) {
+        for (key, item) in object {
+            if let Some(text) = item.as_str() {
+                if !text.trim().is_empty() {
+                    draft.openings.insert(key.clone(), text.trim().to_owned());
+                }
+            }
+        }
+    }
+    *profile = draft;
+    Ok(reply)
+}
+
+fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<ReviewItem> {
+    let fixed_titles: Vec<String> = fixed_accept_items()
+        .iter()
+        .map(|item| item.title.clone())
+        .collect();
+    let mut out = evaluate_fixed(profile);
+    for item in model_items {
+        let text = item
+            .get("item")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        let pass = item.get("pass").and_then(Value::as_bool).unwrap_or(false);
+        let note = item
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let source = if fixed_titles.iter().any(|title| title == &text) {
+            "fixed"
+        } else {
+            "added"
+        };
+        if source == "fixed" {
+            // 固定项以程序检查为准，模型备注并入 note。
+            if let Some(existing) = out.iter_mut().find(|review| review.item == text) {
+                if !note.is_empty() {
+                    existing.note = if existing.note.is_empty() {
+                        note
+                    } else {
+                        format!("{}；模型：{note}", existing.note)
+                    };
+                }
+                continue;
+            }
+        }
+        out.push(ReviewItem {
+            item: text,
+            pass,
+            note,
+            source: source.into(),
+            id: String::new(),
+        });
+    }
+    // 被拒项固定列在最后，带拒绝原因。
+    for rejected in &profile.accept_rejected {
+        out.push(ReviewItem {
+            item: rejected.item.clone(),
+            pass: false,
+            note: rejected.reason.clone(),
+            source: "rejected".into(),
+            id: String::new(),
+        });
+    }
+    out
+}
+
+async fn step_review_fix(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let mut draft = profile.clone();
+    let contract_accept: Vec<String> = draft
+        .contract
+        .get("accept")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            fixed_accept_items()
+                .iter()
+                .map(|item| item.title.clone())
+                .collect()
+        });
+    let contract_keep: Vec<String> = draft
+        .contract
+        .get("keep")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let review_prompt = format!(
+        "{context}{extra}\n\n你是独立的验收人，对这张卡的改造结果挑错。逐条对照下面的 {} 条验收项和 {} 条红线判断，没把握就判不通过，note 写依据或问题（一句话）。产出只有阶段要求、记录表、世界书改动、卡的正则和开场白标签；聊天预设、开场白剧情、变量结构、出图不在范围。\n只输出 JSON 数组：[{{\"item\":\"验收项原文\",\"pass\":true,\"note\":\"…\"}}]\n\n【验收项】\n{}\n\n【红线】\n{}\n\n【阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【记录表】\n{}\n\n【开场白】\n{}",
+        contract_accept.len(),
+        contract_keep.len(),
+        contract_accept.join("\n"),
+        contract_keep.join("\n"),
+        draft.guidance.plan,
+        draft.guidance.write,
+        draft.guidance.update,
+        draft.guidance.summary,
+        draft.sheets.as_ref().map(|sheets| sheets.iter().map(|sheet| format!("{}：{}", sheet.name, sheet.note)).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "沿用模板".into()),
+        draft.openings.keys().map(String::as_str).collect::<Vec<_>>().join("、")
+    );
+    let model_items: Vec<Value> =
+        match call_model(state, profile_id, BENCH, &review_prompt, 1600).await {
+            Ok(reply) => parse_json_array(&reply).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    draft.review = merge_model_review(&draft, &model_items);
+
+    // 一轮内部回修：未过项交给模型改文本类产出（阶段要求、开场白），改完重新程序检查；未减少未过项就回滚。
+    let failed: Vec<ReviewItem> = draft
+        .review
+        .iter()
+        .filter(|review| !review.pass && review.source != "rejected")
+        .cloned()
+        .collect();
+    if !failed.is_empty() {
+        let snapshot = draft.clone();
+        let fix_prompt = format!(
+            "改造结果验收没过。针对下面的未过项回修，只改和它们有关的地方，已经通过的不要动，红线不能碰。能改的只有阶段要求和开场白标签；开场白剧情、变量结构、原卡内容改不了。\n只输出 JSON，没改的部分不写：{{\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}},\"openings\":{{\"primary\":\"全文\"}}}}\n\n【未过项】\n{}",
+            failed.iter().map(|item| format!("- {}：{}", item.item, item.note)).collect::<Vec<_>>().join("\n")
+        );
+        if let Ok(reply) = call_model(state, profile_id, BENCH, &fix_prompt, 2000).await {
+            let patch = parse_json_reply(&reply);
+            if let Some(guidance) = patch.get("guidance") {
+                draft.guidance = guidance_from_value(guidance);
+            }
+            if let Some(openings) = patch.get("openings").and_then(Value::as_object) {
+                for (key, item) in openings {
+                    if let Some(text) = item.as_str() {
+                        if !text.trim().is_empty() {
+                            draft.openings.insert(key.clone(), text.trim().to_owned());
+                        }
+                    }
+                }
+            }
+            let after = evaluate_fixed(&draft);
+            let before_fails = failed.len();
+            let after_fails = after.iter().filter(|review| !review.pass).count();
+            if after_fails < before_fails {
+                draft.review = merge_model_review(&draft, &model_items);
+            } else {
+                draft = snapshot;
+            }
+        }
+    }
+
+    *profile = draft;
+    Ok("验收修正完成".into())
+}
+
+async fn step_custom(
+    state: &State<'_, AppState>,
+    profile_id: &str,
+    context: &str,
+    extra: &str,
+    profile: &mut CardProfile,
+) -> Result<String, String> {
+    let prompt = format!(
+        "角色卡材料：\n{context}\n\n当前改造结果：\n{}\n\n用户的改造要求：\n{}\n\n请只输出 JSON，包含需要替换的字段：{{\"analysis\":\"…\",\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"change\":\"改了什么\"}}。不需要改的字段可以省略。",
+        serde_json::to_string_pretty(&profile).unwrap_or_default(),
+        extra.trim_start_matches("\n\n【用户要求】\n")
+    );
+    let reply = call_model(state, profile_id, BENCH, &prompt, 1600).await?;
+    let value = parse_json_reply(&reply);
+    if let Some(analysis) = value.get("analysis").and_then(Value::as_str) {
+        profile.analysis = analysis.trim().to_owned();
+    }
+    if let Some(plan) = value.get("plan").and_then(Value::as_str) {
+        profile.guidance.plan = plan.trim().to_owned();
+    }
+    if let Some(write) = value.get("write").and_then(Value::as_str) {
+        profile.guidance.write = write.trim().to_owned();
+    }
+    if let Some(update) = value.get("update").and_then(Value::as_str) {
+        profile.guidance.update = update.trim().to_owned();
+    }
+    if let Some(summary) = value.get("summary").and_then(Value::as_str) {
+        profile.guidance.summary = summary.trim().to_owned();
+    }
+    profile.customs.push(format!(
+        "{} · {}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M"),
+        value
+            .get("change")
+            .and_then(Value::as_str)
+            .unwrap_or("改造")
+    ));
+    Ok(reply)
+}
+
+async fn exec_step(
+    state: &State<'_, AppState>,
+    profile: &mut CardProfile,
+    profile_id: &str,
+    card: &CharacterCard,
+    context: &str,
+    extra: &str,
+    step: &str,
+) -> Result<String, String> {
+    match step {
+        STEP_READ_ANALYZE => step_read_analyze(state, profile_id, context, extra, profile).await,
+        STEP_SHEETS_GUIDE => step_sheets_guide(state, profile_id, context, extra, profile).await,
+        STEP_BOOK => step_book(state, profile_id, context, extra, profile).await,
+        STEP_REGEX_OPENING => {
+            step_regex_opening(state, profile_id, card, context, extra, profile).await
+        }
+        STEP_REVIEW_FIX => step_review_fix(state, profile_id, context, extra, profile).await,
+        "custom" => step_custom(state, profile_id, context, extra, profile).await,
+        _ => Err(format!("未知工作台步骤：{step}")),
+    }
+}
+
+/// 单步执行：最多 [STEP_MAX_ATTEMPTS] 次尝试；失败时降级保留旧值并记录原因，不抛崩整轮。
+// 理由：8 个参数是流水线单步所需的状态/档案/档案ID/人物卡/上下文/附加文本/步骤名/展示标签，
+// 各自独立且由调用方按步骤传入；拆上下文结构体会牵动整条流水线编排，保留扁平签名。
+#[allow(clippy::too_many_arguments)]
+async fn run_pipeline_step(
+    state: &State<'_, AppState>,
+    profile: &mut CardProfile,
+    profile_id: &str,
+    card: &CharacterCard,
+    context: &str,
+    extra: &str,
+    step: &str,
+    label: &str,
+) -> (String, bool) {
+    set_status(profile, step, label, "running", None, 0);
+    let mut last_error = "未运行".to_owned();
+    let mut output = String::new();
+    let mut ok = false;
+    for attempt in 1..=STEP_MAX_ATTEMPTS {
+        match exec_step(state, profile, profile_id, card, context, extra, step).await {
+            Ok(text) => {
+                output = text;
+                ok = true;
+                break;
+            }
+            Err(error) => {
+                last_error = error;
+                set_status(
+                    profile,
+                    step,
+                    label,
+                    "running",
+                    Some(last_error.clone()),
+                    attempt,
+                );
+            }
+        }
+    }
+    if ok {
+        set_status(profile, step, label, "success", None, STEP_MAX_ATTEMPTS);
+    } else {
+        set_status(
+            profile,
+            step,
+            label,
+            "degraded",
+            Some(last_error.clone()),
+            STEP_MAX_ATTEMPTS,
+        );
+    }
+    (output, ok)
+}
+
+#[tauri::command]
+pub async fn workbench_run(
+    card_id: String,
+    profile_id: String,
+    step: String,
+    request: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<WorkbenchResult, String> {
+    let card = state
+        .store
+        .read_card(&card_id)
+        .map_err(|error| error.to_string())?;
+    let mut profile = load_profile(&state.store, &card_id)?;
+    let sheets = features::active_sheets(&state.store)?;
+    let context = card_context(&card, &sheets);
+    let extra = request
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| format!("\n\n【用户要求】\n{}", value.trim()))
+        .unwrap_or_default();
+
+    let label = step_order()
+        .into_iter()
+        .find(|(id, _)| *id == step)
+        .map(|(_, label)| label)
+        .unwrap_or(step.as_str());
+    let (output, ok) = run_pipeline_step(
+        &state,
+        &mut profile,
+        &profile_id,
+        &card,
+        &context,
+        &extra,
+        &step,
+        label,
+    )
+    .await;
+
+    profile.model = state
+        .store
+        .profile(&profile_id)
+        .map_err(|error| error.to_string())?
+        .map(|profile| profile.name)
+        .unwrap_or_default();
+    profile.updated_at = now();
+    save_profile(&state.store, &card_id, &profile)?;
+    if ok {
+        Ok(WorkbenchResult {
+            profile,
+            step,
+            output,
+        })
+    } else {
+        let reason = profile
+            .step_statuses
+            .iter()
+            .find(|status| status.id == step)
+            .and_then(|status| status.reason.clone())
+            .unwrap_or_else(|| "步骤失败，已降级沿用旧值".into());
+        Err(reason)
+    }
+}
+
+#[tauri::command]
+pub async fn workbench_init(
+    card_id: String,
+    profile_id: String,
+    request: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<WorkbenchResult, String> {
+    let card = state
+        .store
+        .read_card(&card_id)
+        .map_err(|error| error.to_string())?;
+    let mut profile = load_profile(&state.store, &card_id)?;
+    let sheets = features::active_sheets(&state.store)?;
+    let context = card_context(&card, &sheets);
+    let extra = request
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| format!("\n\n【用户要求】\n{}", value.trim()))
+        .unwrap_or_default();
+
+    // 1. 盘点：程序统计，不走模型。
+    set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
+    save_profile(&state.store, &card_id, &profile)?;
+
+    let pipeline = [
+        STEP_READ_ANALYZE,
+        STEP_SHEETS_GUIDE,
+        STEP_BOOK,
+        STEP_REGEX_OPENING,
+        STEP_REVIEW_FIX,
+    ];
+    let mut last_output = String::new();
+    for step in pipeline {
+        let label = step_order()
+            .into_iter()
+            .find(|(id, _)| *id == step)
+            .map(|(_, label)| label)
+            .unwrap_or(step);
+        let (output, _) = run_pipeline_step(
+            &state,
+            &mut profile,
+            &profile_id,
+            &card,
+            &context,
+            &extra,
+            step,
+            label,
+        )
+        .await;
+        last_output = output;
+        profile.updated_at = now();
+        save_profile(&state.store, &card_id, &profile)?;
+    }
+
+    profile.model = state
+        .store
+        .profile(&profile_id)
+        .map_err(|error| error.to_string())?
+        .map(|profile| profile.name)
+        .unwrap_or_default();
+    profile.updated_at = now();
+    save_profile(&state.store, &card_id, &profile)?;
+    Ok(WorkbenchResult {
+        profile,
+        step: STEP_REVIEW_FIX.into(),
+        output: last_output,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_checklist_present_and_immutable() {
+        let fixed = fixed_accept_items();
+        assert!(!fixed.is_empty());
+        assert!(fixed.iter().all(|item| !item.title.trim().is_empty()));
+        assert!(fixed.iter().all(|item| !item.id.is_empty()));
+        // 模型追加项不会混入固定清单：固定项身份由代码给出，与输入无关。
+        let verdict = classify_accept_items(&["随便写点什么".to_string()]);
+        assert!(!verdict
+            .accepted
+            .iter()
+            .any(|accepted| fixed.iter().any(|item| item.title == *accepted)));
+    }
+
+    #[test]
+    fn ninth_appended_item_is_rejected() {
+        let proposed = (1..=9)
+            .map(|index| format!("记录表「人物」要记下第 {index} 位主要角色的好感度"))
+            .collect::<Vec<_>>();
+        let verdict = classify_accept_items(&proposed);
+        assert_eq!(verdict.accepted.len(), MAX_APPENDED_ACCEPT);
+        assert_eq!(verdict.rejected.len(), 1);
+        assert!(verdict.rejected[0].reason.contains("上限"));
+    }
+
+    #[test]
+    fn vague_and_out_of_scope_items_rejected_with_reason() {
+        let verdict = classify_accept_items(&[
+            "写得更好一点".to_owned(),
+            "给开场白补一段初遇剧情".to_owned(),
+            "改一下聊天预设的条目".to_owned(),
+            "优化一下整体文风".to_owned(),
+        ]);
+        assert!(verdict.accepted.is_empty());
+        assert_eq!(verdict.rejected.len(), 4);
+        assert!(verdict
+            .rejected
+            .iter()
+            .any(|item| item.reason.contains("模糊") || item.reason.contains("简短")));
+        assert!(verdict
+            .rejected
+            .iter()
+            .any(|item| item.reason.contains("开场白剧情")));
+        assert!(verdict
+            .rejected
+            .iter()
+            .any(|item| item.reason.contains("预设")));
+    }
+
+    #[test]
+    fn valid_appended_item_is_accepted() {
+        let verdict =
+            classify_accept_items(&["人物表能记下主要角色的好感度，一行一个角色".to_owned()]);
+        assert_eq!(verdict.accepted.len(), 1);
+        assert!(verdict.rejected.is_empty());
+    }
+
+    #[test]
+    fn evaluate_fixed_flags_missing_guidance_and_tag() {
+        let profile = CardProfile::default();
+        let review = evaluate_fixed(&profile);
+        let stage = review
+            .iter()
+            .find(|item| item.id == "f_stage_complete")
+            .unwrap();
+        assert!(!stage.pass);
+        let content = review
+            .iter()
+            .find(|item| item.id == "f_content_tag")
+            .unwrap();
+        assert!(!content.pass);
+        assert!(review.iter().all(|item| item.source == "fixed"));
+    }
+
+    #[test]
+    fn evaluate_fixed_passes_filled_guidance() {
+        let mut profile = CardProfile::default();
+        profile.guidance.plan = "关注主线伏笔".into();
+        profile.guidance.write = "正文包在 <content>…</content> 里，视角第三人称".into();
+        profile.guidance.update = "记录好感度变化".into();
+        profile.guidance.summary = "保留会忘的前情".into();
+        let review = evaluate_fixed(&profile);
+        let stage = review
+            .iter()
+            .find(|item| item.id == "f_stage_complete")
+            .unwrap();
+        assert!(stage.pass);
+        let content = review
+            .iter()
+            .find(|item| item.id == "f_content_tag")
+            .unwrap();
+        assert!(content.pass);
+    }
+}

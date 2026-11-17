@@ -1,0 +1,225 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tokio::sync::{oneshot, Notify};
+
+use crate::AppState;
+
+/// The JavaScript runtime is kept in a hidden, local-only webview. It uses the same
+/// lodash/ejs/runtime.js bundle as the Android client, but has no Tauri bridge exposed
+/// after startup and no network access through CSP. One render is one fresh JS job.
+pub struct SandboxState {
+    pub ready: AtomicBool,
+    pub ready_notify: Notify,
+    pub pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
+    pub plugin_pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
+}
+
+impl Default for SandboxState {
+    fn default() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            ready_notify: Notify::new(),
+            pending: Mutex::new(HashMap::new()),
+            plugin_pending: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+pub fn create(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("gorp-template-sandbox").is_some() {
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(
+        app,
+        "gorp-template-sandbox",
+        WebviewUrl::App("sandbox.html".into()),
+    )
+    .title("GoRP Template Sandbox")
+    .visible(false)
+    .focused(false)
+    .skip_taskbar(true)
+    .inner_size(2.0, 2.0)
+    .build()
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+async fn wait_ready(state: &AppState) -> Result<(), String> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !state.sandbox.ready.load(Ordering::Acquire) {
+            state.sandbox.ready_notify.notified().await;
+        }
+    })
+    .await
+    .map_err(|_| "模板沙箱启动超时，请重启 GoRP".to_owned())
+}
+
+pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Value, String> {
+    wait_ready(state).await?;
+    let window = app
+        .get_webview_window("gorp-template-sandbox")
+        .ok_or_else(|| "模板沙箱窗口不可用".to_owned())?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let (sender, receiver) = oneshot::channel();
+    state
+        .sandbox
+        .pending
+        .lock()
+        .map_err(|_| "模板沙箱状态锁失效".to_owned())?
+        .insert(id.clone(), sender);
+
+    let input = serde_json::to_string(&job).map_err(|error| error.to_string())?;
+    let script = format!(
+        "window.__gorpRender({}, {});",
+        serde_json::to_string(&id).map_err(|error| error.to_string())?,
+        serde_json::to_string(&input).map_err(|error| error.to_string())?
+    );
+    if let Err(error) = window.eval(&script) {
+        if let Ok(mut pending) = state.sandbox.pending.lock() {
+            pending.remove(&id);
+        }
+        return Err(format!("无法把模板交给沙箱：{error}"));
+    }
+
+    match tokio::time::timeout(Duration::from_secs(35), receiver).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("模板沙箱没有返回结果".to_owned()),
+        Err(_) => {
+            if let Ok(mut pending) = state.sandbox.pending.lock() {
+                pending.remove(&id);
+            }
+            Err("卡里的脚本运行超时（30 秒）".to_owned())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_plugin(
+    app: &AppHandle,
+    state: &AppState,
+    source: &str,
+    event: &str,
+    payload: &Value,
+    storage: &str,
+    policy: &Value,
+    profile_id: &str,
+    plugin_id: &str,
+) -> Result<Value, String> {
+    wait_ready(state).await?;
+    let window = app
+        .get_webview_window("gorp-template-sandbox")
+        .ok_or_else(|| "模板沙箱窗口不可用".to_owned())?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let (sender, receiver) = oneshot::channel();
+    state
+        .sandbox
+        .plugin_pending
+        .lock()
+        .map_err(|_| "插件沙箱状态锁失效".to_owned())?
+        .insert(id.clone(), sender);
+
+    let mut policy = policy.clone();
+    if let Some(object) = policy.as_object_mut() {
+        object.insert("profileId".into(), Value::String(profile_id.to_owned()));
+    }
+    let script = format!(
+        "window.__gorpPluginRun({}, {}, {}, {}, {}, {});",
+        serde_json::to_string(&id).map_err(|error| error.to_string())?,
+        serde_json::to_string(source).map_err(|error| error.to_string())?,
+        serde_json::to_string(event).map_err(|error| error.to_string())?,
+        payload,
+        serde_json::to_string(storage).map_err(|error| error.to_string())?,
+        serde_json::to_string(&policy.to_string()).map_err(|error| error.to_string())?
+    );
+    let _ = plugin_id;
+    if let Err(error) = window.eval(&script) {
+        if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
+            pending.remove(&id);
+        }
+        return Err(format!("无法把插件交给沙箱：{error}"));
+    }
+
+    match tokio::time::timeout(Duration::from_secs(60), receiver).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("插件沙箱没有返回结果".to_owned()),
+        Err(_) => {
+            if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
+                pending.remove(&id);
+            }
+            Err("插件运行超时（60 秒）".to_owned())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn plugin_result(
+    id: String,
+    result: Option<String>,
+    error: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let sender = state
+        .sandbox
+        .plugin_pending
+        .lock()
+        .map_err(|_| "插件沙箱状态锁失效".to_owned())?
+        .remove(&id);
+    let Some(sender) = sender else { return Ok(()) };
+    let value = match (result, error) {
+        (_, Some(error)) => Err(error),
+        (Some(result), None) => serde_json::from_str::<Value>(&result)
+            .map_err(|error| format!("插件返回的不是有效 JSON：{error}")),
+        (None, None) => Err("插件沙箱返回为空".to_owned()),
+    };
+    let _ = sender.send(value);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sandbox_debug(text: String) {
+    use std::io::Write as _;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("gorp-sandbox-debug.log"))
+    {
+        let _ = writeln!(file, "{text}");
+    }
+}
+
+#[tauri::command]
+pub fn sandbox_ready(state: State<'_, AppState>) {
+    state.sandbox.ready.store(true, Ordering::Release);
+    state.sandbox.ready_notify.notify_waiters();
+}
+
+#[tauri::command]
+pub fn template_result(
+    id: String,
+    result: Option<String>,
+    error: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let sender = state
+        .sandbox
+        .pending
+        .lock()
+        .map_err(|_| "模板沙箱状态锁失效".to_owned())?
+        .remove(&id);
+    let Some(sender) = sender else {
+        return Ok(());
+    };
+    let value = match (result, error) {
+        (_, Some(error)) => Err(error),
+        (Some(result), None) => serde_json::from_str::<Value>(&result)
+            .map_err(|error| format!("模板返回的不是有效 JSON：{error}")),
+        (None, None) => Err("模板沙箱返回为空".to_owned()),
+    };
+    let _ = sender.send(value);
+    Ok(())
+}

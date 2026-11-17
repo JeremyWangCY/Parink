@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "GoRP desktop window permissions",
+  "windows": ["main", "gorp-template-sandbox"],
+  "permissions": ["core:default", "dialog:default"]
+}

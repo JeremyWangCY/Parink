@@ -1,0 +1,156 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type {
+  CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DiceCheck, DiceOpposed,
+  DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport, ExportSelection, GalleryGroup,
+  GenerationEvent, Illustration, Inventory,
+  Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
+  SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
+  WorkbenchResult, WritingSkill,
+} from '../types';
+
+export const api = {
+  listCards: () => invoke<CardSummary[]>('list_cards'),
+  importCard: (raw: unknown) => invoke<CardSummary>('import_card', { raw }),
+  importCardFile: (path: string) => invoke<CardSummary>('import_card_file', { path }),
+  cardCover: (id: string) => invoke<string | null>('card_cover', { id }),
+  testProfile: (profileId: string) => invoke<string>('test_profile', { profileId }),
+  listProfileModels: (profileId: string, endpoint?: string, kind?: string, apiKey?: string) =>
+    invoke<string[]>('list_profile_models', { profileId: profileId || null, endpoint: endpoint || null, kind: kind || null, apiKey: apiKey || null }),
+  profileKeyPresent: (profileId: string) => invoke<boolean>('profile_key_present', { profileId }),
+  saveImageKey: (key: string) => invoke<void>('save_image_key', { key }),
+  saveImageServiceKey: (serviceId: string, key: string) => invoke<void>('save_image_service_key', { serviceId, key }),
+  saveTtsServiceKey: (serviceId: string, key: string) => invoke<void>('save_tts_service_key', { serviceId, key }),
+  mediaKeyPresent: (kind: 'image' | 'tts', serviceId: string) => invoke<boolean>('media_key_present', { kind, serviceId }),
+  speakText: (text: string) => invoke<{ audio: string; format: string }>('speak_text', { text }),
+  importKeyFile: (path: string, password: string, profileId?: string) =>
+    invoke<{ serviceCount: number; appliedText: boolean; keptExisting: boolean; message: string }>('import_key_file', { path, password, profileId }),
+  exportApiBundle: (path: string, profileIds: string[], password?: string) =>
+    invoke<{ services: number; keys: number; bytes: number; message: string }>('export_api_bundle', { path, profileIds, password }),
+  importApiBundle: (path: string, password?: string) =>
+    invoke<{ services: number; models: number; keys: number; message: string }>('import_api_bundle', { path, password }),
+  generateImage: (prompt: string) => invoke<DocumentSummary>('generate_image', { prompt }),
+  imageData: (id: string) => invoke<string>('image_data', { id }),
+  listIllustrations: (chatId: string) => invoke<Illustration[]>('list_illustrations', { chatId }),
+  illustrationData: (chatId: string, id: string) => invoke<string>('illustration_data', { chatId, id }),
+  generateIllustration: (chatId: string, messageId: number, prompt?: string) => invoke<Illustration>('generate_illustration', { chatId, messageId, prompt }),
+  deleteIllustration: (chatId: string, id: string) => invoke<void>('delete_illustration', { chatId, id }),
+  selectIllustration: (chatId: string, id: string) => invoke<Illustration>('select_illustration', { chatId, id }),
+  deleteImage: (id: string) => invoke<void>('delete_image', { id }),
+  readCard: (id: string) => invoke<CharacterCard>('read_card', { id }),
+  deleteCard: (id: string) => invoke<void>('delete_card', { id }),
+  listChats: (cardId: string) => invoke<ChatSummary[]>('list_chats', { cardId }),
+  recentChats: () => invoke<ChatSummary[]>('recent_chats'),
+  createChat: (cardId: string, openingId?: string) => invoke<ChatSummary>('create_chat', { cardId, openingId }),
+  renameChat: (id: string, title: string) => invoke<void>('rename_chat', { id, title }),
+  deleteChat: (id: string) => invoke<void>('delete_chat', { id }),
+  listMessages: (chatId: string, before?: number, limit = 80) => invoke<Message[]>('list_messages', { chatId, before, limit }),
+  searchMessages: (chatId: string, query: string) => invoke<Message[]>('search_messages', { chatId, query }),
+  generate: (chatId: string, profileId: string, input?: string, replaceMessageId?: number) =>
+    invoke<Message>('generate', { request: { chatId, profileId, input, replaceMessageId } }),
+  stopGeneration: (chatId: string) => invoke<boolean>('stop_generation', { chatId }),
+  selectSwipe: (messageId: number, index: number) => invoke<Message>('select_swipe', { messageId, index }),
+  updateVariables: (messageId: number, variables: string | null) => invoke<void>('update_variables', { messageId, variables }),
+  forkChat: (chatId: string, throughSeq?: number) => invoke<ChatSummary>('fork_chat', { chatId, throughSeq }),
+  exportChat: (chatId: string, path: string) => invoke<void>('export_chat', { chatId, path }),
+  listProfiles: () => invoke<ModelProfile[]>('list_profiles'),
+  saveProfile: (profile: ModelProfile, apiKey?: string) => invoke<ModelProfile>('save_profile', { request: { profile, apiKey } }),
+  deleteProfile: (id: string) => invoke<boolean>('delete_profile', { id }),
+  previewPrompt: (chatId: string) => invoke<PromptPreview>('preview_prompt', { chatId }),
+
+  workbenchProfile: (cardId: string) => invoke<CardProfile>('workbench_profile', { cardId }),
+  workbenchInventory: (cardId: string) => invoke<Inventory>('workbench_inventory', { cardId }),
+  workbenchSave: (cardId: string, profile: CardProfile) => invoke<CardProfile>('workbench_save', { cardId, profile }),
+  workbenchRun: (cardId: string, profileId: string, step: string, request?: string) => invoke<WorkbenchResult>('workbench_run', { cardId, profileId, step, request }),
+  workbenchInit: (cardId: string, profileId: string, request?: string) => invoke<WorkbenchResult>('workbench_init', { cardId, profileId, request }),
+  storyGet: (chatId: string) => invoke<StoryState>('story_get', { chatId }),
+  storySave: (chatId: string, story: StoryState) => invoke<StoryState>('story_save', { chatId, story }),
+  diceCheck: (chatId: string, expression: string, dc: number, mode: string) => invoke<DiceCheck>('dice_check', { chatId, expression, dc, mode }),
+  diceOpposed: (chatId: string, left: string, right: string, dc: number, mode: string) => invoke<DiceOpposed>('dice_opposed', { chatId, left, right, dc, mode }),
+  diceStats: (chatId: string) => invoke<DiceStat[]>('dice_stats', { chatId }),
+  getReview: (chatId: string, messageId: number) => invoke<ReviewRecord | null>('get_review', { chatId, messageId }),
+  reviewMessage: (chatId: string, messageId: number, profileId: string, applyEdits: boolean) => invoke<ReviewRecord>('review_message', { chatId, messageId, profileId, applyEdits }),
+  restoreReview: (chatId: string, messageId: number) => invoke<Message>('restore_review', { chatId, messageId }),
+  textDiff: (before: string, after: string) => invoke<DiffLine[]>('text_diff', { before, after }),
+  updateMessageContent: (messageId: number, content: string) => invoke<Message>('update_message_content', { messageId, content }),
+  deleteAfter: (chatId: string, keepThroughSeq: number) => invoke<number>('delete_after', { chatId, keepThroughSeq }),
+  exportNovel: (chatId: string, path: string, title?: string) => invoke<number>('export_novel', { chatId, path, title }),
+  exportCard: (cardId: string, path: string) => invoke<void>('export_card', { cardId, path }),
+  androidBackupProbe: (path: string) => invoke<{ marker: boolean; database: boolean; entries: number }>('android_backup_probe', { path }),
+  importAndroidBackup: (path: string) => invoke<{ cards: number; chats: number; messages: number }>('import_android_backup', { path }),
+  settingsBundle: () => invoke<Record<string, string>>('settings_bundle'),
+  settingSet: (key: string, value: string | null) => invoke<void>('setting_set', { key, value }),
+
+  listPresets: () => invoke<PresetListEntry[]>('list_presets'),
+  importPresetFile: (path: string) => invoke<PresetListEntry>('import_preset_file', { path }),
+  presetDetail: (name: string) => invoke<Preset>('preset_detail', { name }),
+  selectPreset: (name: string | null) => invoke<void>('select_preset', { name }),
+  deletePreset: (name: string) => invoke<void>('delete_preset', { name }),
+  togglePresetItem: (name: string, identifier: string, enabled: boolean) => invoke<Preset>('toggle_preset_item', { name, identifier, enabled }),
+  movePresetItem: (name: string, identifier: string, delta: number) => invoke<Preset>('move_preset_item', { name, identifier, delta }),
+  savePresetSampling: (name: string, sampling: Sampling) => invoke<Preset>('save_preset_sampling', { name, sampling }),
+  savePresetRaw: (name: string, raw: unknown) => invoke<Preset>('save_preset_raw', { name, raw }),
+
+  updateCardBook: (cardId: string, entries: unknown[], name?: string, scanDepth?: number, tokenBudget?: number, recursive?: boolean) =>
+    invoke<CardSummary>('update_card_book', { cardId, entries, name, scanDepth, tokenBudget, recursive }),
+  updateCardFields: (cardId: string, fields: Record<string, string>) => invoke<CardSummary>('update_card_fields', { cardId, fields }),
+  updateCardExtensions: (cardId: string, extensions: unknown) => invoke<CardSummary>('update_card_extensions', { cardId, extensions }),
+
+  listSheets: () => invoke<SheetListEntry[]>('list_sheets'),
+  importSheetsFile: (path: string) => invoke<SheetListEntry>('import_sheets_file', { path }),
+  sheetDetail: (name: string) => invoke<Sheet[]>('sheet_detail', { name }),
+  selectSheets: (name: string | null) => invoke<void>('select_sheets', { name }),
+  deleteSheets: (name: string) => invoke<void>('delete_sheets', { name }),
+  getMemory: (chatId: string) => invoke<ChatMemory>('get_memory', { chatId }),
+  saveMemorySummary: (chatId: string, from: number, to: number, text: string) =>
+    invoke<ChatMemory>('save_memory_summary', { chatId, from, to, text }),
+  deleteMemorySummary: (chatId: string, from: number) => invoke<ChatMemory>('delete_memory_summary', { chatId, from }),
+  rollDice: (chatId: string, expression: string) => invoke<DiceResult>('roll_dice', { chatId, expression }),
+  diceLog: (chatId: string) => invoke<DiceResult[]>('dice_log', { chatId }),
+  settleVariables: (chatId: string, profileId: string) => invoke<{ stat: unknown; changes?: string; messageId: number }>('settle_variables', { chatId, profileId }),
+  summarizeMemory: (chatId: string, profileId: string, from: number, to: number) => invoke<ChatMemory>('summarize_memory', { chatId, profileId, from, to }),
+  getTableData: (chatId: string) => invoke<TableData>('get_table_data', { chatId }),
+  saveTableData: (chatId: string, data: TableData) => invoke<ChatMemory>('save_table_data', { chatId, data }),
+  runTableSql: (chatId: string, sql: string) => invoke<{ data: TableData; failures: string[]; changed: number }>('run_table_sql', { chatId, sql }),
+
+  listStyles: () => invoke<DocumentSummary[]>('list_styles'),
+  saveStyle: (name: string, data: unknown) => invoke<void>('save_style', { name, data }),
+  deleteStyle: (name: string) => invoke<void>('delete_style', { name }),
+  listPlugins: () => invoke<DocumentSummary[]>('list_plugins'),
+  savePlugin: (name: string, data: unknown) => invoke<void>('save_plugin', { name, data }),
+  readPlugin: (name: string) => invoke<string>('read_plugin', { name }),
+  runPlugin: (pluginId: string, event: string, payload: unknown, profileId?: string) => invoke<unknown>('plugin_run', { pluginId, event, payload, profileId }),
+  pluginRequests: (id: string, requests: unknown[], policy: unknown, profileId?: string) => invoke<unknown>('plugin_requests', { id, requests, policy, profileId }),
+  deletePlugin: (name: string) => invoke<void>('delete_plugin', { name }),
+  listGallery: () => invoke<DocumentSummary[]>('list_gallery'),
+  exportBackup: (path: string, password?: string) => invoke<number>('export_backup', { path, password }),
+  exportSelectedBundle: (selection: ExportSelection, path: string) =>
+    invoke<ExportReport>('export_selected_bundle', { selection, path }),
+  restoreBackup: (path: string, password?: string) => invoke<void>('restore_backup', { path, password }),
+  listWritingSkills: () => invoke<{ catalog: WritingSkill[]; enabled: string[] }>('list_writing_skills'),
+  saveWritingSkills: (custom: WritingSkill[], enabled: string[]) => invoke<void>('save_writing_skills', { custom, enabled }),
+  dataDirectory: () => invoke<string>('data_directory'),
+
+  // ---- Round B 冻结契约（编排者维护，勿改）----
+  cardSettingsGet: (cardId: string) => invoke<CardSettings>('card_settings_get', { cardId }),
+  cardSettingsSave: (cardId: string, settings: CardSettings) =>
+    invoke<CardSummary>('card_settings_save', { cardId, settings }),
+  usageStats: (chatId?: string) => invoke<UsageSummary>('usage_stats', { chatId: chatId || null }),
+  pluginSetEnabled: (name: string, enabled: boolean) =>
+    invoke<DocumentSummary>('plugin_set_enabled', { name, enabled }),
+  webSearchConfig: () => invoke<WebSearchConfig>('web_search_config'),
+  webSearchSaveConfig: (request: WebSearchConfigPayload) =>
+    invoke<WebSearchConfig>('web_search_save_config', { request }),
+  webSearchTest: () => invoke<string>('web_search_test'),
+  listAllIllustrations: () => invoke<GalleryGroup[]>('list_all_illustrations'),
+  setCardCover: (cardId: string, imageId: string) => invoke<void>('set_card_cover', { cardId, imageId }),
+  importCardCover: (cardId: string, path: string) => invoke<void>('import_card_cover', { cardId, path }),
+  planTurn: (chatId: string, profileId: string, input: string) =>
+    invoke<string>('plan_turn', { chatId, profileId, input }),
+  updateTables: (chatId: string, profileId: string, messageId?: number | null) =>
+    invoke<unknown>('update_tables', { chatId, profileId, messageId: messageId ?? null }),
+};
+
+export function onGeneration(callback: (event: GenerationEvent) => void) {
+  return listen<GenerationEvent>('generation', ({ payload }) => callback(payload));
+}

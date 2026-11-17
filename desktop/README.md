@@ -1,0 +1,54 @@
+# GoRP Studio（Windows 桌面端）
+
+独立桌面 UI：React + TypeScript + Tauri 2。领域数据与生成协议在仓库根目录的 `core/`，不嵌入 Android 页面。
+
+## 环境
+
+- Windows 10/11，WebView2 Runtime。
+- Node.js 22+。
+- Rust stable（MSVC）与 Visual Studio Build Tools：C++ 工作负载、Windows SDK。
+
+## 运行
+
+先打开 **Developer PowerShell for VS 2022**（Rust MSVC 链接和 bundled SQLite 需要它提供的环境），在本目录执行：
+
+```powershell
+npm install
+npm run tauri dev
+```
+
+只调试浏览器可见部分时可运行 `npm run dev`，但卡片、数据库、生成等 IPC 功能必须在 Tauri 窗口中使用。
+
+## 验证
+
+同样在 Developer PowerShell 中执行：
+
+```powershell
+npm run test
+npm run build
+cd ..
+cargo test --package gorp-core
+cargo clippy --workspace --all-targets -- -D warnings
+cd desktop
+npm run tauri build
+```
+
+NSIS 安装包输出到仓库根目录 `target/release/bundle/nsis/`。
+
+截至 2026-11-16 的本机结果：Rust 核心 33 项测试全部通过，`cargo check -p gorp-desktop --all-targets` 通过，前端 TypeScript + Vite 生产构建通过，NSIS 安装包由当前源码重新生成。真实 API Key 生成、真实角色卡 GUI 走查和真实 Windows ↔ Android 备份互换尚未做 GUI 验收，不能写成已验证。
+
+## 当前能力
+
+- 卡库与角色卡：JSON / PNG 导入、封面、档案 / 世界书 / 正则 / 扩展 JSON 编辑、卡导出、工作台分步改造、契约与验收、记录表方案、定向改造、开场白统一。
+- 对话与生成：多开场、对话列表、楼前分页、全文搜索、流式生成、停止保留、重生成、swipe、变量、分支、JSONL 与 EPUB 小说导出。
+- 提示词与状态：ST 预设解析 / 编辑 / 采样、世界书激活、宏、正则脚本、MVU 变量、TavernDB 记录表（DDL / keyed / periodic / SQL）、长期纪要、提示词预览、自动填表与模型结算。
+- 写作工具：四条 Android 内置写作 Skill（只读、默认关闭）、剧情线程 / 伏笔 / 可选行动 / 剧本、正文评审与逐行 diff / 应用 / 恢复。
+- 骰子：NdM、kh/kl/dh/dl、修正值、优势 / 劣势、对抗检定、骰志与统计。
+- 媒体与设置：九个分区的设置中心（模型、预设、表格、插图、写作、插件、用户、通用、图库）、图片生成与图库、模型连通测试、浅色 / 深色 / 跟随系统主题。
+- 数据：一个跨平台 `.zip` 双向恢复。桌面导出包含 `gorp-backup.json`、Room 兼容的 `databases/gorp.db`、`files/` 和完整桌面快照；Android 原版可直接“从备份恢复”，Android 导出的原版 `.zip` 也能在桌面整库恢复。旧 `.gorpbackup` 仍可恢复。
+
+## 未做 GUI 验收与仍属平台专属的部分
+
+- 真实模型 Key 的端到端生成、真实卡导入后的逐页点击走查。
+- Android 的 JS/EJS 模板运行时、MCP 外部工具进程、手机通知 / 手势等平台交互没有桌面等价实现；桌面以 Rust 核心和内置工具为准，不伪造占位页。
+- Android 原版没有随 APK 打包默认预设或 TavernDB 模板；桌面同样不内置虚构模板，默认表格直接沿用原版规则：导入 TavernDB JSON 后启用，卡工作台也可按卡生成表方案。

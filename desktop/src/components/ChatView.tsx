@@ -1,0 +1,334 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Check, ChevronLeft, ChevronRight, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
+import type { CharacterCard, ChatSummary, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
+import { api } from '../lib/api';
+import { shouldAutoScroll, swipeCount } from '../lib/generation';
+import { shouldShowWebSearchEntry } from '../lib/webSearch';
+import { parseReplyTags } from '../lib/tags';
+import { MessageContent } from './MessageContent';
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  const q = query.trim();
+  const slice = text.slice(0, 180);
+  if (!q) return <>{slice}</>;
+  const lower = slice.toLowerCase();
+  const needle = q.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let key = 0;
+  while (cursor < slice.length) {
+    const hit = lower.indexOf(needle, cursor);
+    if (hit < 0) { parts.push(slice.slice(cursor)); break; }
+    if (hit > cursor) parts.push(slice.slice(cursor, hit));
+    parts.push(<mark key={key++}>{slice.slice(hit, hit + q.length)}</mark>);
+    cursor = hit + q.length;
+  }
+  return <>{parts}</>;
+}
+
+interface Props {
+  chat: ChatSummary | null;
+  card: CharacterCard | null;
+  messages: Message[];
+  profiles: ModelProfile[];
+  profileId: string;
+  onProfileChange: (id: string) => void;
+  generation: GenerationEvent | null;
+  busy: boolean;
+  regeneratingId: number | null;
+  onSend: (text: string) => Promise<void>;
+  onStop: () => Promise<void>;
+  onRegenerate: (messageId: number) => Promise<void>;
+  onSwipe: (messageId: number, index: number) => Promise<void>;
+  onLoadOlder: () => Promise<void>;
+  onFork: () => Promise<void>;
+  onExport: () => Promise<void>;
+  onExportNovel: () => Promise<void>;
+  onOpenSettings: () => void;
+  onSearch: (query: string) => Promise<Message[]>;
+  onOpenWorkbench: () => void;
+  onOpenStory: () => void;
+  onOpenDice: () => void;
+  onReview: (messageId: number) => void;
+  onEditMessage: (messageId: number, content: string) => Promise<void>;
+  onDeleteAfter: (seq: number) => Promise<void>;
+  onForkFrom: (seq: number) => Promise<void>;
+  onLoadOlderUpTo: (seq: number) => Promise<void>;
+  memoryOptions: string[];
+  illustrations: Illustration[];
+  onIllustrate: (messageId: number) => Promise<void>;
+  onDeleteIllustration: (messageId: number, id: string) => Promise<void>;
+  onSelectIllustration: (messageId: number, id: string) => Promise<void>;
+  pluginDraft: { id: number; text: string } | null;
+  onPluginDraftConsumed: () => void;
+  reading: { fontSize: number; lineHeight: number };
+  onReadingChange: (next: { fontSize: number; lineHeight: number }) => void;
+  immersed: boolean;
+  onToggleImmersed: () => void;
+  galleryOpen: boolean;
+  onGalleryClose: () => void;
+  searchOpen: boolean;
+  onSearchClose: () => void;
+}
+
+function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSelect }: {
+  chatId: string; records: Illustration[]; busy: boolean;
+  onRegenerate: () => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onSelect: (id: string) => Promise<void>;
+}) {
+  const ordered = [...records].sort((left, right) => left.createdAt - right.createdAt);
+  const signature = ordered.map((record) => `${record.id}:${record.selected}`).join('|');
+  const [index, setIndex] = useState(0);
+  const [src, setSrc] = useState('');
+  const [params, setParams] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    const chosen = ordered.findIndex((record) => record.selected);
+    setIndex(chosen >= 0 ? chosen : Math.max(0, ordered.length - 1));
+  }, [signature]);
+  const current = ordered[index];
+  useEffect(() => {
+    let active = true;
+    setSrc('');
+    if (current) void api.illustrationData(chatId, current.id).then((data) => { if (active) setSrc(data); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [chatId, current?.id]);
+  if (!current) return null;
+  const move = async (next: number) => {
+    if (next < 0 || next >= ordered.length) return;
+    setIndex(next);
+    setParams(false);
+    await onSelect(ordered[next].id);
+  };
+  const download = () => {
+    if (!src) return;
+    const anchor = document.createElement('a');
+    anchor.href = src;
+    anchor.download = `GoRP-${current.slot}-${current.id}.png`;
+    anchor.click();
+  };
+  const remove = async () => {
+    if (!window.confirm('删除这张插图？删除后不能从本地恢复。')) return;
+    setDeleting(true);
+    try { await onDelete(current.id); } finally { setDeleting(false); }
+  };
+  return <div className="message-illustrations">
+    <div className="illustration-stage">
+      {ordered.length > 1 && <button className="illustration-nav" disabled={busy || index <= 0} onClick={() => void move(index - 1)} aria-label="上一张"><ChevronLeft size={16} /></button>}
+      <button className={`illustration-main ${params ? 'open' : ''}`} onClick={() => setParams((value) => !value)} title="查看插图参数">
+        {src ? <img src={src} alt={current.prompt.slice(0, 80)} loading="lazy" /> : <span className="illustration-loading"><LoaderCircle size={16} className="spin" /></span>}
+      </button>
+      {ordered.length > 1 && <button className="illustration-nav" disabled={busy || index >= ordered.length - 1} onClick={() => void move(index + 1)} aria-label="下一张"><ChevronRight size={16} /></button>}
+    </div>
+    <div className="illustration-caption">
+      <span>插图 {index + 1} / {ordered.length}{current.selected ? ' · 当前' : ''}</span>
+      <div className="illustration-actions">
+        <button disabled={busy} onClick={() => void onRegenerate()}><RotateCcw size={13} />重新生成</button>
+        <button disabled={!src} onClick={download}><Download size={13} />下载</button>
+        <button onClick={() => setParams((value) => !value)}><Info size={13} />参数</button>
+        <button className="danger" disabled={deleting} onClick={() => void remove()}><Trash2 size={13} />删除</button>
+      </div>
+    </div>
+    {params && <dl className="illustration-params">
+      <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
+      <dt>负面</dt><dd>{current.negative || '（无）'}</dd>
+      <dt>模型 / 种子</dt><dd>{current.model || '未知'} · {current.seed ?? '随机'}</dd>
+      <dt>楼层 / 槽位</dt><dd>#{current.floor ?? '—'} · {current.slot} · {current.slotId}</dd>
+    </dl>}
+  </div>;
+}
+
+function IllustrationDrawer({ open, chatId, records, onClose }: {
+  open: boolean; chatId: string; records: Illustration[]; onClose: () => void;
+}) {
+  const signature = records.map((record) => record.id).join('|');
+  const ordered = [...records].sort((left, right) => left.createdAt - right.createdAt);
+  const [active, setActive] = useState<string | null>(null);
+  const [images, setImages] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void Promise.all(records.map(async (record) => [record.id, await api.illustrationData(chatId, record.id)] as const))
+      .then((entries) => { if (alive) setImages(Object.fromEntries(entries)); })
+      .catch(() => { if (alive) setImages({}); });
+    return () => { alive = false; };
+  }, [open, chatId, signature]);
+  if (!open) return null;
+  const current = ordered.find((record) => record.id === active) ?? ordered[ordered.length - 1];
+  const src = current ? images[current.id] : '';
+  return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <aside className="illustration-drawer" aria-label="插图库">
+      <header><div><span className="eyebrow">ILLUSTRATION DRAWER</span><h2>本对话插图库</h2><p>{ordered.length} 张 · 点缩略图预览</p></div><button className="icon-button" title="关闭插图库" onClick={onClose}><X size={17} /></button></header>
+      {current ? <div className="drawer-preview">{src ? <img src={src} alt={current.prompt.slice(0, 80)} /> : <span className="drawer-loading"><LoaderCircle size={18} className="spin" />正在读取插图</span>}</div> : <div className="drawer-empty"><Images size={28} /><strong>还没有插图</strong><span>在楼层操作里点“配图”，或打开插图插件后再生成。</span></div>}
+      {current && <dl className="drawer-specs">
+        <dt>楼层</dt><dd>{current.floor ?? current.messageId ?? '未记录'}</dd>
+        <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
+        <dt>模型 / 种子</dt><dd>{current.model || '未知'} · {current.seed ?? '随机'}</dd>
+      </dl>}
+      {ordered.length > 0 && <div className="drawer-grid">{ordered.map((record) => <button key={record.id} className={`drawer-thumb ${record.id === current?.id ? 'selected' : ''}`} title={`第 ${record.floor ?? '?'} 楼`} onClick={() => setActive(record.id)}>
+        {images[record.id] ? <img src={images[record.id]} alt={record.prompt.slice(0, 40)} loading="lazy" /> : <LoaderCircle size={14} className="spin" />}
+      </button>)}</div>}
+    </aside>
+  </div>;
+}
+
+export function ChatView(props: Props) {
+  const [draft, setDraft] = useState('');
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!props.pluginDraft) return;
+    setDraft(props.pluginDraft.text);
+    props.onPluginDraftConsumed();
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [props.pluginDraft]);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Message[]>([]);
+  const [illustratingId, setIllustratingId] = useState<number | null>(null);
+  const [speakingId, setSpeakingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [speechError, setSpeechError] = useState('');
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
+  const speechAudio = useRef<HTMLAudioElement | null>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    if (stick.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: props.generation?.phase === 'running' ? 'instant' : 'smooth' });
+  }, [props.messages.length, props.generation?.text, props.generation?.phase]);
+  useEffect(() => { setDraft(''); props.onSearchClose(); setEditingId(null); setActionsMenuId(null); stick.current = true; }, [props.chat?.id]);
+  useEffect(() => {
+    if (actionsMenuId === null) return;
+    const onPointer = (event: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(event.target as Node)) setActionsMenuId(null);
+    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [actionsMenuId]);
+  // 联网入口只在 web-search 插件启用时出现；拉取失败或禁用时一律不渲染。
+  useEffect(() => {
+    let alive = true;
+    api.webSearchConfig()
+      .then((config) => { if (alive) setWebSearchEnabled(config.enabled); })
+      .catch(() => { if (alive) setWebSearchEnabled(false); });
+    return () => { alive = false; };
+  }, [props.chat?.id]);
+  if (!props.chat || !props.card) return <main className="chat-empty"><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
+  const submit = () => {
+    const text = draft.trim();
+    if (!text || props.busy) return;
+    setDraft('');
+    void props.onSend(text).catch(() => undefined);
+  };
+  const runSearch = async () => { if (query.trim()) setResults(await props.onSearch(query.trim())); };
+  const lastAssistant = [...props.messages].reverse().find((message) => message.role === 'assistant');
+  const lastAssistantId = lastAssistant?.id;
+  const parsedOptions = lastAssistant ? parseReplyTags(lastAssistant.content).options : [];
+  const chipOptions = [...new Set([...parsedOptions, ...props.memoryOptions])].filter(Boolean).slice(0, 6);
+  const fillDraft = (text: string) => { setDraft(text); composerRef.current?.focus(); };
+  const startEdit = (message: Message) => { setEditingId(message.id); setEditDraft(message.content); };
+  const saveEdit = async (message: Message) => {
+    const text = editDraft.trim();
+    if (!text) return;
+    await props.onEditMessage(message.id, text);
+    setEditingId(null);
+  };
+  const jumpTo = async (message: Message) => {
+    let el = document.getElementById(`message-${message.id}`);
+    if (!el) {
+      await props.onLoadOlderUpTo(message.seq);
+      requestAnimationFrame(() => {
+        document.getElementById(`message-${message.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const speak = async (message: Message) => {
+    if (speakingId === message.id) {
+      speechAudio.current?.pause();
+      setSpeakingId(null);
+      return;
+    }
+    setSpeakingId(message.id); setSpeechError('');
+    try {
+      const reply = await api.speakText(message.content);
+      speechAudio.current?.pause();
+      const audio = new Audio(reply.audio);
+      speechAudio.current = audio;
+      audio.onended = () => setSpeakingId(null);
+      audio.onerror = () => { setSpeechError('音频播放失败'); setSpeakingId(null); };
+      await audio.play();
+    } catch (reason) { setSpeechError(String(reason)); setSpeakingId(null); }
+  };
+  const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
+  return <main className="chat-workspace" style={{ '--reading-font-size': `${props.reading.fontSize}px`, '--reading-line-height': String(props.reading.lineHeight) } as CSSProperties}>
+    {props.searchOpen && <div className="floor-search"><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
+      {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
+    </div>}
+    <div className="messages" ref={scroll} onScroll={(event) => { const target = event.currentTarget; stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
+      <div className="history-actions"><button className="text-button" onClick={() => void props.onLoadOlder()} disabled={props.messages.length < 80 || props.messages[0]?.seq === 0}><span>加载更早楼层</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
+      {props.messages.map((message) => {
+        const versions = swipeCount(message.swipes);
+        const replaced = props.regeneratingId === message.id && props.generation?.text;
+        const content = replaced ? props.generation!.text : message.content;
+        return <article id={`message-${message.id}`} key={message.id} className={`message ${message.role}`}>
+          <div className="message-meta"><span className={`role-dot ${message.role}`} /><strong>{message.role === 'user' ? '你' : message.role === 'opening' ? '开场' : props.card!.name}</strong><span>#{message.seq}</span><time>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
+          {editingId === message.id ? (
+            <div className="message-editor">
+              <textarea autoFocus rows={6} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} spellCheck={false} />
+              <div className="message-editor-actions">
+                <button className="text-button" disabled={!editDraft.trim()} onClick={() => void saveEdit(message)}><Check size={13} />保存</button>
+                <button className="text-button" onClick={() => setEditingId(null)}>取消</button>
+              </div>
+            </div>
+          ) : (
+            <div className="message-content-wrap"><MessageContent card={props.card} message={message} maxSeq={props.messages.at(-1)?.seq ?? message.seq} content={content} /></div>
+          )}
+          {message.role === 'assistant' && <IllustrationStrip chatId={props.chat!.id} records={props.illustrations.filter((record) => record.messageId === message.id)} busy={props.busy}
+            onRegenerate={() => props.onIllustrate(message.id)} onDelete={(id) => props.onDeleteIllustration(message.id, id)} onSelect={(id) => props.onSelectIllustration(message.id, id)} />}
+          <div className="message-actions">
+            {versions > 1 && <div className="swipe-control"><button disabled={message.swipeId <= 0 || props.busy} onClick={() => void props.onSwipe(message.id, message.swipeId - 1)}><ChevronLeft size={14} /></button><span>{message.swipeId + 1} / {versions}</span><button disabled={message.swipeId >= versions - 1 || props.busy} onClick={() => void props.onSwipe(message.id, message.swipeId + 1)}><ChevronRight size={14} /></button></div>}
+            {message.role === 'assistant' && message.id === lastAssistantId && <button className="text-button" disabled={props.busy} onClick={() => void props.onRegenerate(message.id)}><RotateCcw size={13} />重新生成</button>}
+            {message.role === 'assistant' && <button className="text-button" disabled={props.busy || illustratingId === message.id} onClick={async () => {
+              setIllustratingId(message.id);
+              try { await props.onIllustrate(message.id); } finally { setIllustratingId(null); }
+            }}>{illustratingId === message.id ? <LoaderCircle size={13} className="spin" /> : <ImagePlus size={13} />}{props.illustrations.some((record) => record.messageId === message.id) ? '重画' : '配图'}</button>}
+            <div className="actions-menu" ref={actionsMenuId === message.id ? actionsMenuRef : undefined}>
+              <button className="icon-button" aria-label="更多操作" onClick={() => setActionsMenuId(actionsMenuId === message.id ? null : message.id)}><MoreHorizontal size={14} /></button>
+              {actionsMenuId === message.id && (
+                <div className="actions-menu-popover">
+                  <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); startEdit(message); }}><Pencil size={13} />编辑</button>
+                  <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); void props.onForkFrom(message.seq); }}><GitBranch size={13} />创建分支</button>
+                  {message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onReview(message.id); }}><PenLine size={13} />审阅</button>}
+                  {message.role === 'assistant' && <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); void speak(message); }}><Volume2 size={13} />{speakingId === message.id ? '停止' : '朗读'}</button>}
+                  <div className="topbar-menu-sep" />
+                  <button className="actions-menu-item danger" disabled={props.busy} onClick={() => { setActionsMenuId(null); void props.onDeleteAfter(message.seq); }}><Trash2 size={13} />删除后续</button>
+                </div>
+              )}
+            </div>
+          </div>
+        </article>;
+      })}
+      {streamingNew && <article className="message assistant streaming"><div className="message-meta"><span className={`role-dot assistant`} /><strong>{props.card.name}</strong><span>正在写入</span></div><MessageContent card={props.card} message={{ id: -1, chatId: props.chat.id, seq: (props.messages.at(-1)?.seq ?? -1) + 1, role: 'assistant', content: props.generation!.text, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 }} maxSeq={(props.messages.at(-1)?.seq ?? 0) + 1} content={props.generation!.text} streaming /></article>}
+      {props.busy && !props.generation?.text && <div className="thinking"><LoaderCircle size={16} className="spin" />正在连接模型并装配完整历史…</div>}
+    </div>
+    <div className="composer-wrap">
+      {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
+      {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
+      {chipOptions.length > 0 && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
+        <div className="option-chips">
+          <span className="option-chips-label">候选行动</span>
+          {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => fillDraft(option)}>{option}</button>)}
+        </div>
+      )}
+      <div className="composer">
+        <textarea ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? '输入你的行动或对白…  Ctrl + Enter 发送' : '请先在右上角选择或配置模型'} disabled={props.busy} rows={3} />
+        <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{draft.length} 字 · Enter 换行 · Ctrl + Enter 发送</span>{props.busy ? <button className="stop-button" onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
+      </div>
+    </div>
+    <IllustrationDrawer open={props.galleryOpen} chatId={props.chat.id} records={props.illustrations} onClose={props.onGalleryClose} />
+  </main>;
+}

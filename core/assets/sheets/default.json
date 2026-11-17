@@ -1,0 +1,730 @@
+{
+  "sheet_quan_ju_shu_ju_biao": {
+    "uid": "sheet_quan_ju_shu_ju_biao",
+    "name": "全局数据表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n记录当前时间和地点，全表一行，不增不删。\n地点层级：详细地点 < 次要地区 < 主要地区；每列只写本级名称，如“第一会客室 / 本馆一楼 / 青岚学院”。\n时间格式：YYYY-MM-DD HH:MM；经过时间写作“3小时20分”或“5分”；当前时间=上轮时间+经过时间。\n只在时间或地点变化时更新；上轮时间可为空，其余字段不得为空。",
+      "initNode": "SQL示例: INSERT INTO global_state (current_location, current_minor_region, current_major_region, prev_scene_time, elapsed_time, cur_time) VALUES ('第一会客室', '本馆一楼', '青岚学院', NULL, '0分', '2024-04-01 09:00');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE global_state SET current_location='本馆走廊', current_minor_region='本馆一楼', current_major_region='青岚学院', prev_scene_time='2024-04-01 09:00', elapsed_time='5分', cur_time='2024-04-01 09:05' WHERE row_id=1;",
+      "insertNode": "",
+      "ddl": "CREATE TABLE global_state ( -- 全局数据表\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号，仅允许为 1\n  current_location TEXT NOT NULL, -- 当前详细地点\n  current_minor_region TEXT NOT NULL, -- 当前次要地区\n  current_major_region TEXT NOT NULL, -- 当前主要地区\n  prev_scene_time TEXT CHECK(prev_scene_time IS NULL OR prev_scene_time GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]'), -- 上轮场景时间\n  elapsed_time TEXT NOT NULL, -- 经过的时间\n  cur_time TEXT NOT NULL CHECK(cur_time GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]') -- 当前时间\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "当前详细地点",
+        "当前次要地区",
+        "当前主要地区",
+        "上轮场景时间",
+        "经过的时间",
+        "当前时间"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": false,
+      "entryName": "全局数据表",
+      "entryType": "constant",
+      "keywords": "",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": false,
+      "extraIndexEntryName": "全局数据表-索引",
+      "extraIndexColumns": [],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "before_character_definition",
+        "depth": 2,
+        "order": 99981
+      },
+      "fixedIndexPlacement": {
+        "position": "before_character_definition",
+        "depth": 2,
+        "order": 99982
+      }
+    },
+    "orderNo": 0
+  },
+  "sheet_shi_jie_di_tu_dian": {
+    "uid": "sheet_shi_jie_di_tu_dian",
+    "name": "世界地图点",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n记录出现过、近期可能使用的地点。详细地点全表唯一，作为其他表的地点基准。\n类型：[住宅,学校,遗迹,地牢,交通,特殊,商业,医疗,行政,野外]。\n环境描述≤60字；切换大地区时新增地点，不覆盖旧地点；总数≤40。",
+      "initNode": "SQL示例: INSERT INTO world_map_points (location_name, minor_region, major_region, location_type, environment_desc) VALUES ('第一会客室', '本馆一楼', '青岚学院', '行政', '明亮整洁的接待房间，靠墙摆放长椅和登记桌'), ('本馆走廊', '本馆一楼', '青岚学院', '行政', '铺着浅木地板，两侧挂有学院导览图'), ('学院大门', '校外前庭', '青岚学院', '交通', '石砌校门和门禁岗亭，是进入学院的入口');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE world_map_points SET environment_desc='登记桌上多了一份档案室借阅单，长椅旁的窗帘半拉着' WHERE location_name='第一会客室';",
+      "insertNode": "SQL示例: INSERT INTO world_map_points (location_name, minor_region, major_region, location_type, environment_desc) VALUES ('学院档案室', '本馆二楼', '青岚学院', '行政', '存放学院档案与学生记录，门口设有借阅登记台');",
+      "ddl": "CREATE TABLE world_map_points ( -- 世界地图点\n  row_id INTEGER PRIMARY KEY, -- 行号\n  location_name TEXT NOT NULL UNIQUE, -- 详细地点\n  minor_region TEXT NOT NULL, -- 次要地区\n  major_region TEXT NOT NULL, -- 主要地区\n  location_type TEXT NOT NULL CHECK(location_type IN ('住宅', '学校', '遗迹', '地牢', '交通', '特殊', '商业', '医疗', '行政', '野外')), -- 地点类型\n  environment_desc TEXT NOT NULL CHECK(LENGTH(environment_desc) BETWEEN 1 AND 60) -- 环境描述\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "详细地点",
+        "次要地区",
+        "主要地区",
+        "地点类型",
+        "环境描述"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "世界地图点",
+      "entryType": "keyword",
+      "keywords": "详细地点",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "世界地图点-索引",
+      "extraIndexColumns": [
+        "详细地点",
+        "主要地区"
+      ],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99983
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99984
+      }
+    },
+    "orderNo": 1
+  },
+  "sheet_di_tu_yuan_su_biao": {
+    "uid": "sheet_di_tu_yuan_su_biao",
+    "name": "地图元素表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n只录当前地点可交互、后续仍有剧情或判定价值的四类：剧情物品、威胁、龙套、地标。地标每地点≤1。元素名称全表唯一，不同地点的同名元素加地点前缀区分。\n元素描述≤40字。\n元素被拾取并进入物品装备表后，从本表删除；全表≤30。",
+      "initNode": "SQL示例: INSERT INTO map_elements (element_name, element_type, location_name, element_desc, status_text) VALUES ('会客登记表', '剧情物品', '第一会客室', '来访人员填写的信息表，放在登记桌上', '放在桌上'), ('等候长椅', '地标', '第一会客室', '靠墙摆放的木质长椅，供来访者临时等候', '可供落座');",
+      "deleteNode": "SQL示例: DELETE FROM map_elements WHERE element_name='会客登记表';",
+      "updateNode": "SQL示例: UPDATE map_elements SET status_text='已提交' WHERE element_name='会客登记表';",
+      "insertNode": "SQL示例: INSERT INTO map_elements (element_name, element_type, location_name, element_desc, status_text) VALUES ('登记台指引牌', '地标', '第一会客室', '放在登记桌上的纸质指引牌，标明来访流程', '立在桌面');",
+      "ddl": "CREATE TABLE map_elements ( -- 地图元素表\n  row_id INTEGER PRIMARY KEY, -- 行号\n  element_name TEXT NOT NULL UNIQUE, -- 元素名称\n  element_type TEXT NOT NULL CHECK(element_type IN ('剧情物品', '威胁', '龙套', '地标')), -- 元素类型\n  location_name TEXT NOT NULL, -- 所在地点\n  element_desc TEXT NOT NULL CHECK(LENGTH(element_desc) BETWEEN 1 AND 40), -- 元素描述\n  status_text TEXT NOT NULL CHECK(LENGTH(status_text) BETWEEN 1 AND 20) -- 状态\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "元素名称",
+        "元素类型",
+        "所在地点",
+        "元素描述",
+        "状态"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "地图元素表",
+      "entryType": "keyword",
+      "keywords": "所在地点",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "地图元素表-索引",
+      "extraIndexColumns": [
+        "元素名称",
+        "所在地点"
+      ],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99985
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99986
+      }
+    },
+    "orderNo": 2
+  },
+  "sheet_shi_li": {
+    "uid": "sheet_shi_li",
+    "name": "势力",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n记录持续影响剧情的组织。描述≤60字；关系写简短词，如“敌对/合作/盟友”。\n据点写世界地图点中的详细地点，未提及时写 NULL；势力名称全表唯一，按势力名称更新。",
+      "initNode": "SQL示例: INSERT INTO factions (faction_name, description, leader, relations_text, headquarters) VALUES ('青岚学院', '涵盖教学、行政与研究区域的学院组织', NULL, NULL, '青岚学院');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE factions SET relations_text='合作' WHERE faction_name='青岚学院';",
+      "insertNode": "",
+      "ddl": "CREATE TABLE factions ( -- 势力\n  row_id INTEGER PRIMARY KEY, -- 行号\n  faction_name TEXT NOT NULL UNIQUE, -- 势力名称\n  description TEXT NOT NULL CHECK(LENGTH(description) BETWEEN 1 AND 60), -- 描述\n  leader TEXT, -- 领袖\n  relations_text TEXT, -- 关系\n  headquarters TEXT -- 据点\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "势力名称",
+        "描述",
+        "领袖",
+        "关系",
+        "据点"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "势力",
+      "entryType": "keyword",
+      "keywords": "势力名称",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "势力-索引",
+      "extraIndexColumns": [
+        "势力名称",
+        "关系"
+      ],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99987
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99988
+      }
+    },
+    "orderNo": 3
+  },
+  "sheet_zhu_jue_xin_xi": {
+    "uid": "sheet_zhu_jue_xin_xi",
+    "name": "主角信息",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n主角唯一一行。\n外貌：用连贯语句完整描写，须涵盖发色发型（如 红色长发、黑色短发、银色马尾）、五官/瞳色（如 碧眼、圆脸）、脸型、身高体型（如 185cm 高大壮硕、135cm 萝莉体型，必须写出身高数值和体型）、肤色、明显标记；不得拆成“头发：”“身高体型：”这类分项标签，也不得只写其中一项；剧情未提及的方面才写“未提及”。剪发、染发、留疤等长期变化才更新。外貌≤120字；当前穿着≤120字。外貌与当前穿着合并后须能直接呈现人物完整外表。\n当前穿着模板：头部/发饰：；上身/连体衣：；下身：；鞋袜：；配件：。换装后整串替换。\n基础属性：\"{名称}:{数值}\"，数值 [5,95]，分号分隔多组；固定六项「力量、敏捷、体质、智力、感知、魅力」，按此顺序必须写全，示例：\"力量:55; 敏捷:31; 体质:51; 智力:59; 感知:60; 魅力:65\"。确有额外项才追加在末尾，不得改名或漏项。\n特有属性：角色特殊能力或技能，格式同上，数值 [0,100]，代表成功概率；示例：\"爆裂魔法:85; 时间回溯:70; 超电磁炮:90\"；无特有属性写 NULL。\n属性标尺：5-14 能力缺失 | 15-41 弱项 | 42-59 平均 | 60-77 精英 | 78-86 极限 | 87-95 破格。长尾分布，多数集中在 42-59，87+ 极稀有。受身份背景生成、受当前状态修正（重伤 → 5-14；肾上腺素 → 78-86）。\n自身状态正常写\"正常\"，异常写逗号标签。位置以全局表为准。",
+      "initNode": "SQL示例: INSERT INTO protagonist_info (name, gender, age, appearance, clothing_dna, identity_text, self_status, base_attributes, special_attributes) VALUES ('主角', '未提及', NULL, '未提及', '头部/发饰：未提及；上身/连体衣：未提及；下身：未提及；鞋袜：未提及；配件：未提及', '来访者', '正常', '力量:55; 敏捷:31; 体质:51; 智力:59; 感知:60; 魅力:65', NULL);",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE protagonist_info SET identity_text='已登记来访者', self_status='在第一会客室等候' WHERE row_id=1;",
+      "insertNode": "",
+      "ddl": "CREATE TABLE protagonist_info ( -- 主角信息\n  row_id INTEGER PRIMARY KEY CHECK(row_id = 1), -- 行号，仅允许为 1\n  name TEXT NOT NULL, -- 姓名\n  gender TEXT NOT NULL, -- 性别\n  age INTEGER, -- 年龄\n  appearance TEXT NOT NULL CHECK(LENGTH(appearance) BETWEEN 1 AND 120), -- 外貌\n  clothing_dna TEXT NOT NULL CHECK(LENGTH(clothing_dna) BETWEEN 1 AND 120), -- 当前穿着\n  identity_text TEXT NOT NULL, -- 身份\n  self_status TEXT NOT NULL, -- 自身状态\n  base_attributes TEXT NOT NULL, -- 基础属性\n  special_attributes TEXT -- 特有属性\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "姓名",
+        "性别",
+        "年龄",
+        "外貌",
+        "当前穿着",
+        "身份",
+        "自身状态",
+        "基础属性",
+        "特有属性"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": false,
+      "entryName": "主角信息",
+      "entryType": "constant",
+      "keywords": "",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": false,
+      "extraIndexEntryName": "主角信息-索引",
+      "extraIndexColumns": [],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99989
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99990
+      }
+    },
+    "orderNo": 4
+  },
+  "sheet_zhong_yao_jue_se_biao": {
+    "uid": "sheet_zhong_yao_jue_se_biao",
+    "name": "重要角色表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n录入有明确姓名且会重复出现、或对剧情有持续影响的角色；无名龙套放地图元素表。总数≤20。姓名全表唯一，同一角色用 UPDATE 更新，不得重复 INSERT。\n别名：正文里对此人的其他称呼（昵称、尊称、只称姓或名等），英文逗号分隔，最多3个，没有写 NULL；出现新称呼时 UPDATE 补上。姓名和别名都是触发此人整行的关键词。\n外貌按主角表要求用连贯语句完整描写：须含发色发型、五官/瞳色、脸型、身高体型（如 185cm 高大壮硕、135cm 萝莉体型，必须带身高数值）、肤色、明显标记，不得使用分项标签、不得只写其中一项，与当前穿着一起完整呈现角色外表，使人不用想象即可看出此人长相与打扮；外貌≤100字，当前穿着≤120字，换装后更新当前穿着。\n一句话介绍≤30字，身份≤40字；地点写世界地图详细地点；在场状态为“在场/离场”。\n关系格式“角色:关系”，多组用分号；不写好感度数值。过往经历≤600字。基础属性固定六项（力量、敏捷、体质、智力、感知、魅力，必须写全）、特有属性为技能成功率，范围与属性标尺同主角表。",
+      "initNode": "SQL示例: INSERT INTO important_npc (name, aliases, gender, age, brief_intro, appearance, clothing_dna, identity_text, base_attributes, special_attributes, location_name, presence_status, relations_text, past_experience) VALUES ('沈知遥', '知遥,沈小姐', '女', 24, '青岚学院接待员，负责访客登记', '未提及', '头部/发饰：未提及；上身/连体衣：未提及；下身：未提及；鞋袜：未提及；配件：未提及', '青岚学院接待员', '力量:40; 敏捷:52; 体质:45; 智力:60; 感知:68; 魅力:72', NULL, '第一会客室', '在场', '主角:初次见面', '未提及');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE important_npc SET location_name='本馆走廊', presence_status='离场', aliases='知遥,沈小姐,沈老师' WHERE name='沈知遥';",
+      "insertNode": "",
+      "ddl": "CREATE TABLE important_npc ( -- 重要角色表\n  row_id INTEGER PRIMARY KEY, -- 行号\n  name TEXT NOT NULL UNIQUE, -- 姓名\n  aliases TEXT CHECK(aliases IS NULL OR LENGTH(aliases) <= 30), -- 别名\n  gender TEXT NOT NULL, -- 性别\n  age INTEGER, -- 年龄\n  brief_intro TEXT NOT NULL CHECK(LENGTH(brief_intro) BETWEEN 1 AND 30), -- 一句话介绍\n  appearance TEXT NOT NULL CHECK(LENGTH(appearance) BETWEEN 1 AND 120), -- 外貌\n  clothing_dna TEXT NOT NULL CHECK(LENGTH(clothing_dna) BETWEEN 1 AND 120), -- 当前穿着\n  identity_text TEXT NOT NULL CHECK(LENGTH(identity_text) BETWEEN 1 AND 40), -- 身份\n  base_attributes TEXT NOT NULL, -- 基础属性\n  special_attributes TEXT, -- 特有属性\n  location_name TEXT NOT NULL, -- 所在地点\n  presence_status TEXT NOT NULL CHECK(presence_status IN ('在场', '离场')), -- 在场状态\n  relations_text TEXT, -- 人际关系\n  past_experience TEXT CHECK(past_experience IS NULL OR LENGTH(past_experience) <= 600) -- 过往经历\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "姓名",
+        "别名",
+        "性别",
+        "年龄",
+        "一句话介绍",
+        "外貌",
+        "当前穿着",
+        "身份",
+        "基础属性",
+        "特有属性",
+        "所在地点",
+        "在场状态",
+        "人际关系",
+        "过往经历"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "重要角色表",
+      "entryType": "keyword",
+      "keywords": "姓名",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "重要角色表-索引",
+      "extraIndexColumns": [
+        "姓名",
+        "一句话介绍"
+      ],
+      "extraIndexColumnModes": {
+        "姓名": "both",
+        "一句话介绍": "index_only"
+      },
+      "extraIndexInjectionTemplate": "以下为已经登场过的角色：\n<已登场角色>\n$1\n</已登场角色>",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 10000,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 10000,
+        "order": 8000
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 10000,
+        "order": 99991
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 10000,
+        "order": 99992
+      },
+      "gorpKeywordColumns": [
+        "姓名",
+        "别名"
+      ]
+    },
+    "orderNo": 5
+  },
+  "sheet_wu_pin_zhuang_bei_biao": {
+    "uid": "sheet_wu_pin_zhuang_bei_biao",
+    "name": "物品装备表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n记录有功能、可交互或有剧情价值的物品装备；普通日常衣物只写当前穿着，货币/点数也记在本表，物品类型写“货币”。\n物品名称≤12字且唯一；品质：[普通,优秀,稀有,史诗,传说,神话]；数量≥0；装备状态：[已装备,未装备,不适用]；描述≤60字。全表≤30。",
+      "initNode": "SQL示例: INSERT INTO item_registry (item_name, item_type, quality, quantity, equip_status, description) VALUES ('学院导览图', '剧情物品', '普通', 1, '不适用', '标注本馆楼层和主要办公室，供来访者了解路线');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE item_registry SET quantity=1, equip_status='不适用' WHERE item_name='学院导览图';",
+      "insertNode": "SQL示例: INSERT INTO item_registry (item_name, item_type, quality, quantity, equip_status, description) VALUES ('会客凭证', '剧情物品', '普通', 1, '不适用', '沈知遥发放的临时凭证，用于通过本馆门禁');",
+      "ddl": "CREATE TABLE item_registry ( -- 物品装备表\n  row_id INTEGER PRIMARY KEY, -- 行号\n  item_name TEXT NOT NULL UNIQUE CHECK(LENGTH(item_name) BETWEEN 1 AND 12), -- 物品名称\n  item_type TEXT NOT NULL CHECK(LENGTH(item_type) BETWEEN 1 AND 12), -- 物品类型\n  quality TEXT NOT NULL CHECK(quality IN ('普通', '优秀', '稀有', '史诗', '传说', '神话')), -- 品质\n  quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 0), -- 数量\n  equip_status TEXT NOT NULL DEFAULT '不适用' CHECK(equip_status IN ('已装备', '未装备', '不适用')), -- 装备状态\n  description TEXT NOT NULL CHECK(LENGTH(description) BETWEEN 1 AND 60) -- 描述\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "物品名称",
+        "物品类型",
+        "品质",
+        "数量",
+        "装备状态",
+        "描述"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": false,
+      "entryName": "物品装备表",
+      "entryType": "constant",
+      "keywords": "",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": false,
+      "extraIndexEntryName": "物品装备表-索引",
+      "extraIndexColumns": [],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99993
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99994
+      }
+    },
+    "orderNo": 6
+  },
+  "sheet_ren_wu_biao": {
+    "uid": "sheet_ren_wu_biao",
+    "name": "任务表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n记录承接过并需要跟踪的主线、支线、日常任务；已完成、失败、放弃的任务也保留。\n任务名称全表唯一，同一任务只用 UPDATE 更新，不要重复 INSERT。\n目标≤100字；进度写0%到100%的整数百分比，如0%、35%、100%；优先级：[紧急,重要,普通]；状态：[未开始,进行中,已完成,已失败,已放弃]。",
+      "initNode": "SQL示例: INSERT INTO quests (quest_name, quest_type, priority_level, target_desc, progress_text, status_tag, source_text) VALUES ('完成入校登记', '日常', '普通', '在第一会客室填写会客登记表，并确认会面地点与时间。', '0%', '进行中', '沈知遥');",
+      "deleteNode": "",
+      "updateNode": "SQL示例: UPDATE quests SET progress_text='100%', status_tag='已完成' WHERE quest_name='完成入校登记';",
+      "insertNode": "SQL示例: INSERT INTO quests (quest_name, quest_type, priority_level, target_desc, progress_text, status_tag, source_text) VALUES ('前往学院档案室', '支线', '普通', '按沈知遥提示前往本馆二楼档案室查阅资料。', '0%', '未开始', '沈知遥');",
+      "ddl": "CREATE TABLE quests ( -- 任务表\n  row_id INTEGER PRIMARY KEY, -- 行号\n  quest_name TEXT NOT NULL UNIQUE CHECK(LENGTH(quest_name) BETWEEN 1 AND 30), -- 任务名称\n  quest_type TEXT NOT NULL CHECK(quest_type IN ('主线', '支线', '日常')), -- 任务类型\n  priority_level TEXT NOT NULL CHECK(priority_level IN ('紧急', '重要', '普通')), -- 优先级\n  target_desc TEXT NOT NULL CHECK(LENGTH(target_desc) BETWEEN 1 AND 100), -- 目标\n  progress_text TEXT NOT NULL CHECK( CAST(REPLACE(progress_text, '%', '') AS INTEGER) BETWEEN 0 AND 100 AND CAST(CAST(REPLACE(progress_text, '%', '') AS INTEGER) AS TEXT) || '%' = progress_text ), -- 进度(%)\n  status_tag TEXT NOT NULL CHECK(status_tag IN ('未开始', '进行中', '已完成', '已失败', '已放弃')), -- 状态标签\n  source_text TEXT -- 来源\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "任务名称",
+        "任务类型",
+        "优先级",
+        "目标",
+        "进度(%)",
+        "状态标签",
+        "来源"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "任务表",
+      "entryType": "keyword",
+      "keywords": "任务名称",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "任务表-索引",
+      "extraIndexColumns": [
+        "任务名称",
+        "状态标签"
+      ],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99995
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99996
+      },
+      "gorpActiveFilter": {
+        "column": "状态标签",
+        "constant": [
+          "未开始",
+          "进行中"
+        ]
+      }
+    },
+    "orderNo": 7
+  },
+  "sheet_ji_yao_biao": {
+    "uid": "sheet_ji_yao_biao",
+    "name": "纪要表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n按时间追加剧情纪要，短轮次可合并；只追加，不改旧纪要。\n编码 AM0001 起递增；新增不写 row_id；时间跨度格式“YYYY-MM-DD HH:MM ~ YYYY-MM-DD HH:MM”；概览≤30字；纪要100-500字。时间以全局数据表的当前时间为准，不得自行编造。",
+      "initNode": "SQL示例: INSERT INTO chronicle (code_index, time_span, summary, chronicle_text) VALUES ('AM0001', '2024-04-01 09:00 ~ 2024-04-01 09:05', '入校登记', '主角抵达青岚学院本馆一楼，在第一会客室见到接待员沈知遥。沈知遥递上会客登记表，确认主角来意与会面时间，并简要说明本馆的登记流程。主角在等候期间观察会客室与走廊环境，对青岚学院的布局有了初步认识。这次登记完成后，主角取得继续等待会面的资格，故事从第一会客室正式展开。');",
+      "deleteNode": "",
+      "updateNode": "",
+      "insertNode": "SQL示例: INSERT INTO chronicle (code_index, time_span, summary, chronicle_text) VALUES ('AM0002', '2024-04-01 09:05 ~ 2024-04-01 09:10', '前往走廊', '沈知遥收下会客登记表，告知主角暂时在第一会客室等候，随后带着登记资料前往本馆走廊确认会面安排。主角查看桌上的学院导览图，确认本馆二楼有档案室和行政办公区。走廊里偶尔传来脚步声，主角对接下来的会面有了更明确的准备。');",
+      "ddl": "CREATE TABLE chronicle ( -- 纪要表\n  row_id INTEGER PRIMARY KEY, -- 行号\n  code_index TEXT NOT NULL UNIQUE CHECK(code_index GLOB 'AM[0-9][0-9][0-9][0-9]'), -- 编码索引\n  time_span TEXT NOT NULL CHECK(time_span GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9] ~ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]'), -- 时间跨度\n  summary TEXT NOT NULL CHECK(LENGTH(summary) BETWEEN 1 AND 30), -- 概览\n  chronicle_text TEXT NOT NULL CHECK(LENGTH(chronicle_text) BETWEEN 100 AND 500) -- 纪要\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "编码索引",
+        "时间跨度",
+        "概览",
+        "纪要"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": 5,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": true,
+      "splitByRow": true,
+      "entryName": "纪要",
+      "entryType": "keyword",
+      "keywords": "编码索引",
+      "preventRecursion": true,
+      "injectionTemplate": "<记忆回溯>\n$1\n</记忆回溯>",
+      "extraIndexEnabled": true,
+      "extraIndexEntryName": "纪要索引",
+      "extraIndexColumns": [
+        "编码索引",
+        "概览"
+      ],
+      "extraIndexColumnModes": {
+        "概览": "index_only",
+        "编码索引": "both"
+      },
+      "extraIndexInjectionTemplate": "<已发生的事件概览>\n$1\n</已发生的事件概览>",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 999,
+        "order": 10000
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 1000,
+        "order": 10010
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 9999,
+        "order": 99997
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 9999,
+        "order": 99998
+      }
+    },
+    "orderNo": 8
+  },
+  "sheet_jian_ding_jian_yi_biao": {
+    "uid": "sheet_jian_ding_jian_yi_biao",
+    "name": "检定建议表",
+    "sourceData": {
+      "note": "只处理本请求列出的表；未列出的表本轮不写。\n固定4行，每轮用 INSERT OR REPLACE 全量重写 row_id 1-4，禁止新增或删除。\n4条是玩家下一步可以怎么走，方向各不相同：4条类型尽量都不一样，不得两条只是换个说法。展示文本12-60字，具体、可执行。\n检定分配、命令格式和难度门槛以本表 note 开头的候选行动规则段为准；本轮开没开看填表提示里的【候选行动】。\n检定命令只判主角时不写角色名（默认主角），判文中出现的人才写姓名列里的名字；属性必须来自下方角色清单，不要臆造属性名。若清单为空（角色尚未初始化），本轮4条都不检定。\n\n【角色属性清单】为空（角色尚未初始化），本轮只写“必成”“必败”“无”，不要臆造属性名。\n\n【角色属性清单】\n{[sql \"SELECT 姓名, 基础属性, 特有属性, 角色状态, 所在地点 FROM (SELECT 0 AS sort_order, name AS 姓名, base_attributes AS 基础属性, COALESCE(special_attributes, '') AS 特有属性, '主角' AS 角色状态, (SELECT current_location FROM global_state WHERE row_id = 1) AS 所在地点 FROM protagonist_info UNION ALL SELECT CASE WHEN presence_status='在场' THEN 1 ELSE 2 END AS sort_order, name AS 姓名, base_attributes AS 基础属性, COALESCE(special_attributes, '') AS 特有属性, presence_status AS 角色状态, location_name AS 所在地点 FROM important_npc) ORDER BY sort_order, 姓名\"]}",
+      "initNode": "SQL示例: INSERT OR REPLACE INTO check_suggestions (row_id, action_type, display_text, dice_command) VALUES (1, '对话', '随口和沈知遥聊起学院最近的传闻，试着套出她知道的内情。', '检定 魅力'), (2, '探索', '趁等候时仔细观察会客室，看看登记桌上有没有别的文件。', '检定 感知'), (3, '谋略', '借口找洗手间，绕到走廊尽头的档案室门口看一眼。', '检定 敏捷 难度=困难'), (4, '外界', '走廊里忽然传来急促的脚步声，有人在门外低声念出你的名字。', '无');",
+      "deleteNode": "",
+      "updateNode": "同 init，用 INSERT OR REPLACE 一次重写1-4行。\nSQL示例: INSERT OR REPLACE INTO check_suggestions (row_id, action_type, display_text, dice_command) VALUES (1, '对话', '随口和沈知遥聊起学院最近的传闻，试着套出她知道的内情。', '检定 魅力'), (2, '探索', '趁等候时仔细观察会客室，看看登记桌上有没有别的文件。', '检定 感知'), (3, '谋略', '借口找洗手间，绕到走廊尽头的档案室门口看一眼。', '检定 敏捷 难度=困难'), (4, '外界', '走廊里忽然传来急促的脚步声，有人在门外低声念出你的名字。', '无');",
+      "insertNode": "",
+      "ddl": "CREATE TABLE check_suggestions ( -- 检定建议表\n  row_id INTEGER PRIMARY KEY CHECK(row_id BETWEEN 1 AND 4), -- 行号，1-4\n  action_type TEXT NOT NULL CHECK(action_type IN ('行动', '对话', '探索', '战斗', '谋略', '休整', '外界')), -- 类型\n  display_text TEXT NOT NULL CHECK(LENGTH(display_text) BETWEEN 12 AND 60), -- 展示文本\n  dice_command TEXT NOT NULL -- 骰子命令\n);"
+    },
+    "content": [
+      [
+        "row_id",
+        "类型",
+        "展示文本",
+        "骰子命令"
+      ]
+    ],
+    "updateConfig": {
+      "uiSentinel": -1,
+      "contextDepth": -1,
+      "updateFrequency": -1,
+      "batchSize": -1,
+      "skipFloors": -1,
+      "groupId": -1
+    },
+    "exportConfig": {
+      "enabled": false,
+      "splitByRow": false,
+      "entryName": "检定建议表",
+      "entryType": "constant",
+      "keywords": "",
+      "preventRecursion": true,
+      "injectionTemplate": "",
+      "extraIndexEnabled": false,
+      "extraIndexEntryName": "检定建议表-索引",
+      "extraIndexColumns": [],
+      "extraIndexColumnModes": {},
+      "extraIndexInjectionTemplate": "",
+      "sqlInjectionTemplate": "",
+      "entryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10020
+      },
+      "extraIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 10030
+      },
+      "fixedEntryPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 99999
+      },
+      "fixedIndexPlacement": {
+        "position": "at_depth_as_system",
+        "depth": 2,
+        "order": 100000
+      },
+      "injectIntoWorldbook": false
+    },
+    "orderNo": 9
+  },
+  "mate": {
+    "type": "chatSheets",
+    "version": 1,
+    "updateConfigUiSentinel": -1,
+    "globalInjectionConfig": {
+      "readableEntryPlacement": {
+        "position": "before_char",
+        "depth": 2,
+        "order": 99981
+      },
+      "wrapperPlacement": {
+        "position": "before_char",
+        "depth": 2,
+        "order": 99980
+      }
+    },
+    "name": "默认表格"
+  }
+}

@@ -1,0 +1,229 @@
+export interface CardSummary {
+  id: string;
+  name: string;
+  creator: string;
+  tags: string[];
+  hasCover: boolean;
+  sourceSha256: string;
+  cardSha256: string;
+  importedAt: number;
+  updatedAt: number;
+}
+
+export interface Opening { id: string; text: string }
+export interface WorldEntry {
+  id: number | null; comment: string; keys: string[]; secondaryKeys: string[];
+  content: string; enabled: boolean; constant: boolean; selective: boolean;
+  insertionOrder: number; position: string; raw?: Record<string, unknown>;
+}
+export interface CharacterBook { name: string; entries: WorldEntry[]; scanDepth: number; tokenBudget: number; recursive: boolean }
+export interface CharacterCard {
+  raw: unknown; spec: string; name: string; description: string; personality: string;
+  scenario: string; firstMes: string; mesExample: string; systemPrompt: string;
+  postHistoryInstructions: string; creatorNotes: string; creator: string;
+  characterVersion: string; tags: string[]; alternateGreetings: string[];
+  book: CharacterBook | null; extensions?: Record<string, unknown>;
+}
+
+export interface ChatSummary {
+  id: string; cardId: string; title: string; openingId: string;
+  createdAt: number; updatedAt: number; preview: string | null; floors: number;
+}
+
+export interface Message {
+  id: number; chatId: string; seq: number; role: 'user' | 'assistant' | 'opening';
+  content: string; createdAt: number; variables: string | null;
+  swipes: string | null; swipeId: number;
+}
+
+export interface ModelProfile {
+  id: string; name: string; kind: string; endpoint: string; model: string;
+  temperature: number; maxTokens: number; updatedAt: number;
+  serviceId?: string; serviceName?: string; size?: string; style?: string; voice?: string;
+}
+
+export interface GenerationEvent {
+  chatId: string; generationId: string; phase: 'running' | 'done' | 'cancelled' | 'error';
+  text: string; error: string | null;
+}
+
+export interface Sampling {
+  temperature: number | null; topP: number | null; topK: number | null;
+  frequencyPenalty: number | null; presencePenalty: number | null; maxTokens: number | null;
+}
+export interface PromptItem {
+  identifier: string; name: string; role: string; content: string; marker: boolean;
+  enabled: boolean; position: number; depth: number; order: number;
+}
+export interface Preset {
+  name: string; prompts: PromptItem[]; sampling: Sampling; wiFormat: string;
+  scenarioFormat: string; personalityFormat: string; newChatPrompt: string;
+  newExampleChatPrompt: string; squash: boolean; raw: unknown;
+}
+export interface PresetListEntry {
+  name: string; active: boolean; enabled: number; total: number; updatedAt: number;
+}
+export interface SheetColumn {
+  name: string; label: string; notNull: boolean; unique: boolean; integer: boolean;
+}
+export interface SheetSchema {
+  table: string; label: string; columns: SheetColumn[]; maxRows: number | null;
+}
+export interface Sheet {
+  name: string; ddl: string; note: string; examples: string;
+  periodic: boolean; keyed: boolean; index: string[]; schema: SheetSchema | null;
+}
+export interface SheetListEntry {
+  name: string; active: boolean; sheets: number; labels: string[]; updatedAt: number;
+}
+export type TableRow = Record<string, string>;
+export type TableData = Record<string, TableRow[]>;
+export interface MemorySummary { from: number; to: number; text: string }
+export interface TableSnapshot { at: number; data: TableData }
+export interface DiceResult {
+  chatId?: string; expression: string; total: number; rolls: number[];
+  kept: number[]; modifier: number; at?: number;
+}
+export interface ChatMemory {
+  summaries: MemorySummary[]; tables: TableSnapshot[];
+  options: { at: number; items: string[] } | null;
+  script: { at: number; offset: number }[];
+}
+export interface DocumentSummary { kind: string; id: string; name: string; updatedAt: number }
+export interface PromptPreview {
+  messages: { role: string; content: string }[];
+  tokens: number;
+  activatedWorldBook: string[];
+}
+
+export interface DiceCheck {
+  expression: string; total: number; rolls: number[]; kept: number[]; modifier: number;
+  dc: number; success: boolean; margin: number; mode: string; candidates: DiceResult[];
+  // COC 1d100 档位字段（后端 dice_check 新增，旧记录可能缺省）。
+  target?: number; threshold?: number; difficulty?: string;
+  tier?: string | null; grade?: string | null; text?: string; attribute?: string;
+}
+export interface DiceOpposed { left: DiceCheck; right: DiceCheck; winner: string; margin: number }
+export interface DiceStat { expression: string; count: number; average: number; high: number; low: number }
+export interface StoryThread { id: string; title: string; status: string; note: string; next: string }
+export interface StoryClue { id: string; title: string; detail: string; state: string }
+export interface StoryScript { name: string; text: string; progress: number }
+export interface StoryState { threads: StoryThread[]; clues: StoryClue[]; options: string[]; script: StoryScript | null }
+export interface DiffLine { line: number; before: string; after: string }
+export interface ReviewFix { find: string; replace: string }
+export interface ReviewRecord {
+  messageId: number; chatId: string; original: string; revised: string;
+  score: number | null; issues: string[]; fixes: ReviewFix[]; applied: number; at: number; model: string;
+}
+export interface CardGuidance { plan: string; write: string; update: string; summary: string }
+/** 验收结论：fixed=程序固定项 / added=模型追加项 / rejected=被拒项。 */
+export interface ReviewItem {
+  item: string; pass: boolean; note: string; source: 'fixed' | 'added' | 'rejected'; id?: string;
+}
+export interface RejectedItem { item: string; reason: string }
+/** 单步状态：running / success / degraded / failed。 */
+export interface StepStatus {
+  id: string; label: string; state: 'running' | 'success' | 'degraded' | 'failed';
+  reason?: string | null; attempts: number;
+}
+export interface CardProfile {
+  analysis: string; contract: Record<string, unknown>; guidance: CardGuidance;
+  sheets: Sheet[] | null; regex: unknown; book: unknown; openings: Record<string, string>;
+  review: ReviewItem[]; model: string; updatedAt: number; customs: string[];
+  acceptAdded: string[]; acceptRejected: RejectedItem[]; stepStatuses: StepStatus[];
+}
+export interface WorkbenchResult { profile: CardProfile; step: string; output: string }
+export interface Inventory { kind: string; facts: string[]; markers: string[]; entries: number; openings: number; regex: number }
+export interface Illustration {
+  id: string; prompt: string; negative: string; model: string; floor: number | null;
+  slot: number; createdAt: number; seed: number | null; characters: unknown[];
+  block: number | null; anchor: string | null; messageId: number | null; slotId: string; selected: boolean;
+}
+
+// ---- 插图后端家族（对齐 core imagegen::ImageFamily）----
+export type ImageFamily = 'novelai' | 'sd' | 'natural';
+
+export interface ImagePreset {
+  name: string;
+  positive: string;
+  negative: string;
+  size?: string;
+  family?: ImageFamily | null;
+}
+
+export interface ImagePresetMatch {
+  preset: ImagePreset;
+  available: boolean;
+  reason: string | null;
+}
+export interface WritingSkill {
+  name: string; description: string; body: string; builtin: boolean; stage: string;
+
+}
+// ---- Round B 冻结契约（编排者维护，勿改）----
+export type Person = 'first' | 'second' | 'third';
+
+export interface StageModels {
+  plan?: string | null;
+  write?: string | null;
+  update?: string | null;
+  review?: string | null;
+  image?: string | null;
+}
+
+export interface CardSettings {
+  window?: number | null;
+  wordsMin?: number | null;
+  wordsMax?: number | null;
+  person?: Person | null;
+  checks?: boolean | null;
+  temperature?: number | null;
+  maxTokens?: number | null;
+  summaryEvery?: number | null;
+  autoIllustrate?: boolean | null;
+  stageModels?: StageModels;
+}
+
+export interface UsageRecord {
+  at: number; chatId: string; stage: string; model: string;
+  inputTokens: number; cachedTokens: number; outputTokens: number;
+  millis: number; firstTokenMillis: number; toolCalls: number;
+}
+
+export interface UsageTotals {
+  inputTokens: number; cachedTokens: number; outputTokens: number;
+  calls: number; millis: number; toolCalls: number;
+}
+
+export interface UsageSummary { rounds: UsageRecord[]; totals: UsageTotals }
+
+export interface GalleryGroup {
+  chatId: string; chatTitle: string; cardName: string; illustrations: Illustration[];
+}
+
+// ---- 选择性导出（core backup.rs，camelCase）----
+export interface ExportSelection {
+  settings: boolean; texts: boolean; illustrations: boolean; api: boolean; cards: boolean;
+}
+export interface ExportSectionReport { selected: boolean; entries: number; bytes: number }
+export interface ExportReport {
+  settings: ExportSectionReport; texts: ExportSectionReport; illustrations: ExportSectionReport;
+  api: ExportSectionReport; cards: ExportSectionReport; entries: number; bytes: number;
+}
+
+// ---- 内置联网搜索插件（web-search）----
+export interface WebSearchConfig {
+  enabled: boolean;
+  endpoint: string;
+  maxResults: number;
+  region: string;
+  timeoutSecs: number;
+  keyPresent: boolean;
+}
+export interface WebSearchConfigPayload {
+  endpoint?: string;
+  maxResults?: number;
+  region?: string;
+  timeoutSecs?: number;
+  apiKey?: string;
+}

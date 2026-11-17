@@ -1,0 +1,370 @@
+import { useEffect, useState } from 'react';
+import { BookOpen, Braces, Download, ImageUp, Images, Plus, Save, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
+import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { api } from '../lib/api';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry } from '../types';
+
+interface Props {
+  open: boolean;
+  cardId: string | null;
+  onClose: () => void;
+  onChanged: (summary: CardSummary) => void;
+  onReload: () => Promise<void>;
+  notify: (message: string) => void;
+}
+
+type Tab = 'profile' | 'world' | 'regex' | 'advanced' | 'settings';
+const emptyEntry: WorldEntry = {
+  id: null, comment: '', keys: [], secondaryKeys: [], content: '', enabled: true,
+  constant: false, selective: false, insertionOrder: 100, position: 'before_char',
+  raw: { extensions: { depth: 4, role: 0 } },
+};
+
+const emptySettings: CardSettings = {
+  window: null,
+  wordsMin: null,
+  wordsMax: null,
+  person: null,
+  checks: null,
+  summaryEvery: null,
+  autoIllustrate: null,
+  stageModels: { plan: null, write: null, update: null, review: null, image: null },
+};
+
+const stageModelKeys: Array<{ key: keyof StageModels; label: string }> = [
+  { key: 'plan', label: '构思' },
+  { key: 'write', label: '正文' },
+  { key: 'update', label: '填表' },
+  { key: 'review', label: '评审' },
+  { key: 'image', label: '插图' },
+];
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return (a ?? null) === (b ?? null);
+}
+
+/** 保存后回读校验：逐字段比对，返回不一致字段的中文标签。 */
+function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
+  const labels: Record<string, string> = {
+    window: '窗口层数', wordsMin: '篇幅下限', wordsMax: '篇幅上限', person: '人称',
+    checks: '检定开关', summaryEvery: '纪要周期', autoIllustrate: '自动配图',
+  };
+  const diff: string[] = [];
+  for (const key of Object.keys(labels) as Array<keyof CardSettings>) {
+    if (!sameValue(saved[key], reread[key])) diff.push(labels[key]);
+  }
+  for (const stage of stageModelKeys.map((item) => item.key)) {
+    if (!sameValue(saved.stageModels?.[stage], reread.stageModels?.[stage])) diff.push(`阶段模型 · ${stage}`);
+  }
+  return diff;
+}
+
+export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify }: Props) {
+  const [card, setCard] = useState<CharacterCard | null>(null);
+  const [tab, setTab] = useState<Tab>('profile');
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [bookName, setBookName] = useState('');
+  const [scanDepth, setScanDepth] = useState(2);
+  const [tokenBudget, setTokenBudget] = useState(0);
+  const [recursive, setRecursive] = useState(false);
+  const [entries, setEntries] = useState<WorldEntry[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [regexJson, setRegexJson] = useState('[]');
+  const [advanced, setAdvanced] = useState('{}');
+  const [error, setError] = useState('');
+  const entry = entries[selected] ?? null;
+
+  // ---- 卡级设置 / 封面 / 导出 ----
+  const [settings, setSettings] = useState<CardSettings>(emptySettings);
+  const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsMessage, setSettingsMessage] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [galleryImages, setGalleryImages] = useState<DocumentSummary[]>([]);
+  const [galleryPickOpen, setGalleryPickOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open || !cardId) return;
+    setError(''); setTab('profile'); setActionMessage(''); setSettingsMessage('');
+    void api.readCard(cardId).then((next) => {
+      setCard(next);
+      setFields({
+        name: next.name, description: next.description, personality: next.personality,
+        scenario: next.scenario, firstMes: next.firstMes, mesExample: next.mesExample,
+        systemPrompt: next.systemPrompt, postHistoryInstructions: next.postHistoryInstructions,
+        creatorNotes: next.creatorNotes, creator: next.creator, characterVersion: next.characterVersion,
+      });
+      setBookName(next.book?.name ?? '');
+      setScanDepth(next.book?.scanDepth ?? 2);
+      setTokenBudget(next.book?.tokenBudget ?? 0);
+      setRecursive(next.book?.recursive ?? false);
+      setEntries(next.book?.entries ?? []);
+      setSelected(0);
+      const extensions = next.extensions ?? {};
+      setRegexJson(JSON.stringify(extensions.regex_scripts ?? [], null, 2));
+      setAdvanced(JSON.stringify(extensions, null, 2));
+    }).catch((reason) => setError(String(reason)));
+    void api.cardSettingsGet(cardId).then((next) => setSettings({ ...emptySettings, ...next, stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) } }))
+      .catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
+    void api.listProfiles().then(setProfiles).catch(() => setProfiles([]));
+    void api.cardCover(cardId).then(setCoverUrl).catch(() => setCoverUrl(null));
+  }, [open, cardId]);
+
+  if (!open || !card || !cardId) return null;
+
+  const saveFields = async () => {
+    try {
+      const summary = await api.updateCardFields(cardId, fields);
+      onChanged(summary); await onReload(); notify('角色卡档案已保存');
+    } catch (reason) { setError(String(reason)); }
+  };
+  const saveBook = async () => {
+    try {
+      const summary = await api.updateCardBook(cardId, entries, bookName, scanDepth, tokenBudget, recursive);
+      onChanged(summary); await onReload(); notify('世界书已保存到角色卡');
+    } catch (reason) { setError(String(reason)); }
+  };
+  const saveRegex = async () => {
+    try {
+      const parsed = JSON.parse(regexJson || '[]');
+      const extensions = { ...(card.extensions ?? {}), regex_scripts: parsed };
+      const summary = await api.updateCardExtensions(cardId, extensions);
+      onChanged(summary); await onReload(); notify('正则/卡内脚本配置已保存');
+    } catch (reason) { setError(String(reason)); }
+  };
+  const saveAdvanced = async () => {
+    try {
+      const parsed = JSON.parse(advanced || '{}');
+      const summary = await api.updateCardExtensions(cardId, parsed);
+      onChanged(summary); await onReload(); notify('扩展 JSON 已保存');
+    } catch (reason) { setError(String(reason)); }
+  };
+  const patchEntry = (patch: Partial<WorldEntry>) => {
+    setEntries((current) => current.map((item, index) => index === selected ? { ...item, ...patch } : item));
+  };
+  const rawNumber = (key: string, fallback: number) => {
+    const value = entry?.raw?.extensions as Record<string, unknown> | undefined;
+    return Number(value?.[key] ?? fallback);
+  };
+  const patchExtension = (key: string, value: unknown) => {
+    if (!entry) return;
+    const raw = { ...(entry.raw ?? {}) } as Record<string, unknown>;
+    const extensions = { ...((raw.extensions as Record<string, unknown>) ?? {}), [key]: value };
+    raw.extensions = extensions;
+    patchEntry({ raw });
+  };
+
+  // ---- 卡级设置 ----
+  const setNumber = (key: 'window' | 'wordsMin' | 'wordsMax' | 'summaryEvery', raw: string) => {
+    setSettings((current) => ({ ...current, [key]: raw === '' ? null : Number(raw) }));
+  };
+  const setStageModel = (stage: keyof StageModels, value: string) => {
+    setSettings((current) => ({
+      ...current,
+      stageModels: { ...(current.stageModels ?? {}), [stage]: value === '' ? null : value },
+    }));
+  };
+  const saveSettings = async () => {
+    setSettingsBusy(true); setSettingsMessage('');
+    try {
+      await api.cardSettingsSave(cardId, settings);
+      const reread = await api.cardSettingsGet(cardId);
+      const diff = diffSettings(settings, reread);
+      if (diff.length > 0) {
+        setSettingsMessage(`回读校验不一致（${diff.join('、')}），请检查后重试。`);
+      } else {
+        setSettings({ ...emptySettings, ...reread, stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) } });
+        notify('卡级设置已保存，回读校验一致');
+      }
+    } catch (reason) {
+      setSettingsMessage(`保存失败：${String(reason)}`);
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
+  // ---- 导出 / 封面 ----
+  const refreshCover = async () => {
+    const url = await api.cardCover(cardId);
+    setCoverUrl(url);
+  };
+  const exportCardFile = async () => {
+    const safeName = (card.name || 'card').replace(/[\\/:*?"<>|]/g, '_');
+    const path = await saveDialog({
+      defaultPath: `${safeName}.json`,
+      filters: [{ name: '角色卡 JSON（可回灌 Android）', extensions: ['json'] }],
+    });
+    if (!path) return;
+    try {
+      await api.exportCard(cardId, path);
+      const bytes = new TextEncoder().encode(JSON.stringify(card.raw ?? {}, null, 2)).length;
+      const sizeText = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
+      setActionMessage(`已导出到 ${path}（约 ${sizeText}，${bytes} 字节）`);
+      notify('角色卡已导出');
+    } catch (reason) {
+      setActionMessage(`导出失败：${String(reason)}`);
+    }
+  };
+  const pickLocalCover = async () => {
+    const path = await pickFile({ multiple: false, filters: [{ name: '封面图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    if (!path) return;
+    setCoverBusy(true); setActionMessage('');
+    try {
+      await api.importCardCover(cardId, path);
+      await refreshCover();
+      notify('封面已更换');
+    } catch (reason) {
+      setActionMessage(`封面更换失败：${String(reason)}`);
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+  const openGalleryPicker = async () => {
+    setGalleryPickOpen((openValue) => !openValue);
+    if (!galleryPickOpen) {
+      try { setGalleryImages(await api.listGallery()); }
+      catch (reason) { setActionMessage(`读取图库失败：${String(reason)}`); }
+    }
+  };
+  const pickGalleryCover = async (imageId: string) => {
+    try {
+      await api.setCardCover(cardId, imageId);
+      await refreshCover();
+      setGalleryPickOpen(false);
+      notify('已选用图库图片作为封面');
+    } catch (reason) {
+      setActionMessage(`设置封面失败：${String(reason)}`);
+    }
+  };
+
+  return <div className="card-studio-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="card-studio" role="dialog" aria-modal="true" aria-label="角色卡编辑">
+      <aside className="card-studio-rail">
+        <header><span className="eyebrow">CHARACTER WORKSHOP</span><h1>{card.name}</h1><p>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</p></header>
+        <nav>
+          <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}><UserRound size={16} /><span>档案</span></button>
+          <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>
+          <button className={tab === 'world' ? 'active' : ''} onClick={() => setTab('world')}><BookOpen size={16} /><span>世界书</span><small>{entries.length}</small></button>
+          <button className={tab === 'regex' ? 'active' : ''} onClick={() => setTab('regex')}><Code2 size={16} /><span>正则 / 脚本</span></button>
+          <button className={tab === 'advanced' ? 'active' : ''} onClick={() => setTab('advanced')}><Braces size={16} /><span>高级 JSON</span></button>
+        </nav>
+        <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
+      </aside>
+      <main className="card-studio-main">
+        <header className="settings-title"><div><span className="eyebrow">{tab.toUpperCase()}</span><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置 · 封面 · 导出' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+        {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
+        {tab === 'profile' && <div className="card-studio-scroll two-column">
+          <div className="settings-form">
+            <h3>基础档案</h3>
+            <div className="form-grid two"><label>名字<input value={fields.name ?? ''} onChange={(event) => setFields({ ...fields, name: event.target.value })} /></label><label>作者<input value={fields.creator ?? ''} onChange={(event) => setFields({ ...fields, creator: event.target.value })} /></label></div>
+            <label>描述 / 设定<textarea rows={12} value={fields.description ?? ''} onChange={(event) => setFields({ ...fields, description: event.target.value })} /></label>
+            <div className="form-grid two"><label>性格<textarea rows={5} value={fields.personality ?? ''} onChange={(event) => setFields({ ...fields, personality: event.target.value })} /></label><label>场景<textarea rows={5} value={fields.scenario ?? ''} onChange={(event) => setFields({ ...fields, scenario: event.target.value })} /></label></div>
+            <button className="primary" onClick={() => void saveFields()}><Save size={15} />保存档案</button>
+          </div>
+          <div className="settings-form">
+            <h3>对话指令</h3>
+            <label>主开场白<textarea rows={7} value={fields.firstMes ?? ''} onChange={(event) => setFields({ ...fields, firstMes: event.target.value })} /></label>
+            <label>文风示例<textarea rows={7} value={fields.mesExample ?? ''} onChange={(event) => setFields({ ...fields, mesExample: event.target.value })} /></label>
+            <label>系统提示词 / main<textarea rows={5} value={fields.systemPrompt ?? ''} onChange={(event) => setFields({ ...fields, systemPrompt: event.target.value })} /></label>
+            <label>历史后指令 / jailbreak<textarea rows={5} value={fields.postHistoryInstructions ?? ''} onChange={(event) => setFields({ ...fields, postHistoryInstructions: event.target.value })} /></label>
+          </div>
+        </div>}
+        {tab === 'settings' && <div className="card-studio-scroll two-column">
+          <div className="settings-form">
+            <h3>封面与导出</h3>
+            <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+              <span className="card-avatar" style={{ width: 64, height: 76, flex: '0 0 auto' }}>
+                {coverUrl ? <img src={coverUrl} alt="卡封面" /> : card.name.slice(0, 1)}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                <button className="secondary" onClick={() => void exportCardFile()}><Download size={15} />导出卡 JSON</button>
+                <button className="secondary" disabled={coverBusy} onClick={() => void pickLocalCover()}><ImageUp size={15} />从本地图片更换封面</button>
+                <button className="secondary" onClick={() => void openGalleryPicker()}><Images size={15} />从图库选封面</button>
+              </div>
+            </div>
+            {actionMessage && <p className="key-import-note">{actionMessage}</p>}
+            {galleryPickOpen && <>
+              <p className="muted">选择一张已生成的独立图片作为封面；插图在图库页按对话分组管理。</p>
+              {galleryImages.length === 0 ? <p className="muted">图库还没有独立生成图。</p> : (
+                <div className="gallery-grid">{galleryImages.map((item) => <CoverGalleryThumb key={item.id} item={item} onPick={() => void pickGalleryCover(item.id)} />)}</div>
+              )}
+            </>}
+          </div>
+          <div className="settings-form">
+            <h3>卡级生成设置</h3>
+            <p className="muted">只作用于这张卡；留空的字段跟随全局预设与默认模型。保存后会回读校验一次。</p>
+            <div className="form-grid two">
+              <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
+              <label>纪要周期（层）<input type="number" min="1" max="100" value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
+              <label>篇幅下限（字符）<input type="number" min="0" max="20000" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /></label>
+              <label>篇幅上限（字符）<input type="number" min="0" max="20000" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></label>
+            </div>
+            <label>叙述人称<select value={settings.person ?? ''} onChange={(event) => setSettings({ ...settings, person: (event.target.value === '' ? null : event.target.value) as Person | null })}>
+              <option value="">不指定（跟随默认）</option>
+              <option value="first">第一人称</option>
+              <option value="second">第二人称</option>
+              <option value="third">第三人称</option>
+            </select></label>
+            <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><input type="checkbox" checked={settings.checks === true} onChange={(event) => setSettings({ ...settings, checks: event.target.checked })} /></label>
+            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复落楼后按分镜或正文挑瞬间出图</small></span><input type="checkbox" checked={settings.autoIllustrate === true} onChange={(event) => setSettings({ ...settings, autoIllustrate: event.target.checked })} /></label>
+            <h3>分阶段模型</h3>
+            <div className="form-grid two">
+              {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<select value={settings.stageModels?.[key] ?? ''} onChange={(event) => setStageModel(key, event.target.value)}>
+                <option value="">跟随全局选中模型</option>
+                {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.serviceName ? `${profile.serviceName} · ` : ''}{profile.model || profile.name}</option>)}
+              </select></label>)}
+            </div>
+            <button className="primary" disabled={settingsBusy} onClick={() => void saveSettings()}><Save size={15} />{settingsBusy ? '保存中…' : '保存卡级设置'}</button>
+            {settingsMessage && <p className="error-banner">{settingsMessage}<button onClick={() => setSettingsMessage('')}>×</button></p>}
+          </div>
+        </div>}
+        {tab === 'world' && <div className="world-editor">
+          <div className="card-studio-scroll">
+            <div className="world-settings"><label>世界书名称<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label><label>扫描深度<input type="number" min="0" max="20" value={scanDepth} onChange={(event) => setScanDepth(Number(event.target.value))} /></label><label>Token 预算<input type="number" min="0" max="50000" value={tokenBudget} onChange={(event) => setTokenBudget(Number(event.target.value))} /></label><label className="switch-inline"><input type="checkbox" checked={recursive} onChange={(event) => setRecursive(event.target.checked)} />递归扫描</label><button onClick={() => { setEntries([...entries, { ...emptyEntry, id: null, comment: `条目 ${entries.length + 1}` }]); setSelected(entries.length); }}><Plus size={14} />新增条目</button><button className="primary" onClick={() => void saveBook()}><Save size={14} />保存世界书</button></div>
+            <div className="world-list">{entries.map((item, index) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
+          </div>
+          <div className="world-detail">{entry ? <>
+            <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => patchEntry({ comment: event.target.value })} /></label><label>插入顺序<input type="number" value={entry.insertionOrder} onChange={(event) => patchEntry({ insertionOrder: Number(event.target.value) })} /></label></div>
+            <label>主关键词（逗号分隔）<input value={entry.keys.join(', ')} onChange={(event) => patchEntry({ keys: splitKeys(event.target.value) })} /></label>
+            <label>次关键词（逗号分隔）<input value={entry.secondaryKeys.join(', ')} onChange={(event) => patchEntry({ secondaryKeys: splitKeys(event.target.value) })} /></label>
+            <div className="form-grid three"><label>位置<select value={entry.position} onChange={(event) => patchEntry({ position: event.target.value })}><option value="before_char">角色前</option><option value="after_char">角色后</option><option value="depth">按深度插入</option></select></label><label>深度<input type="number" min="0" max="20" value={rawNumber('depth', 4)} onChange={(event) => patchExtension('depth', Number(event.target.value))} /></label><label>角色<select value={rawNumber('role', 0)} onChange={(event) => patchExtension('role', Number(event.target.value))}><option value={0}>system</option><option value={1}>user</option><option value={2}>assistant</option></select></label></div>
+            <div className="check-row"><label><input type="checkbox" checked={entry.enabled} onChange={(event) => patchEntry({ enabled: event.target.checked })} />启用</label><label><input type="checkbox" checked={entry.constant} onChange={(event) => patchEntry({ constant: event.target.checked })} />常驻</label><label><input type="checkbox" checked={entry.selective} onChange={(event) => patchEntry({ selective: event.target.checked })} />需要次关键词</label><label><input type="checkbox" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(event) => patchExtension('ignore_budget', event.target.checked)} />忽略预算</label></div>
+            <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => patchEntry({ content: event.target.value })} /></label>
+            <button className="danger-button" onClick={() => { setEntries(entries.filter((_, index) => index !== selected)); setSelected(Math.max(0, selected - 1)); }}><Trash2 size={14} />删除条目</button>
+          </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3><p>新增条目，关键词命中和常驻条目会按位置/深度进入提示词。</p></div>}</div>
+        </div>}
+        {tab === 'regex' && <div className="card-studio-scroll">
+          <div className="settings-form">
+            <h3>卡内正则脚本</h3>
+            <p className="muted">SillyTavern 的 <code>extensions.regex_scripts</code> 结构。桌面会把它保存在原始卡 JSON；发送侧规则用于提示词，显示侧规则用于楼层渲染。</p>
+            <label>regex_scripts JSON<textarea className="code-input" rows={22} value={regexJson} onChange={(event) => setRegexJson(event.target.value)} spellCheck={false} /></label>
+            <button className="primary" onClick={() => void saveRegex()}><Save size={15} />保存正则脚本</button>
+          </div>
+        </div>}
+        {tab === 'advanced' && <div className="card-studio-scroll">
+          <div className="settings-form">
+            <h3>extensions</h3>
+            <p className="muted">用于 depth_prompt、MVU 初始化、正则脚本、图片提示词等扩展字段。只修改 <code>data.extensions</code>，不会损坏 V1/V2/V3 根结构。</p>
+            <label>扩展 JSON<textarea className="code-input" rows={24} value={advanced} onChange={(event) => setAdvanced(event.target.value)} spellCheck={false} /></label>
+            <button className="primary" onClick={() => void saveAdvanced()}><Save size={15} />保存扩展</button>
+          </div>
+        </div>}
+      </main>
+    </section>
+  </div>;
+}
+
+function CoverGalleryThumb({ item, onPick }: { item: DocumentSummary; onPick: () => void }) {
+  const [source, setSource] = useState('');
+  useEffect(() => { void api.imageData(item.id).then(setSource).catch(() => setSource('')); }, [item.id]);
+  return <article onClick={onPick} style={{ cursor: 'pointer' }}>
+    <div className="gallery-image">{source ? <img src={source} alt={item.name} loading="lazy" /> : <div className="gallery-placeholder"><Images size={22} /></div>}</div>
+    <strong>{item.name}</strong>
+  </article>;
+}
+
+function splitKeys(text: string): string[] {
+  return text.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
+}

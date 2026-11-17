@@ -23,6 +23,18 @@ Android 上的角色扮演客户端：读 SillyTavern 角色卡，接任意 Open
 | `plugin/` | 插件沙箱（`androidx.javascriptengine`） |
 | `template/` | 卡内模板变量的运行时 |
 
+## Windows 桌面端
+
+`desktop/` 是独立的 Tauri 2 + React 工作区，不复用手机页面；`core/` 是后续同时供 Windows 与 Android 使用的 Rust 领域核心。当前已接通卡片导入、对话、OpenAI 兼容 / Claude / Gemini 流式生成、停止、重生成、swipe、分支与导出，完整功能对齐状态见 `docs/architecture/desktop-first.md` 和 `desktop/README.md`。
+
+```powershell
+cd desktop
+npm install
+npm run tauri dev
+```
+
+桌面 CI 会跑前端测试、Rust 核心测试、Clippy 与 Windows NSIS 打包。
+
 ## 写代码前先认这几条
 
 1. **不靠裁剪上文省资源**。几千楼的对话只在显示层分页（`ui/chat/ChatPaging.kt`），装配提示词时照样读全量历史——砍上文会掉文笔，这是硬约束。

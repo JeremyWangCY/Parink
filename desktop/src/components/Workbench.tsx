@@ -1,0 +1,211 @@
+import { useEffect, useState } from 'react';
+import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, Save, Sparkles, X, XCircle } from './icons';
+import { api } from '../lib/api';
+import type { CardProfile, Inventory, ModelProfile, StepStatus, WorkbenchResult } from '../types';
+import { FIXED_ACCEPT_TITLES, groupReviewItems, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
+
+interface Props {
+  open: boolean;
+  cardId: string | null;
+  profiles: ModelProfile[];
+  onClose: () => void;
+  notify: (message: string) => void;
+  onSaved: () => Promise<void>;
+}
+
+function statusBadge(status: StepStatus | undefined, running: boolean) {
+  if (running) return <LoaderCircle size={14} className="spin" />;
+  switch (status?.state) {
+    case 'success': return <CheckCircle2 size={14} />;
+    case 'degraded': return <XCircle size={14} />;
+    case 'failed': return <XCircle size={14} />;
+    case 'running': return <LoaderCircle size={14} className="spin" />;
+    default: return null;
+  }
+}
+
+function statusText(status: StepStatus | undefined): string {
+  switch (status?.state) {
+    case 'success': return '成功';
+    case 'degraded': return '降级';
+    case 'failed': return '失败';
+    case 'running': return '进行中';
+    default: return '';
+  }
+}
+
+export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: Props) {
+  const [profile, setProfile] = useState<CardProfile | null>(null);
+  const [inventory, setInventory] = useState<Inventory | null>(null);
+  const [profileId, setProfileId] = useState(profiles[0]?.id ?? '');
+  const [request, setRequest] = useState('');
+  const [busy, setBusy] = useState('');
+  const [lastOutput, setLastOutput] = useState('');
+  const [tab, setTab] = useState(WORKBENCH_STEPS[0].id);
+
+  useEffect(() => {
+    if (!open || !cardId) return;
+    setBusy(''); setLastOutput('');
+    void Promise.all([api.workbenchProfile(cardId), api.workbenchInventory(cardId)])
+      .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
+      .catch((error) => notify(String(error)));
+  }, [open, cardId, notify]);
+
+  if (!open || !cardId) return null;
+  const statuses = stepStatusMap(profile?.stepStatuses ?? []);
+
+  const run = async (step: string) => {
+    if (!profileId) { notify('请先选择工作台模型'); return; }
+    setBusy(step);
+    try {
+      const result: WorkbenchResult = step === 'init'
+        ? await api.workbenchInit(cardId, profileId, request)
+        : await api.workbenchRun(cardId, profileId, step, request);
+      setProfile(result.profile); setLastOutput(result.output);
+      setTab(step === 'init' ? 'review_fix' : step);
+      notify(`${WORKBENCH_STEPS.find((item) => item.id === step)?.label ?? '工作台'}完成`);
+    } catch (error) { notify(`工作台失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+  const patch = (next: Partial<CardProfile>) => setProfile((current) => current ? { ...current, ...next } : current);
+  const save = async () => {
+    if (!profile) return;
+    setBusy('save');
+    try { setProfile(await api.workbenchSave(cardId, profile)); await onSaved(); notify('工作台结果已保存，之后生成会带上阶段要求'); }
+    catch (error) { notify(`保存失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+  const passed = (profile?.review ?? []).filter((item) => item.pass).length;
+
+  return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="workbench-dialog">
+      <header><div><span className="eyebrow">CARD WORKBENCH</span><h2>角色卡工作台</h2><p>把卡改造成桌面多阶段生成能直接使用的结构；每一步都会落盘。</p></div>
+        <div className="workbench-head-actions">
+          <select value={profileId} onChange={(event) => setProfileId(event.target.value)}><option value="">选择模型</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select>
+          <button className="workbench-init" disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
+          <button className="icon-button" onClick={onClose}><X size={18} /></button>
+        </div>
+      </header>
+      <div className="workbench-body">
+        <aside className="workbench-rail">
+          {inventory && <article className="inventory-card"><span className="eyebrow">盘点</span><strong>{inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
+          <div className="workbench-steps">{WORKBENCH_STEPS.map((item) => {
+            const status = statuses[item.id];
+            return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
+              <span>{item.label} {statusBadge(status, busy === item.id)}</span>
+              <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
+            </button>;
+          })}</div>
+          <label className="workbench-request"><span>对这张卡的要求（每一步都会带上）</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
+        </aside>
+        <main className="workbench-main">
+          {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
+          {tab === 'inventory' && <InventoryPanel inventory={inventory} />}
+          {tab === 'read_analyze' && profile && <ReadAnalyzePanel profile={profile} onChange={patch} onRun={() => void run('read_analyze')} busy={busy === 'read_analyze'} />}
+          {tab === 'sheets_guide' && profile && <SheetsGuidePanel profile={profile} onChange={patch} onRun={() => void run('sheets_guide')} busy={busy === 'sheets_guide'} />}
+          {tab === 'book' && <BookPanel profile={profile} onRun={() => void run('book')} busy={busy === 'book'} />}
+          {tab === 'regex_opening' && <RegexOpeningPanel profile={profile} onRun={() => void run('regex_opening')} busy={busy === 'regex_opening'} />}
+          {tab === 'review_fix' && <VerifyList profile={profile} onRun={() => void run('review_fix')} busy={busy === 'review_fix'} />}
+          {tab === 'save' && <section className="workbench-panel"><h3>保存</h3><p className="muted">各步结果已随步骤落盘；点下方按钮把当前工作台结果正式写入卡档案，之后生成会带上阶段要求、记录表和开场白改写。</p><div className="section-actions"><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />保存工作台结果</button></div></section>}
+          {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
+        </main>
+      </div>
+      <footer><div><Layers3 size={14} /><span>{profile?.model || '未运行'} · {profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}</span></div><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button></footer>
+    </section>
+  </div>;
+}
+
+function InventoryPanel({ inventory }: { inventory: Inventory | null }) {
+  if (!inventory) return <div className="empty-state"><h3>还没有盘点结果</h3><p>点「一键初始化」，第一步会由程序统计卡的部件与协议标记。</p></div>;
+  return <section className="workbench-panel"><header><div><h3>盘点</h3><p className="muted">程序统计，不走模型：卡类型、部件清单、正则认的输出标记。</p></div></header>
+    <div className="sheet-plan-list">{inventory.facts.map((fact, index) => <article key={index}><p>{fact}</p></article>)}</div>
+    {inventory.markers.length > 0 && <p className="muted">协议标记：{inventory.markers.join(' / ')}</p>}
+  </section>;
+}
+
+function Editor({ title, value, onChange, hint, onRun, busy }: { title: string; value: string; onChange: (value: string) => void; hint?: string; onRun?: () => void; busy?: boolean }) {
+  return <section className="workbench-panel"><header><div><h3>{title}</h3>{hint && <p className="muted">{hint}</p>}</div>{onRun && <button className="secondary" disabled={busy} onClick={onRun}>{busy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}运行这一步</button>}</header><textarea className="workbench-editor" rows={18} value={value} onChange={(event) => onChange(event.target.value)} placeholder="还没有内容；可以直接写，或运行这一步让模型生成。" /></section>;
+}
+
+function ReadAnalyzePanel({ profile, onChange, onRun, busy }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void; onRun: () => void; busy: boolean }) {
+  const contract = profile.contract as { goal?: string; keep?: string[]; accept?: string[] };
+  const update = (next: Partial<typeof contract>) => onChange({ contract: { ...contract, ...next } });
+  return <>
+    <Editor title="结构分析" value={profile.analysis} onChange={(value) => onChange({ analysis: value })} hint="精读卡片后整合成的结构分析，作为后续改造的共同背景。" onRun={onRun} busy={busy} />
+    <section className="workbench-panel"><h3>写作契约</h3><label>目标<input value={contract.goal ?? ''} onChange={(event) => update({ goal: event.target.value })} /></label>
+      <label>不可改变<textarea rows={5} value={(contract.keep ?? []).join('\n')} onChange={(event) => update({ keep: event.target.value.split('\n').filter(Boolean) })} /></label>
+      <div><span className="eyebrow">验收项（程序固定 + 模型追加，不可手改）</span>
+        <ul className="verify-list">
+          {FIXED_ACCEPT_TITLES.map((title) => <article key={title} className="pass"><CheckCircle2 size={15} /><span><strong>{title}</strong><small>程序固定项</small></span></article>)}
+          {profile.acceptAdded.map((item) => <article key={item} className="pass"><CheckCircle2 size={15} /><span><strong>{item}</strong><small>模型追加项</small></span></article>)}
+          {profile.acceptRejected.map((item) => <article key={item.item} className="fail"><XCircle size={15} /><span><strong>{item.item}</strong><small>被拒：{item.reason}</small></span></article>)}
+        </ul>
+      </div>
+    </section>
+  </>;
+}
+
+function GuideEditor({ profile, onChange }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void }) {
+  const guide = profile.guidance;
+  const set = (key: keyof typeof guide, value: string) => onChange({ guidance: { ...guide, [key]: value } });
+  return <section className="workbench-panel"><header><div><h3>阶段要求</h3><p className="muted">这些文字会分别进入构思、正文、填表和总结请求。</p></div></header>
+    {([
+      ['plan', '构思阶段'], ['write', '正文阶段'], ['update', '填表阶段'], ['summary', '总结阶段'],
+    ] as const).map(([key, label]) => <label key={key}>{label}<textarea rows={5} value={guide[key]} onChange={(event) => set(key, event.target.value)} /></label>)}
+  </section>;
+}
+
+function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void }) {
+  return <section className="workbench-panel"><header><div><h3>记录表方案</h3><p className="muted">未导入模板时不会自动填表；这里生成的是可保存的数据表，不替换全局模板。</p></div></header>
+    {profile?.sheets?.length ? <div className="sheet-plan-list">{profile.sheets.map((sheet) => <article key={sheet.name}><strong>{sheet.name}</strong><p>{sheet.note}</p><pre>{sheet.ddl}</pre></article>)}</div> : <div className="empty-state"><h3>没有记录表方案</h3><p>运行本步让模型按这张卡设计 TavernDB 表；生成后可保存到工作台结果并用于填表。</p></div>}
+    {profile?.sheets?.length ? <div className="section-actions"><button className="secondary" onClick={() => onChange({ sheets: null })}>清空方案，沿用全局表格</button></div> : null}
+  </section>;
+}
+
+function SheetsGuidePanel({ profile, onChange, onRun, busy }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void; onRun: () => void; busy: boolean }) {
+  return <>
+    <SheetPlan profile={profile} onChange={onChange} />
+    <GuideEditor profile={profile} onChange={onChange} />
+    <div className="section-actions"><button className="secondary" disabled={busy} onClick={onRun}>{busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}重新生成记录表与阶段要求</button></div>
+  </>;
+}
+
+function BookPanel({ profile, onRun, busy }: { profile: CardProfile | null; onRun: () => void; busy: boolean }) {
+  const entries = Array.isArray(profile?.book) ? (profile!.book as unknown[]) : [];
+  return <section className="workbench-panel"><header><div><h3>世界书改动</h3><p className="muted">条目改写、关闭、新增与关键词调整；没有要改的即为空数组。</p></div><button className="secondary" disabled={busy} onClick={onRun}>{busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}重新检查世界书</button></header>
+    {entries.length ? <div className="sheet-plan-list">{entries.map((entry, index) => <article key={index}><pre>{JSON.stringify(entry, null, 2)}</pre></article>)}</div> : <div className="empty-state"><h3>没有世界书改动</h3><p>运行本步让模型对照结构分析检查世界书；不需要改动时会输出空数组。</p></div>}
+  </section>;
+}
+
+function RegexOpeningPanel({ profile, onRun, busy }: { profile: CardProfile | null; onRun: () => void; busy: boolean }) {
+  const regexEntries = Array.isArray(profile?.regex) ? (profile!.regex as unknown[]) : [];
+  const openings = Object.entries(profile?.openings ?? {});
+  return <>
+    <section className="workbench-panel"><header><div><h3>正则适配</h3><p className="muted">聊天预设不归工作台改；认旧标签的正则要新旧两种都认。</p></div><button className="secondary" disabled={busy} onClick={onRun}>{busy ? <LoaderCircle size={14} className="spin" /> : <FileJson size={14} />}重新生成正则与开场白</button></header>
+      {regexEntries.length ? <div className="sheet-plan-list">{regexEntries.map((entry, index) => <article key={index}><pre>{JSON.stringify(entry, null, 2)}</pre></article>)}</div> : <p className="muted">沿用原卡正则。</p>}
+    </section>
+    <section className="workbench-panel"><h3>开场白统一</h3><p className="muted">保留剧情事实，把变量、状态栏、选项等收进统一标签；保存后新建对话会用改写版。</p>
+      <div className="opening-preview">{openings.map(([id, text]) => <article key={id}><strong>{id === 'primary' ? '主开场' : id}</strong><p>{text.slice(0, 300)}</p></article>)}{openings.length === 0 && <p className="muted">还没有改写；点上方按钮生成。</p>}</div>
+    </section>
+  </>;
+}
+
+function VerifyList({ profile, onRun, busy }: { profile: CardProfile | null; onRun: () => void; busy: boolean }) {
+  const grouped = groupReviewItems(profile?.review ?? []);
+  const renderRow = (item: { item: string; pass: boolean; note: string }) => (
+    <article key={`${item.item}-${item.note}`} className={item.pass ? 'pass' : 'fail'}>
+      {item.pass ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+      <span><strong>{item.item}</strong>{item.note && <small>{item.note}</small>}</span>
+    </article>
+  );
+  return <section className="workbench-panel"><header><div><h3>验收修正</h3><p className="muted">程序固定项先逐项检查，模型追加项对照评审；未过项在本步内回修一轮，被拒项带原因列出。</p></div><button className="secondary" disabled={busy} onClick={onRun}>{busy ? <LoaderCircle size={14} className="spin" /> : <CheckCircle2 size={14} />}重新验收修正</button></header>
+    {profile?.review.length ? <>
+      <h3 className="eyebrow">程序固定项（{grouped.fixed.length}）</h3>
+      <div className="verify-list">{grouped.fixed.map(renderRow)}</div>
+      <h3 className="eyebrow">模型追加项（{grouped.added.length}）</h3>
+      <div className="verify-list">{grouped.added.length ? grouped.added.map(renderRow) : <p className="muted">没有合格的追加项。</p>}</div>
+      <h3 className="eyebrow">被拒项（{grouped.rejected.length}）</h3>
+      <div className="verify-list">{grouped.rejected.length ? grouped.rejected.map(renderRow) : <p className="muted">没有被拒项。</p>}</div>
+    </> : <div className="empty-state"><h3>还没有验收结果</h3><p>先完成读卡分析、记录表与阶段要求，再运行验收修正。</p></div>}
+  </section>;
+}

@@ -1,0 +1,1 @@
+{"main-capability":{"identifier":"main-capability","description":"GoRP desktop window permissions","local":true,"windows":["main","gorp-template-sandbox"],"permissions":["core:default","dialog:default"]}}
