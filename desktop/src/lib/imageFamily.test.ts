@@ -5,9 +5,12 @@ import {
   familyFromString,
   filterImagePresets,
   imageFamilyOf,
+  joinPositive,
+  KOTLIN_IMAGE_STYLES,
   paramSetForFamily,
   parseImagePreset,
   presetFamilyOfRaw,
+  splitPositive,
   stripTagWeights,
 } from './imageFamily';
 
@@ -101,5 +104,63 @@ describe('defaultPresetForFamily', () => {
     (Object.keys(DEFAULT_PRESET_BY_FAMILY) as Array<keyof typeof DEFAULT_PRESET_BY_FAMILY>).forEach((family) => {
       expect(DEFAULT_PRESET_BY_FAMILY[family].family).toBe(family);
     });
+  });
+});
+
+
+describe('splitPositive / joinPositive', () => {
+  it('splits Kotlin default template into front quality tags and back composition tags', () => {
+    const { front, back } = splitPositive(KOTLIN_IMAGE_STYLES[0].positive);
+    expect(front).toBe('masterpiece, best quality, very aesthetic, absurdres, illustration');
+    expect(back).toBe('detailed background, cinematic lighting, depth of field');
+  });
+
+  it('keeps a legacy single prompt as front with empty back', () => {
+    expect(splitPositive('1girl, solo, looking at viewer')).toEqual({
+      front: '1girl, solo, looking at viewer',
+      back: '',
+    });
+  });
+
+  it('round-trips a Kotlin-style template and inserts placeholders when back is set', () => {
+    const original = KOTLIN_IMAGE_STYLES[0].positive;
+    const parts = splitPositive(original);
+    const joined = joinPositive(parts.front, parts.back);
+    const again = splitPositive(joined);
+    expect(again.front).toBe(parts.front);
+    expect(again.back).toBe(parts.back);
+    expect(joined).toContain('{{characters}}');
+    expect(joined).toContain('{{camera}}');
+  });
+
+  it('stores front only when back is empty, even without placeholders', () => {
+    expect(joinPositive('masterpiece, best quality', '')).toBe('masterpiece, best quality');
+  });
+});
+
+describe('KOTLIN_IMAGE_STYLES', () => {
+  it('mirrors Kotlin built-in style names and keeps positive/negative only', () => {
+    expect(KOTLIN_IMAGE_STYLES.map((item) => item.name)).toEqual(['默认', '厚涂', '水彩', '写实', '像素']);
+    for (const style of KOTLIN_IMAGE_STYLES) {
+      expect(style.positive.length).toBeGreaterThan(0);
+      expect(style.negative.length).toBeGreaterThan(0);
+      expect(style).not.toHaveProperty('prefix');
+      expect(style).not.toHaveProperty('suffix');
+    }
+  });
+});
+
+describe('parseImagePreset front/back via positive', () => {
+  it('reads saved positive/negative and can split them for the editor', () => {
+    const preset = parseImagePreset('雨夜霓虹', {
+      positive: joinPositive('masterpiece, best quality, neon rain', 'night city, cinematic lighting'),
+      negative: 'lowres, text, watermark',
+      size: '832x1216',
+      family: 'novelai',
+    });
+    expect(preset.negative).toBe('lowres, text, watermark');
+    const parts = splitPositive(preset.positive);
+    expect(parts.front).toBe('masterpiece, best quality, neon rain');
+    expect(parts.back).toBe('night city, cinematic lighting');
   });
 });

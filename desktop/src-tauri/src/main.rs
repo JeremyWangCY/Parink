@@ -169,6 +169,7 @@ fn main() {
             features::save_table_data,
             features::run_table_sql,
             features::list_styles,
+            features::list_image_styles,
             features::save_style,
             features::delete_style,
             features::list_plugins,

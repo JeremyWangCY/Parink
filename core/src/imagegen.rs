@@ -112,7 +112,7 @@ pub async fn generate_ex(
         return Err(CoreError::Invalid("图片接口地址或模型为空".into()));
     }
     match family_of(&config.endpoint, &config.model, &options.vendor) {
-        ImageFamily::NovelAi => generate_nai(config, prompt, size).await,
+        ImageFamily::NovelAi => generate_nai(config, prompt, size, &options.negative).await,
         ImageFamily::SdTags => generate_sd(config, prompt, size, options).await,
         ImageFamily::NaturalLanguage => generate_natural(config, prompt, size).await,
     }
@@ -310,7 +310,7 @@ fn parse_size(size: &str) -> (u64, u64) {
 
 /// NovelAI 的官方/镜像出图：请求体按 Kotlin `ImageFormats.novelAiBody` 的
 /// V4/V5 形状生成，回复可能是 JSON base64、PNG 或 zip 包里的 PNG。
-async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str) -> Result<Vec<u8>> {
+async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str, negative: &str) -> Result<Vec<u8>> {
     if config.api_key.trim().is_empty() {
         return Err(CoreError::Invalid("先填写 NovelAI API Key".into()));
     }
@@ -320,7 +320,7 @@ async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str) -> Result<
         .map(|value| value.as_secs() as i64)
         .unwrap_or(0)
         % 4_294_967_296;
-    let body = nai_body(config, prompt, width, height, seed);
+    let body = nai_body(config, prompt, width, height, seed, negative);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
         .build()?;
@@ -367,11 +367,17 @@ async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str) -> Result<
     decode_nai_image(&bytes, &content_type)
 }
 
-fn nai_body(config: &ImageConfig, prompt: &str, width: u64, height: u64, seed: i64) -> Value {
+const DEFAULT_NAI_NEGATIVE: &str = "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, bad face, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli";
+
+fn nai_body(config: &ImageConfig, prompt: &str, width: u64, height: u64, seed: i64, negative: &str) -> Value {
     let model = config.model.trim();
     let v5 = model.contains("diffusion-5");
     let v4 = model.contains("diffusion-4") || v5;
-    let negative = "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, bad face, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli";
+    let negative = if negative.trim().is_empty() {
+        DEFAULT_NAI_NEGATIVE
+    } else {
+        negative.trim()
+    };
     let prompt = if v4 {
         format!("{prompt}, very aesthetic, masterpiece, no text")
     } else {
@@ -645,6 +651,74 @@ pub fn shot_text(shot: &Shot) -> String {
     parts.join("\n")
 }
 
+/// Kotlin `Illustrator.Style` 默认正向模板里的占位符。
+/// 把画风模板套到画面要点上，对齐 Kotlin `Illustrator.compose`：
+/// `{{characters}}` / `{{scene}}` / `{{action}}` 会被替换，`{{setting}}` /
+/// `{{lighting}}` / `{{camera}}` 去掉。模板里没有占位符时，把场景接在模板后面，
+/// 避免只留下质量词而丢掉正文要点。
+pub fn apply_style_template(template: &str, scene: &str, characters: &str) -> String {
+    let template = template.trim();
+    let scene = scene.trim();
+    let characters = characters.trim();
+    if template.is_empty() {
+        return scene.to_owned();
+    }
+    let placeholder = Regex::new(r"\{\{\w+\}\}").expect("valid placeholder regex");
+    if !placeholder.is_match(template) {
+        return normalize_tag_list(&format!("{template}, {scene}"));
+    }
+    let has_scene_slot = template.contains("{{scene}}");
+    let mut positive = template.replace("{{characters}}", characters);
+    positive = positive.replace("{{scene}}", scene);
+    let action = if has_scene_slot { "" } else { scene };
+    positive = positive.replace("{{action}}", action);
+    let setting = Regex::new(r"\{\{(setting|lighting|camera)\}\}").expect("valid slot regex");
+    let positive = setting.replace_all(&positive, "");
+    normalize_tag_list(&positive)
+}
+
+fn normalize_tag_list(input: &str) -> String {
+    let comma = Regex::new(r"\s*,\s*").expect("valid comma regex");
+    let multi = Regex::new(r"(, ){2,}").expect("valid multi-comma regex");
+    let text = comma.replace_all(input, ", ");
+    let text = multi.replace_all(&text, ", ");
+    text.trim().trim_matches(',').trim().to_owned()
+}
+
+/// 按家族拼出最终正/负向提示词，对齐 Kotlin `Illustrator.compose` 的字段语义。
+/// 自然语言系只用场景（加人物描述），不套标签模板；NovelAI 的人物不进底栏正向词；
+/// 负面词是画风负面 + 本张图额外负面，空段不加。
+pub fn compose_style_prompts(
+    family: ImageFamily,
+    scene: &str,
+    style_positive: &str,
+    style_negative: &str,
+    shot_negative: &str,
+    characters: &str,
+) -> (String, String) {
+    let negative = [style_negative, shot_negative]
+        .into_iter()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let positive = match family {
+        ImageFamily::NaturalLanguage => {
+            let mut parts = Vec::new();
+            if !scene.trim().is_empty() {
+                parts.push(scene.trim().to_owned());
+            }
+            if !characters.trim().is_empty() {
+                parts.push(characters.trim().to_owned());
+            }
+            parts.join(" ")
+        }
+        ImageFamily::NovelAi => apply_style_template(style_positive, scene, ""),
+        ImageFamily::SdTags => apply_style_template(style_positive, scene, characters),
+    };
+    (positive, negative)
+}
+
 /// 插图阶段提示词拼装（纯函数，不依赖网络 / Store）。
 ///
 /// 段落顺序：分镜段 → 世界观段 → 场景描述 → 角色 → 导演规则段 → 用户画风段。
@@ -716,6 +790,7 @@ mod tests {
             1024,
             1024,
             42,
+            "",
         );
         let parameters = &body["parameters"];
         assert_eq!(body["model"], "nai-diffusion-4-5-full");
@@ -739,6 +814,7 @@ mod tests {
             832,
             1216,
             7,
+            "",
         );
         assert_eq!(body["parameters"]["params_version"], 4);
         assert_eq!(body["parameters"]["noise_schedule"], "karras");
@@ -755,6 +831,7 @@ mod tests {
             1024,
             1024,
             1,
+            "",
         );
         assert_eq!(body["use_new_shared_trial"], true);
         assert_eq!(
@@ -932,6 +1009,7 @@ mod tests {
             1024,
             1024,
             42,
+            "",
         );
         assert_eq!(
             body["input"],
@@ -945,7 +1023,74 @@ mod tests {
     }
 
     #[test]
+    fn nai_body_uses_custom_negative_when_provided() {
+        let body = nai_body(
+            &config("https://image.novelai.net", "nai-diffusion-4-5-full"),
+            "1girl, solo",
+            1024,
+            1024,
+            42,
+            "worst quality, text",
+        );
+        assert_eq!(body["parameters"]["negative_prompt"], "worst quality, text");
+        assert_eq!(
+            body["parameters"]["v4_negative_prompt"]["caption"]["base_caption"],
+            "worst quality, text"
+        );
+    }
+
+    #[test]
+    fn compose_style_prompts_matches_kotlin_family_rules() {
+        let template = "masterpiece, best quality, very aesthetic, absurdres, illustration, {{characters}}, {{action}}, {{setting}}, {{lighting}}, detailed background, cinematic lighting, depth of field, {{camera}}";
+        let scene = "2girls, doorway, night";
+        let characters = "silver hair, red eyes";
+        let (nai, negative) = compose_style_prompts(
+            ImageFamily::NovelAi,
+            scene,
+            template,
+            "lowres, bad anatomy",
+            "hat",
+            characters,
+        );
+        assert!(nai.starts_with("masterpiece"));
+        assert!(nai.contains("2girls, doorway, night"));
+        assert!(!nai.contains("silver hair"));
+        assert!(!nai.contains("{{"));
+        assert_eq!(negative, "lowres, bad anatomy, hat");
+
+        let (sd, _) = compose_style_prompts(
+            ImageFamily::SdTags,
+            scene,
+            template,
+            "lowres, bad anatomy",
+            "",
+            characters,
+        );
+        assert!(sd.contains("silver hair, red eyes"));
+
+        let (natural, nat_neg) = compose_style_prompts(
+            ImageFamily::NaturalLanguage,
+            "Two girls stand in a doorway at night.",
+            template,
+            "",
+            "",
+            "white hair",
+        );
+        assert!(natural.starts_with("Two girls"));
+        assert!(!natural.contains("masterpiece"));
+        assert!(natural.contains("white hair"));
+        assert_eq!(nat_neg, "");
+    }
+
+    #[test]
+    fn apply_style_template_appends_scene_when_no_placeholders() {
+        let prompt = apply_style_template("masterpiece, best quality", "1girl, rain", "");
+        assert_eq!(prompt, "masterpiece, best quality, 1girl, rain");
+    }
+
+    #[test]
     fn strip_tag_weights_removes_markers_and_collapses_commas() {
+
         assert_eq!(
             strip_tag_weights("(masterpiece:1.2), best quality, [1girl], solo"),
             "masterpiece best quality 1girl solo"

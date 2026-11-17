@@ -150,6 +150,55 @@ fn image_options(
     options
 }
 
+fn setting_text(store: &gorp_core::Store, key: &str) -> String {
+    store
+        .setting(key)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// 插图面板当前正/负向提示词：优先用设置里正在编辑的值（重启后仍在），
+/// 否则回退到已套用的命名风格，再回退到生图服务上的 style / negative。
+fn resolve_style_prompts(
+    store: &gorp_core::Store,
+    media: &crate::media::MediaConfig,
+    service_negative: &str,
+) -> (String, String) {
+    let mut positive = setting_text(store, "illustration_prompt");
+    let mut negative = setting_text(store, "illustration_negative");
+    if positive.is_empty() || negative.is_empty() {
+        if let Ok(docs) = store.doc_list(crate::features::STYLE_KIND) {
+            let wanted = setting_text(store, "active_style");
+            if !wanted.is_empty() {
+                if let Some(doc) = docs.iter().find(|item| item.name == wanted || item.id == wanted)
+                {
+                    if let Ok(Some(raw)) = store.doc_get(crate::features::STYLE_KIND, &doc.id) {
+                        if let Ok(value) = serde_json::from_str(&raw) {
+                            let preset = gorp_core::preset::parse_image_preset(&doc.name, &value);
+                            if positive.is_empty() {
+                                positive = preset.positive;
+                            }
+                            if negative.is_empty() {
+                                negative = preset.negative;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if positive.is_empty() {
+        positive = media.style.clone();
+    }
+    if negative.is_empty() {
+        negative = service_negative.to_owned();
+    }
+    (positive, negative)
+}
+
 #[tauri::command]
 pub fn list_illustrations(
     chat_id: String,
@@ -337,7 +386,6 @@ pub(crate) async fn illustrate_message(
     if media.api_key.trim().is_empty() {
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
     }
-    let style = media.style.clone();
     // 导演规则只在插件启用且当前服务是 NovelAI 时注入；其他绘图服务一律不带。
     let provider =
         gorp_core::imagegen::image_provider(&media.endpoint, &media.model, &media.vendor);
@@ -349,18 +397,47 @@ pub(crate) async fn illustrate_message(
     } else {
         None
     };
-    let full_prompt = gorp_core::imagegen::compose_image_prompt(
+    let mut options = image_options(&state.store, &media);
+    let (style_positive, style_negative) =
+        resolve_style_prompts(&state.store, &media, &options.negative);
+    let family =
+        gorp_core::imagegen::family_of(&media.endpoint, &media.model, &media.vendor);
+    let characters = shot
+        .as_ref()
+        .map(|_| {
+            gorp_core::imagegen::parse_shots(&message.content)
+                .first()
+                .map(|item| item.characters.join(", "))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let (composed_scene, composed_negative) = gorp_core::imagegen::compose_style_prompts(
+        family,
         &scene,
+        &style_positive,
+        &style_negative,
+        "",
+        &characters,
+    );
+    options.negative = composed_negative.clone();
+    let full_prompt = gorp_core::imagegen::compose_image_prompt(
+        &composed_scene,
         &card.name,
-        &style,
+        "",
         shot.as_deref(),
         Some(worldbook.as_str()),
         director.as_deref(),
     );
-    let options = image_options(&state.store, &media);
     let endpoint = media.endpoint;
     let model = media.model;
-    let size = media.size;
+    let size = {
+        let chosen = setting_text(&state.store, "illustration_size");
+        if chosen.is_empty() {
+            media.size
+        } else {
+            chosen
+        }
+    };
     let api_key = media.api_key;
     let bytes = imagegen::generate_ex(
         &ImageConfig {
@@ -395,8 +472,8 @@ pub(crate) async fn illustrate_message(
     let id = uuid::Uuid::new_v4().to_string();
     let record = Illustration {
         id: id.clone(),
-        prompt: scene,
-        negative: String::new(),
+        prompt: full_prompt.clone(),
+        negative: composed_negative,
         model,
         floor: Some(message.seq),
         slot: 0,

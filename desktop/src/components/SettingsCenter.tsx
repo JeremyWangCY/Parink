@@ -13,7 +13,8 @@ import type {
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
 import {
-  BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, imageFamilyOf, paramSetForFamily,
+  BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, imageFamilyOf, joinPositive,
+  KOTLIN_IMAGE_STYLES, paramSetForFamily, splitPositive,
 } from '../lib/imageFamily';
 import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { ExportPanel } from './ExportPanel';
@@ -100,6 +101,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   const [sheetDetail, setSheetDetail] = useState<Sheet[]>([]);
   const [tableData, setTableData] = useState<TableData>({});
   const [styles, setStyles] = useState<DocumentSummary[]>([]);
+  const [stylePresets, setStylePresets] = useState<ImagePreset[]>([]);
   const [plugins, setPlugins] = useState<DocumentSummary[]>([]);
 
   const refreshSettings = useCallback(async () => {
@@ -133,8 +135,12 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   }, []);
 
   const refreshDocs = useCallback(async () => {
-    const [nextStyles, nextPlugins] = await Promise.all([api.listStyles(), api.listPlugins()]);
-    setStyles(nextStyles); setPlugins(nextPlugins);
+    const [nextStyles, nextPlugins, nextStylePresets] = await Promise.all([
+      api.listStyles(),
+      api.listPlugins(),
+      api.listImageStyles().catch(() => [] as ImagePreset[]),
+    ]);
+    setStyles(nextStyles); setPlugins(nextPlugins); setStylePresets(nextStylePresets);
   }, []);
 
   useEffect(() => {
@@ -232,7 +238,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
           if (!window.confirm(`删除表格模板「${name}」？`)) return;
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
-      {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} saveSetting={saveSetting}
+      {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
       {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} />}
@@ -482,8 +488,8 @@ function TablePreview({ sheet, data }: { sheet: Sheet; data: Record<string, stri
   </tbody></table></div>;
 }
 
-function IllustrationPanel({ settings, styles, saveSetting, onSaveStyle, onDeleteStyle }: {
-  settings: Record<string, string>; styles: DocumentSummary[];
+function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSaveStyle, onDeleteStyle }: {
+  settings: Record<string, string>; styles: DocumentSummary[]; stylePresets: ImagePreset[];
   saveSetting: (key: string, value: string | null) => Promise<void>;
   onSaveStyle: (name: string, data: unknown) => Promise<void>;
   onDeleteStyle: (name: string) => Promise<void>;
@@ -503,66 +509,105 @@ function IllustrationPanel({ settings, styles, saveSetting, onSaveStyle, onDelet
     await saveSetting('image_services', JSON.stringify(next));
   };
 
-  // 风格库：内置预设 + 自定义风格；自定义归属记在 image_preset_families 映射表。
   const familyMap = parsePresetFamilyMap(settings.image_preset_families);
-  const customPresets: ImagePreset[] = styles.map((item) => ({
-    name: item.name,
-    positive: '',
-    negative: '',
-    family: familyMap[item.name] ?? familyMap[item.id] ?? null,
+  const customPresets: ImagePreset[] = stylePresets.map((item) => ({
+    ...item,
+    family: item.family ?? familyMap[item.name] ?? null,
   }));
-  const allPresets: ImagePreset[] = [...BUILTIN_IMAGE_PRESETS, ...customPresets];
-  const matches = filterImagePresets(allPresets, family);
+  const kotlinMatches = family === 'natural'
+    ? []
+    : KOTLIN_IMAGE_STYLES
+      .filter((preset) => customPresets.every((item) => item.name !== preset.name))
+      .map((preset) => ({ preset, available: true, reason: null as string | null }));
+  const familyMatches = filterImagePresets([...BUILTIN_IMAGE_PRESETS, ...customPresets], family);
+  const matches = [...kotlinMatches, ...familyMatches];
 
-  const [activePreset, setActivePreset] = useState<string | null>(null);
-  const [styleName, setStyleName] = useState('');
+  const [activePreset, setActivePreset] = useState<string | null>(settings.active_style ?? null);
+  const [styleName, setStyleName] = useState(settings.active_style ?? '');
   const [styleFamily, setStyleFamily] = useState<ImageFamily>(family);
-  const [stylePrompt, setStylePrompt] = useState('');
-  const [styleNegative, setStyleNegative] = useState('');
-  const [styleSize, setStyleSize] = useState('1024x1024');
+  const initialParts = splitPositive(settings.illustration_prompt ?? '');
+  const [styleFront, setStyleFront] = useState(initialParts.front);
+  const [styleBack, setStyleBack] = useState(initialParts.back);
+  const [styleNegative, setStyleNegative] = useState(settings.illustration_negative ?? '');
+  const [styleSize, setStyleSize] = useState(settings.illustration_size ?? '1024x1024');
 
-  // 后端切换：当前预设 family 错配时自动回退到该家族默认预设。
+  useEffect(() => {
+    const parts = splitPositive(settings.illustration_prompt ?? '');
+    setStyleFront((current) => current === parts.front ? current : parts.front);
+    setStyleBack((current) => current === parts.back ? current : parts.back);
+    const negative = settings.illustration_negative ?? '';
+    setStyleNegative((current) => current === negative ? current : negative);
+    if (settings.active_style) {
+      setActivePreset((current) => current === settings.active_style ? current : settings.active_style);
+      setStyleName((current) => current === settings.active_style ? current : settings.active_style ?? current);
+    }
+    if (settings.illustration_size) setStyleSize((current) => current === settings.illustration_size ? current : settings.illustration_size ?? current);
+  }, [settings.illustration_prompt, settings.illustration_negative, settings.active_style, settings.illustration_size]);
+
+  const persistWorking = async (front: string, back: string, negative: string) => {
+    await saveSetting('illustration_prompt', joinPositive(front, back) || null);
+    await saveSetting('illustration_negative', negative.trim() || null);
+  };
+
   useEffect(() => {
     const current = matches.find((item) => item.preset.name === activePreset);
     if (activePreset && current && !current.available) {
       const fallback = DEFAULT_PRESET_BY_FAMILY[family];
+      const parts = splitPositive(fallback.positive);
       setActivePreset(fallback.name);
       setStyleName('');
-      setStylePrompt(fallback.positive);
+      setStyleFront(parts.front);
+      setStyleBack(parts.back);
       setStyleNegative(fallback.negative);
       setStyleSize(fallback.size ?? '1024x1024');
       setStyleFamily(family);
+      void persistWorking(parts.front, parts.back, fallback.negative);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [family]);
 
   const applyPreset = (preset: ImagePreset) => {
+    const parts = splitPositive(preset.positive);
     setActivePreset(preset.name);
     setStyleName(preset.name);
-    setStylePrompt(preset.positive);
+    setStyleFront(parts.front);
+    setStyleBack(parts.back);
     setStyleNegative(preset.negative);
-    setStyleSize(preset.size ?? '1024x1024');
+    setStyleSize(preset.size ?? settings.illustration_size ?? '1024x1024');
     setStyleFamily(preset.family ?? family);
+    void saveSetting('active_style', preset.name);
+    void persistWorking(parts.front, parts.back, preset.negative);
+    if (preset.size) void saveSetting('illustration_size', preset.size);
   };
 
   const saveStyle = async () => {
-    const name = styleName.trim() || '未命名风格';
-    await onSaveStyle(name, { prompt: stylePrompt, negative: styleNegative, size: styleSize, family: styleFamily });
+    const name = styleName.trim() || '未命名';
+    const positive = joinPositive(styleFront, styleBack);
+    const previous = activePreset && activePreset !== name
+      && (styles.some((item) => item.name === activePreset) || stylePresets.some((item) => item.name === activePreset))
+      ? activePreset
+      : null;
+    await onSaveStyle(name, { prompt: positive, positive, negative: styleNegative, size: styleSize, family: styleFamily });
     const nextMap = { ...familyMap, [name]: styleFamily };
+    if (previous) delete nextMap[previous];
     await saveSetting('image_preset_families', JSON.stringify(nextMap));
+    await saveSetting('active_style', name);
+    await persistWorking(styleFront, styleBack, styleNegative);
+    if (previous) await onDeleteStyle(previous);
+    setActivePreset(name);
+    setStyleName(name);
   };
 
   const familyHint: Record<ImageFamily, string> = {
     novelai: 'NovelAI：逗号分隔标签式提示词；导演规则只在 NAI 家族注入。',
     sd: 'SD 系（WebUI / ComfyUI）：标签式提示词 + 负向提示词 + 步数 / CFG / 采样器。',
-    natural: 'OpenAI / Gemini 自然语言系：写完整句子，不使用标签权重语法，不显示负向与采样参数。',
+    natural: 'OpenAI / Gemini 自然语言系：写完整句子，不使用标签权重语法。反面与负面提示词仍可保存，出图时按 Kotlin 规则不套标签模板。',
   };
 
   return <section className="settings-section two-column">
     <div className="settings-form">
       <h3>图片后端</h3>
       <p className="muted">{familyHint[family]}</p>
-      {/* 后端选择器：逻辑起点，选中后下方参数集随家族切换 */}
       <label>图片后端<select value={selected?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}>
         <option value="">使用模型页的默认生图服务</option>
         {imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}
@@ -570,36 +615,36 @@ function IllustrationPanel({ settings, styles, saveSetting, onSaveStyle, onDelet
       {selected && <p className="security-note">{selected.endpoint}{selected.vendor ? ` · ${selected.vendor}` : ''} · {selected.model}</p>}
       <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后可按关键词建议插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
       <label>图片尺寸<select value={settings.illustration_size ?? '1024x1024'} onChange={(event) => void saveSetting('illustration_size', event.target.value)}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label>
-      <label>默认风格提示词<textarea rows={5} value={settings.illustration_prompt ?? ''} onChange={(event) => void saveSetting('illustration_prompt', event.target.value || null)} placeholder={params.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'tag1, tag2, tag3'} /></label>
-      {params.negative && selected && <label>负面提示词<textarea rows={3} value={selected.negative ?? ''} onChange={(event) => void updateService(selected.id, { negative: event.target.value || undefined })} placeholder={family === 'novelai' ? 'lowres, bad anatomy, text' : 'lowres, bad hands, text, watermark'} /></label>}
+      <p className="muted">画风模板按 Kotlin 语义：正面提示词在画面要点前，反面提示词在后，负面提示词单独发送。可先编辑再命名保存为预设。</p>
+      <label>正面提示词<textarea rows={3} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={params.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
+      <label>反面提示词<textarea rows={3} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
+      <label>负面提示词<textarea rows={3} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
       {params.steps && selected && <label>采样步数<select value={String(selected.steps ?? 28)} onChange={(event) => void updateService(selected.id, { steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>}
       {params.cfg && selected && <label>CFG 提示词相关性<select value={String(selected.cfg ?? 7)} onChange={(event) => void updateService(selected.id, { cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>}
       {params.sampler && selected && <label>采样器<select value={selected.sampler ?? 'euler_ancestral'} onChange={(event) => void updateService(selected.id, { sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>}
       <p className="security-note">服务地址、模型和 API Key 统一在「设置 → 模型」的“生图与语音服务”里登记；这里只选后端并跟随调整参数集。</p>
     </div>
     <div className="settings-form">
-      <h3>风格库</h3>
+      <h3>风格预设</h3>
       <div className="doc-list">
-        {matches.length === 0 && <p className="muted">还没有自定义风格。</p>}
+        {matches.length === 0 && <p className="muted">还没有可套用的风格。</p>}
         {matches.map((match) => (
-          <article key={match.preset.name}>
-            <span>{match.preset.name}{match.preset.family ? ` · ${match.preset.family}` : ''}</span>
+          <article key={`${match.preset.family ?? 'any'}:${match.preset.name}`}>
+            <span>{match.preset.name}{match.preset.family ? ` · ${match.preset.family}` : (KOTLIN_IMAGE_STYLES.some((item) => item.name === match.preset.name) ? ' · 内置' : '')}{match.preset.name === activePreset ? ' · 当前' : ''}</span>
             {!match.available && <small className="muted">{match.reason}</small>}
             <span>
               {match.available && <button onClick={() => applyPreset(match.preset)}><Sparkles size={13} />套用</button>}
-              {styles.some((item) => item.name === match.preset.name) && <button onClick={() => void onDeleteStyle(match.preset.name)}><Trash2 size={13} /></button>}
+              {stylePresets.some((item) => item.name === match.preset.name) && <button onClick={() => void onDeleteStyle(match.preset.name)}><Trash2 size={13} /></button>}
             </span>
           </article>
         ))}
       </div>
       <div className="form-grid two">
-        <label>风格名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
+        <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
         <label>归属后端<select value={styleFamily} onChange={(event) => setStyleFamily(event.target.value as ImageFamily)}><option value="novelai">NovelAI</option><option value="sd">SD / ComfyUI</option><option value="natural">自然语言</option></select></label>
       </div>
-      <label>正向提示词<textarea rows={4} value={stylePrompt} onChange={(event) => setStylePrompt(event.target.value)} placeholder={styleFamily === 'natural' ? '完整句子描述画面' : 'tag1, tag2, tag3'} /></label>
-      {styleFamily !== 'natural' && <label>负面提示词<textarea rows={2} value={styleNegative} onChange={(event) => setStyleNegative(event.target.value)} placeholder="lowres, bad hands, text, watermark" /></label>}
       <label>尺寸<select value={styleSize} onChange={(event) => setStyleSize(event.target.value)}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label>
-      <button className="secondary" onClick={() => void saveStyle()}><Save size={15} />保存风格</button>
+      <button className="secondary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
     </div>
   </section>;
 }

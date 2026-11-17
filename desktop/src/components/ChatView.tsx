@@ -164,6 +164,7 @@ function IllustrationDrawer({ open, chatId, records, onClose }: {
       {current && <dl className="drawer-specs">
         <dt>楼层</dt><dd>{current.floor ?? current.messageId ?? '未记录'}</dd>
         <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
+        <dt>负面提示词</dt><dd>{current.negative || '（无）'}</dd>
         <dt>模型 / 种子</dt><dd>{current.model || '未知'} · {current.seed ?? '随机'}</dd>
       </dl>}
       {ordered.length > 0 && <div className="drawer-grid">{ordered.map((record) => <button key={record.id} className={`drawer-thumb ${record.id === current?.id ? 'selected' : ''}`} title={`第 ${record.floor ?? '?'} 楼`} onClick={() => setActive(record.id)}>

@@ -192,3 +192,90 @@ export const BUILTIN_IMAGE_PRESETS: ImagePreset[] = [
     family: 'natural',
   },
 ];
+
+
+/** Kotlin `Illustrator.Style` 默认模板里夹在正反面之间的占位符。 */
+export const STYLE_TEMPLATE_MIDDLE = '{{characters}}, {{action}}, {{setting}}, {{lighting}}';
+export const STYLE_TEMPLATE_END = '{{camera}}';
+
+/**
+ * 把画风正向模板拆成正面 / 反面提示词：第一个占位符之前是正面，其余非占位符文本合为反面。
+ * 对齐 Kotlin 默认模板「质量词 + 占位符 + 构图词 + {{camera}}」的结构，不另存字段。
+ */
+export function splitPositive(positive: string): { front: string; back: string } {
+  const text = positive.trim();
+  const re = /\{\{\w+\}\}/g;
+  const parts: string[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    parts.push(text.slice(last, match.index));
+    last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  if (parts.length === 1) {
+    return { front: text, back: '' };
+  }
+  const tidy = (value: string) => value.replace(/^[,\s]+|[,\s]+$/g, '').replace(/(,\s*){2,}/g, ', ').trim();
+  const front = tidy(parts[0]);
+  const back = tidy(parts.slice(1).join(', '));
+  return { front, back };
+}
+
+/**
+ * 把正面 / 反面提示词拼回一条 `positive` 模板。只填正面且没有占位符时原样保存（兼容旧的单条 prompt）；
+ * 填了反面时按 Kotlin 默认结构插入占位符，生成时才能把场景插进中间。
+ */
+export function joinPositive(front: string, back: string): string {
+  const tidy = (value: string) => value.replace(/^[,\s]+|[,\s]+$/g, '').trim();
+  const head = tidy(front);
+  const tail = tidy(back);
+  if (!tail) return head;
+  if (/\{\{\w+\}\}/.test(head) || /\{\{\w+\}\}/.test(tail)) {
+    return [head, tail].filter(Boolean).join(', ');
+  }
+  return [head, STYLE_TEMPLATE_MIDDLE, tail, STYLE_TEMPLATE_END].filter(Boolean).join(', ');
+}
+
+/** Kotlin `Illustrator.Style.NEGATIVE` 默认负向。 */
+export const KOTLIN_DEFAULT_NEGATIVE =
+  'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, '
+  + 'cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, '
+  + 'nsfw, nude, child, loli';
+
+/**
+ * Kotlin `Illustrator.Styles.builtIn`：默认 / 厚涂 / 水彩 / 写实 / 像素。
+ * 这些是标签模板，插图面板在 NovelAI 与 SD 家族下都可以套用；不发明新字段。
+ */
+export const KOTLIN_IMAGE_STYLES: ImagePreset[] = [
+  {
+    name: '默认',
+    positive: 'masterpiece, best quality, very aesthetic, absurdres, illustration, {{characters}}, {{action}}, '
+      + '{{setting}}, {{lighting}}, detailed background, cinematic lighting, depth of field, {{camera}}',
+    negative: KOTLIN_DEFAULT_NEGATIVE,
+  },
+  {
+    name: '厚涂',
+    positive: 'masterpiece, best quality, painterly, thick impasto, semi-realistic, {{characters}}, {{action}}, {{setting}}, '
+      + '{{lighting}}, dramatic lighting, rich colors, textured brushstrokes, {{camera}}',
+    negative: KOTLIN_DEFAULT_NEGATIVE,
+  },
+  {
+    name: '水彩',
+    positive: 'masterpiece, best quality, watercolor, traditional media, soft edges, pastel colors, {{characters}}, {{action}}, '
+      + '{{setting}}, {{lighting}}, paper texture, {{camera}}',
+    negative: KOTLIN_DEFAULT_NEGATIVE,
+  },
+  {
+    name: '写实',
+    positive: 'photorealistic, highly detailed, realistic skin texture, {{characters}}, {{action}}, {{setting}}, {{lighting}}, '
+      + 'natural lighting, sharp focus, {{camera}}',
+    negative: 'cartoon, anime, illustration, painting, lowres, bad anatomy, bad hands, deformed, text, watermark, signature, '
+      + 'blurry, worst quality, low quality, nsfw, nude, child',
+  },
+  {
+    name: '像素',
+    positive: 'pixel art, 16-bit, retro game style, limited palette, {{characters}}, {{action}}, {{setting}}, {{lighting}}, {{camera}}',
+    negative: 'blurry, smooth shading, photorealistic, text, watermark, signature, worst quality, low quality, nsfw, nude, child',
+  },
+];

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gorp_core::memory::{memory_document, ChatMemory};
 use gorp_core::model::{CardSummary, DocumentSummary, Message};
-use gorp_core::preset::{self, Preset, Sampling};
+use gorp_core::preset::{self, ImagePreset, Preset, Sampling};
 use gorp_core::sheets::{self, Sheet, TableData};
 use gorp_core::{CardSettings, Store, UsageSummary};
 use keyring::Entry;
@@ -55,6 +55,8 @@ pub fn settings_bundle(state: State<'_, AppState>) -> Result<HashMap<String, Str
         "illustration_profile",
         "illustration_size",
         "illustration_prompt",
+        "illustration_negative",
+        "image_preset_families",
         "image_endpoint",
         "image_model",
         "image_size",
@@ -710,6 +712,24 @@ pub fn run_table_sql(
 #[tauri::command]
 pub fn list_styles(state: State<'_, AppState>) -> Result<Vec<DocumentSummary>, String> {
     state.store.doc_list(STYLE_KIND).map_err(error_text)
+}
+
+/// 风格库全文：名称 + 正向 / 负向提示词 + 尺寸 + 家族，供插图面板套用。
+#[tauri::command]
+pub fn list_image_styles(state: State<'_, AppState>) -> Result<Vec<ImagePreset>, String> {
+    let docs = state.store.doc_list(STYLE_KIND).map_err(error_text)?;
+    let mut presets = Vec::new();
+    for doc in docs {
+        let raw = state
+            .store
+            .doc_get(STYLE_KIND, &doc.id)
+            .map_err(error_text)?;
+        let value = raw
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        presets.push(preset::parse_image_preset(&doc.name, &value));
+    }
+    Ok(presets)
 }
 
 #[tauri::command]

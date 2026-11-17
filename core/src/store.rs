@@ -1456,6 +1456,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_chat ON usage_log(chatId, at);
 mod tests {
     use super::Store;
     use crate::model::ModelProfile;
+    use crate::preset::parse_image_preset;
     use crate::sheets::Sheet;
     use crate::usage::UsageRecord;
     use serde_json::json;
@@ -1750,5 +1751,54 @@ mod tests {
         assert!(store.active_sheet_document().unwrap().is_some());
         store.doc_delete("sheet", "默认表格").unwrap();
         assert!(store.active_sheet_document().unwrap().is_none());
+    }
+
+    #[test]
+    fn image_style_presets_survive_store_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let positive = "masterpiece, best quality, {{characters}}, {{action}}, {{setting}}, {{lighting}}, neon rain, {{camera}}";
+        let data = json!({
+            "positive": positive,
+            "prompt": positive,
+            "negative": "lowres, text, watermark",
+            "size": "832x1216",
+            "family": "novelai",
+        });
+        store
+            .doc_put("style", "雨夜霓虹", "雨夜霓虹", &data.to_string())
+            .unwrap();
+        store
+            .set_setting("illustration_prompt", Some(positive))
+            .unwrap();
+        store
+            .set_setting("illustration_negative", Some("lowres, text, watermark"))
+            .unwrap();
+        store.set_setting("active_style", Some("雨夜霓虹")).unwrap();
+
+        let reopened = Store::open(directory.path()).unwrap();
+        let raw = reopened.doc_get("style", "雨夜霓虹").unwrap().expect("style should persist");
+        let preset = parse_image_preset("雨夜霓虹", &serde_json::from_str(&raw).unwrap());
+        assert!(preset.positive.contains("neon rain"));
+        assert_eq!(preset.negative, "lowres, text, watermark");
+        assert_eq!(preset.size, "832x1216");
+        assert_eq!(
+            reopened.setting("active_style").unwrap().as_deref(),
+            Some("雨夜霓虹")
+        );
+        assert_eq!(
+            reopened
+                .setting("illustration_negative")
+                .unwrap()
+                .as_deref(),
+            Some("lowres, text, watermark")
+        );
+        assert_eq!(
+            reopened
+                .setting("illustration_prompt")
+                .unwrap()
+                .as_deref(),
+            Some(positive)
+        );
     }
 }

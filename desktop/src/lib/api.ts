@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import type {
   CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DiceCheck, DiceOpposed,
   DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport, ExportSelection, GalleryGroup,
-  GenerationEvent, Illustration, Inventory,
+  GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
   SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
   WorkbenchResult, WritingSkill,
@@ -114,6 +114,7 @@ export const api = {
   runTableSql: (chatId: string, sql: string) => invoke<{ data: TableData; failures: string[]; changed: number }>('run_table_sql', { chatId, sql }),
 
   listStyles: () => invoke<DocumentSummary[]>('list_styles'),
+  listImageStyles: () => invoke<ImagePreset[]>('list_image_styles'),
   saveStyle: (name: string, data: unknown) => invoke<void>('save_style', { name, data }),
   deleteStyle: (name: string) => invoke<void>('delete_style', { name }),
   listPlugins: () => invoke<DocumentSummary[]>('list_plugins'),
