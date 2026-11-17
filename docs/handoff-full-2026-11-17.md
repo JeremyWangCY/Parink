@@ -7,6 +7,17 @@
 - 源码提交：`471940a`；交接/审计文档后续提交在该分支上
 - 本文件是逐句全集；简版见 `docs/handoff-2026-11-17.md`
 
+## 0.1 文档与 issue 链接
+
+- 交接摘要：<https://github.com/JeremyWangCY/GoRP/blob/desktop/parity-2026-11-17/docs/handoff-2026-11-17.md>
+- 逐句全集（本文件）：<https://github.com/JeremyWangCY/GoRP/blob/desktop/parity-2026-11-17/docs/handoff-full-2026-11-17.md>
+- Claude 审计全文：<https://github.com/JeremyWangCY/GoRP/blob/desktop/parity-2026-11-17/docs/audit-claude-sessions.md>
+- Claude 合并清单：<https://github.com/JeremyWangCY/GoRP/blob/desktop/parity-2026-11-17/docs/claude-requirements-merged.md>
+- 会话 B 55 行矩阵：<https://github.com/JeremyWangCY/GoRP/blob/desktop/parity-2026-11-17/docs/round-f-requirements-matrix-session-b.md>
+- 全部文档索引：见交接摘要的“文档索引（全部可点）”
+- 全部 issue：<https://github.com/JeremyWangCY/GoRP/issues?q=is%3Aissue+is%3Aopen>
+- 分支树：<https://github.com/JeremyWangCY/GoRP/tree/desktop/parity-2026-11-17>
+
 ## 1. 覆盖统计
 
 - 本对话：29 条（去掉连续重复，保留 1 条重复 C03）
