@@ -64,6 +64,8 @@ pub fn settings_bundle(state: State<'_, AppState>) -> Result<HashMap<String, Str
         "default_profile_id",
         "image_services",
         "image_service_id",
+        "image_backend",
+        "image_backend_settings",
         "tts_services",
         "tts_service_id",
         "tts_endpoint",

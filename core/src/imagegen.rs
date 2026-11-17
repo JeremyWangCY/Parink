@@ -45,33 +45,120 @@ impl ImageFamily {
     }
 }
 
-/// 判定纯函数：按显式 vendor、模型名、端点域名归类家族；判不出时退回自然语言系。
-pub fn family_of(endpoint: &str, model: &str, vendor: &str) -> ImageFamily {
+/// Kotlin `ImageApi` 五个生图后端，决定实际请求协议（不只是提示词家族）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageApi {
+    OpenAi,
+    SdWebUi,
+    ComfyUi,
+    NovelAi,
+    Gemini,
+}
+
+impl ImageApi {
+    /// 持久化与前端对齐的 id：`openai` / `sd_webui` / `comfyui` / `novelai` / `gemini`。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::SdWebUi => "sd_webui",
+            Self::ComfyUi => "comfyui",
+            Self::NovelAi => "novelai",
+            Self::Gemini => "gemini",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI 兼容",
+            Self::SdWebUi => "SD WebUI",
+            Self::ComfyUi => "ComfyUI",
+            Self::NovelAi => "NovelAI",
+            Self::Gemini => "Gemini",
+        }
+    }
+
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::SdWebUi => "http://127.0.0.1:7860",
+            Self::ComfyUi => "http://127.0.0.1:8188",
+            Self::NovelAi => "https://image.novelai.net",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+        }
+    }
+
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::OpenAi => "gpt-image-1",
+            Self::SdWebUi => "sd_xl_base_1.0",
+            Self::ComfyUi => "sd_xl_base_1.0.safetensors",
+            Self::NovelAi => "nai-diffusion-4-5-full",
+            Self::Gemini => "gemini-2.5-flash-image",
+        }
+    }
+
+    pub fn needs_key(self) -> bool {
+        !matches!(self, Self::SdWebUi | Self::ComfyUi)
+    }
+
+    pub fn family(self) -> ImageFamily {
+        match self {
+            Self::NovelAi => ImageFamily::NovelAi,
+            Self::SdWebUi | Self::ComfyUi => ImageFamily::SdTags,
+            Self::OpenAi | Self::Gemini => ImageFamily::NaturalLanguage,
+        }
+    }
+
+    /// 识别枚举名与常见别名；拼写不认识返回 `None`。
+    pub fn from_name(value: &str) -> Option<Self> {
+        let normalized = value.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "openai" | "open_ai" => Some(Self::OpenAi),
+            "sd_webui" | "sdwebui" | "webui" | "sd" => Some(Self::SdWebUi),
+            "comfyui" | "comfy" => Some(Self::ComfyUi),
+            "novelai" | "nai" => Some(Self::NovelAi),
+            "gemini" => Some(Self::Gemini),
+            _ => None,
+        }
+    }
+}
+
+/// 判定纯函数：按显式 vendor/api、模型名、端点域名归类五个后端；判不出时退回 OpenAI 兼容。
+pub fn image_api_of(endpoint: &str, model: &str, vendor: &str) -> ImageApi {
+    if let Some(api) = ImageApi::from_name(vendor) {
+        return api;
+    }
     let endpoint = endpoint.trim().to_ascii_lowercase();
     let model = model.trim().to_ascii_lowercase();
-    let vendor = vendor.trim().to_ascii_lowercase();
-
-    if vendor == "novelai"
-        || model.starts_with("nai")
+    if model.starts_with("nai")
         || endpoint.contains("novelai.net")
         || endpoint.contains("generate-image")
     {
-        return ImageFamily::NovelAi;
+        return ImageApi::NovelAi;
     }
-    if matches!(
-        vendor.as_str(),
-        "sd" | "sd-webui" | "sdwebui" | "webui" | "comfy" | "comfyui"
-    ) || endpoint.contains("comfy")
-        || endpoint.contains(":7860")
-        || endpoint.contains(":8188")
+    if endpoint.contains("generativelanguage.googleapis.com")
+        || (model.starts_with("gemini") && model.contains("image"))
+    {
+        return ImageApi::Gemini;
+    }
+    if endpoint.contains("comfy") || endpoint.contains(":8188") || model.ends_with(".safetensors")
+    {
+        return ImageApi::ComfyUi;
+    }
+    if endpoint.contains(":7860")
+        || endpoint.contains("sdapi")
         || model.contains("sd_xl")
         || model.contains("sdxl")
         || model.contains("stable-diffusion")
-        || model.ends_with(".safetensors")
     {
-        return ImageFamily::SdTags;
+        return ImageApi::SdWebUi;
     }
-    ImageFamily::NaturalLanguage
+    ImageApi::OpenAi
+}
+
+/// 判定纯函数：按显式 vendor、模型名、端点域名归类家族；判不出时退回自然语言系。
+pub fn family_of(endpoint: &str, model: &str, vendor: &str) -> ImageFamily {
+    image_api_of(endpoint, model, vendor).family()
 }
 
 /// 标签系后端附带的采样参数；自然语言系不用这些键。
@@ -82,6 +169,12 @@ pub struct ImageOptions {
     pub cfg: f64,
     pub sampler: String,
     pub vendor: String,
+    /// 显式后端 id（`openai` / `sd_webui` / `comfyui` / `novelai` / `gemini`）；空则按 endpoint/model/vendor 推断。
+    pub api: String,
+    /// OpenAI 兼容的 style（vivid / natural）；其它后端忽略。
+    pub style: String,
+    /// ComfyUI API 格式工作流；空则用内置文生图流程。
+    pub workflow: String,
 }
 
 impl Default for ImageOptions {
@@ -92,6 +185,9 @@ impl Default for ImageOptions {
             cfg: 7.0,
             sampler: "euler_ancestral".to_owned(),
             vendor: String::new(),
+            api: String::new(),
+            style: String::new(),
+            workflow: String::new(),
         }
     }
 }
@@ -111,20 +207,20 @@ pub async fn generate_ex(
     if config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
         return Err(CoreError::Invalid("图片接口地址或模型为空".into()));
     }
-    match family_of(&config.endpoint, &config.model, &options.vendor) {
-        ImageFamily::NovelAi => generate_nai(config, prompt, size, &options.negative).await,
-        ImageFamily::SdTags => generate_sd(config, prompt, size, options).await,
-        ImageFamily::NaturalLanguage => generate_natural(config, prompt, size).await,
+    let api = ImageApi::from_name(&options.api)
+        .unwrap_or_else(|| image_api_of(&config.endpoint, &config.model, &options.vendor));
+    match api {
+        ImageApi::NovelAi => generate_nai(config, prompt, size, &options.negative).await,
+        ImageApi::SdWebUi => generate_sd(config, prompt, size, options).await,
+        ImageApi::ComfyUi => generate_comfy(config, prompt, size, options).await,
+        ImageApi::OpenAi => generate_natural(config, prompt, size, &options.style).await,
+        ImageApi::Gemini => generate_gemini(config, prompt).await,
     }
 }
 
-/// 识别生图服务厂商：NovelAI（官方域名 / 镜像 / nai 系模型名 / 显式 vendor）返回 `"novelai"`，
-/// 其余按 OpenAI 兼容类处理。纯函数，不读配置。
+/// 识别五个生图后端，返回与 Kotlin `ImageApi` / 前端选择器对齐的 id。纯函数，不读配置。
 pub fn image_provider(endpoint: &str, model: &str, vendor: &str) -> &'static str {
-    match family_of(endpoint, model, vendor) {
-        ImageFamily::NovelAi => "novelai",
-        _ => "openai",
-    }
+    image_api_of(endpoint, model, vendor).as_str()
 }
 
 /// SD 系（WebUI 兼容 /txt2img）请求体：标签 + 负向 + steps/cfg/sampler/尺寸/seed。
@@ -154,15 +250,19 @@ fn sd_body(
     })
 }
 
-/// 自然语言系请求体：句子描述 + 尺寸；不带 negative_prompt/steps/cfg/sampler 等标签系键。
-fn natural_body(model: &str, prompt: &str, size: &str) -> Value {
-    json!({
+/// 自然语言系（OpenAI 兼容）请求体：句子描述 + 尺寸；可选 style。不带 negative_prompt/steps/cfg/sampler 等标签系键。
+fn natural_body(model: &str, prompt: &str, size: &str, style: &str) -> Value {
+    let mut body = json!({
         "model": model,
         "prompt": strip_tag_weights(prompt),
         "n": 1,
         "size": size,
         "response_format": "b64_json"
-    })
+    });
+    if !style.trim().is_empty() {
+        body["style"] = Value::String(style.trim().to_owned());
+    }
+    body
 }
 
 /// 自然语言系降级：剥掉标签权重语法 `(word:1.2)` / `(word)` / `[word]`，逗号转空格，压掉多余空白。
@@ -214,12 +314,13 @@ async fn generate_sd(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
         .build()?;
-    let response = client
+    let mut request = client
         .post(normalize_sd_endpoint(&config.endpoint))
-        .bearer_auth(&config.api_key)
-        .json(&body)
-        .send()
-        .await?;
+        .json(&body);
+    if !config.api_key.trim().is_empty() {
+        request = request.bearer_auth(config.api_key.trim());
+    }
+    let response = request.send().await?;
     let status = response.status();
     let text = response.text().await?;
     if !status.is_success() {
@@ -242,12 +343,17 @@ async fn generate_sd(
 }
 
 /// 自然语言系（OpenAI 兼容 / Gemini 接入点）出图：句子描述，接受 b64_json 或结果 URL。
-async fn generate_natural(config: &ImageConfig, prompt: &str, size: &str) -> Result<Vec<u8>> {
+async fn generate_natural(
+    config: &ImageConfig,
+    prompt: &str,
+    size: &str,
+    style: &str,
+) -> Result<Vec<u8>> {
     let endpoint = normalize_endpoint(&config.endpoint);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
         .build()?;
-    let body = natural_body(&config.model, prompt, size);
+    let body = natural_body(&config.model, prompt, size, style);
     let response = client
         .post(&endpoint)
         .bearer_auth(&config.api_key)
@@ -263,26 +369,34 @@ async fn generate_natural(config: &ImageConfig, prompt: &str, size: &str) -> Res
         )));
     }
     let value: Value = serde_json::from_str(&text)?;
-    if let Some(data) = value
+    decode_openai_image(&value, &client).await
+}
+
+async fn decode_openai_image(value: &Value, client: &reqwest::Client) -> Result<Vec<u8>> {
+    let item = value
         .get("data")
+        .or_else(|| value.get("images"))
         .and_then(Value::as_array)
-        .and_then(|items| items.first())
-    {
-        if let Some(encoded) = data.get("b64_json").and_then(Value::as_str) {
-            return BASE64
-                .decode(encoded)
-                .map_err(|error| CoreError::Invalid(format!("图片 base64 无效：{error}")));
+        .and_then(|items| items.first());
+    let Some(data) = item else {
+        return Err(CoreError::Invalid(
+            "图片服务没有返回 b64_json 或 url".into(),
+        ));
+    };
+    if let Some(encoded) = data.get("b64_json").and_then(Value::as_str) {
+        return BASE64
+            .decode(encoded)
+            .map_err(|error| CoreError::Invalid(format!("图片 base64 无效：{error}")));
+    }
+    if let Some(url) = data.get("url").and_then(Value::as_str) {
+        let image = client.get(url).send().await?;
+        if !image.status().is_success() {
+            return Err(CoreError::Invalid(format!(
+                "图片下载返回 {}",
+                image.status()
+            )));
         }
-        if let Some(url) = data.get("url").and_then(Value::as_str) {
-            let image = client.get(url).send().await?;
-            if !image.status().is_success() {
-                return Err(CoreError::Invalid(format!(
-                    "图片下载返回 {}",
-                    image.status()
-                )));
-            }
-            return Ok(image.bytes().await?.to_vec());
-        }
+        return Ok(image.bytes().await?.to_vec());
     }
     Err(CoreError::Invalid(
         "图片服务没有返回 b64_json 或 url".into(),
@@ -295,8 +409,9 @@ pub fn director_applies(provider: &str, enabled: bool) -> bool {
     enabled && provider.eq_ignore_ascii_case("novelai")
 }
 
-fn parse_size(size: &str) -> (u64, u64) {
-    let parts: Vec<_> = size.split(['x', 'X']).collect();
+/// Kotlin `ImageFormats.size`：按 `x` / `X` / `*` 拆宽高，缺省 1024。
+pub fn parse_size_raw(size: &str) -> (u64, u64) {
+    let parts: Vec<_> = size.split(['x', 'X', '*']).collect();
     let width = parts
         .first()
         .and_then(|value| value.trim().parse::<u64>().ok())
@@ -304,7 +419,13 @@ fn parse_size(size: &str) -> (u64, u64) {
     let height = parts
         .get(1)
         .and_then(|value| value.trim().parse::<u64>().ok())
+        .or(Some(width))
         .unwrap_or(1024);
+    (width, height)
+}
+
+fn parse_size(size: &str) -> (u64, u64) {
+    let (width, height) = parse_size_raw(size);
     (width / 64 * 64, height / 64 * 64)
 }
 
@@ -758,6 +879,302 @@ pub fn compose_image_prompt(
     parts.join("\n")
 }
 
+/// Kotlin 内置 ComfyUI 文生图工作流；占位符为 %prompt% %negative% %width% %height% %seed% %model%。
+const DEFAULT_COMFY_WORKFLOW: &str = r#"{
+  "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "%model%"}},
+  "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "%prompt%", "clip": ["4", 1]}},
+  "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "%negative%", "clip": ["4", 1]}},
+  "5": {"class_type": "EmptyLatentImage", "inputs": {"width": "%width%", "height": "%height%", "batch_size": 1}},
+  "3": {"class_type": "KSampler", "inputs": {"seed": "%seed%", "steps": 28, "cfg": 7, "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": 1, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
+  "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+  "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "GoRP", "images": ["8", 0]}}
+}"#;
+
+fn json_string_contents(value: &str) -> String {
+    let encoded = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned());
+    encoded
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .unwrap_or(&encoded)
+        .to_owned()
+}
+
+/// 把占位符换进工作流。字符串占位符按 JSON 转义；整个值就是 %width% 这类时换成数字。
+/// 仅当模板为空、走内置流程时，才把保存的 steps/cfg/sampler 写进默认图。
+pub fn apply_comfy_workflow(
+    template: &str,
+    prompt: &str,
+    negative: &str,
+    width: u64,
+    height: u64,
+    seed: i64,
+    model: &str,
+    sampling: Option<(u32, f64, &str)>,
+) -> Result<Value> {
+    let mut text = if template.trim().is_empty() {
+        let mut graph = DEFAULT_COMFY_WORKFLOW.to_string();
+        if let Some((steps, cfg, sampler)) = sampling {
+            graph = graph.replace("\"steps\": 28", &format!("\"steps\": {steps}"));
+            graph = graph.replace("\"cfg\": 7", &format!("\"cfg\": {cfg}"));
+            let escaped = json_string_contents(sampler);
+            graph = graph.replace(
+                "\"sampler_name\": \"euler_ancestral\"",
+                &format!("\"sampler_name\": \"{escaped}\""),
+            );
+        }
+        graph
+    } else {
+        template.to_string()
+    };
+    for (key, value) in [
+        ("%width%", width.to_string()),
+        ("%height%", height.to_string()),
+        ("%seed%", seed.to_string()),
+    ] {
+        text = text.replace(&format!("\"{key}\""), &value);
+        text = text.replace(key, &value);
+    }
+    for (key, value) in [
+        ("%prompt%", prompt),
+        ("%negative%", negative),
+        ("%model%", model),
+    ] {
+        text = text.replace(key, &json_string_contents(value));
+    }
+    let parsed: Value = serde_json::from_str(&text)
+        .map_err(|error| CoreError::Invalid(format!("ComfyUI 工作流不是 JSON：{error}")))?;
+    if !parsed.is_object() {
+        return Err(CoreError::Invalid("ComfyUI 工作流不是 JSON 对象".into()));
+    }
+    Ok(parsed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComfyFile {
+    pub name: String,
+    pub subfolder: String,
+    pub kind: String,
+}
+
+/// `/history/{id}` 里第一张输出图；还没跑完返回 `None`。
+pub fn comfy_output(history: &Value, id: &str) -> Option<ComfyFile> {
+    let outputs = history.get(id)?.get("outputs")?.as_object()?;
+    for node in outputs.values() {
+        let Some(images) = node.get("images").and_then(Value::as_array) else {
+            continue;
+        };
+        let Some(image) = images.first() else {
+            continue;
+        };
+        let name = image
+            .get("filename")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        let subfolder = image
+            .get("subfolder")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let kind = image
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("output")
+            .to_owned();
+        return Some(ComfyFile {
+            name,
+            subfolder,
+            kind,
+        });
+    }
+    None
+}
+
+fn comfy_base(endpoint: &str) -> String {
+    endpoint.trim().trim_end_matches('/').to_owned()
+}
+
+async fn comfy_send(
+    request: reqwest::RequestBuilder,
+    api_key: &str,
+) -> Result<reqwest::Response> {
+    let request = if api_key.trim().is_empty() {
+        request
+    } else {
+        request.bearer_auth(api_key.trim())
+    };
+    Ok(request.send().await?)
+}
+
+async fn generate_comfy(
+    config: &ImageConfig,
+    prompt: &str,
+    size: &str,
+    options: &ImageOptions,
+) -> Result<Vec<u8>> {
+    let (width, height) = parse_size_raw(size);
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
+        .unwrap_or(0)
+        % 4_294_967_296;
+    let sampling = Some((options.steps, options.cfg, options.sampler.as_str()));
+    let graph = apply_comfy_workflow(
+        &options.workflow,
+        prompt,
+        &options.negative,
+        width,
+        height,
+        seed,
+        &config.model,
+        sampling,
+    )?;
+    let base = comfy_base(&config.endpoint);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()?;
+    let response = comfy_send(
+        client
+            .post(format!("{base}/prompt"))
+            .json(&json!({ "prompt": graph })),
+        &config.api_key,
+    )
+    .await?;
+    let status = response.status();
+    let text = response.text().await?;
+    if !status.is_success() {
+        let detail: String = text.chars().take(600).collect();
+        return Err(CoreError::Invalid(format!(
+            "ComfyUI 返回 {status}：{detail}"
+        )));
+    }
+    let value: Value = serde_json::from_str(&text)?;
+    let id = value
+        .get("prompt_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            CoreError::Invalid(format!(
+                "ComfyUI 没有返回 prompt_id：{}",
+                text.chars().take(200).collect::<String>()
+            ))
+        })?
+        .to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let history = comfy_send(
+            client.get(format!("{base}/history/{id}")),
+            &config.api_key,
+        )
+        .await?;
+        if !history.status().is_success() {
+            continue;
+        }
+        let text = history.text().await?;
+        let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(file) = comfy_output(&parsed, &id) else {
+            continue;
+        };
+        let mut url = reqwest::Url::parse(&format!("{base}/view"))
+            .map_err(|error| CoreError::Invalid(format!("ComfyUI 地址无效：{error}")))?;
+        url.query_pairs_mut()
+            .append_pair("filename", &file.name)
+            .append_pair("subfolder", &file.subfolder)
+            .append_pair("type", &file.kind);
+        let image = comfy_send(client.get(url), &config.api_key).await?;
+        let status = image.status();
+        if !status.is_success() {
+            let detail: String = image.text().await.unwrap_or_default().chars().take(600).collect();
+            return Err(CoreError::Invalid(format!(
+                "ComfyUI 返回 {status}：{detail}"
+            )));
+        }
+        return Ok(image.bytes().await?.to_vec());
+    }
+    Err(CoreError::Invalid("ComfyUI 超过 5 分钟没出图".into()))
+}
+
+pub fn gemini_generate_url(endpoint: &str, model: &str) -> String {
+    format!(
+        "{}/models/{}:generateContent",
+        endpoint.trim().trim_end_matches('/'),
+        model.trim().trim_start_matches('/')
+    )
+}
+
+pub fn gemini_body(prompt: &str) -> Value {
+    json!({
+        "contents": [{ "parts": [{ "text": prompt }] }],
+        "generationConfig": { "responseModalities": ["IMAGE"] }
+    })
+}
+
+/// generateContent 返回里第一段 inlineData / inline_data 的 base64。
+pub fn gemini_image(response: &Value) -> Option<String> {
+    let candidates = response.get("candidates")?.as_array()?;
+    for candidate in candidates {
+        let Some(parts) = candidate
+            .get("content")
+            .and_then(|content| content.get("parts"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for part in parts {
+            let data = part
+                .get("inlineData")
+                .or_else(|| part.get("inline_data"))
+                .and_then(|value| value.get("data"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !data.is_empty() {
+                return Some(data.to_owned());
+            }
+        }
+    }
+    None
+}
+
+async fn generate_gemini(config: &ImageConfig, prompt: &str) -> Result<Vec<u8>> {
+    if config.api_key.trim().is_empty() {
+        return Err(CoreError::Invalid("先填写 Gemini API Key".into()));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()?;
+    let response = client
+        .post(gemini_generate_url(&config.endpoint, &config.model))
+        .header("x-goog-api-key", config.api_key.trim())
+        .json(&gemini_body(prompt))
+        .send()
+        .await?;
+    let status = response.status();
+    let text = response.text().await?;
+    if !status.is_success() {
+        let detail: String = text.chars().take(600).collect();
+        return Err(CoreError::Invalid(format!(
+            "Gemini 返回 {status}：{detail}"
+        )));
+    }
+    let value: Value = serde_json::from_str(&text)?;
+    let encoded = gemini_image(&value).ok_or_else(|| {
+        CoreError::Invalid(format!(
+            "Gemini 没有返回图片：{}",
+            text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect::<String>()
+        ))
+    })?;
+    BASE64
+        .decode(encoded)
+        .map_err(|error| CoreError::Invalid(format!("图片 base64 无效：{error}")))
+}
+
+
 fn normalize_endpoint(endpoint: &str) -> String {
     let trimmed = endpoint.trim().trim_end_matches('/');
     if trimmed.ends_with("/images/generations") {
@@ -873,8 +1290,137 @@ mod tests {
         );
         assert_eq!(
             image_provider("http://127.0.0.1:7860", "sd_xl_base_1.0", "sd-webui"),
-            "openai"
+            "sd_webui"
         );
+        assert_eq!(
+            image_provider("http://127.0.0.1:8188", "sd_xl_base_1.0.safetensors", ""),
+            "comfyui"
+        );
+        assert_eq!(
+            image_provider(
+                "https://generativelanguage.googleapis.com/v1beta",
+                "gemini-2.5-flash-image",
+                ""
+            ),
+            "gemini"
+        );
+    }
+
+    #[test]
+    fn image_api_defaults_match_kotlin_enum() {
+        let expected = [
+            (ImageApi::OpenAi, "openai", "OpenAI 兼容", "https://api.openai.com/v1", "gpt-image-1", true),
+            (ImageApi::SdWebUi, "sd_webui", "SD WebUI", "http://127.0.0.1:7860", "sd_xl_base_1.0", false),
+            (ImageApi::ComfyUi, "comfyui", "ComfyUI", "http://127.0.0.1:8188", "sd_xl_base_1.0.safetensors", false),
+            (ImageApi::NovelAi, "novelai", "NovelAI", "https://image.novelai.net", "nai-diffusion-4-5-full", true),
+            (ImageApi::Gemini, "gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash-image", true),
+        ];
+        for (api, id, label, url, model, needs_key) in expected {
+            assert_eq!(api.as_str(), id);
+            assert_eq!(api.label(), label);
+            assert_eq!(api.default_base_url(), url);
+            assert_eq!(api.default_model(), model);
+            assert_eq!(api.needs_key(), needs_key);
+            assert_eq!(ImageApi::from_name(id), Some(api));
+        }
+        assert_eq!(ImageApi::from_name("SD-WEBUI"), Some(ImageApi::SdWebUi));
+        assert_eq!(ImageApi::from_name("comfy"), Some(ImageApi::ComfyUi));
+        assert_eq!(ImageApi::from_name("nai"), Some(ImageApi::NovelAi));
+        assert_eq!(ImageApi::from_name("mystery"), None);
+        assert_eq!(ImageApi::OpenAi.family(), ImageFamily::NaturalLanguage);
+        assert_eq!(ImageApi::Gemini.family(), ImageFamily::NaturalLanguage);
+        assert_eq!(ImageApi::SdWebUi.family(), ImageFamily::SdTags);
+        assert_eq!(ImageApi::ComfyUi.family(), ImageFamily::SdTags);
+        assert_eq!(ImageApi::NovelAi.family(), ImageFamily::NovelAi);
+    }
+
+    #[test]
+    fn apply_comfy_workflow_escapes_strings_and_unquotes_numbers() {
+        let graph = apply_comfy_workflow(
+            "",
+            "a \"cat\"\nsitting",
+            "bad",
+            832,
+            1216,
+            42,
+            "model.safetensors",
+            None,
+        )
+        .unwrap();
+        assert_eq!(graph["6"]["inputs"]["text"], "a \"cat\"\nsitting");
+        assert_eq!(graph["5"]["inputs"]["width"], 832);
+        assert_eq!(graph["5"]["inputs"]["height"], 1216);
+        assert_eq!(graph["3"]["inputs"]["seed"], 42);
+        assert_eq!(graph["3"]["inputs"]["steps"], 28);
+        assert_eq!(graph["4"]["inputs"]["ckpt_name"], "model.safetensors");
+    }
+
+    #[test]
+    fn apply_comfy_workflow_uses_sampling_only_on_default_graph() {
+        let default_graph = apply_comfy_workflow("", "a", "b", 1024, 1024, 1, "m.safetensors", Some((30, 6.0, "euler"))).unwrap();
+        assert_eq!(default_graph["3"]["inputs"]["steps"], 30);
+        assert_eq!(default_graph["3"]["inputs"]["cfg"], 6.0);
+        assert_eq!(default_graph["3"]["inputs"]["sampler_name"], "euler");
+        let custom = r#"{"1":{"class_type":"SaveImage","inputs":{"text":"%prompt%","steps":28}}}"#;
+        let custom_graph = apply_comfy_workflow(custom, "hello", "", 8, 8, 1, "m", Some((40, 9.0, "ddim"))).unwrap();
+        assert_eq!(custom_graph["1"]["inputs"]["text"], "hello");
+        assert_eq!(custom_graph["1"]["inputs"]["steps"], 28);
+    }
+
+    #[test]
+    fn comfy_output_reads_first_saved_image() {
+        let history: Value = serde_json::from_str(
+            r#"{"x":{"outputs":{"9":{"images":[{"filename":"GoRP_1.png","subfolder":"","type":"output"}]}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            comfy_output(&history, "x"),
+            Some(ComfyFile {
+                name: "GoRP_1.png".into(),
+                subfolder: String::new(),
+                kind: "output".into(),
+            })
+        );
+        let empty: Value = serde_json::from_str("{}").unwrap();
+        assert_eq!(comfy_output(&empty, "x"), None);
+    }
+
+    #[test]
+    fn gemini_body_and_image_match_kotlin() {
+        let body = gemini_body("一幅雨后车站");
+        assert_eq!(body["contents"][0]["parts"][0]["text"], "一幅雨后车站");
+        assert_eq!(body["generationConfig"]["responseModalities"][0], "IMAGE");
+        assert_eq!(
+            gemini_generate_url(
+                "https://generativelanguage.googleapis.com/v1beta/",
+                "gemini-2.5-flash-image"
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+        );
+        let response: Value = serde_json::from_str(
+            r#"{"candidates":[{"content":{"parts":[{"text":"好的"},{"inlineData":{"mimeType":"image/png","data":"QUJD"}}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(gemini_image(&response).as_deref(), Some("QUJD"));
+        let snake: Value = serde_json::from_str(
+            r#"{"candidates":[{"content":{"parts":[{"inline_data":{"data":"QUJD"}}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(gemini_image(&snake).as_deref(), Some("QUJD"));
+    }
+
+    #[test]
+    fn natural_body_includes_optional_style() {
+        let plain = natural_body("gpt-image-1", "a cat", "1024x1024", "");
+        assert!(plain.get("style").is_none());
+        let styled = natural_body("gpt-image-1", "a cat", "1024x1024", "vivid");
+        assert_eq!(styled["style"], "vivid");
+    }
+
+    #[test]
+    fn parse_size_accepts_star_separator() {
+        assert_eq!(parse_size_raw("832*1216"), (832, 1216));
+        assert_eq!(parse_size("832x1216"), (832, 1216));
     }
 
     #[test]
@@ -974,6 +1520,7 @@ mod tests {
             "gpt-image-1",
             "(1girl:1.2), solo, rain; neon light",
             "1024x1024",
+            "",
         );
         let prompt = body["prompt"].as_str().unwrap().to_owned();
         // 权重括号与冒号倍率被剥掉，逗号降级为空格。

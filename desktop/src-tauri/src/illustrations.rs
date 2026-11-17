@@ -114,6 +114,12 @@ fn image_options(
 ) -> imagegen::ImageOptions {
     let mut options = imagegen::ImageOptions {
         vendor: media.vendor.clone(),
+        api: media.api.clone(),
+        style: media.style.clone(),
+        workflow: media.workflow.clone(),
+        steps: media.steps,
+        cfg: media.cfg,
+        sampler: media.sampler.clone(),
         ..Default::default()
     };
     let Some(text) = store.setting("image_services").ok().flatten() else {
@@ -137,16 +143,6 @@ fn image_options(
             .to_owned()
     };
     options.negative = text_of("negative");
-    if let Some(steps) = service.get("steps").and_then(Value::as_u64) {
-        options.steps = steps as u32;
-    }
-    if let Some(cfg) = service.get("cfg").and_then(Value::as_f64) {
-        options.cfg = cfg;
-    }
-    let sampler = text_of("sampler");
-    if !sampler.is_empty() {
-        options.sampler = sampler;
-    }
     options
 }
 
@@ -383,12 +379,14 @@ pub(crate) async fn illustrate_message(
     let worldbook = gorp_core::prompt::worldbook_for_image(card.book.as_ref(), &recent);
 
     let media = crate::media::image_config(&state.store)?;
-    if media.api_key.trim().is_empty() {
+    let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+        gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+    });
+    if api.needs_key() && media.api_key.trim().is_empty() {
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
     }
     // 导演规则只在插件启用且当前服务是 NovelAI 时注入；其他绘图服务一律不带。
-    let provider =
-        gorp_core::imagegen::image_provider(&media.endpoint, &media.model, &media.vendor);
+    let provider = api.as_str();
     let director = if gorp_core::imagegen::director_applies(
         provider,
         crate::plugin::builtin_plugin_enabled(&state.store),
@@ -400,8 +398,7 @@ pub(crate) async fn illustrate_message(
     let mut options = image_options(&state.store, &media);
     let (style_positive, style_negative) =
         resolve_style_prompts(&state.store, &media, &options.negative);
-    let family =
-        gorp_core::imagegen::family_of(&media.endpoint, &media.model, &media.vendor);
+    let family = api.family();
     let characters = shot
         .as_ref()
         .map(|_| {
@@ -430,10 +427,12 @@ pub(crate) async fn illustrate_message(
     );
     let endpoint = media.endpoint;
     let model = media.model;
-    let size = {
+    let size = if !media.size.is_empty() {
+        media.size.clone()
+    } else {
         let chosen = setting_text(&state.store, "illustration_size");
         if chosen.is_empty() {
-            media.size
+            "1024x1024".to_owned()
         } else {
             chosen
         }

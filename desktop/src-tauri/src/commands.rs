@@ -281,27 +281,35 @@ pub async fn generate_image(
         return Err("图片提示词为空".into());
     }
     let media = crate::media::image_config(&state.store)?;
-    if media.api_key.trim().is_empty() {
+    let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+        gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+    });
+    if api.needs_key() && media.api_key.trim().is_empty() {
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
     }
     let endpoint = media.endpoint;
     let model = media.model;
     let size = media.size;
-    let style = media.style;
     let api_key = media.api_key;
-    let full_prompt = if style.trim().is_empty() {
-        prompt.clone()
-    } else {
-        format!("{prompt}\n风格：{style}")
+    let options = gorp_core::imagegen::ImageOptions {
+        api: media.api,
+        vendor: media.vendor,
+        style: media.style,
+        workflow: media.workflow,
+        steps: media.steps,
+        cfg: media.cfg,
+        sampler: media.sampler,
+        ..Default::default()
     };
-    let bytes = gorp_core::imagegen::generate(
+    let bytes = gorp_core::imagegen::generate_ex(
         &gorp_core::imagegen::ImageConfig {
             endpoint,
             model,
             api_key,
         },
-        &full_prompt,
+        &prompt,
         &size,
+        &options,
     )
     .await
     .map_err(stringify)?;

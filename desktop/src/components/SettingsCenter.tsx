@@ -13,9 +13,14 @@ import type {
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
 import {
-  BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, imageFamilyOf, joinPositive,
+  BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, joinPositive,
   KOTLIN_IMAGE_STYLES, paramSetForFamily, splitPositive,
 } from '../lib/imageFamily';
+import {
+  familyOfApi, IMAGE_APIS, imageApiFromString, imageApiOf, migrateBackendSettingsFromServices,
+  paramSetForApi, parseBackendSettingsMap, upsertBackendService,
+  type BackendSettings, type ImageApi,
+} from '../lib/imageBackend';
 import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { ExportPanel } from './ExportPanel';
 
@@ -57,7 +62,7 @@ const endpoints: Record<string, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
 };
 
-type MediaService = { id: string; name: string; endpoint: string; model: string; size?: string; style?: string; voice?: string; vendor?: string; negative?: string; steps?: number; cfg?: number; sampler?: string };
+type MediaService = { id: string; name: string; endpoint: string; model: string; size?: string; style?: string; voice?: string; vendor?: string; api?: string; workflow?: string; negative?: string; steps?: number; cfg?: number; sampler?: string };
 
 function parseMedia(text: string | undefined): MediaService[] {
   try {
@@ -495,18 +500,54 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
   onDeleteStyle: (name: string) => Promise<void>;
 }) {
   const imageServices = parseMedia(settings.image_services);
-  const selectedId = settings.image_service_id ?? imageServices[0]?.id ?? '';
-  const selected = imageServices.find((item) => item.id === selectedId) ?? imageServices[0];
-  const family: ImageFamily = selected ? imageFamilyOf(selected) : 'natural';
-  const params = paramSetForFamily(family);
-
   const [services, setServices] = useState<MediaService[]>(imageServices);
   useEffect(() => setServices(parseMedia(settings.image_services)), [settings.image_services]);
 
-  const updateService = async (id: string, patch: Partial<MediaService>) => {
-    const next = services.map((item) => (item.id === id ? { ...item, ...patch } : item));
-    setServices(next);
-    await saveSetting('image_services', JSON.stringify(next));
+  const [backend, setBackend] = useState<ImageApi>(() => (
+    imageApiFromString(settings.image_backend)
+    ?? (imageServices[0] ? imageApiOf(imageServices[0]) : 'openai')
+  ));
+  const [backendMap, setBackendMap] = useState(() => migrateBackendSettingsFromServices(
+    parseBackendSettingsMap(settings.image_backend_settings),
+    imageServices,
+  ));
+
+  useEffect(() => {
+    const next = migrateBackendSettingsFromServices(
+      parseBackendSettingsMap(settings.image_backend_settings),
+      parseMedia(settings.image_services),
+    );
+    setBackendMap((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    const nextBackend = imageApiFromString(settings.image_backend);
+    if (nextBackend) setBackend((current) => (current === nextBackend ? current : nextBackend));
+  }, [settings.image_backend, settings.image_backend_settings, settings.image_services]);
+
+  const family: ImageFamily = familyOfApi(backend);
+  const promptParams = paramSetForFamily(family);
+  const params = paramSetForApi(backend);
+  const slot = backendMap[backend];
+  const info = IMAGE_APIS.find((item) => item.id === backend) ?? IMAGE_APIS[0];
+  const sizeOptions = ['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'];
+
+  const persistBackendMap = async (next: Record<ImageApi, BackendSettings>, api: ImageApi) => {
+    setBackendMap(next);
+    await saveSetting('image_backend_settings', JSON.stringify(next));
+    const nextServices = upsertBackendService(services, api, next[api]) as MediaService[];
+    setServices(nextServices);
+    await saveSetting('image_services', JSON.stringify(nextServices));
+    const service = nextServices.find((item) => (item.api ? imageApiFromString(item.api) : imageApiOf(item)) === api);
+    await saveSetting('image_service_id', service?.id ?? api);
+    if (next[api].size) await saveSetting('illustration_size', next[api].size);
+  };
+
+  const selectBackend = async (api: ImageApi) => {
+    setBackend(api);
+    await saveSetting('image_backend', api);
+    await persistBackendMap(backendMap, api);
+  };
+
+  const updateSlot = async (patch: Partial<BackendSettings>) => {
+    await persistBackendMap({ ...backendMap, [backend]: { ...backendMap[backend], ...patch } }, backend);
   };
 
   const familyMap = parsePresetFamilyMap(settings.image_preset_families);
@@ -577,7 +618,10 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
     setStyleFamily(preset.family ?? family);
     void saveSetting('active_style', preset.name);
     void persistWorking(parts.front, parts.back, preset.negative);
-    if (preset.size) void saveSetting('illustration_size', preset.size);
+    if (preset.size) {
+      void saveSetting('illustration_size', preset.size);
+      void updateSlot({ size: preset.size });
+    }
   };
 
   const saveStyle = async () => {
@@ -608,21 +652,25 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
     <div className="settings-form">
       <h3>图片后端</h3>
       <p className="muted">{familyHint[family]}</p>
-      <label>图片后端<select value={selected?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}>
-        <option value="">使用模型页的默认生图服务</option>
-        {imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}
+      <label>图片后端<select value={backend} onChange={(event) => void selectBackend(event.target.value as ImageApi)}>
+        {IMAGE_APIS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select></label>
-      {selected && <p className="security-note">{selected.endpoint}{selected.vendor ? ` · ${selected.vendor}` : ''} · {selected.model}</p>}
+      <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
+      <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
+      <label>尺寸<select value={slot.size} onChange={(event) => void updateSlot({ size: event.target.value })}>
+        {!sizeOptions.includes(slot.size) && slot.size ? <option value={slot.size}>{slot.size}</option> : null}
+        {sizeOptions.map((item) => <option key={item}>{item}</option>)}
+      </select></label>
+      {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
+      {params.workflow && <label>工作流<textarea rows={6} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
+      {params.sampling && <label>采样步数<select value={String(slot.steps ?? 28)} onChange={(event) => void updateSlot({ steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>}
+      {params.sampling && <label>CFG 提示词相关性<select value={String(slot.cfg ?? 7)} onChange={(event) => void updateSlot({ cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>}
+      {params.sampling && <label>采样器<select value={slot.sampler ?? 'euler_ancestral'} onChange={(event) => void updateSlot({ sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>}
+      <p className="security-note">{params.needsKey ? '此后端需要 API Key，请到「设置 → 模型」的生图服务卡片填写。' : '此后端默认不需要 API Key；若本地服务加了鉴权，可在「设置 → 模型」填写。'}</p>
       <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后可按关键词建议插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label>图片尺寸<select value={settings.illustration_size ?? '1024x1024'} onChange={(event) => void saveSetting('illustration_size', event.target.value)}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label>
-      <p className="muted">画风模板按 Kotlin 语义：正面提示词在画面要点前，反面提示词在后，负面提示词单独发送。可先编辑再命名保存为预设。</p>
-      <label>正面提示词<textarea rows={3} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={params.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
+      <label>正面提示词<textarea rows={3} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
       <label>反面提示词<textarea rows={3} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
       <label>负面提示词<textarea rows={3} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
-      {params.steps && selected && <label>采样步数<select value={String(selected.steps ?? 28)} onChange={(event) => void updateService(selected.id, { steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>}
-      {params.cfg && selected && <label>CFG 提示词相关性<select value={String(selected.cfg ?? 7)} onChange={(event) => void updateService(selected.id, { cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>}
-      {params.sampler && selected && <label>采样器<select value={selected.sampler ?? 'euler_ancestral'} onChange={(event) => void updateService(selected.id, { sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>}
-      <p className="security-note">服务地址、模型和 API Key 统一在「设置 → 模型」的“生图与语音服务”里登记；这里只选后端并跟随调整参数集。</p>
     </div>
     <div className="settings-form">
       <h3>风格预设</h3>

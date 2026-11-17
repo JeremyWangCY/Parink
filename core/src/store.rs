@@ -1801,4 +1801,32 @@ mod tests {
             Some(positive)
         );
     }
+
+    #[test]
+    fn image_backend_settings_survive_store_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let payload = json!({
+            "novelai": { "endpoint": "https://nai.example.test", "model": "nai-diffusion-5-full", "size": "832x1216" },
+            "comfyui": { "endpoint": "http://127.0.0.1:8188", "model": "my.safetensors", "size": "1024x1024", "steps": 30, "cfg": 6.0, "sampler": "euler" }
+        })
+        .to_string();
+        store.set_setting("image_backend", Some("comfyui")).unwrap();
+        store
+            .set_setting("image_backend_settings", Some(payload.as_str()))
+            .unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened.setting("image_backend").unwrap().as_deref(),
+            Some("comfyui")
+        );
+        let raw = reopened
+            .setting("image_backend_settings")
+            .unwrap()
+            .expect("backend settings should persist");
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["novelai"]["endpoint"], "https://nai.example.test");
+        assert_eq!(value["comfyui"]["steps"], 30);
+        assert_eq!(value["comfyui"]["sampler"], "euler");
+    }
 }
