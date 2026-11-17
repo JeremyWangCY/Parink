@@ -25,6 +25,7 @@ import {
 } from '../lib/imageBackend';
 import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { ExportPanel } from './ExportPanel';
+import { SheetRefillDialog } from './SheetRefillDialog';
 
 interface Props {
   open: boolean;
@@ -477,6 +478,8 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
   onLight: (sheet: Sheet, exportConfig: SheetExport) => Promise<void>;
   onDelete: (name: string) => void; onRefreshData: () => Promise<void>;
 }) {
+  const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
+  const selectedActive = list.some((item) => item.name === selected && item.active);
   return <section className="settings-section">
     <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入表格模板</button>{chatId && <button onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}<span className="muted">模板来自 TavernDB JSON；桌面与 Android 共用 DDL / keyed / periodic 语义。</span></div>
     <div className="preset-layout">
@@ -487,7 +490,7 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
           const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
           const light = sheetLightState(sheet, rows);
           return <article key={sheet.name} className="sheet-card">
-          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><span className="pill">{sheet.schema?.label ?? sheet.name}</span></header>
+          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填这张表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
@@ -502,6 +505,10 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
         })}
       </>}</div>
     </div>
+    {refillSheet && chatId && <SheetRefillDialog chatId={chatId} sheet={refillSheet}
+      rows={tableData[refillSheet.schema?.table ?? refillSheet.name] ?? []}
+      onClose={() => setRefillSheet(null)}
+      onSaved={() => { void onRefreshData(); }} />}
   </section>;
 }
 

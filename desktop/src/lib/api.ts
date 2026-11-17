@@ -7,6 +7,7 @@ import type {
   Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
   SheetExport, SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
   WorkbenchResult, WorldbookBinding, WorldbookDetail, WorldbookSummary, WorldbookUsage, WritingSkill,
+  SheetRefillResult,
 } from '../types';
 
 export const api = {
@@ -162,6 +163,8 @@ export const api = {
     invoke<string>('plan_turn', { chatId, profileId, input }),
   updateTables: (chatId: string, profileId: string, messageId?: number | null) =>
     invoke<unknown>('update_tables', { chatId, profileId, messageId: messageId ?? null }),
+  refillSheet: (chatId: string, sheet: string, profileId: string, messageId?: number | null, guidance?: string | null) =>
+    invoke<SheetRefillResult>('refill_sheet', { chatId, sheet, profileId, messageId: messageId ?? null, guidance: guidance || null }),
 };
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {

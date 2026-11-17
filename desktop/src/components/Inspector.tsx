@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
+import { SheetRefillDialog } from './SheetRefillDialog';
 
 interface Props {
   chat: ChatSummary | null;
@@ -30,6 +31,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   const [tables, setTables] = useState<Sheet[]>([]);
   const [sheetTemplate, setSheetTemplate] = useState('');
   const [tableData, setTableData] = useState<TableData>({});
+  const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
   const [sql, setSql] = useState('');
   const [tableNotice, setTableNotice] = useState('');
   const [memory, setMemory] = useState<ChatMemory | null>(null);
@@ -44,6 +46,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   const [usage, setUsage] = useState<UsageSummary | null>(null);
 
   useEffect(() => { setVariables(last?.variables ?? '{\n  \n}'); setNotice(''); }, [last?.id, last?.variables]);
+  useEffect(() => { setRefillSheet(null); }, [chat?.id]);
   useEffect(() => {
     if (!chat) { setTables([]); setSheetTemplate(''); setTableData({}); setMemory(null); setPreview(null); return; }
     if (tab !== 'table') return;
@@ -159,7 +162,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
         const rows = tableData[key] ?? [];
         const light = sheetLightState(sheet, rows);
         const enabled = light.light !== 'off';
-        return <div className="inspector-table-block" key={key}><div className="panel-heading"><span>{sheet.name}</span><span>{rows.length} 行</span></div>
+        return <div className="inspector-table-block" key={key}><div className="panel-heading"><span>{sheet.name}</span><span className="panel-heading-actions"><button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={12} />重填</button><span>{rows.length} 行</span></span></div>
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={enabled ? () => void saveLight(sheet, toggleSheetLight(sheet)) : undefined}
@@ -229,5 +232,9 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
       </>}
       {generation?.error && <p className="error-banner">{generation.error}</p>}
     </div>}
+    {refillSheet && chat && <SheetRefillDialog chatId={chat.id} sheet={refillSheet}
+      rows={tableData[refillSheet.schema?.table ?? refillSheet.name] ?? []}
+      onClose={() => setRefillSheet(null)}
+      onSaved={(data) => { setTableData(data); setTableNotice(`已重填「${refillSheet.name}」；其他表未改动`); }} />}
   </aside>;
 }

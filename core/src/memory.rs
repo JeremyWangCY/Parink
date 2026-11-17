@@ -168,6 +168,48 @@ impl ChatMemory {
         trim(&mut self.tables, 200, |value| value.at);
     }
 
+    /// 单表重填落库：只替换 `table` 这一张表，其他表保持最新快照原样；同一楼的 `filled`
+    /// 清单只并入被重填的表名，避免把其他表误记成这一轮填过。
+    pub fn put_sheet_refill(
+        &mut self,
+        at: i64,
+        table: &str,
+        refilled: &TableData,
+        sheet_name: &str,
+    ) -> std::result::Result<TableData, String> {
+        if self.tables.iter().any(|snapshot| snapshot.at > at) {
+            return Err("只能重填最新一楼的记录表；后面已有更新，请先回退。".into());
+        }
+        let existing = self
+            .tables
+            .iter()
+            .find(|snapshot| snapshot.at == at)
+            .map(|snapshot| snapshot.filled.clone());
+        let mut next = self.latest_tables();
+        match refilled.get(table) {
+            Some(rows) => {
+                next.insert(table.to_owned(), rows.clone());
+            }
+            None => {
+                next.remove(table);
+            }
+        }
+        // 旧快照 filled 为空时保留空清单，让 last_filled_floor 继续按 data 键回退；
+        // 新快照只记被重填的这一张表。
+        let filled = match existing {
+            Some(mut names) if !names.is_empty() => {
+                if !names.iter().any(|name| name == sheet_name) {
+                    names.push(sheet_name.to_owned());
+                }
+                names
+            }
+            Some(names) => names,
+            None => vec![sheet_name.to_owned()],
+        };
+        self.put_tables_with_filled(at, next.clone(), filled);
+        Ok(next)
+    }
+
     pub fn put_version_state(
         &mut self,
         at: i64,
@@ -324,6 +366,31 @@ pub fn table_refill_plan(
     }
 }
 
+/// 单表重填的生成起点：`reply_id` 这一楼及之前最近一次成功填表结果（正常就是当前
+/// 最新快照，含被点表的上一次结果，便于按反馈修正；没有该楼快照时沿用上一楼）。
+/// 其他表只作模型参考，写回时不会替换它们。
+#[must_use]
+pub fn sheet_refill_base(memory: &ChatMemory, before: i64) -> TableData {
+    memory
+        .tables
+        .iter()
+        .rev()
+        .find(|snapshot| snapshot.at <= before)
+        .map(|snapshot| snapshot.data.clone())
+        .unwrap_or_default()
+}
+
+/// 单表重填计划：仍只允许最后一楼（与 [`table_refill_plan`] 同一限制），起点取该楼
+/// 当前成功结果，其他表保持原样供参考。
+pub fn sheet_refill_plan(
+    alive: &[i64],
+    reply_id: i64,
+    memory: &ChatMemory,
+) -> std::result::Result<TableData, String> {
+    table_refill_plan(alive, reply_id, memory)?;
+    Ok(sheet_refill_base(memory, reply_id))
+}
+
 pub fn memory_document(memory: &ChatMemory) -> Value {
     json!({
         "summaries": memory.summaries,
@@ -337,6 +404,21 @@ pub fn memory_document(memory: &ChatMemory) -> Value {
 mod tests {
     use super::ChatMemory;
     use crate::sheets::TableData;
+    use std::collections::BTreeMap;
+
+    fn rows(value: &str) -> Vec<BTreeMap<String, String>> {
+        let mut row = BTreeMap::new();
+        row.insert("row_id".into(), "1".into());
+        row.insert("内容".into(), value.into());
+        vec![row]
+    }
+
+    fn tables(pairs: &[(&str, &str)]) -> TableData {
+        pairs
+            .iter()
+            .map(|(table, value)| ((*table).to_owned(), rows(value)))
+            .collect()
+    }
 
     #[test]
     fn invalidates_summaries_on_rewind_and_sorts_tables() {
@@ -434,5 +516,74 @@ mod tests {
         }
         assert!(memory.summary_by_code("999").is_none());
         assert!(memory.summary_by_code("").is_none());
+    }
+
+    #[test]
+    fn sheet_refill_base_starts_from_current_success_and_keeps_other_tables() {
+        let mut memory = ChatMemory::default();
+        memory.put_tables_with_filled(
+            100,
+            tables(&[("actors", "旧角色"), ("items", "旧物品")]),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        memory.put_tables_with_filled(
+            200,
+            tables(&[("actors", "填错角色"), ("items", "新物品")]),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        // 重填从当前成功结果起算，模型能看到填错的行并按反馈修正。
+        let base = super::sheet_refill_base(&memory, 200);
+        assert_eq!(base["actors"][0]["内容"], "填错角色");
+        // 其他表读当前值，只作参考；写回时不会替换它们。
+        assert_eq!(base["items"][0]["内容"], "新物品");
+    }
+
+    #[test]
+    fn put_sheet_refill_only_replaces_selected_table_and_merges_filled() {
+        let mut memory = ChatMemory::default();
+        memory.put_tables_with_filled(
+            100,
+            tables(&[("actors", "旧角色"), ("items", "旧物品")]),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        memory.put_tables_with_filled(
+            200,
+            tables(&[("actors", "填错角色"), ("items", "新物品")]),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        let refilled = tables(&[("actors", "重填角色")]);
+        let after = memory
+            .put_sheet_refill(200, "actors", &refilled, "角色表")
+            .unwrap();
+        assert_eq!(after["actors"][0]["内容"], "重填角色");
+        assert_eq!(after["items"][0]["内容"], "新物品");
+        assert_eq!(memory.tables.len(), 2);
+        let snapshot = memory.tables.last().unwrap();
+        assert_eq!(snapshot.at, 200);
+        assert_eq!(snapshot.filled, vec!["角色表", "物品表"]);
+    }
+
+    #[test]
+    fn put_sheet_refill_refuses_floor_with_later_snapshot() {
+        let mut memory = ChatMemory::default();
+        memory.put_tables(100, tables(&[("actors", "旧角色")]));
+        memory.put_tables(200, tables(&[("actors", "新角色")]));
+        let error = memory
+            .put_sheet_refill(100, "actors", &tables(&[("actors", "重填角色")]), "角色表")
+            .unwrap_err();
+        assert!(error.contains("最新一楼"));
+        assert_eq!(memory.tables.len(), 2);
+        assert_eq!(memory.latest_tables()["actors"][0]["内容"], "新角色");
+    }
+
+    #[test]
+    fn sheet_refill_plan_requires_last_floor_and_returns_current_success() {
+        let mut memory = ChatMemory::default();
+        memory.put_tables(100, tables(&[("actors", "旧角色"), ("items", "旧物品")]));
+        memory.put_tables(200, tables(&[("actors", "填错角色"), ("items", "新物品")]));
+        let base = super::sheet_refill_plan(&[100, 200], 200, &memory).unwrap();
+        assert_eq!(base["actors"][0]["内容"], "填错角色");
+        assert_eq!(base["items"][0]["内容"], "新物品");
+        assert!(super::sheet_refill_plan(&[100, 200], 100, &memory).is_err());
     }
 }

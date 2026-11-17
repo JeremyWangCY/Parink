@@ -838,6 +838,30 @@ html[data-theme="light"] .toast { background: #ffffff; color: var(--text); borde
 .review-dialog > footer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding: 13px 20px; border-top: 1px solid var(--soft-line); }
 .review-dialog > footer button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 7px; font-size: var(--fs-help); }
 .review-dialog > footer button.primary { color: var(--accent-ink); background: var(--accent); border-color: transparent; }
+.panel-heading-actions { display: inline-flex; align-items: center; gap: 8px; }
+.sheet-card-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.sheet-refill-dialog { width: min(760px, calc(100vw - 32px)); }
+.sheet-refill-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
+.sheet-refill-state { margin: 0; padding: 9px 11px; color: var(--muted); background: var(--raised); border-radius: 6px; font-size: var(--fs-help); line-height: 1.6; }
+.sheet-refill-state.failed { color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-line); }
+.sheet-refill-body label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: var(--fs-help); }
+.sheet-refill-body select, .sheet-refill-body textarea { width: 100%; padding: 7px 8px; color: var(--text); background: #211b17; border: 1px solid var(--line); border-radius: 6px; font-size: var(--fs-help); }
+.sheet-refill-body textarea { resize: vertical; font: var(--fs-help)/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.sheet-refill-failures { padding: 10px 12px; color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-line); border-radius: 6px; font-size: var(--fs-help); line-height: 1.6; }
+.sheet-refill-failures strong { display: block; margin-bottom: 3px; }
+.sheet-refill-failures p { margin: 0 0 5px; }
+.sheet-refill-failures ul { margin: 0; padding-left: 17px; }
+.sheet-refill-result { padding-top: 12px; border-top: 1px solid var(--soft-line); }
+.sheet-refill-result > .muted { margin: 0; }
+.sheet-refill-diff { display: flex; flex-direction: column; gap: 9px; margin-top: 9px; }
+.sheet-refill-diff article { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 9px; border-left: 2px solid var(--soft-line); padding-left: 9px; }
+.sheet-refill-diff article > span { color: var(--faint); font-family: var(--font-mono); font-size: var(--fs-help); text-align: right; }
+.sheet-refill-diff .diff-row.added { border-left-color: var(--ok); }
+.sheet-refill-diff .diff-row.deleted { border-left-color: var(--danger); }
+.sheet-refill-diff .diff-row.changed { border-left-color: var(--line); }
+.sheet-refill-diff del, .sheet-refill-diff ins { display: block; padding: 7px 9px; border-radius: 6px; font-size: var(--fs-help); line-height: 1.7; text-decoration: none; white-space: pre-wrap; }
+.sheet-refill-diff del { color: var(--danger); background: var(--danger-bg); }
+.sheet-refill-diff ins { margin-top: 4px; color: var(--ok); background: var(--ok-bg); }
 .message-illustrations { display: flex; flex-wrap: wrap; gap: 10px; margin: 2px 0 8px 18px; }
 .message-illustrations img { display: block; width: min(360px, 100%); max-height: 420px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
 .message-illustrations .illustration-loading { display: grid; place-items: center; width: 180px; height: 120px; color: var(--faint); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; }

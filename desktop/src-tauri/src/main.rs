@@ -201,6 +201,7 @@ fn main() {
             extras::review_message,
             extras::restore_review,
             extras::update_tables,
+            extras::refill_sheet,
             extras::export_novel,
             extras::export_card,
             extras::update_message_content,

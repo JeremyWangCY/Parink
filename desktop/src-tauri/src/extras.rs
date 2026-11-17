@@ -224,6 +224,7 @@ fn fill_prompt(
     story: &str,
     recap: &[&Sheet],
     span: Option<&str>,
+    refill_guidance: Option<&str>,
 ) -> String {
     let recap_note = if recap.is_empty() {
         String::new()
@@ -250,14 +251,24 @@ fn fill_prompt(
             _ => String::new(),
         }
     };
+    let refill_note = match refill_guidance {
+        Some(text) if !text.trim().is_empty() => format!(
+            "\n\n【本次重填要求】\n{}\n只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。",
+            text.trim()
+        ),
+        Some(_) => "\n\n【本次重填】只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。"
+            .to_owned(),
+        None => String::new(),
+    };
     format!(
-        "你是互动小说的记录员，负责在每段新正文之后更新记录表。\n只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。\n\n【本卡的填表要求】\n{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}\n\n【新正文】\n{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
+        "你是互动小说的记录员，负责在每段新正文之后更新记录表。\n只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。\n\n【本卡的填表要求】\n{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
         if guidance.trim().is_empty() { "（未设置）" } else { guidance.trim() },
         gorp_core::sheets::rules(sheets),
         recap_note,
         gorp_core::sheets::for_update(sheets, data),
         story,
-        span_block
+        span_block,
+        refill_note
     )
 }
 
@@ -562,6 +573,48 @@ pub fn restore_review(
     Ok(message)
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn fill_sheet_sql(
+    state: &AppState,
+    card_id: &str,
+    profile_id: &str,
+    sheets: &[Sheet],
+    data: &TableData,
+    target: &Message,
+    messages: &[Message],
+    settings: &CardSettings,
+    refill_guidance: Option<&str>,
+) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
+    let profile = workbench::load_profile(&state.store, card_id)?;
+    let floor_every = crate::commands::fill_every(&state.store);
+    let recap = recap_sheets(sheets, settings, settings.summary_every(), floor_every);
+    let target_index = messages.iter().position(|message| message.id == target.id);
+    // 对齐 ChatEngine.kt:1202：只有存在定期表时才计算剧情跨度。
+    let span = if recap.is_empty() {
+        None
+    } else {
+        target_index.and_then(|index| recap_span(messages, index, settings.window()))
+    };
+    let request = fill_prompt(
+        &profile.guidance.update,
+        sheets,
+        data,
+        &target.content,
+        &recap,
+        span.as_deref(),
+        refill_guidance,
+    );
+    let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
+    let request = vec![PromptMessage::user(request)];
+    let reply = stream_model(&config, &request, CancellationToken::new(), |_| {})
+        .await
+        .map_err(text)?;
+    let sql = gorp_core::sheets::extract_sql(&reply).unwrap_or_default();
+    let applied = gorp_core::sheets::apply_sql(sheets, data, &sql);
+    Ok((sql, applied, Usage::default()))
+}
+
 #[tauri::command]
 pub async fn update_tables(
     chat_id: String,
@@ -595,7 +648,6 @@ pub(crate) async fn update_tables_inner(
         .get_chat(chat_id)
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let profile = workbench::load_profile(&state.store, &chat.card_id)?;
     let all_sheets = features::active_sheets(&state.store)?;
     let sheets: Vec<Sheet> = match sheets_filter {
         Some(filter) => filter.to_vec(),
@@ -616,31 +668,18 @@ pub(crate) async fn update_tables_inner(
         .ok_or_else(|| "还没有可填表的正文".to_owned())?;
     let memory = features::load_memory(&state.store, chat_id)?;
     let data = memory.latest_tables();
-    let floor_every = crate::commands::fill_every(&state.store);
-    let recap = recap_sheets(&sheets, settings, settings.summary_every(), floor_every);
-    let target_index = messages.iter().position(|message| message.id == target.id);
-    // 对齐 ChatEngine.kt:1202：只有存在定期表时才计算剧情跨度。
-    let span = if recap.is_empty() {
-        None
-    } else {
-        target_index.and_then(|index| recap_span(&messages, index, settings.window()))
-    };
-    let request = fill_prompt(
-        &profile.guidance.update,
+    let (sql, applied, usage) = fill_sheet_sql(
+        state,
+        &chat.card_id,
+        profile_id,
         &sheets,
         &data,
-        &target.content,
-        &recap,
-        span.as_deref(),
-    );
-    let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
-    let request = vec![PromptMessage::user(request)];
-    let reply = stream_model(&config, &request, CancellationToken::new(), |_| {})
-        .await
-        .map_err(text)?;
-    let sql = gorp_core::sheets::extract_sql(&reply).unwrap_or_default();
-    let applied = gorp_core::sheets::apply_sql(&sheets, &data, &sql);
+        target,
+        &messages,
+        settings,
+        None,
+    )
+    .await?;
     if !applied.failures.is_empty() {
         return Ok((
             json!({
@@ -648,7 +687,7 @@ pub(crate) async fn update_tables_inner(
                 "failures": applied.failures,
                 "sql": sql,
             }),
-            Usage::default(),
+            usage,
         ));
     }
     let mut memory = memory;
@@ -662,8 +701,129 @@ pub(crate) async fn update_tables_inner(
             "sql": sql,
             "data": applied.data,
         }),
-        Usage::default(),
+        usage,
     ))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetRefillResult {
+    pub sheet: String,
+    pub message_id: i64,
+    pub changed: usize,
+    pub failures: Vec<String>,
+    pub sql: String,
+    pub before: Vec<gorp_core::sheets::Row>,
+    pub after: Vec<gorp_core::sheets::Row>,
+    /// 重填后的整份表数据；失败时是未改动的上一份成功结果。
+    pub data: TableData,
+}
+
+fn commit_sheet_refill(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    at: i64,
+    sheet: &Sheet,
+    applied: &gorp_core::sheets::Applied,
+    sql: String,
+) -> Result<SheetRefillResult, String> {
+    let table = sheet.schema().map_err(text)?.table;
+    let mut memory = features::load_memory(store, chat_id)?;
+    let before_data = memory.latest_tables();
+    let before = before_data.get(&table).cloned().unwrap_or_default();
+    let payload = |changed,
+                   failures,
+                   before: Vec<gorp_core::sheets::Row>,
+                   after: Vec<gorp_core::sheets::Row>,
+                   data: TableData| {
+        SheetRefillResult {
+            sheet: sheet.name.clone(),
+            message_id: at,
+            changed,
+            failures,
+            sql: sql.clone(),
+            before,
+            after,
+            data,
+        }
+    };
+    if !applied.failures.is_empty() {
+        return Ok(payload(
+            0,
+            applied.failures.clone(),
+            before.clone(),
+            before,
+            before_data,
+        ));
+    }
+    if applied.changed == 0 {
+        return Ok(payload(0, Vec::new(), before.clone(), before, before_data));
+    }
+    let after_data = memory.put_sheet_refill(at, &table, &applied.data, &sheet.name)?;
+    features::save_memory(store, chat_id, &memory)?;
+    let after = after_data.get(&table).cloned().unwrap_or_default();
+    Ok(payload(
+        applied.changed,
+        Vec::new(),
+        before,
+        after,
+        after_data,
+    ))
+}
+
+/// 单表重填：读其他表的当前/此前数据作参考，只生成并写回被点的那一张表；
+/// 模型、SQL 或写库失败时不落盘，数据库保留上一次成功结果，可直接重试。
+#[tauri::command]
+pub async fn refill_sheet(
+    chat_id: String,
+    sheet: String,
+    profile_id: String,
+    message_id: Option<i64>,
+    guidance: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SheetRefillResult, String> {
+    let chat = state
+        .store
+        .get_chat(&chat_id)
+        .map_err(text)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let target_sheet = features::active_sheets(&state.store)?
+        .into_iter()
+        .find(|item| item.name == sheet)
+        .ok_or_else(|| format!("当前模板没有表「{sheet}」"))?;
+    let messages = state.store.all_messages(&chat_id).map_err(text)?;
+    let target = match message_id {
+        Some(id) => messages
+            .iter()
+            .find(|message| message.id == id && message.role == "assistant")
+            .ok_or_else(|| "只能重填角色回复的记录表".to_owned())?,
+        None => messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "assistant")
+            .ok_or_else(|| "还没有可重填的正文".to_owned())?,
+    };
+    let assistant_ids: Vec<i64> = messages
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .map(|message| message.id)
+        .collect();
+    let memory = features::load_memory(&state.store, &chat_id)?;
+    let base = gorp_core::memory::sheet_refill_plan(&assistant_ids, target.id, &memory)?;
+    let (sql, applied, _usage) = fill_sheet_sql(
+        &state,
+        &chat.card_id,
+        &profile_id,
+        &[target_sheet.clone()],
+        &base,
+        target,
+        &messages,
+        &settings,
+        guidance.as_deref(),
+    )
+    .await?;
+    commit_sheet_refill(&state.store, &chat_id, target.id, &target_sheet, &applied, sql)
 }
 
 #[tauri::command]
@@ -1620,6 +1780,7 @@ mod round_d_tests {
             "角色回应了一句。",
             &recap_list,
             Some(&span),
+            None,
         );
         assert!(prompt.contains("【定期更新的表】纪要表"));
         assert!(prompt.contains("这一轮攒够了层数"));
@@ -1643,9 +1804,136 @@ mod round_d_tests {
             "正文。",
             &recap_list,
             span.as_deref(),
+            None,
         );
         assert!(!prompt.contains("【定期更新的表】"));
         assert!(!prompt.contains("【这一段剧情"));
+    }
+}
+
+#[cfg(test)]
+mod refill_tests {
+    use super::*;
+    use gorp_core::sheets::{apply_sql, empty_sheet, Row, TableData};
+    use gorp_core::Store;
+    use std::collections::BTreeMap;
+
+    fn row(value: &str) -> Vec<Row> {
+        let mut row = BTreeMap::new();
+        row.insert("row_id".into(), "1".into());
+        row.insert("内容".into(), value.into());
+        vec![row]
+    }
+
+    fn table_data(actors: &str, items: &str) -> TableData {
+        let mut data = TableData::new();
+        data.insert("actors".into(), row(actors));
+        data.insert("items".into(), row(items));
+        data
+    }
+
+    fn setup() -> (tempfile::TempDir, Store, String, i64, i64, Sheet, Sheet) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let card = store
+            .import_card(json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "测试", "first_mes": "你好，{{user}}"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "第一轮").unwrap();
+        let first = store.commit_assistant(&chat.id, "第一楼", None).unwrap();
+        store.append_user(&chat.id, "第二轮").unwrap();
+        let second = store.commit_assistant(&chat.id, "第二楼", None).unwrap();
+        let mut memory = ChatMemory::default();
+        memory.put_tables_with_filled(
+            first.id,
+            table_data("旧角色", "旧物品"),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        memory.put_tables_with_filled(
+            second.id,
+            table_data("填错角色", "新物品"),
+            vec!["角色表".into(), "物品表".into()],
+        );
+        features::save_memory(&store, &chat.id, &memory).unwrap();
+        (
+            directory,
+            store,
+            chat.id,
+            first.id,
+            second.id,
+            empty_sheet("actors", "角色表"),
+            empty_sheet("items", "物品表"),
+        )
+    }
+
+    #[test]
+    fn refill_writes_only_selected_sheet_and_survives_reopen() {
+        let (directory, store, chat_id, _first, second, actors, items) = setup();
+        let memory = features::load_memory(&store, &chat_id).unwrap();
+        let base = gorp_core::memory::sheet_refill_base(&memory, second);
+        let sql = "UPDATE actors SET 内容 = '重填角色' WHERE row_id = 1;";
+        let applied = apply_sql(std::slice::from_ref(&actors), &base, sql);
+        assert!(applied.failures.is_empty(), "{:?}", applied.failures);
+        assert_eq!(applied.changed, 1);
+
+        let result = commit_sheet_refill(&store, &chat_id, second, &actors, &applied, sql.into())
+            .unwrap();
+        assert_eq!(result.before[0]["内容"], "填错角色");
+        assert_eq!(result.after[0]["内容"], "重填角色");
+        assert_eq!(result.data["items"], table_data("重填角色", "新物品")["items"]);
+
+        drop(store);
+        let reopened = Store::open(directory.path()).unwrap();
+        let persisted = features::load_memory(&reopened, &chat_id).unwrap();
+        let latest = persisted.latest_tables();
+        assert_eq!(latest["actors"][0]["内容"], "重填角色");
+        assert_eq!(latest["items"][0]["内容"], "新物品", "其他表不能被覆盖");
+        let snapshot = persisted.tables.last().unwrap();
+        assert_eq!(snapshot.at, second);
+        assert_eq!(snapshot.filled, vec!["角色表", "物品表"]);
+        let _ = items;
+    }
+
+    #[test]
+    fn failed_refill_keeps_last_success_then_retry_writes() {
+        let (directory, store, chat_id, _first, second, actors, _items) = setup();
+        let memory = features::load_memory(&store, &chat_id).unwrap();
+        let base = gorp_core::memory::sheet_refill_base(&memory, second);
+        let bad_sql = "UPDATE actors SET 内容 = '坏结果' WHERE row_id = 999;";
+        let bad = apply_sql(std::slice::from_ref(&actors), &base, bad_sql);
+        assert!(!bad.failures.is_empty());
+        let failed =
+            commit_sheet_refill(&store, &chat_id, second, &actors, &bad, bad_sql.into()).unwrap();
+        assert!(!failed.failures.is_empty());
+        assert_eq!(failed.before[0]["内容"], "填错角色");
+        assert_eq!(failed.after[0]["内容"], "填错角色");
+
+        // 重开数据库确认失败没有写盘，仍是上一次成功结果。
+        drop(store);
+        let reopened = Store::open(directory.path()).unwrap();
+        let persisted = features::load_memory(&reopened, &chat_id).unwrap();
+        assert_eq!(persisted.latest_tables()["actors"][0]["内容"], "填错角色");
+        assert_eq!(persisted.latest_tables()["items"][0]["内容"], "新物品");
+
+        // 同一张表重试成功。
+        let base = gorp_core::memory::sheet_refill_base(&persisted, second);
+        let good_sql = "UPDATE actors SET 内容 = '重试成功' WHERE row_id = 1;";
+        let good = apply_sql(std::slice::from_ref(&actors), &base, good_sql);
+        assert!(good.failures.is_empty(), "{:?}", good.failures);
+        let success =
+            commit_sheet_refill(&reopened, &chat_id, second, &actors, &good, good_sql.into())
+                .unwrap();
+        assert!(success.failures.is_empty());
+        assert_eq!(success.after[0]["内容"], "重试成功");
+
+        drop(reopened);
+        let again = Store::open(directory.path()).unwrap();
+        let persisted = features::load_memory(&again, &chat_id).unwrap();
+        assert_eq!(persisted.latest_tables()["actors"][0]["内容"], "重试成功");
+        assert_eq!(persisted.latest_tables()["items"][0]["内容"], "新物品");
     }
 }
 

@@ -94,6 +94,11 @@ export interface SheetListEntry {
 }
 export type TableRow = Record<string, string>;
 export type TableData = Record<string, TableRow[]>;
+/** 单表重填结果；before/after 只包含被点的那张表，data 是整份最新表数据。 */
+export interface SheetRefillResult {
+  sheet: string; messageId: number; changed: number; failures: string[]; sql: string;
+  before: TableRow[]; after: TableRow[]; data: TableData;
+}
 export interface MemorySummary { from: number; to: number; text: string }
 export interface TableSnapshot { at: number; data: TableData }
 export interface DiceResult {
