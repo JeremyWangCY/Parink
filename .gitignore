@@ -57,6 +57,7 @@ desktop/dist/
 
 # 本地评审产物 / 临时构建目录 / 运行日志（发布前不随仓库公开）
 .verify/
+.verify-linux/
 target-check/
 target-msvc-check/
 .history/

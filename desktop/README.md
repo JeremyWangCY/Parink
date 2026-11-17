@@ -19,6 +19,19 @@ npm run tauri dev
 
 只调试浏览器可见部分时可运行 `npm run dev`，但卡片、数据库、生成等 IPC 功能必须在 Tauri 窗口中使用。
 
+### Linux
+
+Debian / Ubuntu 需安装 Tauri 2 的系统依赖（WebKitGTK 4.1、GTK 3、AppIndicator、patchelf 等），以及 **Rust 1.90+**（推荐 rustup 安装 `1.91.0` 或更新的 stable；系统仓库的 rustc 1.85 不够编译当前 Tauri 2）。然后在本目录执行同样的 `npm install`、`npx tsc --noEmit`、`npx vitest run` 与 `npm run tauri dev`。不要设置 Windows 专用的 `RUSTUP_TOOLCHAIN` / `RUSTC=rustc-bigstack.exe`。
+
+若当前会话没有可用的 GPU/显示，可用前端预览代替窗口走查：
+
+```bash
+npm run dev
+# 浏览器打开 http://localhost:1420/ ，视口 1280×800
+```
+
+无边框窗口（`decorations: false`）与拖拽缩放热区在浏览器预览里不会生效；IPC 调用也会失败，属预期。`tauri.conf.json` 的打包目标仍是 Windows NSIS，Linux 上请用 `tauri dev` 做窗口验证，不要指望 `npm run tauri build` 产出安装包。
+
 ## 验证
 
 同样在 Developer PowerShell 中执行：
