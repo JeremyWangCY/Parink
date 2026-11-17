@@ -5,7 +5,7 @@ import type {
   DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport, ExportSelection, GalleryGroup,
   GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
-  SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
+  SheetExport, SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
   WorkbenchResult, WorldbookBinding, WorldbookDetail, WorldbookSummary, WorldbookUsage, WritingSkill,
 } from '../types';
 
@@ -109,6 +109,8 @@ export const api = {
   listSheets: () => invoke<SheetListEntry[]>('list_sheets'),
   importSheetsFile: (path: string) => invoke<SheetListEntry>('import_sheets_file', { path }),
   sheetDetail: (name: string) => invoke<Sheet[]>('sheet_detail', { name }),
+  updateSheetExport: (template: string, sheet: string, exportConfig: SheetExport) =>
+    invoke<Sheet[]>('update_sheet_export', { template, sheet, export: exportConfig }),
   selectSheets: (name: string | null) => invoke<void>('select_sheets', { name }),
   deleteSheets: (name: string) => invoke<void>('delete_sheets', { name }),
   getMemory: (chatId: string) => invoke<ChatMemory>('get_memory', { chatId }),

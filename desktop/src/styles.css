@@ -912,3 +912,34 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
 .settings-kind-tabs button.active { color: var(--text); border-bottom-color: var(--control); }
 .text-model-form > .diagnostic-card { display: none; }
 .media-kind-panel { max-width: 760px; }
+/* 表格状态灯：蓝灯=常驻，绿灯=关键词触发；文字与颜色同时表达状态。 */
+.light-toggle {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  color: var(--muted);
+  background: #26201b;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--fs-help);
+  line-height: 1.55;
+  text-align: left;
+  white-space: nowrap;
+}
+button.light-toggle:hover { background: var(--hover); border-color: var(--control); }
+.light-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 2px #00000022 inset; }
+.light-blue .light-dot { background: #6fa8dc; box-shadow: 0 0 7px #6fa8dc88, 0 0 0 2px #6fa8dc22; }
+.light-green .light-dot { background: var(--ok); box-shadow: 0 0 7px #7fae9388, 0 0 0 2px #7fae9322; }
+.light-off { opacity: .58; }
+.light-off .light-dot { background: transparent; border: 1px solid var(--faint); }
+.light-blue .light-text { color: #9dc8ef; }
+.light-green .light-text { color: #a9d0ba; }
+.light-compact { padding: 1px 6px; gap: 5px; }
+.light-compact .light-dot { width: 7px; height: 7px; }
+.light-detail { color: var(--faint); font-size: 9px; }
+.light-toggle:not(button) { cursor: default; }
+.sheet-light-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; flex-wrap: wrap; }
+.sheet-light-head .light-toggle { white-space: normal; }
+.table-light-cell { width: 72px; padding: 2px 4px !important; }

@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gorp_core::memory::{memory_document, ChatMemory};
 use gorp_core::model::{CardSummary, DocumentSummary, Message};
 use gorp_core::preset::{self, ImagePreset, Preset, Sampling};
-use gorp_core::sheets::{self, Sheet, TableData};
+use gorp_core::sheets::{self, Sheet, SheetExport, TableData};
 use gorp_core::{CardSettings, Store, UsageSummary};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
@@ -531,6 +531,49 @@ pub fn sheet_detail(name: String, state: State<'_, AppState>) -> Result<Vec<Shee
     parse_sheets(&text)
 }
 
+/// 写回一张表的蓝灯 / 绿灯设置，并同步旧的 `keyed` / `index` 字段。
+///
+/// 返回写入后的整份模板，前端可直接替换当前详情，无需再读一次；`doc_put` 是同步
+/// SQLite 事务，命令返回时数据已经落盘，重启后仍能从同一文档读回。
+pub(crate) fn update_sheet_export_in_store(
+    store: &Store,
+    template: &str,
+    sheet_name: &str,
+    export: &SheetExport,
+) -> Result<Vec<Sheet>, String> {
+    let text = store
+        .doc_get(SHEET_KIND, template)
+        .map_err(error_text)?
+        .ok_or_else(|| "表格模板不存在".to_owned())?;
+    let mut sheets = parse_sheets(&text)?;
+    let sheet = sheets
+        .iter_mut()
+        .find(|sheet| sheet.name == sheet_name)
+        .ok_or_else(|| format!("表格模板「{template}」里没有表「{sheet_name}」"))?;
+    sheet.export = Some(export.clone());
+    sheet.keyed = export.split;
+    sheet.index = export.index.clone();
+    store
+        .doc_put(
+            SHEET_KIND,
+            template,
+            template,
+            &serde_json::to_string(&sheets).map_err(error_text)?,
+        )
+        .map_err(error_text)?;
+    Ok(sheets)
+}
+
+#[tauri::command]
+pub fn update_sheet_export(
+    template: String,
+    sheet: String,
+    export: SheetExport,
+    state: State<'_, AppState>,
+) -> Result<Vec<Sheet>, String> {
+    update_sheet_export_in_store(&state.store, &template, &sheet, &export)
+}
+
 #[tauri::command]
 pub fn select_sheets(name: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
     state
@@ -999,4 +1042,91 @@ pub fn data_directory(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command]
 pub fn list_gallery(state: State<'_, AppState>) -> Result<Vec<DocumentSummary>, String> {
     state.store.doc_list(GALLERY_KIND).map_err(error_text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheet_export_write_is_visible_immediately_and_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let sheets = sheets::bundled_default_sheets().unwrap();
+        store
+            .doc_put(
+                SHEET_KIND,
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&sheets).unwrap(),
+            )
+            .unwrap();
+
+        let task = sheets.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        let mut next = task.export.clone().unwrap();
+        next.split = false;
+        next.active_column = None;
+        next.active_values.clear();
+        let updated = update_sheet_export_in_store(&store, "默认表格", "任务表", &next).unwrap();
+        let saved = updated.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        assert_eq!(saved.export.as_ref(), Some(&next), "命令返回后立即是新状态");
+        assert!(!saved.keyed, "旧 keyed 字段同步为整表蓝灯");
+        let immediate =
+            parse_sheets(&store.doc_get(SHEET_KIND, "默认表格").unwrap().unwrap()).unwrap();
+        assert_eq!(
+            immediate
+                .iter()
+                .find(|sheet| sheet.name == "任务表")
+                .unwrap()
+                .export
+                .as_ref(),
+            Some(&next),
+            "写入后同一连接重新读取已生效"
+        );
+
+        drop(store);
+        let reopened = Store::open(directory.path()).unwrap();
+        let persisted =
+            parse_sheets(&reopened.doc_get(SHEET_KIND, "默认表格").unwrap().unwrap()).unwrap();
+        let task = persisted
+            .iter()
+            .find(|sheet| sheet.name == "任务表")
+            .unwrap();
+        assert_eq!(task.export.as_ref(), Some(&next), "重启 / 重开后保持");
+        assert!(!task.keyed);
+        assert!(task.index.is_empty() == next.index.is_empty());
+    }
+
+    #[test]
+    fn row_light_selection_persists_as_kotlin_active_filter() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut sheet = sheets::empty_sheet("actors", "角色表");
+        sheet.export = Some(SheetExport::default());
+        store
+            .doc_put(
+                SHEET_KIND,
+                "手写模板",
+                "手写模板",
+                &serde_json::to_string(&[sheet]).unwrap(),
+            )
+            .unwrap();
+        let export = SheetExport {
+            split: true,
+            active_column: Some("row_id".into()),
+            active_values: vec!["2".into(), "4".into()],
+            ..SheetExport::default()
+        };
+        update_sheet_export_in_store(&store, "手写模板", "角色表", &export).unwrap();
+        drop(store);
+
+        let reopened = Store::open(directory.path()).unwrap();
+        let persisted =
+            parse_sheets(&reopened.doc_get(SHEET_KIND, "手写模板").unwrap().unwrap()).unwrap();
+        let export = persisted[0].export.as_ref().unwrap();
+        assert!(export.split);
+        assert_eq!(export.active_column.as_deref(), Some("row_id"));
+        assert_eq!(export.active_values, vec!["2", "4"]);
+        assert!(persisted[0].keyed);
+    }
 }

@@ -78,9 +78,16 @@ export interface SheetColumn {
 export interface SheetSchema {
   table: string; label: string; columns: SheetColumn[]; maxRows: number | null;
 }
+/** 与 Kotlin `SheetExport` 对齐的蓝灯 / 绿灯设置；旧模板没有时由前端按 keyed/index 回退。 */
+export interface SheetExport {
+  inject: boolean; split: boolean; name: string; keywords: string[];
+  index: string[]; indexName: string; template: string; indexTemplate: string;
+  activeColumn: string | null; activeValues: string[];
+}
 export interface Sheet {
   name: string; ddl: string; note: string; examples: string;
-  periodic: boolean; keyed: boolean; index: string[]; schema: SheetSchema | null;
+  periodic: boolean; keyed: boolean; index: string[]; export: SheetExport | null;
+  schema: SheetSchema | null;
 }
 export interface SheetListEntry {
   name: string; active: boolean; sheets: number; labels: string[]; updatedAt: number;

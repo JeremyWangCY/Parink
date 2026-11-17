@@ -168,6 +168,7 @@ fn main() {
             features::list_sheets,
             features::import_sheets_file,
             features::sheet_detail,
+            features::update_sheet_export,
             features::select_sheets,
             features::delete_sheets,
             features::get_memory,

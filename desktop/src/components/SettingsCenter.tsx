@@ -9,9 +9,11 @@ import { api } from '../lib/api';
 import { watchTheme } from '../lib/theme';
 import type {
   DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, Preset, PresetListEntry, Sheet,
-  SheetListEntry, Sampling, TableData, UsageSummary, WritingSkill,
+  SheetExport, SheetListEntry, Sampling, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
+import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
+import { StatusLight } from './StatusLight';
 import {
   BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, joinPositive,
   KOTLIN_IMAGE_STYLES, paramSetForFamily, splitPositive,
@@ -222,6 +224,13 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       await refreshSheets();
     } catch (reason) { setError(String(reason)); }
   };
+  const saveSheetLight = async (sheet: Sheet, exportConfig: SheetExport) => {
+    if (!sheetName) return;
+    try {
+      setSheetDetail(await api.updateSheetExport(sheetName, sheet.name, exportConfig));
+      notify(`「${sheet.name}」已切换为${sheetLightState({ ...sheet, export: exportConfig }).label}，已写入数据库`);
+    } catch (reason) { setError(String(reason)); }
+  };
 
   if (!open) return null;
   return <div className="settings-center" role="dialog" aria-modal="true" aria-label="GoRP 设置中心">
@@ -239,7 +248,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         try { await api.deletePreset(name); await refreshPresets(); notify('预设已删除'); } catch (reason) { setError(String(reason)); }
       }} />}
       {tab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
-        onImport={importSheets} onChoose={chooseSheets} onDelete={async (name) => {
+        onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onDelete={async (name) => {
           if (!window.confirm(`删除表格模板「${name}」？`)) return;
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
@@ -462,9 +471,10 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
   </section>;
 }
 
-function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onDelete, onRefreshData }: {
+function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onLight, onDelete, onRefreshData }: {
   list: SheetListEntry[]; detail: Sheet[]; selected: string; chatId: string | null;
   tableData: TableData; onImport: () => void; onChoose: (name: string, activate: boolean) => void;
+  onLight: (sheet: Sheet, exportConfig: SheetExport) => Promise<void>;
   onDelete: (name: string) => void; onRefreshData: () => Promise<void>;
 }) {
   return <section className="settings-section">
@@ -473,23 +483,43 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
       <aside className="preset-list">{list.length === 0 && <div className="empty-state"><Database size={30} /><p>导入表格模板后，生成会注入 DDL 与当前表数据，并解析 SQL 填表。</p></div>}
         {list.map((item) => <article key={item.name} className={item.name === selected ? 'active' : ''}><button className="preset-main" onClick={() => onChoose(item.name, true)}><span>{item.name}{item.active && <span className="pill">启用中</span>}</span><small>{summarizeEntry(item)}</small></button><div className="tiny-actions"><button onClick={() => onChoose(item.name, false)}>查看</button><button onClick={() => onDelete(item.name)}><Trash2 size={13} /></button></div></article>)}</aside>
       <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={34} /><h3>还没有表格模板</h3><p>表格用于 MVU 状态、人物档案、物品与任务；缺 row_id 的 DDL 会被拒绝。</p></div> : <>
-        {detail.map((sheet) => <article key={sheet.name} className="sheet-card">
+        {detail.map((sheet) => {
+          const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
+          const light = sheetLightState(sheet, rows);
+          return <article key={sheet.name} className="sheet-card">
           <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><span className="pill">{sheet.schema?.label ?? sheet.name}</span></header>
+          <div className="sheet-light-head">
+            <StatusLight light={light.light} label={light.label} detail={light.detail}
+              onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
+              title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}`} />
+            <span className="muted small">{light.light === 'off' ? '不可点亮' : '点击灯或文字切换'}</span>
+          </div>
           <pre className="ddl-block">{sheet.ddl}</pre>
           {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
           {sheet.note && <p className="muted">{sheet.note}</p>}
-          {chatId && <TablePreview data={tableData[sheet.schema?.table ?? ''] ?? []} sheet={sheet} />}
-        </article>)}
+          {chatId && <TablePreview data={rows} sheet={sheet} onLight={(next) => void onLight(sheet, next)} />}
+        </article>;
+        })}
       </>}</div>
     </div>
   </section>;
 }
 
-function TablePreview({ sheet, data }: { sheet: Sheet; data: Record<string, string>[] }) {
+function TablePreview({ sheet, data, onLight }: {
+  sheet: Sheet; data: Record<string, string>[];
+  onLight: (exportConfig: SheetExport) => void;
+}) {
   const columns = sheet.schema?.columns ?? [];
   if (!columns.length) return null;
-  return <div className="data-table-wrap"><table className="data-table"><thead><tr>{columns.map((column) => <th key={column.name}>{column.label}<small>{column.name}</small></th>)}</tr></thead><tbody>
-    {data.length === 0 ? <tr><td colSpan={columns.length} className="empty-row">当前对话还没有数据</td></tr> : data.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column.name}>{row[column.name] ?? <span className="null">NULL</span>}</td>)}</tr>)}
+  const enabled = sheetLightState(sheet, data).light !== 'off';
+  return <div className="data-table-wrap"><table className="data-table"><thead><tr><th className="table-light-cell">状态灯</th>{columns.map((column) => <th key={column.name}>{column.label}<small>{column.name}</small></th>)}</tr></thead><tbody>
+    {data.length === 0 ? <tr><td colSpan={columns.length + 1} className="empty-row">当前对话还没有数据</td></tr> : data.map((row, index) => {
+      const light = enabled ? rowLight(sheet, row) : 'off';
+      const next = toggleRowLight(sheet, data, index);
+      return <tr key={index}><td className="table-light-cell"><StatusLight compact light={light}
+        onClick={next ? () => onLight(next) : undefined}
+        title={next ? `点击把第 ${index + 1} 行切换为${light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'} /></td>{columns.map((column) => <td key={column.name}>{row[column.name] ?? <span className="null">NULL</span>}</td>)}</tr>;
+    })}
   </tbody></table></div>;
 }
 

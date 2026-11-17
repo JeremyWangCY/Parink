@@ -65,7 +65,9 @@ impl Schema {
         let open = head.get(0).map(|value| value.end()).unwrap_or(0);
         let close = ddl.rfind(')').unwrap_or(ddl.len());
         let body = ddl.get(open..close).unwrap_or_default();
-        for definition in split_definitions(body) {
+        let mut definitions = split_definitions(body);
+        reattach_inline_comments(&mut definitions);
+        for definition in definitions {
             let line = definition.trim();
             if line.is_empty() {
                 continue;
@@ -144,6 +146,123 @@ impl Schema {
     }
 }
 
+/// 一张表怎么进世界书，字段与 Kotlin `SheetExport` 一致（列名都按中文表头写）：
+/// - 不拆行：整表一条蓝灯（常驻）；
+/// - 拆行：每行一条绿灯（关键词命中才注入整行），另有一条蓝灯索引；`active_values` 命中的行整行蓝灯。
+/// `inject=false` 的按钮表 / 选项表不进世界书。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetExport {
+    #[serde(default = "default_true")]
+    pub inject: bool,
+    #[serde(default)]
+    pub split: bool,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub index: Vec<String>,
+    #[serde(default)]
+    pub index_name: String,
+    #[serde(default)]
+    pub template: String,
+    #[serde(default)]
+    pub index_template: String,
+    #[serde(default)]
+    pub active_column: Option<String>,
+    #[serde(default)]
+    pub active_values: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SheetExport {
+    fn default() -> Self {
+        Self {
+            inject: true,
+            split: false,
+            name: String::new(),
+            keywords: Vec::new(),
+            index: Vec::new(),
+            index_name: String::new(),
+            template: String::new(),
+            index_template: String::new(),
+            active_column: None,
+            active_values: Vec::new(),
+        }
+    }
+}
+
+impl SheetExport {
+    /// 读模板里的 `exportConfig`，对齐 Kotlin `SheetExport.from`：`gorpKeywordColumns`
+    /// 优先于 `keywords`，`gorpActiveFilter` 提供整行蓝灯条件。
+    pub fn from_config(config: &serde_json::Map<String, Value>) -> Option<Self> {
+        fn text(config: &serde_json::Map<String, Value>, key: &str) -> String {
+            match config.get(key) {
+                Some(Value::String(value)) => value.trim().to_owned(),
+                Some(Value::Bool(value)) => value.to_string(),
+                Some(Value::Number(value)) => value.to_string(),
+                _ => String::new(),
+            }
+        }
+        fn flag(config: &serde_json::Map<String, Value>, key: &str) -> bool {
+            text(config, key).to_lowercase() == "true"
+        }
+        fn list(config: &serde_json::Map<String, Value>, key: &str) -> Vec<String> {
+            config
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| match item {
+                            Value::String(value) => Some(value.trim().to_owned()),
+                            Value::Bool(value) => Some(value.to_string()),
+                            Value::Number(value) => Some(value.to_string()),
+                            _ => None,
+                        })
+                        .filter(|value| !value.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        let split = flag(config, "splitByRow");
+        let mut keywords = list(config, "gorpKeywordColumns");
+        if keywords.is_empty() {
+            keywords = text(config, "keywords")
+                .split([',', '，'])
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        let active = config.get("gorpActiveFilter").and_then(Value::as_object);
+        Some(Self {
+            inject: text(config, "injectIntoWorldbook").to_lowercase() != "false",
+            split,
+            name: text(config, "entryName"),
+            keywords: if split { keywords } else { Vec::new() },
+            index: if split && flag(config, "extraIndexEnabled") {
+                list(config, "extraIndexColumns")
+            } else {
+                Vec::new()
+            },
+            index_name: text(config, "extraIndexEntryName"),
+            template: text(config, "injectionTemplate"),
+            index_template: text(config, "extraIndexInjectionTemplate"),
+            active_column: active
+                .map(|value| text(value, "column"))
+                .filter(|value| !value.is_empty()),
+            active_values: active
+                .map(|value| list(value, "constant"))
+                .unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Sheet {
@@ -162,6 +281,9 @@ pub struct Sheet {
     pub keyed: bool,
     #[serde(default)]
     pub index: Vec<String>,
+    /// 模板 exportConfig 的蓝灯 / 绿灯设置；旧数据没有时按 `keyed`、`index` 推。
+    #[serde(default)]
+    pub export: Option<SheetExport>,
     #[serde(default)]
     pub schema: Option<Schema>,
 }
@@ -176,6 +298,15 @@ impl Sheet {
             .clone()
             .map(Ok)
             .unwrap_or_else(|| Schema::parse(&self.ddl))
+    }
+
+    /// 有效世界书设置：新数据读 `export`，旧数据按 Kotlin 规则用 `keyed` / `index` 推。
+    pub fn effective_export(&self) -> SheetExport {
+        self.export.clone().unwrap_or_else(|| SheetExport {
+            split: self.keyed,
+            index: self.index.clone(),
+            ..SheetExport::default()
+        })
     }
 }
 
@@ -274,6 +405,7 @@ pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
             .join("\n");
         let update = sheet.get("updateConfig").and_then(Value::as_object);
         let export = sheet.get("exportConfig").and_then(Value::as_object);
+        let sheet_export = export.and_then(SheetExport::from_config);
         let frequency = update
             .and_then(|value| value.get("updateFrequency"))
             .and_then(Value::as_str)
@@ -325,6 +457,7 @@ pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
                 frequency,
                 keyed,
                 index,
+                export: sheet_export,
                 schema: Some(schema),
             },
         ));
@@ -345,31 +478,80 @@ pub fn for_story(sheets: &[Sheet], data: &TableData, recent: &str) -> Option<Str
             if rows.is_empty() {
                 return None;
             }
+            let export = sheet.effective_export();
+            if !export.inject {
+                return None;
+            }
             let columns: Vec<SheetColumn> = schema
                 .columns
                 .iter()
                 .filter(|column| !column.name.eq_ignore_ascii_case(ROW_ID))
                 .cloned()
                 .collect();
-            if !sheet.keyed {
-                return Some(format!("## {}\n{}", sheet.name, table(&columns, rows)));
+            if !export.split {
+                let title = if export.name.trim().is_empty() {
+                    sheet.name.clone()
+                } else {
+                    export.name.clone()
+                };
+                return Some(format!("## {title}\n{}", table(&columns, rows)));
             }
-            let key = schema.key()?;
+            let resolve = |name: &str| {
+                schema
+                    .columns
+                    .iter()
+                    .find(|column| column.label == name || column.name == name)
+            };
+            let mut key_columns: Vec<SheetColumn> = export
+                .keywords
+                .iter()
+                .filter_map(|name| resolve(name))
+                .filter(|column| !column.name.eq_ignore_ascii_case(ROW_ID))
+                .cloned()
+                .collect();
+            if key_columns.is_empty() {
+                if let Some(key) = schema.key() {
+                    key_columns.push(key.clone());
+                }
+            }
+            let mut index_columns: Vec<SheetColumn> = export
+                .index
+                .iter()
+                .filter_map(|name| resolve(name))
+                .filter(|column| !column.name.eq_ignore_ascii_case(ROW_ID))
+                .cloned()
+                .collect();
+            if index_columns.is_empty() {
+                if let Some(key) = key_columns.first() {
+                    index_columns.push(key.clone());
+                }
+            }
+            let active_column = export.active_column.as_deref().and_then(resolve);
             let hit: Vec<Row> = rows
                 .iter()
                 .filter(|row| {
-                    row.get(&key.name)
-                        .is_some_and(|value| value.chars().count() >= 2 && recent.contains(value))
+                    let active = active_column
+                        .and_then(|column| row.get(&column.name))
+                        .is_some_and(|value| {
+                            let value = value.trim();
+                            export.active_values.iter().any(|item| item.trim() == value)
+                        });
+                    active
+                        || key_columns.iter().any(|column| {
+                            row.get(&column.name).is_some_and(|value| {
+                                split_keywords(value)
+                                    .any(|key| key.chars().count() >= 2 && contains_ci(recent, key))
+                            })
+                        })
                 })
                 .cloned()
                 .collect();
-            let index_columns: Vec<SheetColumn> = columns
-                .iter()
-                .filter(|column| sheet.index.iter().any(|name| name == &column.label))
-                .cloned()
-                .collect::<Vec<_>>()
-                .tap_empty_then(key);
-            let mut text = format!("## {}（索引）\n{}", sheet.name, table(&index_columns, rows));
+            let title = if export.index_name.trim().is_empty() {
+                sheet.name.clone()
+            } else {
+                export.index_name.clone()
+            };
+            let mut text = format!("## {title}（索引）\n{}", table(&index_columns, rows));
             if !hit.is_empty() {
                 text.push_str(&format!(
                     "\n\n## {}（本轮相关）\n{}",
@@ -387,16 +569,16 @@ pub fn for_story(sheets: &[Sheet], data: &TableData, recent: &str) -> Option<Str
     }
 }
 
-trait TapEmptyThen {
-    fn tap_empty_then(self, fallback: &SheetColumn) -> Vec<SheetColumn>;
+fn split_keywords(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| {
+        ch.is_whitespace() || matches!(ch, ',' | '，' | '、' | ';' | '；' | '/' | '|')
+    })
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
 }
-impl TapEmptyThen for Vec<SheetColumn> {
-    fn tap_empty_then(mut self, fallback: &SheetColumn) -> Vec<SheetColumn> {
-        if self.is_empty() {
-            self.push(fallback.clone());
-        }
-        self
-    }
+
+fn contains_ci(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
 pub fn for_update(sheets: &[Sheet], data: &TableData) -> String {
@@ -1085,6 +1267,28 @@ fn same(stored: Option<&String>, given: Option<&str>) -> bool {
     }
 }
 
+/// 顶层逗号后的行内 `-- 注释` 会被 [`split_definitions`] 挂到下一列定义开头；
+/// 这里把它挪回上一列，保证 `-- 状态标签` 之类的列标签与列名对应。
+fn reattach_inline_comments(definitions: &mut [String]) {
+    for index in 1..definitions.len() {
+        let raw = definitions[index].clone();
+        let mut rest = raw.as_str();
+        let mut comments = Vec::new();
+        while let Some(tail) = rest.strip_prefix("--") {
+            let (comment, after) = tail.split_once('\n').unwrap_or((tail, ""));
+            comments.push(comment.trim().to_owned());
+            rest = after.trim_start();
+        }
+        if comments.is_empty() {
+            continue;
+        }
+        if !definitions[index - 1].contains("--") {
+            definitions[index - 1].push_str(&format!(" -- {}", comments.join(" ")));
+        }
+        definitions[index] = rest.to_owned();
+    }
+}
+
 fn split_definitions(body: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -1151,6 +1355,7 @@ pub fn empty_sheet(name: &str, label: &str) -> Sheet {
         frequency: 0,
         keyed: false,
         index: Vec::new(),
+        export: None,
         schema: Some(schema),
     }
 }
@@ -1178,8 +1383,8 @@ pub fn bundled_default_sheets() -> Result<Vec<Sheet>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_sql, bundled_default_sheets, due, due_sheets, empty_sheet, import_template,
-        resolved_frequency, Schema, TableData,
+        apply_sql, bundled_default_sheets, due, due_sheets, empty_sheet, for_story,
+        import_template, resolved_frequency, Schema, SheetExport, TableData,
     };
     use serde_json::json;
 
@@ -1229,6 +1434,119 @@ mod tests {
             assert!(!sheet.ddl.trim().is_empty());
             assert!(!sheet.schema().unwrap().columns.is_empty());
         }
+    }
+
+    #[test]
+    fn import_template_keeps_light_export_config() {
+        let text = json!({
+            "sheet_1": {
+                "name": "角色",
+                "sourceData": {
+                    "ddl": "CREATE TABLE actors -- 角色\n(row_id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, alias TEXT, state TEXT)",
+                    "note": "n"
+                },
+                "exportConfig": {
+                    "injectIntoWorldbook": "true",
+                    "splitByRow": "true",
+                    "entryName": "角色表",
+                    "gorpKeywordColumns": ["name", "alias"],
+                    "extraIndexEnabled": "true",
+                    "extraIndexColumns": ["name", "state"],
+                    "extraIndexEntryName": "角色索引",
+                    "gorpActiveFilter": { "column": "state", "constant": ["在场", "进行中"] }
+                }
+            }
+        })
+        .to_string();
+        let sheets = import_template(&text).unwrap();
+        let export = sheets[0]
+            .export
+            .as_ref()
+            .expect("exportConfig 应保存到 Sheet.export");
+        assert!(export.inject);
+        assert!(export.split);
+        assert_eq!(export.name, "角色表");
+        assert_eq!(export.keywords, vec!["name", "alias"]);
+        assert_eq!(export.index, vec!["name", "state"]);
+        assert_eq!(export.index_name, "角色索引");
+        assert_eq!(export.active_column.as_deref(), Some("state"));
+        assert_eq!(export.active_values, vec!["在场", "进行中"]);
+
+        // 旧数据只有 keyed / index：有效设置按 Kotlin TableLights 回退。
+        let mut legacy = empty_sheet("legacy", "旧表");
+        legacy.keyed = true;
+        legacy.index = vec!["内容".into()];
+        let effective = legacy.effective_export();
+        assert!(effective.split);
+        assert_eq!(effective.index, vec!["内容"]);
+    }
+
+    #[test]
+    fn bundled_template_keeps_chinese_column_labels_after_checks() {
+        let sheets = bundled_default_sheets().unwrap();
+        let task = sheets.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        let schema = task.schema().unwrap();
+        let status = schema.column("status_tag").unwrap();
+        assert_eq!(status.label, "状态标签");
+        assert_eq!(task.name, "任务表");
+    }
+
+    #[test]
+    fn bundled_template_has_blue_green_lights_and_check_table_off() {
+        let sheets = bundled_default_sheets().unwrap();
+        let task = sheets.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        let export = task.export.as_ref().unwrap();
+        assert!(export.split, "任务表按行触发：绿灯");
+        assert_eq!(export.active_column.as_deref(), Some("状态标签"));
+        assert_eq!(export.active_values, vec!["未开始", "进行中"]);
+
+        let check = sheets
+            .iter()
+            .find(|sheet| sheet.name == "检定建议表")
+            .unwrap();
+        assert!(
+            !check.export.as_ref().unwrap().inject,
+            "检定建议表不进世界书"
+        );
+    }
+
+    #[test]
+    fn for_story_uses_green_keywords_blue_active_rows_and_inject_off() {
+        let mut sheet = empty_sheet("actors", "角色表");
+        sheet.export = Some(SheetExport {
+            split: true,
+            keywords: vec!["内容".into()],
+            index: vec!["内容".into()],
+            active_column: Some(super::ROW_ID.into()),
+            active_values: vec!["2".into()],
+            ..SheetExport::default()
+        });
+        let data = TableData::from([(
+            "actors".to_owned(),
+            vec![
+                std::collections::BTreeMap::from([
+                    ("row_id".to_owned(), "1".to_owned()),
+                    ("内容".to_owned(), "艾拉".to_owned()),
+                ]),
+                std::collections::BTreeMap::from([
+                    ("row_id".to_owned(), "2".to_owned()),
+                    ("内容".to_owned(), "路人".to_owned()),
+                ]),
+                std::collections::BTreeMap::from([
+                    ("row_id".to_owned(), "3".to_owned()),
+                    ("内容".to_owned(), "店主".to_owned()),
+                ]),
+            ],
+        )]);
+        let story = for_story(&[sheet.clone()], &data, "艾拉推门进来").unwrap();
+        assert!(story.contains("（索引）"));
+        let related = story.split("（本轮相关）").nth(1).expect("应有本轮相关行");
+        assert!(related.contains("艾拉"), "绿灯关键词命中");
+        assert!(related.contains("路人"), "row_id=2 是蓝灯常驻，不靠关键词");
+        assert!(!related.contains("店主"), "普通绿灯行未命中");
+
+        sheet.export.as_mut().unwrap().inject = false;
+        assert!(for_story(&[sheet], &data, "艾拉推门进来").is_none());
     }
 
     #[test]

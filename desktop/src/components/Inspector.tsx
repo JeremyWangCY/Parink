@@ -4,8 +4,10 @@ import {
 } from './icons';
 import { api } from '../lib/api';
 import type {
-  CharacterCard, ChatMemory, ChatSummary, GenerationEvent, Message, PromptPreview, Sheet, TableData, UsageSummary,
+  CharacterCard, ChatMemory, ChatSummary, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary,
 } from '../types';
+import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
+import { StatusLight } from './StatusLight';
 
 interface Props {
   chat: ChatSummary | null;
@@ -26,6 +28,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   const [notice, setNotice] = useState('');
   const [settling, setSettling] = useState(false);
   const [tables, setTables] = useState<Sheet[]>([]);
+  const [sheetTemplate, setSheetTemplate] = useState('');
   const [tableData, setTableData] = useState<TableData>({});
   const [sql, setSql] = useState('');
   const [tableNotice, setTableNotice] = useState('');
@@ -42,11 +45,17 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
 
   useEffect(() => { setVariables(last?.variables ?? '{\n  \n}'); setNotice(''); }, [last?.id, last?.variables]);
   useEffect(() => {
-    if (!chat) { setTables([]); setTableData({}); setMemory(null); setPreview(null); return; }
+    if (!chat) { setTables([]); setSheetTemplate(''); setTableData({}); setMemory(null); setPreview(null); return; }
     if (tab !== 'table') return;
     void Promise.all([api.listSheets(), api.getTableData(chat.id)]).then(async ([list, data]) => {
       const active = list.find((item) => item.active);
-      if (active) setTables(await api.sheetDetail(active.name)); else setTables([]);
+      if (active) {
+        setSheetTemplate(active.name);
+        setTables(await api.sheetDetail(active.name));
+      } else {
+        setSheetTemplate('');
+        setTables([]);
+      }
       setTableData(data); setTableNotice('');
     }).catch((reason) => setTableNotice(String(reason)));
   }, [tab, chat?.id]);
@@ -113,6 +122,13 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     } catch (reason) { setMemoryNotice(String(reason)); }
     finally { setSummarizing(false); }
   };
+  const saveLight = async (sheet: Sheet, exportConfig: SheetExport) => {
+    if (!sheetTemplate) return;
+    try {
+      setTables(await api.updateSheetExport(sheetTemplate, sheet.name, exportConfig));
+      setTableNotice(`「${sheet.name}」已切换为${sheetLightState({ ...sheet, export: exportConfig }).label}，已写入数据库并立即刷新`);
+    } catch (reason) { setTableNotice(String(reason)); }
+  };
   const setCell = (table: string, index: number, column: string, value: string) => {
     setTableData((current) => ({ ...current, [table]: current[table].map((row, rowIndex) => rowIndex === index ? { ...row, [column]: value } : row) }));
   };
@@ -141,9 +157,22 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
       {tables.map((sheet) => {
         const key = sheet.schema?.table ?? sheet.name;
         const rows = tableData[key] ?? [];
+        const light = sheetLightState(sheet, rows);
+        const enabled = light.light !== 'off';
         return <div className="inspector-table-block" key={key}><div className="panel-heading"><span>{sheet.name}</span><span>{rows.length} 行</span></div>
-          <div className="mini-table-wrap"><table className="mini-table"><thead><tr>{sheet.schema?.columns.map((column) => <th key={column.name}>{column.label}</th>)}</tr></thead><tbody>
-            {rows.length === 0 ? <tr><td colSpan={sheet.schema?.columns.length ?? 1} className="empty-row">空表 · 可用 SQL 或等待模型填表</td></tr> : rows.map((row, index) => <tr key={index}>{sheet.schema?.columns.map((column) => <td key={column.name}><input value={row[column.name] ?? ''} onChange={(event) => setCell(key, index, column.name, event.target.value)} /></td>)}</tr>)}
+          <div className="sheet-light-head">
+            <StatusLight light={light.light} label={light.label} detail={light.detail}
+              onClick={enabled ? () => void saveLight(sheet, toggleSheetLight(sheet)) : undefined}
+              title={enabled ? `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表按 Kotlin 规则不进入世界书'} />
+          </div>
+          <div className="mini-table-wrap"><table className="mini-table"><thead><tr><th className="table-light-cell">状态灯</th>{sheet.schema?.columns.map((column) => <th key={column.name}>{column.label}</th>)}</tr></thead><tbody>
+            {rows.length === 0 ? <tr><td colSpan={(sheet.schema?.columns.length ?? 0) + 1} className="empty-row">空表 · 可用 SQL 或等待模型填表</td></tr> : rows.map((row, index) => {
+              const rowState = enabled ? rowLight(sheet, row) : 'off';
+              const next = toggleRowLight(sheet, rows, index);
+              return <tr key={index}><td className="table-light-cell"><StatusLight compact light={rowState}
+                onClick={next ? () => void saveLight(sheet, next) : undefined}
+                title={next ? `点击把第 ${index + 1} 行切换为${rowState === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'} /></td>{sheet.schema?.columns.map((column) => <td key={column.name}><input value={row[column.name] ?? ''} onChange={(event) => setCell(key, index, column.name, event.target.value)} /></td>)}</tr>;
+            })}
           </tbody></table></div>
         </div>;
       })}
