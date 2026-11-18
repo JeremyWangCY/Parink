@@ -39,7 +39,7 @@ export function ReviewDialog({ open, record, onClose, onApply, onRestore }: Prop
   if (!open || !record) return null;
   return <div className="review-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="review-dialog">
-      <header><div><span className="eyebrow">EDITOR REVIEW</span><h2>正文评审</h2><p>只改表达，不动剧情；变量、状态、选项和出图块受保护。</p></div><button className="icon-button" onClick={onClose}><X size={18} /></button></header>
+      <header><div><h2>正文评审</h2></div><button className="icon-button" onClick={onClose}><X size={18} /></button></header>
       <div className="review-summary"><div className={`score ${record.score !== null && record.score < 6 ? 'low' : ''}`}><span>评分</span><strong>{record.score ?? '—'}</strong><small>/ 10</small></div><div><strong>问题</strong>{record.issues.length ? <ul>{record.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul> : <p>没有需要整段重写的问题。</p>}</div><div><strong>改动</strong><p>{record.fixes.length} 条建议 · {record.applied} 条可安全应用</p></div></div>
       <div className="review-diff">
         {diffLoading ? <p className="muted">正在对照原文与修订…</p>

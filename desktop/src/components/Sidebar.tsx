@@ -67,7 +67,7 @@ export function Sidebar(props: Props) {
     }
   };
   const removeChat = async (chat: ChatSummary) => {
-    if (!window.confirm(`删除对话「${chat.title}」？会连同消息一起删除，不可恢复。`)) return;
+    if (!window.confirm(`删除对话「${chat.title}」及其全部消息？此操作不可撤销。`)) return;
     try {
       await api.deleteChat(chat.id);
       if (chat.id === props.currentChatId) props.onCurrentChatDeleted?.();
@@ -127,7 +127,7 @@ export function Sidebar(props: Props) {
               </button>
               <span style={{ display: 'flex', gap: 2 }}>
                 <button className="row-action edit" style={{ display: 'grid' }} title="重命名对话" onClick={() => startRename(chat)}><Pencil size={14} /></button>
-                <button className="row-action" style={{ display: 'grid' }} title="删除对话（连同消息一起删除，不可恢复）" onClick={() => void removeChat(chat)}><Trash2 size={14} /></button>
+                <button className="row-action" style={{ display: 'grid' }} title="删除对话及其全部消息" onClick={() => void removeChat(chat)}><Trash2 size={14} /></button>
               </span>
               <em>{chat.floors}</em>
             </>}

@@ -37,7 +37,7 @@ export function SheetRefillDialog({ chatId, sheet, rows, onClose, onSaved }: Pro
   }, []);
 
   const run = async () => {
-    if (!profileId) { setError('先在设置里添加模型配置'); return; }
+    if (!profileId) { setError('请先在设置中心添加模型配置'); return; }
     setRunning(true);
     setError('');
     try {
@@ -54,17 +54,17 @@ export function SheetRefillDialog({ chatId, sheet, rows, onClose, onSaved }: Pro
   const failed = Boolean(result && result.failures.length > 0);
   const diff = result && !failed ? diffTableRows(sheet, result.before, result.after) : [];
   const stateText = error
-    ? '失败：数据库仍是上一次成功结果，可直接重试。'
+    ? '执行失败：数据未变更，可直接重试。'
     : failed
-      ? 'SQL 未通过：本次没有写入，数据库仍是上一次成功结果。'
+      ? 'SQL 校验未通过：未写入数据库，保留原有数据。'
       : result
-        ? (result.changed === 0 ? '模型没有改动这张表；数据库保持原样。' : `已写回「${sheet.name}」；其他表未改动。`)
-        : `当前 ${rows.length} 行 · 只改这一张表，其他表保持原样。`;
+        ? (result.changed === 0 ? '模型未对该表产生修改，数据保持不变。' : `已写回「${sheet.name}」，其余表未受影响。`)
+        : `当前 ${rows.length} 行 · 仅重填当前表，其余表保持不变。`;
 
   return <div className="review-backdrop sheet-refill-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !running) onClose(); }}>
     <section className="review-dialog sheet-refill-dialog" role="dialog" aria-modal="true" aria-label={`重填 ${sheet.name}`}>
       <header>
-        <div><span className="eyebrow">SHEET REFILL</span><h2>重填「{sheet.name}」</h2><p>{sheet.schema?.table ?? sheet.name} · 读其他表作参考，只写回这一张</p></div>
+        <div><h2>重填「{sheet.name}」</h2><p>{sheet.schema?.table ?? sheet.name}</p></div>
         <button className="icon-button" disabled={running} onClick={onClose} aria-label="关闭重填"><X size={18} /></button>
       </header>
       <div className="sheet-refill-body">
@@ -74,13 +74,13 @@ export function SheetRefillDialog({ chatId, sheet, rows, onClose, onSaved }: Pro
             {profiles.length === 0 && <option value="">未配置</option>}
             {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.serviceName ? `${profile.serviceName} · ` : ''}{profile.model || profile.name}</option>)}
           </select></label>
-          <label>上次填错在哪里（可选）<textarea rows={4} disabled={running} value={guidance} onChange={(event) => setGuidance(event.target.value)} placeholder="例如：漏了受伤状态；不要把已离场的人写回来。只针对这张表。" /></label>
+          <label>修正说明（可选）<textarea rows={4} disabled={running} value={guidance} onChange={(event) => setGuidance(event.target.value)} placeholder="例如：补充受伤状态；不要恢复已离场角色（仅作用于当前表）。" /></label>
         </div>
         {error && <p className="error-banner">{error}</p>}
-        {failed && <div className="sheet-refill-failures"><strong>本次未写入</strong><p>修好 SQL 或模型输出后点「重试」；上一次成功结果没有被覆盖。</p><ul>{result!.failures.map((failure, index) => <li key={index}>{failure}</li>)}</ul></div>}
+        {failed && <div className="sheet-refill-failures"><strong>本次未写入</strong><p>调整修正说明或模型后点击「重试」，原有数据未被覆盖。</p><ul>{result!.failures.map((failure, index) => <li key={index}>{failure}</li>)}</ul></div>}
         {result && !failed && <div className="sheet-refill-result">
-          <div className="panel-heading"><span>重填前后</span><span>{diff.length === 0 ? '没有行差异' : `这张表 ${diff.length} 处变化`}</span></div>
-          {diff.length === 0 ? <p className="muted small">模型没有产生行级改动；其他表也没有被写入。</p> : <div className="sheet-refill-diff">
+          <div className="panel-heading"><span>重填前后</span><span>{diff.length === 0 ? '没有行差异' : `共 ${diff.length} 处变更`}</span></div>
+          {diff.length === 0 ? <p className="muted small">未产生行级变更，其余表未受影响。</p> : <div className="sheet-refill-diff">
             {diff.map((item) => <article key={`${item.kind}-${item.key}`} className={`diff-row ${item.kind}`}>
               <span>{item.key}</span>
               <div><del>{item.before || '（新增行）'}</del><ins>{item.after || '（删除行）'}</ins></div>

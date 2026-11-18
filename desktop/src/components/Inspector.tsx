@@ -85,7 +85,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     try {
       const profiles = await api.listProfiles();
       const profile = profiles[0];
-      if (!profile) throw new Error('先在设置里添加模型配置');
+      if (!profile) throw new Error('请先在设置中心添加模型配置');
       const result = await api.settleVariables(chat.id, profile.id);
       setVariables(JSON.stringify({ stat: result.stat }, null, 2));
       setNotice(result.changes ? `结算完成：${result.changes}` : '结算完成，变量无变化');
@@ -117,7 +117,7 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     setMemory(await api.deleteMemorySummary(chat.id, from));
   };
   const summarize = async () => {
-    if (!chat || !summaryProfile) { setMemoryNotice('先在设置里添加模型配置'); return; }
+    if (!chat || !summaryProfile) { setMemoryNotice('请先在设置中心添加模型配置'); return; }
     setSummarizing(true); setMemoryNotice('模型正在总结…');
     try {
       const next = await api.summarizeMemory(chat.id, summaryProfile, summaryFrom, summaryTo);
@@ -152,11 +152,11 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
       <button className="secondary full" disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
       <button className="secondary full" disabled={!last || settling} onClick={() => void settle()}>{settling ? <RefreshCw size={14} className="spin" /> : <Activity size={14} />}按 MVU 规则二次结算</button>
       {notice && <p className="muted small">{notice}</p>}
-      <div className="info-note">变量属于当前正文版本。切换 swipe 会恢复对应快照；MVU 会在成功回复后自动写入，无内联补丁时可手动二次结算。</div>
+      <div className="info-note">变量与当前正文版本关联，切换版本时将恢复对应快照；无内联补丁时可手动二次结算。</div>
     </div>}
     {tab === 'table' && <div className="inspector-content">
       <div className="panel-heading"><span>当前对话记录表</span><span>{tables.length} 表</span></div>
-      {tables.length === 0 && <div className="empty-panel"><Database size={20} /><p>先在设置 → 表格导入模板。</p></div>}
+      {tables.length === 0 && <div className="empty-panel"><Database size={20} /><p>请先在设置中心 → 表格导入模板。</p></div>}
       {tables.map((sheet) => {
         const key = sheet.schema?.table ?? sheet.name;
         const rows = tableData[key] ?? [];
@@ -185,11 +185,11 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     </div>}
     {tab === 'memory' && <div className="inspector-content">
       <div className="panel-heading"><span>长期记忆纪要</span><span>{memory?.summaries.length ?? 0} 条</span></div>
-      {!memory?.summaries.length && <div className="empty-panel"><Layers size={20} /><p>还没有纪要。可手动新增，或在工作台里批量总结。</p></div>}
-      {memory?.summaries.map((summary) => <article className="memory-item" key={summary.from}><header><strong>第 {summary.from}–{summary.to} 楼</strong><button onClick={() => void deleteSummary(summary.from)}>删</button></header><p>{summary.text}</p></article>)}
+      {!memory?.summaries.length && <div className="empty-panel"><Layers size={20} /><p>暂无纪要，可手动添加或由模型总结生成。</p></div>}
+      {memory?.summaries.map((summary) => <article className="memory-item" key={summary.from}><header><strong>第 {summary.from}–{summary.to} 楼</strong><button onClick={() => void deleteSummary(summary.from)}>删除</button></header><p>{summary.text}</p></article>)}
       <div className="memory-form"><div className="form-grid two"><label>起始楼<input type="number" min="1" value={summaryFrom} onChange={(event) => setSummaryFrom(Number(event.target.value))} /></label><label>结束楼<input type="number" min="1" value={summaryTo} onChange={(event) => setSummaryTo(Number(event.target.value))} /></label></div><label>纪要<textarea rows={5} value={summaryText} onChange={(event) => setSummaryText(event.target.value)} placeholder="概括这段楼层里的人物、地点、目标、关系变化与未解决冲突。" /></label><button className="secondary full" disabled={!summaryText.trim()} onClick={() => void saveSummary()}><Save size={14} />保存纪要</button><button className="secondary full" disabled={summarizing} onClick={() => void summarize()}>{summarizing ? <RefreshCw size={14} className="spin" /> : <Layers size={14} />}用模型总结所选楼层</button></div>
       {memoryNotice && <p className="muted small">{memoryNotice}</p>}
-      <div className="info-note">后续生成会把纪要注入 system 上下文；删除楼层后，对应纪要会自动失效。</div>
+      <div className="info-note">后续生成将把纪要注入 system 上下文；对应楼层被删除后纪要自动失效。</div>
     </div>}
     {tab === 'prompt' && <div className="inspector-content">
       <div className="panel-heading"><span>最终提示词</span><span>{preview?.tokens ?? 0} tokens</span></div>
@@ -202,14 +202,14 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
       {promptNotice && <p className="error-banner">{promptNotice}</p>}
     </div>}
     {tab === 'card' && <div className="inspector-content prose-panel">
-      <span className="eyebrow">CHARACTER</span><h3>{card?.name ?? '未选择角色'}</h3><p>{card?.description || '导入角色卡后，描述与世界书会在这里显示。'}</p>
+      <h3>{card?.name ?? '未选择角色'}</h3><p>{card?.description || '未选择角色卡'}</p>
       <div className="form-grid two"><button className="secondary" disabled={!card} onClick={onOpenCardStudio}><BookOpen size={14} />打开角色卡工坊</button><button className="secondary" onClick={onOpenWorldbooks}><BookOpen size={14} />打开世界书库</button></div>
       {card?.personality && <><h4>性格</h4><p>{card.personality}</p></>}
       {card?.book && <><h4>世界书 · {card.book.entries.length}</h4><div className="entry-list">{card.book.entries.slice(0, 20).map((entry, index) => <div key={entry.id ?? index}><strong>{entry.comment || `条目 ${index + 1}`}</strong><span>{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'} · {entry.enabled ? '启用' : '关闭'}</span></div>)}</div></>}
     </div>}
     {tab === 'run' && <div className="inspector-content">
       <div className={`run-state ${generation?.phase ?? 'idle'}`}><span className="status-dot" /><div><strong>{generation?.phase === 'running' ? '正在生成' : generation?.phase === 'error' ? '生成失败' : generation?.phase === 'cancelled' ? '已停止' : '等待指令'}</strong><span>{generation?.generationId.slice(0, 8) ?? '无活动任务'}</span></div></div>
-      <dl className="run-details"><div><dt>正文字符</dt><dd>{generation?.text.length ?? 0}</dd></div><div><dt>协议</dt><dd>SSE 流式</dd></div><div><dt>提示词历史</dt><dd>完整，不随显示分页裁剪</dd></div><div><dt>状态处理</dt><dd>MVU + 记录表</dd></div></dl>
+      <dl className="run-details"><div><dt>正文字符</dt><dd>{generation?.text.length ?? 0}</dd></div><div><dt>协议</dt><dd>SSE 流式</dd></div><div><dt>提示词历史</dt><dd>完整历史（不随分页裁剪）</dd></div><div><dt>状态处理</dt><dd>MVU + 记录表</dd></div></dl>
       <div className="panel-heading"><span>本轮用量</span><button onClick={() => { if (chat) void api.usageStats(chat.id).then(setUsage).catch(() => setUsage(null)); }}><RefreshCw size={12} />刷新</button></div>
       {!usage || usage.rounds.length === 0 ? <p className="muted small">暂无用量记录</p> : <>
         <dl className="run-details">

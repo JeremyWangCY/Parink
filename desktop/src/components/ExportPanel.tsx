@@ -42,9 +42,8 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
     }
   };
 
-  return <div className="diagnostic-card">
-    <h4>选择性导出</h4>
-    <p>按分类勾选需要导出的内容，打包成一个 .zip；未勾选的分类不会写入。</p>
+  return <div className="settings-form">
+    <h3>选择性导出</h3>
     {OPTIONS.map(({ key, label, description }) => (
       <label key={key} className="switch-row">
         <span><strong>{label}</strong><small>{description}</small></span>

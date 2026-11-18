@@ -252,7 +252,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   return <div className="card-studio-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="card-studio" role="dialog" aria-modal="true" aria-label="角色卡编辑">
       <aside className="card-studio-rail">
-        <header><span className="eyebrow">CHARACTER WORKSHOP</span><h1>{card.name}</h1><p>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</p></header>
+        <header><h1>{card.name}</h1><p>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</p></header>
         <nav>
           <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}><UserRound size={16} /><span>档案</span></button>
           <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>
@@ -263,7 +263,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
       </aside>
       <main className="card-studio-main">
-        <header className="settings-title"><div><span className="eyebrow">{tab.toUpperCase()}</span><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置 · 封面 · 导出' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+        <header className="settings-title"><div><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置 · 封面 · 导出' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
         {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
         {tab === 'profile' && <div className="card-studio-scroll two-column">
           <div className="settings-form">
@@ -296,15 +296,15 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             </div>
             {actionMessage && <p className="key-import-note">{actionMessage}</p>}
             {galleryPickOpen && <>
-              <p className="muted">选择一张已生成的独立图片作为封面；插图在图库页按对话分组管理。</p>
-              {galleryImages.length === 0 ? <p className="muted">图库还没有独立生成图。</p> : (
+              <p className="muted">选择图库中的独立生成图作为封面；对话插图请在图库页按对话管理。</p>
+              {galleryImages.length === 0 ? <p className="muted">图库暂无独立生成图。</p> : (
                 <div className="gallery-grid">{galleryImages.map((item) => <CoverGalleryThumb key={item.id} item={item} onPick={() => void pickGalleryCover(item.id)} />)}</div>
               )}
             </>}
           </div>
           <div className="settings-form">
             <h3>卡级生成设置</h3>
-            <p className="muted">只作用于这张卡；留空的字段跟随全局预设与默认模型。保存后会回读校验一次。</p>
+            <p className="muted">仅作用于当前角色卡，留空字段跟随全局设置与默认模型，保存后将进行回读校验。</p>
             <div className="form-grid two">
               <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
               <label>纪要周期（层）<input type="number" min="1" max="100" value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
@@ -318,7 +318,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               <option value="third">第三人称</option>
             </select></label>
             <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><input type="checkbox" checked={settings.checks === true} onChange={(event) => setSettings({ ...settings, checks: event.target.checked })} /></label>
-            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复落楼后按分镜或正文挑瞬间出图</small></span><input type="checkbox" checked={settings.autoIllustrate === true} onChange={(event) => setSettings({ ...settings, autoIllustrate: event.target.checked })} /></label>
+            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><input type="checkbox" checked={settings.autoIllustrate === true} onChange={(event) => setSettings({ ...settings, autoIllustrate: event.target.checked })} /></label>
             <h3>分阶段模型</h3>
             <div className="form-grid two">
               {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<select value={settings.stageModels?.[key] ?? ''} onChange={(event) => setStageModel(key, event.target.value)}>
@@ -344,7 +344,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                   <input type="checkbox" checked={primary || bookBinding.additional.includes(book.name)} disabled={primary} onChange={() => void toggleBinding(book.name)} />
                 </label>;
               })}
-              {worldbooks.length === 0 && <p className="muted small">世界书库还没有独立世界书；可在侧栏打开世界书库创建。</p>}
+              {worldbooks.length === 0 && <p className="muted small">世界书库暂无独立世界书，可在侧栏打开世界书库创建。</p>}
               {onOpenWorldbooks && <button className="secondary full" onClick={onOpenWorldbooks}><BookOpen size={14} />打开世界书库</button>}
             </div>
           </div>
@@ -356,7 +356,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         {tab === 'regex' && <div className="card-studio-scroll">
           <div className="settings-form">
             <h3>卡内正则脚本</h3>
-            <p className="muted">SillyTavern 的 <code>extensions.regex_scripts</code> 结构。桌面会把它保存在原始卡 JSON；发送侧规则用于提示词，显示侧规则用于楼层渲染。</p>
+            <p className="muted">对应 SillyTavern 的 <code>extensions.regex_scripts</code> 结构，保存在原始角色卡 JSON 中；发送规则作用于提示词，显示规则作用于楼层渲染。</p>
             <label>regex_scripts JSON<textarea className="code-input" rows={22} value={regexJson} onChange={(event) => setRegexJson(event.target.value)} spellCheck={false} /></label>
             <button className="primary" onClick={() => void saveRegex()}><Save size={15} />保存正则脚本</button>
           </div>

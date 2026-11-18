@@ -266,7 +266,7 @@ export default function App() {
   const illustrate = async (messageId: number) => {
     if (!chat) return;
     try {
-      setNotice('正在为这一楼配图…');
+      setNotice('正在生成楼层插图…');
       const record = await api.generateIllustration(chat.id, messageId);
       setIllustrations((current) => [...current.map((item) => item.messageId === messageId ? { ...item, selected: false } : item), record]);
       setNotice('插图已生成，随正文保存在本地');
@@ -347,7 +347,7 @@ export default function App() {
       onChanged={(summary) => setCards((current) => current.map((item) => item.id === summary.id ? summary : item))}
       onReload={async () => { if (cardStudioId) setCard(await api.readCard(cardStudioId)); }} />
     <WorldbookLibrary open={worldbookOpen} onClose={() => setWorldbookOpen(false)} notify={setNotice} />
-    {openingPicker && card && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpeningPicker(false); }}><section className="opening-dialog"><header><div><span className="eyebrow">NEW CONVERSATION</span><h2>选择开场白</h2></div><button className="icon-button" onClick={() => setOpeningPicker(false)}><X size={18} /></button></header><div className="opening-list">
+    {openingPicker && card && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpeningPicker(false); }}><section className="opening-dialog"><header><div><h2>选择开场白</h2></div><button className="icon-button" onClick={() => setOpeningPicker(false)}><X size={18} /></button></header><div className="opening-list">
       {[{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()).map((opening, index) => <button key={opening.id} onClick={() => void createChat(opening.id)}><span>{index === 0 ? '主开场' : `备选 ${index}`}</span><p>{opening.text.slice(0, 240)}</p></button>)}
     </div></section></div>}
     <ReviewDialog open={Boolean(reviewRecord)} record={reviewRecord} onClose={() => setReviewRecord(null)} onApply={applyReview} onRestore={restoreReview} />

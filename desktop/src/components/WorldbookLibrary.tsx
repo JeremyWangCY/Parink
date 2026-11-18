@@ -99,7 +99,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
   };
 
   const deleteBook = async (name: string) => {
-    if (!window.confirm(`删除世界书「${name}」及其全部条目？角色卡上的绑定记录会保留但指向已删除的书。`)) return;
+    if (!window.confirm(`删除世界书「${name}」及其全部条目？角色卡上的关联绑定将变为无效引用。`)) return;
     setBusy(true); setError('');
     try {
       await api.deleteWorldbook(name);
@@ -146,7 +146,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
   return <div className="card-studio-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="card-studio worldbook-library" role="dialog" aria-modal="true" aria-label="世界书库">
       <aside className="card-studio-rail">
-        <header><span className="eyebrow">WORLDBOOK LIBRARY</span><h1>世界书库</h1><p>{books.length} 本 · 独立于角色卡文件</p></header>
+        <header><h1>世界书库</h1><p>{books.length} 本</p></header>
         <div className="worldbook-create">
           <input value={newName} onChange={(event) => setNewName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }} placeholder="新世界书名字" />
           <button className="primary" disabled={busy} onClick={() => void createBook()}><Plus size={14} />新建</button>
@@ -156,15 +156,15 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
             <button className="worldbook-book" onClick={() => void openBook(book.name)} title={summarizeWorldbook(book.name, book.entries)}>
               <span><strong>{book.name}</strong><small>{book.entries} 条</small></span>
             </button>
-            <button className="row-action" title="删除这本世界书" onClick={() => void deleteBook(book.name)}><Trash2 size={14} /></button>
+            <button className="row-action" title="删除世界书" onClick={() => void deleteBook(book.name)}><Trash2 size={14} /></button>
           </div>)}
-          {!books.length && <div className="sidebar-empty"><BookOpen size={22} /><span>新建或从 CardStudio 打开编辑</span></div>}
+          {!books.length && <div className="sidebar-empty"><BookOpen size={22} /><span>新建世界书或从角色卡工坊编辑</span></div>}
         </div>
         <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
       </aside>
       <main className="card-studio-main">
         <header className="settings-title">
-          <div><span className="eyebrow">WORLDBOOK</span><h2>{detail?.name || '选择一本世界书'}</h2></div>
+          <div><h2>{detail?.name || '选择世界书'}</h2></div>
           <div className="worldbook-title-actions">
             {detail && <><button className={tab === 'entries' ? 'active' : ''} onClick={() => setTab('entries')}><BookOpen size={14} />条目</button>
               <button className={tab === 'bindings' ? 'active' : ''} onClick={() => setTab('bindings')}><BookOpen size={14} />绑定关系</button></>}
@@ -172,7 +172,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
           </div>
         </header>
         {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
-        {!detail && <div className="card-studio-scroll"><div className="empty-state"><BookOpen size={34} /><h3>世界书库</h3><p>左侧列出全部独立世界书。新建或打开一本后，可查看/编辑/新增/删除条目，并设置它绑定到哪些角色卡。</p></div></div>}
+        {!detail && <div className="card-studio-scroll"><div className="empty-state"><BookOpen size={34} /><h3>世界书库</h3><p>新建或选择世界书</p></div></div>}
         {detail && tab === 'entries' && <div className="world-editor">
           <div className="card-studio-scroll">
             <div className="world-settings">
@@ -189,7 +189,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
           </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3><p>新增条目；格式与角色卡 character_book 完全一致。</p></div>}</div>
         </div>}
         {detail && tab === 'bindings' && <div className="card-studio-scroll worldbook-bindings">
-          <div className="info-note">绑定按角色卡保存；对话通过所属角色卡间接绑定，没有单独对话绑定文件。主世界书默认取卡内置书名，空时用卡名。</div>
+          <div className="info-note">绑定关系按角色卡保存，对话通过所属角色卡继承；主世界书默认取角色卡内置书名（为空时取角色卡名）。</div>
           <div className="panel-heading"><span>角色卡与对话</span><span>{boundCards.length} 张卡绑定</span></div>
           {(usage?.cards ?? []).map((card) => <article className={`worldbook-binding-card ${card.primary || card.additional ? 'bound' : ''}`} key={card.cardId}>
             <header>
@@ -197,16 +197,16 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
               <span className="binding-badge">{card.primary ? '主世界书' : card.additional ? '附加世界书' : '未绑定'}</span>
             </header>
             <label className="switch-row world-binding-row">
-              <span><strong>作为附加世界书</strong><small>{card.primary ? '这本书已经是该卡的主世界书' : '勾选后写入 worldbooks/bindings/<卡 id>.json'}</small></span>
+              <span><strong>作为附加世界书</strong><small>{card.primary ? '当前为主世界书' : '勾选后挂载为附加世界书'}</small></span>
               <input type="checkbox" checked={card.primary || card.additional} disabled={card.primary} onChange={() => void toggleBinding(card.cardId, detail.name)} />
             </label>
             {(card.primary || card.additional) && <div className="worldbook-chats">
               <span className="muted small">对话 {card.chats.length}</span>
-              {card.chats.length === 0 ? <p className="muted small">这张卡还没有对话。</p> : card.chats.map((chat) => <div key={chat.id}><strong>{chat.title}</strong><small>{chat.id.slice(0, 8)} · {chat.floors} 楼</small></div>)}
+              {card.chats.length === 0 ? <p className="muted small">当前角色卡暂无对话。</p> : card.chats.map((chat) => <div key={chat.id}><strong>{chat.title}</strong><small>{chat.id.slice(0, 8)} · {chat.floors} 楼</small></div>)}
             </div>}
           </article>)}
           {!usage && <p className="muted">正在读取绑定关系…</p>}
-          {usage?.cards.length === 0 && <p className="muted">还没有导入角色卡。</p>}
+          {usage?.cards.length === 0 && <p className="muted">暂无角色卡。</p>}
         </div>}
       </main>
     </section>

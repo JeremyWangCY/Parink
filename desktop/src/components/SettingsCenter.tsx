@@ -238,12 +238,12 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   if (!open) return null;
   return <div className="settings-center" role="dialog" aria-modal="true" aria-label="GoRP 设置中心">
     <aside className="settings-rail">
-      <header><span className="eyebrow">GORP</span><h1>设置中心</h1><p>桌面的所有能力都从左侧分区进入；关闭后回到三栏工作区。</p></header>
+      <header><h1>设置中心</h1></header>
       <nav>{tabs.map(({ id, label, hint, icon: Icon }) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span></button>)}</nav>
       <footer><span>数据保存在本机</span><button onClick={onClose}><X size={16} />关闭</button></footer>
     </aside>
     <main className="settings-main">
-      <header className="settings-title"><div><span className="eyebrow">{tab.toUpperCase()}</span><h2>{tabs.find((item) => item.id === tab)?.label}</h2></div><button className="icon-button" onClick={onClose} aria-label="关闭设置"><X size={20} /></button></header>
+      <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} aria-label="关闭设置"><X size={20} /></button></header>
       {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
       {tab === 'models' && <ModelsPanel profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
       {tab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
@@ -267,7 +267,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} notify={notify} />}
       {tab === 'usage' && <UsagePanel notify={notify} />}
       {tab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
-      {tab === 'about' && <><AboutPanel notify={notify} /><ExportPanel notify={notify} /></>}
+      {tab === 'about' && <AboutPanel notify={notify} />}
     </main>
   </div>;
 }
@@ -328,7 +328,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
     group.models.push(item);
     return groups;
   }, []);
-  return <section className="settings-section">
+  return <section className="settings-section models-section">
     <div className="settings-kind-tabs">
       <button className={modelKind === 'text' ? 'active' : ''} onClick={() => setModelKind('text')}>文本模型</button>
       <button className={modelKind === 'image' ? 'active' : ''} onClick={() => setModelKind('image')}>生图服务</button>
@@ -341,38 +341,40 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         <div className="service-model-list">{group.models.map((item) => <button key={item.id} className={!creating && profile.id === item.id ? 'active' : ''} onClick={() => { setCreating(false); setProfile(item); setApiKey(''); }}><span>{item.name}</span><small>{item.model || item.kind}</small></button>)}</div>
       </div>)}
     </nav>
+    <div className="models-pane">
     <div className="settings-form text-model-form">
-      <div className="toolbar-row"><span className="muted">一个服务只填一次地址和 Key；下面的模型共用它，正文、填表、审稿都从这里选。</span>{profile.id && <><button className="secondary" onClick={() => { const sid = profile.serviceId || profile.id; setCreating(true); setProfile({ ...emptyProfile, id: '', serviceId: sid, serviceName: profile.serviceName || profile.name, endpoint: profile.endpoint, kind: profile.kind }); setApiKey(''); }}><Plus size={15} />添加模型到本服务</button><button className="tiny danger" onClick={async () => { if (!window.confirm(`删除模型「${profile.name}」？同服务下最后一个模型被删除时，服务 Key 也会清理。`)) return; try { await api.deleteProfile(profile.id); onProfilesChanged(); setCreating(true); setProfile(emptyProfile); setApiKey(''); notify('模型已删除'); } catch (reason) { notify(`删除失败：${String(reason)}`); } }}><Trash2 size={14} />删除模型</button></>}</div>
+      <div className="toolbar-row">{profile.id && <><button className="secondary" onClick={() => { const sid = profile.serviceId || profile.id; setCreating(true); setProfile({ ...emptyProfile, id: '', serviceId: sid, serviceName: profile.serviceName || profile.name, endpoint: profile.endpoint, kind: profile.kind }); setApiKey(''); }}><Plus size={15} />添加模型到本服务</button><button className="tiny danger" onClick={async () => { if (!window.confirm(`删除模型「${profile.name}」？同服务下最后一个模型被删除时，服务 Key 也会清理。`)) return; try { await api.deleteProfile(profile.id); onProfilesChanged(); setCreating(true); setProfile(emptyProfile); setApiKey(''); notify('模型已删除'); } catch (reason) { notify(`删除失败：${String(reason)}`); } }}><Trash2 size={14} />删除模型</button></>}</div>
       <div className="form-grid two"><label>服务名称<input value={profile.serviceName ?? ''} onChange={(event) => update('serviceName', event.target.value)} placeholder="例如：基元律动" /></label><label>模型备注<input value={profile.name} onChange={(event) => update('name', event.target.value)} placeholder="例如：正文 / 填表" /></label></div>
       <div className="form-grid two"><label>协议<select value={profile.kind} onChange={(event) => { update('kind', event.target.value); update('endpoint', endpoints[event.target.value]); }}><option value="openai">OpenAI 兼容</option><option value="claude">Claude</option><option value="gemini">Gemini</option></select></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
-      <label>模型<span className="model-fetch-row"><button type="button" className="tiny" disabled={fetchingModels || !profile.endpoint.trim()} onClick={async (event) => {
-        event.preventDefault(); event.stopPropagation();
-        setFetchingModels(true); setTestResult('正在获取模型列表…');
-        try { const names = await api.listProfileModels(profile.id, profile.endpoint, profile.kind, apiKey || undefined); setAvailableModels(names); setTestResult(`拿到 ${names.length} 个模型，可从输入框下拉选择`); }
-        catch (reason) { setTestResult(`获取模型列表失败：${String(reason)}`); }
-        finally { setFetchingModels(false); }
-      }}>{fetchingModels ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />}获取模型列表</button></span><input list="profile-model-options" value={profile.model} onChange={(event) => update('model', event.target.value)} placeholder="例如 gpt-4o-mini / deepseek-v4.1" spellCheck={false} /></label>
+      <div className="form-grid two">
+        <label>模型<span className="model-fetch-row"><button type="button" className="tiny" disabled={fetchingModels || !profile.endpoint.trim()} onClick={async (event) => {
+          event.preventDefault(); event.stopPropagation();
+          setFetchingModels(true); setTestResult('正在获取模型列表…');
+          try { const names = await api.listProfileModels(profile.id, profile.endpoint, profile.kind, apiKey || undefined); setAvailableModels(names); setTestResult(`已获取 ${names.length} 个模型`); }
+          catch (reason) { setTestResult(`获取模型列表失败：${String(reason)}`); }
+          finally { setFetchingModels(false); }
+        }}>{fetchingModels ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />}获取模型列表</button></span><input list="profile-model-options" value={profile.model} onChange={(event) => update('model', event.target.value)} placeholder="例如 gpt-4o-mini / deepseek-v4.1" spellCheck={false} /></label>
+        <label>服务 API Key<span className="model-fetch-row"><span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '已保存 Key' : '未配置 Key'}</span><button type="button" className="tiny" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空保留原密钥' : '写入系统凭据库'} autoComplete="off" /></label>
+      </div>
       <datalist id="profile-model-options">{availableModels.map((name) => <option key={name} value={name} />)}</datalist>
-      <label>服务 API Key<span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '凭据库已保存 Key' : '凭据库还没有 Key'}</span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空则保留这个服务的密钥；改了会同步给同服务模型' : '只写入 Windows 凭据库'} autoComplete="off" /><button type="button" className="tiny key-visibility" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></label>
       <div className="form-grid two"><label>温度 <output>{profile.temperature.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={profile.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></label><label>最大输出 Token<input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></label></div>
-      <p className="security-note">密钥由 Windows 凭据库保管；SQLite 只存接口、模型名与采样参数。预设中的采样参数会在生成时覆盖这里的温度/输出上限。</p>
+      <p className="security-note">预设采样参数优先于模型默认参数。</p>
       <div className="diagnostic-card">
         <h4>生图与语音服务</h4>
-        <p>与 Kotlin 版一致：先在这里登记服务，一个服务保存一份 Key；插图页、朗读、图库只选服务，不再重复填地址和 Key。对话服务就是左侧的模型配置，表格/正文/审稿共用它的 Key。默认服务在「通用 → 默认模型」里选。</p>
         {imageServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
-          <div className="toolbar-row"><strong>{service.name || '图片服务'}</strong><span className={`key-state ${mediaKeyState[`image:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`image:${service.id}`] === undefined ? '' : mediaKeyState[`image:${service.id}`] ? '凭据库已保存 Key' : '未填 Key'}</span><button className="tiny" onClick={() => setImageServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
+          <div className="toolbar-row"><strong>{service.name || '图片服务'}</strong><span className={`key-state ${mediaKeyState[`image:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`image:${service.id}`] === undefined ? '' : mediaKeyState[`image:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setImageServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="nai-diffusion-4-5-full" spellCheck={false} /></label></div>
           <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<select value={service.size ?? '1024x1024'} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size: event.target.value } : item))}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label></div>
-          <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="只写入这个服务的凭据项" autoComplete="off" /></label></div>
-          <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存这个服务的 Key</button><span className="muted">插图页选这个服务即可复用。</span></div>
+          <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label></div>
+          <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><span className="muted">可在插图页选择该服务。</span></div>
         </div>)}
         <div className="key-import-row"><button className="secondary" onClick={() => setImageServices((items) => [...items, newMedia('image')])}><Plus size={15} />添加生图服务</button><button className="primary" onClick={async () => { await saveSetting('image_services', JSON.stringify(imageServices)); notify('生图服务列表已保存'); }}><Save size={15} />保存服务列表</button></div>
         {ttsServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
-          <div className="toolbar-row"><strong>{service.name || '语音服务'}</strong><span className={`key-state ${mediaKeyState[`tts:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`tts:${service.id}`] === undefined ? '' : mediaKeyState[`tts:${service.id}`] ? '凭据库已保存 Key' : '未填 Key'}</span><button className="tiny" onClick={() => setTtsServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
+          <div className="toolbar-row"><strong>{service.name || '语音服务'}</strong><span className={`key-state ${mediaKeyState[`tts:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`tts:${service.id}`] === undefined ? '' : mediaKeyState[`tts:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setTtsServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="gpt-4o-mini-tts" spellCheck={false} /></label></div>
           <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://api.openai.com/v1" spellCheck={false} /></label><label>厂商<select value={service.vendor ?? 'openai'} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, vendor: event.target.value } : item))}><option value="openai">OpenAI 兼容 /audio/speech</option><option value="gemini">Gemini</option><option value="minimax">MiniMax</option></select></label></div>
-          <div className="form-grid two"><label>音色<input value={service.voice ?? ''} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, voice: event.target.value } : item))} placeholder="alloy / Kore / female-shaonv" /></label><span className="muted">朗读按钮在每条角色回复下方；只用这个服务的 Key。</span></div>
-          <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="只写入这个服务的凭据项" autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button></div>
+          <div className="form-grid two"><label>音色<input value={service.voice ?? ''} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, voice: event.target.value } : item))} placeholder="alloy / Kore / female-shaonv" /></label><span className="muted">用于角色回复朗读，独立保存凭据。</span></div>
+          <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button></div>
         </div>)}
         <div className="key-import-row"><button className="secondary" onClick={() => setTtsServices((items) => [...items, newMedia('tts')])}><Plus size={15} />添加语音服务</button><button className="primary" onClick={async () => { await saveSetting('tts_services', JSON.stringify(ttsServices)); notify('语音服务列表已保存'); }}><Save size={15} />保存语音服务列表</button></div>
       </div>
@@ -383,7 +385,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
             if (typeof picked === 'string') { setKeyPath(picked); setKeyMessage(''); }
           }}><KeyRound size={15} />导入 Android Key 文件</button>
           {' '}
-          <span className="key-path">{keyPath ? keyPath.split(/[\\/]/).pop() : '选择 keys.enc；解密后写入 Windows 凭据库'}</span>
+          <span className="key-path">{keyPath ? keyPath.split(/[\\/]/).pop() : '选择 keys.enc；解密后写入系统凭据库'}</span>
         </div>
         {keyPath && <div className="key-import-row">
           <input type="password" value={keyPassword} onChange={(event) => setKeyPassword(event.target.value)} placeholder="导出 Key 文件时设置的密码" autoComplete="off" />
@@ -401,16 +403,14 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         </div>}
         {keyMessage && <p className="key-import-note">{keyMessage}</p>}
       </div>
-      <div className="api-export">
-        <p className="muted">API 配置、模型与 Key 的完整导入导出都在「设置 → 关于 → 全量备份」；这里不再重复提供只含 API 的分享包。</p>
-      </div>
       {testResult && <p className="test-banner">{testResult}</p>}
       <footer className="section-actions"><button disabled={testing || !profile.id} onClick={async () => { setTesting(true); setTestResult('正在连接…'); try { const answer = await api.testProfile(profile.id); setTestResult(`连通成功，模型回复：${answer || '(空)'}`); } catch (reason) { setTestResult(`连接失败：${String(reason)}`); } finally { setTesting(false); } }}>{testing ? <RefreshCw size={14} className="spin" /> : <Activity size={15} />}测试连接</button><button className="primary" disabled={saving} onClick={() => void save()}><Save size={16} />{saving ? '保存中…' : '保存配置'}</button></footer>
     </div>
-    </div> : <div className="settings-form media-kind-panel">
-      <p className="muted">先选服务类型，再填地址、模型和 Key。这里只登记{modelKind === 'image' ? '生图' : '语音'}服务。</p>
+    </div>
+    </div> : <div className="models-pane"><div className="settings-form media-kind-panel">
+      <div className="media-service-list">
       {mediaServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
-        <div className="toolbar-row"><strong>{service.name || (modelKind === 'image' ? '生图服务' : '语音服务')}</strong><span className={`key-state ${mediaKeyState[`${modelKind}:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`${modelKind}:${service.id}`] ? '凭据库已保存 Key' : '未填 Key'}</span><button className="tiny" onClick={() => setMediaServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
+        <div className="toolbar-row"><strong>{service.name || (modelKind === 'image' ? '生图服务' : '语音服务')}</strong><span className={`key-state ${mediaKeyState[`${modelKind}:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`${modelKind}:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setMediaServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
         <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => updateMedia(service.id, { name: event.target.value })} /></label><label>模型<input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder={modelKind === 'image' ? 'nai-diffusion-4-5-full' : 'gpt-4o-mini-tts'} spellCheck={false} /></label></div>
         <label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? 'https://image.novelai.net' : 'https://api.openai.com/v1'} spellCheck={false} /></label>
         {modelKind === 'image' && <div className="form-grid two"><label>尺寸<select value={service.size ?? '1024x1024'} onChange={(event) => updateMedia(service.id, { size: event.target.value })}><option>832x1216</option><option>1216x832</option><option>1024x1024</option></select></label><label>风格<input value={service.style ?? ''} onChange={(event) => updateMedia(service.id, { style: event.target.value })} placeholder="可留空" /></label></div>}
@@ -426,8 +426,9 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
           } catch (reason) { notify(`保存失败：${String(reason)}`); }
         }}><KeyRound size={15} />保存 Key</button></div>
       </div>)}
+      </div>
       <div className="key-import-row"><button className="secondary" onClick={() => setMediaServices((items) => [...items, newMedia(modelKind)])}><Plus size={15} />添加{modelKind === 'image' ? '生图' : '语音'}服务</button><button className="primary" onClick={async () => { await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices)); notify('服务列表已保存'); }}><Save size={16} />保存服务列表</button></div>
-    </div>}
+    </div></div>}
   </section>;
 }
 
@@ -447,16 +448,16 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
     setSampling({ ...sampling, [key]: value === '' ? null : Number(value) });
   };
   return <section className="settings-section preset-workspace">
-    <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入预设</button><span className="muted">预设决定提示词顺序、注入深度与采样；同名导入覆盖。</span></div>
+    <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入预设</button></div>
     <div className="preset-layout">
-      <aside className="preset-list">{presets.length === 0 && <div className="empty-state"><ScrollText size={28} /><p>还没有预设。导入 SillyTavern 对话补全预设 JSON。</p></div>}
+      <aside className="preset-list">{presets.length === 0 && <div className="empty-state"><ScrollText size={28} /><p>暂无预设，请导入 SillyTavern 对话补全预设 JSON。</p></div>}
         {presets.map((item) => <article key={item.name} className={item.name === presetName ? 'active' : ''}>
           <button className="preset-main" onClick={() => onChoose(item.name, true)}><span>{item.name}</span><small>{item.enabled}/{item.total} 条启用 · {new Date(item.updatedAt).toLocaleDateString()}</small></button>
           <div className="tiny-actions"><button onClick={() => onChoose(item.name, false)} aria-label="查看">查看</button><button onClick={() => onDelete(item.name)} aria-label="删除"><Trash2 size={13} /></button></div>
         </article>)}</aside>
       <div className="preset-editor">{preset ? <>
-        <header className="editor-head"><div><h3>{preset.name}</h3><p>{preset.prompts.length} 条，{preset.prompts.filter((item) => item.enabled).length} 条启用。点击条目名切换启用；上下按钮调整顺序。</p></div><div className="tiny-actions"><button onClick={() => setRawMode((value) => !value)}>{rawMode ? '结构化' : '原始 JSON'}</button><button onClick={() => onChoose(preset.name, true)}>设为当前</button></div></header>
-        {rawMode ? <div className="raw-preset"><p className="muted small">直接编辑 SillyTavern 预设原文；可改 regex_scripts、extensions、prompt_order 等尚未表单化的字段。保存后重新解析。</p><textarea className="code-editor raw" value={raw} onChange={(event) => setRaw(event.target.value)} spellCheck={false} /><footer className="section-actions"><button className="primary" onClick={() => { try { void onRaw(JSON.parse(raw)); } catch { window.alert('JSON 语法错误，未保存'); } }}><Save size={15} />保存原始预设</button></footer></div> : <>
+        <header className="editor-head"><div><h3>{preset.name}</h3><p>{preset.prompts.length} 条，{preset.prompts.filter((item) => item.enabled).length} 条启用。点击条目切换启用，上下按钮调整顺序。</p></div><div className="tiny-actions"><button onClick={() => setRawMode((value) => !value)}>{rawMode ? '结构化' : '原始 JSON'}</button><button onClick={() => onChoose(preset.name, true)}>设为当前</button></div></header>
+        {rawMode ? <div className="raw-preset"><p className="muted small">直接编辑 SillyTavern 预设 JSON 原文（支持 regex_scripts、extensions、prompt_order 等字段），保存后将重新解析。</p><textarea className="code-editor raw" value={raw} onChange={(event) => setRaw(event.target.value)} spellCheck={false} /><footer className="section-actions"><button className="primary" onClick={() => { try { void onRaw(JSON.parse(raw)); } catch { window.alert('JSON 语法错误，未保存'); } }}><Save size={15} />保存原始预设</button></footer></div> : <>
         <div className="prompt-list">{preset.prompts.map((item, index) => <article key={item.identifier} className={item.enabled ? 'enabled' : 'disabled'}>
           <label className="prompt-switch" aria-label={`启用 ${item.name || item.identifier}`}>
             <input type="checkbox" checked={item.enabled} onChange={() => onToggle(item.identifier, !item.enabled)} />
@@ -469,7 +470,7 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
           {([['temperature', '温度'], ['topP', 'Top P'], ['topK', 'Top K'], ['frequencyPenalty', '频率惩罚'], ['presencePenalty', '存在惩罚'], ['maxTokens', '最大输出']] as const).map(([key, label]) => <label key={key}>{label}<input type="number" step={key === 'topK' || key === 'maxTokens' ? 1 : 0.01} value={sampling[key] ?? ''} placeholder="跟随模型" onChange={(event) => updateSampling(key, event.target.value)} /></label>)}
         </div><footer className="section-actions"><button className="primary" onClick={() => onSampling(sampling)}><Save size={15} />保存采样</button></footer></div>}
         </>}
-      </> : <div className="empty-state"><ScrollText size={34} /><h3>选择一个预设</h3><p>左侧查看；设为当前后，生成会按它的 prompt_order 组装。</p></div>}</div>
+      </> : <div className="empty-state"><ScrollText size={34} /><h3>选择一个预设</h3><p>选择预设以查看或设为当前</p></div>}</div>
     </div>
   </section>;
 }
@@ -482,22 +483,22 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
 }) {
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
   const selectedActive = list.some((item) => item.name === selected && item.active);
-  return <section className="settings-section">
-    <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入表格模板</button>{chatId && <button onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}<span className="muted">模板来自 TavernDB JSON；桌面与 Android 共用 DDL / keyed / periodic 语义。</span></div>
+  return <section className="settings-section sheets-workspace">
+    <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入表格模板</button>{chatId && <button onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}</div>
     <div className="preset-layout">
       <aside className="preset-list">{list.length === 0 && <div className="empty-state"><Database size={30} /><p>导入表格模板后，生成会注入 DDL 与当前表数据，并解析 SQL 填表。</p></div>}
         {list.map((item) => <article key={item.name} className={item.name === selected ? 'active' : ''}><button className="preset-main" onClick={() => onChoose(item.name, true)}><span>{item.name}{item.active && <span className="pill">启用中</span>}</span><small>{summarizeEntry(item)}</small></button><div className="tiny-actions"><button onClick={() => onChoose(item.name, false)}>查看</button><button onClick={() => onDelete(item.name)}><Trash2 size={13} /></button></div></article>)}</aside>
-      <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={34} /><h3>还没有表格模板</h3><p>表格用于 MVU 状态、人物档案、物品与任务；缺 row_id 的 DDL 会被拒绝。</p></div> : <>
+      <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={34} /><h3>暂无表格模板</h3><p>用于 MVU 状态、人物档案、物品与任务；DDL 需包含 row_id 列。</p></div> : <>
         {detail.map((sheet) => {
           const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
           const light = sheetLightState(sheet, rows);
           return <article key={sheet.name} className="sheet-card">
-          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填这张表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
+          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
               title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}`} />
-            <span className="muted small">{light.light === 'off' ? '不可点亮' : '点击灯或文字切换'}</span>
+            <span className="muted small">{light.light === 'off' ? '不参与注入' : '点击状态灯切换'}</span>
           </div>
           <pre className="ddl-block">{sheet.ddl}</pre>
           {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
@@ -522,7 +523,7 @@ function TablePreview({ sheet, data, onLight }: {
   if (!columns.length) return null;
   const enabled = sheetLightState(sheet, data).light !== 'off';
   return <div className="data-table-wrap"><table className="data-table"><thead><tr><th className="table-light-cell">状态灯</th>{columns.map((column) => <th key={column.name}>{column.label}<small>{column.name}</small></th>)}</tr></thead><tbody>
-    {data.length === 0 ? <tr><td colSpan={columns.length + 1} className="empty-row">当前对话还没有数据</td></tr> : data.map((row, index) => {
+    {data.length === 0 ? <tr><td colSpan={columns.length + 1} className="empty-row">当前对话暂无数据</td></tr> : data.map((row, index) => {
       const light = enabled ? rowLight(sheet, row) : 'off';
       const next = toggleRowLight(sheet, data, index);
       return <tr key={index}><td className="table-light-cell"><StatusLight compact light={light}
@@ -681,40 +682,40 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
     setStyleName(name);
   };
 
-  const familyHint: Record<ImageFamily, string> = {
-    novelai: 'NovelAI：逗号分隔标签式提示词；导演规则只在 NAI 家族注入。',
-    sd: 'SD 系（WebUI / ComfyUI）：标签式提示词 + 负向提示词 + 步数 / CFG / 采样器。',
-    natural: 'OpenAI / Gemini 自然语言系：写完整句子，不使用标签权重语法。反面与负面提示词仍可保存，出图时按 Kotlin 规则不套标签模板。',
-  };
-
-  return <section className="settings-section two-column">
+  return <section className="settings-section two-column illustration-section">
     <div className="settings-form">
       <h3>图片后端</h3>
-      <p className="muted">{familyHint[family]}</p>
-      <label>图片后端<select value={backend} onChange={(event) => void selectBackend(event.target.value as ImageApi)}>
-        {IMAGE_APIS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select></label>
-      <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
-      <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
-      <label>尺寸<select value={slot.size} onChange={(event) => void updateSlot({ size: event.target.value })}>
-        {!sizeOptions.includes(slot.size) && slot.size ? <option value={slot.size}>{slot.size}</option> : null}
-        {sizeOptions.map((item) => <option key={item}>{item}</option>)}
-      </select></label>
+      <div className="form-grid two">
+        <label>图片后端<select value={backend} onChange={(event) => void selectBackend(event.target.value as ImageApi)}>
+          {IMAGE_APIS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>
+        <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
+      </div>
+      <div className="form-grid two">
+        <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
+        <label>尺寸<select value={slot.size} onChange={(event) => void updateSlot({ size: event.target.value })}>
+          {!sizeOptions.includes(slot.size) && slot.size ? <option value={slot.size}>{slot.size}</option> : null}
+          {sizeOptions.map((item) => <option key={item}>{item}</option>)}
+        </select></label>
+      </div>
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
-      {params.workflow && <label>工作流<textarea rows={6} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
-      {params.sampling && <label>采样步数<select value={String(slot.steps ?? 28)} onChange={(event) => void updateSlot({ steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>}
-      {params.sampling && <label>CFG 提示词相关性<select value={String(slot.cfg ?? 7)} onChange={(event) => void updateSlot({ cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>}
-      {params.sampling && <label>采样器<select value={slot.sampler ?? 'euler_ancestral'} onChange={(event) => void updateSlot({ sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>}
-      <p className="security-note">{params.needsKey ? '此后端需要 API Key，请到「设置 → 模型」的生图服务卡片填写。' : '此后端默认不需要 API Key；若本地服务加了鉴权，可在「设置 → 模型」填写。'}</p>
-      <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后可按关键词建议插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label>正面提示词<textarea rows={3} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
-      <label>反面提示词<textarea rows={3} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
-      <label>负面提示词<textarea rows={3} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
+      {params.workflow && <label>工作流<textarea rows={3} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
+      {params.sampling && <div className="form-grid three">
+        <label>采样步数<select value={String(slot.steps ?? 28)} onChange={(event) => void updateSlot({ steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>
+        <label>CFG<select value={String(slot.cfg ?? 7)} onChange={(event) => void updateSlot({ cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>
+        <label>采样器<select value={slot.sampler ?? 'euler_ancestral'} onChange={(event) => void updateSlot({ sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>
+      </div>}
+      <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后按关键词建议插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <div className="form-grid two">
+        <label>正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
+        <label>反面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
+      </div>
+      <label>负面提示词<textarea rows={2} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
     </div>
     <div className="settings-form">
       <h3>风格预设</h3>
-      <div className="doc-list">
-        {matches.length === 0 && <p className="muted">还没有可套用的风格。</p>}
+      <div className="doc-list style-preset-list">
+        {matches.length === 0 && <p className="muted">暂无可用风格预设。</p>}
         {matches.map((match) => (
           <article key={`${match.preset.family ?? 'any'}:${match.preset.name}`}>
             <span>{match.preset.name}{match.preset.family ? ` · ${match.preset.family}` : (KOTLIN_IMAGE_STYLES.some((item) => item.name === match.preset.name) ? ' · 内置' : '')}{match.preset.name === activePreset ? ' · 当前' : ''}</span>
@@ -761,17 +762,15 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
     try {
       await api.saveWritingSkills(nextCustom, nextEnabled);
       setEnabled(nextEnabled);
-      setMessage('已保存。内置 Skill 只读，但可以按阶段开关。');
+      setMessage('已保存。内置 Skill 为只读，支持按阶段启用或停用。');
     } catch (reason) { setMessage(`保存失败：${String(reason)}`); }
     finally { setBusy(false); }
   };
   const stageSkills = catalog.filter((item) => (item.stage || 'write') === stage);
-  return <section className="settings-section two-column">
+  return <section className="settings-section two-column writing-section">
     <div className="settings-form">
       <h3>阶段 Skill</h3>
-      <p className="muted">与 Kotlin 版一致：正文、评审、构思、填表、插图各一组；内置项只读，开关决定本轮是否注入。</p>
       <div className="stage-tabs">{stageOrder.map((id) => <button key={id} className={stage === id ? 'active' : ''} onClick={() => setStage(id)}>{stageLabels[id]}<small>{catalog.filter((item) => (item.stage || 'write') === id).length}</small></button>)}</div>
-      <p className="muted">当前阶段 {stageSkills.length} 条；内置项只读，勾选即在本阶段注入。</p>
       <div className="doc-list skill-list">{stageSkills.map((item) => <label key={`${item.stage}:${item.name}`} className="check-row skill-row"><input type="checkbox" checked={enabled.includes(item.name)} onChange={(event) => {
         const next = event.target.checked ? [...enabled, item.name] : enabled.filter((value) => value !== item.name);
         void save(catalog.filter((entry) => !entry.builtin), [...new Set(next)]);
@@ -781,13 +780,15 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
     <div className="settings-form">
       <h3>添加自定义 Skill</h3>
       <div className="form-grid two"><label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：雨夜描写" /></label><label>阶段<select value={stage} onChange={(event) => setStage(event.target.value)}>{stageOrder.map((id) => <option key={id} value={id}>{stageLabels[id]}</option>)}</select></label></div>
-      <label>说明<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="什么时候用这一条" /></label>
-      <label>正文<textarea className="code-input" rows={7} value={body} onChange={(event) => setBody(event.target.value)} placeholder="写成给模型的指令，一条一行。" /></label>
+      <label>说明<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="适用场景" /></label>
+      <label>正文<textarea className="code-input" rows={3} value={body} onChange={(event) => setBody(event.target.value)} placeholder="每行一条指令" /></label>
       <button className="primary" disabled={busy || !name.trim() || !body.trim()} onClick={() => void save([...catalog.filter((item) => !item.builtin && item.name !== name.trim()), { name: name.trim(), description: description.trim(), body: body.trim(), builtin: false, stage }], enabled)}><Plus size={15} />保存到本阶段</button>
       <h3>文风与阅读</h3>
-      <label>默认文风提示<textarea rows={4} value={settings.writing_style ?? ''} onChange={(event) => void saveSetting('writing_style', event.target.value || null)} placeholder="例如：冷静克制、长句、环境描写优先" /></label>
-      <label>每轮楼层上限<input type="number" min="1" max="20" value={settings.writing_floor_limit ?? '4'} onChange={(event) => void saveSetting('writing_floor_limit', event.target.value)} /></label>
-      <label className="switch-row"><span><strong>启用审稿</strong><small>工作台生成后可再做一次问题清单</small></span><input type="checkbox" checked={settings.writing_review === 'true'} onChange={(event) => void saveSetting('writing_review', event.target.checked ? 'true' : 'false')} /></label>
+      <label>默认文风提示<textarea rows={2} value={settings.writing_style ?? ''} onChange={(event) => void saveSetting('writing_style', event.target.value || null)} placeholder="例如：冷静克制、长句、环境描写优先" /></label>
+      <div className="form-grid two">
+        <label>每轮楼层上限<input type="number" min="1" max="20" value={settings.writing_floor_limit ?? '4'} onChange={(event) => void saveSetting('writing_floor_limit', event.target.value)} /></label>
+        <label className="switch-row"><span><strong>启用审稿</strong><small>生成后复核</small></span><input type="checkbox" checked={settings.writing_review === 'true'} onChange={(event) => void saveSetting('writing_review', event.target.checked ? 'true' : 'false')} /></label>
+      </div>
     </div>
   </section>;
 }
@@ -845,7 +846,7 @@ gorp.on('prompt', function (turn) {
     const payload = existing == null ? { source } : { source, enabled: existing };
     try {
       await onSavePlugin(name || manifest.id, payload);
-      setResult('已保存，下一轮正文生成会真实运行 prompt/reply 钩子。');
+      setResult('已保存，将在下一轮正文生成时执行 prompt/reply 钩子。');
     } catch (reason) { setResult(String(reason)); }
   };
   const toggleEnabled = async (item: DocumentSummary, next: boolean) => {
@@ -862,33 +863,31 @@ gorp.on('prompt', function (turn) {
       setResult(JSON.stringify(out, null, 2));
     } catch (reason) { setResult(String(reason)); }
   };
-  return <section className="settings-section two-column">
+  return <section className="settings-section two-column plugins-section">
     <div className="settings-form">
       <h3>内置插件</h3>
-      <label className="switch-row"><span><strong>剧本</strong><small>按进度把剧本片段交给构思和正文</small></span><input type="checkbox" checked={settings.plugin_script !== 'false'} onChange={(event) => void saveSetting('plugin_script', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>插图</strong><small>落楼后按分镜或正文出图块生成插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>骰子工具 · 进入模型工具循环</strong><small>允许模型在生成过程中调用 roll_dice；关闭后骰子面板的手动检定/对抗仍可用，但模型不能自掷。</small></span><input type="checkbox" checked={settings.plugin_dice === 'true'} onChange={(event) => void saveSetting('plugin_dice', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>记录表工具 · 进入模型工具循环</strong><small>允许模型查询并填写 TavernDB 表；关闭后到期填表阶段不执行模型填表。</small></span><input type="checkbox" checked={settings.plugin_sheets === 'true'} onChange={(event) => void saveSetting('plugin_sheets', event.target.checked ? 'true' : 'false')} /></label>
-      <p className="muted">联网检索（web_search / fetch_url）由下方「联网搜索」内置插件开关控制：启用后才把联网工具交给模型；地址、Key 与查询参数在该插件展开的配置里填写。</p>
-      <p className="security-note">外部 JS 插件在隐藏沙箱里运行：prompt 钩子在正文生成前注入备注，reply 钩子在落楼后运行；联网和模型请求只有清单声明权限才会执行。</p>
+      <label className="switch-row"><span><strong>剧本</strong><small>按进度注入剧本片段</small></span><input type="checkbox" checked={settings.plugin_script !== 'false'} onChange={(event) => void saveSetting('plugin_script', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>插图</strong><small>按分镜或出图块生成插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>骰子工具</strong><small>允许模型调用 roll_dice</small></span><input type="checkbox" checked={settings.plugin_dice === 'true'} onChange={(event) => void saveSetting('plugin_dice', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>记录表工具</strong><small>允许模型查询与填写 TavernDB 表</small></span><input type="checkbox" checked={settings.plugin_sheets === 'true'} onChange={(event) => void saveSetting('plugin_sheets', event.target.checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
       <h3>插件列表</h3>
-      <div className="doc-list">{plugins.map((item) => {
+      <div className="doc-list plugin-list">{plugins.map((item) => {
         const state = enabledMap[item.id];
         return <Fragment key={item.id}>
           <article className={name === item.id ? 'active' : ''}>
             <label className="check-row" style={{ flex: 1, gap: 8 }}>
               <input type="checkbox" checked={state === true} onChange={(event) => void toggleEnabled(item, event.target.checked)} />
-              <span><button className="link" onClick={() => void load(item.id)}>{item.name}</button><small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '启用状态待后端回传 enabled 字段' : state ? '已启用 · 参与钩子与工具循环' : '已禁用 · 不参与生成'}</small></span>
+              <span><button className="link" onClick={() => void load(item.id)}>{item.name}</button><small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small></span>
             </label>
             <button onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
           </article>
           {item.id === WEB_SEARCH_PLUGIN_ID && <WebSearchPluginConfig enabled={state} notify={notify} />}
         </Fragment>;
       })}</div>
-      <label>插件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="保存时用；默认取清单 id" /></label>
-      <label>插件源码<textarea className="code-input" rows={16} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false} /></label>
+      <label>插件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="默认取清单 id" /></label>
+      <label>插件源码<textarea className="code-input" rows={7} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false} /></label>
       <p className="muted">清单：{manifest.name || '未识别'} · id={manifest.id || '缺失'} · 权限={manifest.permissions?.join('、') || '无'} · 钩子={manifest.hooks?.join('、') || '无'}</p>
       <div className="button-row"><button className="primary" onClick={() => void save()}><Save size={15} />保存插件</button><button className="secondary" onClick={() => void run()}><Activity size={15} />运行一次</button></div>
       {result && <pre className="code-output">{result}</pre>}
@@ -974,12 +973,11 @@ function UserPanel({ settings, saveSetting }: { settings: Record<string, string>
     <div className="settings-form">
       <h3>玩家身份</h3>
       <label>显示名称<input value={name} onChange={(event) => setName(event.target.value)} /></label>
-      <p className="muted">用于 {'{{user}}'}、<code>&lt;user&gt;</code> 和预设里的 persona marker。每个角色卡可以再单独覆盖。</p>
       <button className="primary" onClick={() => void saveSetting('user_name', name || '你')}><Save size={15} />保存名称</button>
     </div>
     <div className="settings-form">
       <h3>玩家人设</h3>
-      <label>Persona<textarea rows={16} value={persona} onChange={(event) => setPersona(event.target.value)} placeholder="外貌、身份、能力、说话方式；这里的设定会进入 system/persona marker。" /></label>
+      <label>Persona<textarea rows={12} value={persona} onChange={(event) => setPersona(event.target.value)} placeholder="外貌、身份、能力、说话方式" /></label>
       <button className="primary" onClick={() => void saveSetting('persona', persona || null)}><Save size={15} />保存人设</button>
     </div>
   </section>;
@@ -994,24 +992,22 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
   return <section className="settings-section two-column">
     <div className="settings-form">
       <h3>默认模型</h3>
-      <p className="muted">与 Kotlin 版一致：没有单独指定模型的地方都用这里的默认项；模型、地址和 Key 仍在「模型」页登记。</p>
       <label>默认对话模型<select value={profileId} onChange={(event) => { onProfileChange(event.target.value); void saveSetting('default_profile_id', event.target.value || null); }}><option value="">未配置</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.serviceName ? `${item.serviceName} · ` : ''}{item.model || item.name}</option>)}</select></label>
       {imageServices.length > 0 && <label>默认生图服务<select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}>{imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>}
       {ttsServices.length > 0 && <label>默认语音服务<select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} onChange={(event) => void saveSetting('tts_service_id', event.target.value || null)}>{ttsServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>}
       <h3>阅读习惯</h3>
       <label>主题<select value={settings.theme ?? 'dark'} onChange={(event) => { const mode = event.target.value as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }}><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
       <div className="form-grid two"><label>正文字号<input type="number" min="12" max="24" value={settings.reading_font_size ?? '16'} onChange={(event) => void saveSetting('reading_font_size', event.target.value)} /></label><label>行高<input type="number" min="1.2" max="2.4" step="0.1" value={settings.reading_line_height ?? '1.75'} onChange={(event) => void saveSetting('reading_line_height', event.target.value)} /></label></div>
-      <label className="switch-row"><span><strong>流式输出</strong><small>关闭后仍会等待完整回复</small></span><input type="checkbox" checked={settings.streaming !== 'false'} onChange={(event) => void saveSetting('streaming', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>阅读旧楼层时不会被新事件打断</small></span><input type="checkbox" checked={settings.auto_scroll !== 'false'} onChange={(event) => void saveSetting('auto_scroll', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><input type="checkbox" checked={settings.streaming !== 'false'} onChange={(event) => void saveSetting('streaming', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><input type="checkbox" checked={settings.auto_scroll !== 'false'} onChange={(event) => void saveSetting('auto_scroll', event.target.checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
       <h3>状态与记忆</h3>
       <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><input type="checkbox" checked={settings.mvu_enabled !== 'false'} onChange={(event) => void saveSetting('mvu_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>长期记忆</strong><small>把纪要注入后续请求</small></span><input type="checkbox" checked={settings.memory_enabled !== 'false'} onChange={(event) => void saveSetting('memory_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><input type="checkbox" checked={settings.memory_enabled !== 'false'} onChange={(event) => void saveSetting('memory_enabled', event.target.checked ? 'true' : 'false')} /></label>
       <label>自动纪要间隔（楼）<input type="number" min="0" max="200" value={settings.memory_every ?? '8'} onChange={(event) => void saveSetting('memory_every', event.target.value)} /></label>
       <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><input type="checkbox" checked={settings.table_enabled !== 'false'} onChange={(event) => void saveSetting('table_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <div className="diagnostic-card"><h4>备份与恢复</h4><p>全量 .zip 备份、恢复与更新检查已统一收进「设置 → 关于」，一个文件可在 Windows 与 Android 之间双向恢复。</p></div>
-      <div className="diagnostic-card"><h4>运行检查</h4><p>桌面数据目录：<code>%APPDATA%\dev.gorp.desktop</code></p><p>核心版本：Rust / SQLite WAL / Windows 凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
+      <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
   </section>;
 }
@@ -1034,8 +1030,8 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   const restoreBackup = async () => {
     const path = await pickFile({ multiple: false, filters: [{ name: 'GoRP 全量备份（Windows / Android 通用）', extensions: ['zip', 'gorpbackup'] }] });
     if (!path) return;
-    if (!window.confirm('恢复全量备份会覆盖当前角色卡、对话、插图、预设、表格、记忆、API 配置与 Key。Windows / Android 导出的同一个 .zip 都可直接恢复。建议先导出一份当前备份。继续？')) return;
-    try { await api.restoreBackup(path, backupPassword || undefined); notify('恢复完成（旧数据已保留在 rollback 快照目录中），正在重新载入界面…'); setTimeout(() => window.location.reload(), 900); }
+    if (!window.confirm('恢复全量备份将覆盖当前角色卡、对话、插图、预设、表格、记忆、API 配置与凭据。支持恢复 Windows / Android 导出的 .zip 备份包，建议先导出当前备份。是否继续？')) return;
+    try { await api.restoreBackup(path, backupPassword || undefined); notify('恢复完成（旧数据已备份至 rollback 目录），正在重新载入…'); setTimeout(() => window.location.reload(), 900); }
     catch (reason) { notify(`恢复失败：${String(reason)}`); }
   };
   const checkUpdate = async () => {
@@ -1050,13 +1046,14 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
     } catch (reason) { setMessage(`检查更新失败：${String(reason)}。可手动打开 GitHub 发布页。`); }
     finally { setChecking(false); }
   };
-  return <section className="settings-section about-section">
-    <div className="about-hero"><h2>GoRP</h2><p>桌面 Windows 版 · 与 Android Kotlin 版共享数据契约</p><p className="about-version">当前版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
+  return <section className="settings-section two-column about-section">
     <div className="settings-form">
-      <div className="diagnostic-card"><h4>更新检查</h4><p>从 GitHub 发布页读取最新版本；不会自动下载或安装。</p><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/GoRP/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
-      <div className="diagnostic-card"><h4>全量备份与恢复</h4><p>一个 .zip 同时包含角色卡、对话、插图、预设、表格、记忆、插件 / Skill 文件、API 配置与 Key；Windows 与 Android 原版可互相恢复。</p><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位；导出必填，恢复带 keys.enc 的包时也要填" autoComplete="off" /></label><p className="security-note">恢复会整库替换，不是追加合并。Key 使用与 Android 版相同的 GRPKEY1 / PBKDF2 / AES-GCM 容器。</p></div>
-      <div className="diagnostic-card"><h4>运行信息</h4><p>桌面数据目录：<code>%APPDATA%\dev.gorp.desktop</code></p><p>核心：Rust / SQLite WAL / Windows 凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
+      <div className="about-hero"><h2>GoRP</h2><p className="about-version">版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
+      <div className="diagnostic-card"><h4>更新检查</h4><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/GoRP/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
+      <div className="diagnostic-card"><h4>全量备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
+      <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
+    <ExportPanel notify={notify} />
   </section>;
 }
 
@@ -1104,15 +1101,14 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
   const totalGrouped = groups.reduce((sum, group) => sum + group.illustrations.length, 0);
   return <section className="settings-section gallery-section">
     <div className="gallery-config">
-      <p className="muted">图片服务地址、模型、尺寸、风格和 API Key 统一在「设置 → 模型」维护；这里只选服务并写画面内容。</p>
       <label>图片服务<select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}><option value="">使用模型页默认服务</option>{imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>
       <p className="security-note">当前服务：<code>{selectedImage ? `${selectedImage.name} · ${selectedImage.model}` : '未登记'}</code>；风格：<code>{selectedImage?.style || '未设置'}</code>；尺寸：<code>{selectedImage?.size || '默认'}</code>。</p>
       <div className="gallery-composer"><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面主体、场景、构图与光线。" /><button className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>{busy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{busy ? '生成中…' : '生成并入库'}</button></div>
     </div>
     <h3 style={{ margin: '18px 0 0' }}>独立生成图（{items.length}）</h3>
-    {items.length === 0 ? <p className="muted">还没有独立生成图；在上方写画面内容并生成，或从对话里配图。</p> : <div className="gallery-grid">{items.map((item) => <GalleryCard key={item.id} item={item} onDelete={async () => { await api.deleteImage(item.id); await reloadIndependent(); }} />)}</div>}
+    {items.length === 0 ? <p className="muted">暂无独立生成图</p> : <div className="gallery-grid">{items.map((item) => <GalleryCard key={item.id} item={item} onDelete={async () => { await api.deleteImage(item.id); await reloadIndependent(); }} />)}</div>}
     <h3 style={{ margin: '18px 0 0' }}>对话插图（{totalGrouped}）</h3>
-    {groups.length === 0 ? <div className="empty-state"><GalleryVerticalEnd size={36} /><h3>还没有任何插图</h3><p>各对话楼层下生成的插图会按对话聚合在这里；点击缩略图可看大图，也可以删除。</p></div> : groups.map((group) => (
+    {groups.length === 0 ? <div className="empty-state"><GalleryVerticalEnd size={36} /><h3>暂无对话插图</h3></div> : groups.map((group) => (
       <div key={group.chatId} className="diagnostic-card">
         <header style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline' }}>
           <strong>{group.chatTitle || '未命名对话'}</strong>
@@ -1167,8 +1163,8 @@ function UsagePanel({ notify }: { notify: (message: string) => void }) {
   useEffect(() => { void load(); }, [load]);
   const totals = summary?.totals;
   return <section className="settings-section">
-    <div className="toolbar-row"><button onClick={() => void load()}>{loading ? <RefreshCw size={15} className="spin" /> : <RefreshCw size={15} />}刷新</button><span className="muted">全部对话的模型调用记录；按阶段汇总 token、耗时与工具调用次数。</span></div>
-    {!summary || summary.rounds.length === 0 ? <div className="empty-state"><Activity size={34} /><h3>暂无用量记录</h3><p>暂无用量记录（未发生模型调用）。发送一轮消息后，这里会显示各阶段的 token、耗时与首字延迟。</p></div> : <>
+    <div className="toolbar-row"><button onClick={() => void load()}>{loading ? <RefreshCw size={15} className="spin" /> : <RefreshCw size={15} />}刷新</button></div>
+    {!summary || summary.rounds.length === 0 ? <div className="empty-state"><Activity size={34} /><h3>暂无用量记录</h3><p>暂无模型调用记录</p></div> : <>
       <dl className="run-details">
         <div><dt>调用次数</dt><dd>{totals?.calls ?? 0}</dd></div>
         <div><dt>输入 tokens</dt><dd>{totals?.inputTokens ?? 0}</dd></div>

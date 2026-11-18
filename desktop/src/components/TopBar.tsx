@@ -70,14 +70,14 @@ export function TopBar(props: Props) {
           <span>{currentProfile?.name ?? '选择模型'}</span><ChevronDown size={14} />
         </button>
         {modelOpen && <section className="model-popover topbar-popover">
-          <header><strong>选择生成模型</strong><small>正文、填表、审稿共用这份配置</small></header>
+          <header><strong>选择生成模型</strong><small>正文、填表与审稿共用当前模型配置</small></header>
           <input className="model-search" autoFocus value={modelQuery} placeholder="搜索模型或服务" onChange={(event) => setModelQuery(event.target.value)} />
           <div className="model-options">
             {filteredProfiles.map((profile) => <button key={profile.id} className={`model-option ${profile.id === props.profileId ? 'selected' : ''}`} onClick={() => { props.onProfileChange(profile.id); setModelOpen(false); }}>
               <span><strong>{profile.name}</strong><small>{profile.serviceName || '未分组服务'} · {profile.model}</small></span>
               {profile.id === props.profileId && <Check size={15} />}
             </button>)}
-            {filteredProfiles.length === 0 && <p className="model-empty">没有匹配的模型，去设置里添加。</p>}
+            {filteredProfiles.length === 0 && <p className="model-empty">无匹配模型，请在设置中心添加。</p>}
           </div>
           <footer><button className="secondary" onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={13} />管理模型与 Key</button></footer>
         </section>}
@@ -85,7 +85,7 @@ export function TopBar(props: Props) {
       <div className="reading-anchor" ref={readingRef}>
         <button className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" aria-label="阅读排版" onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
         {readingOpen && <section className="reading-popover topbar-popover">
-          <header><div><strong>阅读排版</strong><small>调整会立即应用，并写回通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
+          <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <label className="reading-slider"><span>正文字号<em>{props.reading.fontSize}px</em></span><input type="range" min={12} max={24} step={1} value={props.reading.fontSize} onChange={(event) => props.onReadingChange({ ...props.reading, fontSize: Number(event.target.value) })} /></label>
           <label className="reading-slider"><span>行高<em>{props.reading.lineHeight.toFixed(1)}</em></span><input type="range" min={1.2} max={2.4} step={0.1} value={props.reading.lineHeight} onChange={(event) => props.onReadingChange({ ...props.reading, lineHeight: Number(event.target.value) })} /></label>
           <p className="reading-preview" style={{ fontSize: `${props.reading.fontSize}px`, lineHeight: props.reading.lineHeight }}>她把传单翻了个面，纸背面用铅笔画着草稿：一张桌子，四把椅子，桌上摆着笔和纸。</p>

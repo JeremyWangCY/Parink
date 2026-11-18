@@ -110,7 +110,7 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSe
     anchor.click();
   };
   const remove = async () => {
-    if (!window.confirm('删除这张插图？删除后不能从本地恢复。')) return;
+    if (!window.confirm('删除当前插图？删除后无法从本地恢复。')) return;
     setDeleting(true);
     try { await onDelete(current.id); } finally { setDeleting(false); }
   };
@@ -160,8 +160,8 @@ function IllustrationDrawer({ open, chatId, records, onClose }: {
   const src = current ? images[current.id] : '';
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <aside className="illustration-drawer" aria-label="插图库">
-      <header><div><span className="eyebrow">ILLUSTRATION DRAWER</span><h2>本对话插图库</h2><p>{ordered.length} 张 · 点缩略图预览</p></div><button className="icon-button" title="关闭插图库" onClick={onClose}><X size={17} /></button></header>
-      {current ? <div className="drawer-preview">{src ? <img src={src} alt={current.prompt.slice(0, 80)} /> : <span className="drawer-loading"><LoaderCircle size={18} className="spin" />正在读取插图</span>}</div> : <div className="drawer-empty"><Images size={28} /><strong>还没有插图</strong><span>在楼层操作里点“配图”，或打开插图插件后再生成。</span></div>}
+      <header><div><h2>本对话插图库</h2><p>{ordered.length} 张</p></div><button className="icon-button" title="关闭插图库" onClick={onClose}><X size={17} /></button></header>
+      {current ? <div className="drawer-preview">{src ? <img src={src} alt={current.prompt.slice(0, 80)} /> : <span className="drawer-loading"><LoaderCircle size={18} className="spin" />正在读取插图</span>}</div> : <div className="drawer-empty"><Images size={28} /><strong>暂无插图</strong><span>可在楼层操作点击「配图」，或启用插图插件自动生成。</span></div>}
       {current && <dl className="drawer-specs">
         <dt>楼层</dt><dd>{current.floor ?? current.messageId ?? '未记录'}</dd>
         <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
@@ -330,8 +330,8 @@ export function ChatView(props: Props) {
           </div>
         </article>;
       })}
-      {streamingNew && <article className="message assistant streaming"><div className="message-meta"><span className={`role-dot assistant`} /><strong>{props.card.name}</strong><span>正在写入</span></div><MessageContent card={props.card} message={{ id: -1, chatId: props.chat.id, seq: (props.messages.at(-1)?.seq ?? -1) + 1, role: 'assistant', content: props.generation!.text, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 }} maxSeq={(props.messages.at(-1)?.seq ?? 0) + 1} content={props.generation!.text} streaming /></article>}
-      {props.busy && !props.generation?.text && <div className="thinking"><LoaderCircle size={16} className="spin" />正在连接模型并装配完整历史…</div>}
+      {streamingNew && <article className="message assistant streaming"><div className="message-meta"><span className={`role-dot assistant`} /><strong>{props.card.name}</strong><span>生成中</span></div><MessageContent card={props.card} message={{ id: -1, chatId: props.chat.id, seq: (props.messages.at(-1)?.seq ?? -1) + 1, role: 'assistant', content: props.generation!.text, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 }} maxSeq={(props.messages.at(-1)?.seq ?? 0) + 1} content={props.generation!.text} streaming /></article>}
+      {props.busy && !props.generation?.text && <div className="thinking"><LoaderCircle size={16} className="spin" />正在生成回复…</div>}
     </div>
     <div className="composer-wrap">
       {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
