@@ -1542,7 +1542,9 @@ pub async fn generate(
     let write_profile = resolve_stage_profile(&store, &request.profile_id, "write", &settings)?;
     let mut config = config_for_profile(&write_profile);
     let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
-    crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt).await?;
+    // setvar 回写：全局变量在 render_prompt 里落库，楼层变量并进这一楼的 variables。
+    let floor_vars =
+        crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, true).await?;
     apply_sampling(&mut config, &prompt.sampling);
     if let Some(temperature) = settings.temperature {
         config.temperature = temperature;
@@ -1719,6 +1721,7 @@ pub async fn generate(
                 text,
                 request.replace_message_id,
                 &feature,
+                floor_vars.as_ref(),
             )?;
             if let Some(outcome) = reviewed {
                 let record = crate::extras::ReviewRecord {
@@ -1815,6 +1818,7 @@ pub async fn generate(
                 partial,
                 request.replace_message_id,
                 &feature,
+                floor_vars.as_ref(),
             )?;
             emit(
                 &app,
@@ -2430,9 +2434,24 @@ fn finish_turn(
     raw: String,
     replace: Option<i64>,
     feature: &FeatureContext,
+    floor_vars: Option<&Value>,
 ) -> Result<Message, String> {
     let mut stat = feature.stat.clone();
     let mut variables = feature.variables.clone();
+    // 本轮模板 setvar 的产物（local / message）并进楼层变量，和 Kotlin FloorVariables 一致。
+    if let Some(floor) = floor_vars {
+        let mut root = variables
+            .as_ref()
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for key in ["local", "message"] {
+            if let Some(value) = floor.get(key) {
+                root.insert(key.into(), value.clone());
+            }
+        }
+        variables = Some(Value::Object(root));
+    }
     if let Some(ops) = mvu::inline_operations(&raw) {
         if let Some(current) = stat.as_ref() {
             let applied = mvu::apply(current, &ops);
@@ -2499,6 +2518,39 @@ fn finish_turn(
     Ok(message)
 }
 
+/// 楼层显示渲染：对可见楼层跑 `runType = "render"` 的同一套 EJS（Kotlin `MessageRenderer`
+/// 语义，最近 20 楼、变量只读、`[RENDER:BEFORE/AFTER]` 钩子）。没有 `<%` 也没有渲染钩子的
+/// 楼层不出现在返回里，前端沿用正则后的正文。
+#[tauri::command]
+pub async fn render_floors(
+    chat_id: String,
+    message_ids: Vec<i64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<std::collections::HashMap<i64, String>, String> {
+    let chat = state
+        .store
+        .get_chat(&chat_id)
+        .map_err(stringify)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let card = state.store.read_card(&chat.card_id).map_err(stringify)?;
+    let history = state.store.all_messages(&chat_id).map_err(stringify)?;
+    let mut rendered = std::collections::HashMap::new();
+    for id in message_ids {
+        let Some(index) = history.iter().position(|message| message.id == id) else {
+            continue;
+        };
+        match crate::ejs::render_display(&app, &state, &card, &history, index).await {
+            Ok(Some(text)) => {
+                rendered.insert(id, text);
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("floor render skipped: {error}"),
+        }
+    }
+    Ok(rendered)
+}
+
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptPreview {
@@ -2536,7 +2588,8 @@ pub async fn preview_prompt(
             .collect(),
     };
     let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
-    crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt).await?;
+    // 预览只渲染不落盘：setvar 的产物在这里丢弃。
+    crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, false).await?;
     let tokens = prompt
         .messages
         .iter()

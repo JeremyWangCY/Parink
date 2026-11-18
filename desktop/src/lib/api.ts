@@ -58,6 +58,7 @@ export const api = {
   saveProfile: (profile: ModelProfile, apiKey?: string) => invoke<ModelProfile>('save_profile', { request: { profile, apiKey } }),
   deleteProfile: (id: string) => invoke<boolean>('delete_profile', { id }),
   previewPrompt: (chatId: string) => invoke<PromptPreview>('preview_prompt', { chatId }),
+  renderFloors: (chatId: string, messageIds: number[]) => invoke<Record<string, string>>('render_floors', { chatId, messageIds }),
 
   workbenchProfile: (cardId: string) => invoke<CardProfile>('workbench_profile', { cardId }),
   workbenchInventory: (cardId: string) => invoke<Inventory>('workbench_inventory', { cardId }),

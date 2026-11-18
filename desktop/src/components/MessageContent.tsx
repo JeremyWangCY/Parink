@@ -9,6 +9,8 @@ interface Props {
   message: Message;
   maxSeq: number;
   content: string;
+  /** 后端 EJS 显示渲染后的正文；没有模板/渲染钩子的楼层不传。 */
+  rendered?: string;
   streaming?: boolean;
 }
 
@@ -27,7 +29,7 @@ const allowedStyles = new Set([
   'grid-template-columns', 'gap', 'justify-content', 'align-items', 'opacity',
 ]);
 
-export function MessageContent({ card, message, maxSeq, content, streaming }: Props) {
+export function MessageContent({ card, message, maxSeq, content, rendered, streaming }: Props) {
   const depth = Math.max(0, maxSeq - message.seq);
   const tags = useMemo(() => parseReplyTags(content), [content]);
   const [recapOpen, setRecapOpen] = useState(false);
@@ -38,29 +40,29 @@ export function MessageContent({ card, message, maxSeq, content, streaming }: Pr
 
   return <div className="message-tags">
     {tags.status && <div className="reply-status">{tags.status}</div>}
-    {tags.content.trim() && <BodyBlock card={card} message={message} depth={depth} text={tags.content} />}
+    {tags.content.trim() && <BodyBlock card={card} message={message} depth={depth} text={tags.content} rendered={rendered} />}
     {tags.recap && <FoldBlock label="前情提要" open={recapOpen} onToggle={() => setRecapOpen((value) => !value)} text={tags.recap} />}
     {tags.plan && <FoldBlock label="构思" open={planOpen} onToggle={() => setPlanOpen((value) => !value)} text={tags.plan} />}
     {tags.think && <FoldBlock label="思考" open={thinkOpen} onToggle={() => setThinkOpen((value) => !value)} text={tags.think} />}
   </div>;
 }
 
-function BodyBlock({ card, message, depth, text }: { card: CharacterCard | null; message: Message; depth: number; text: string }) {
-  const rendered = useMemo(
-    () => displayText(card, text, message.role === 'user' ? 1 : 2, depth),
-    [card, text, depth, message.role],
+function BodyBlock({ card, message, depth, text, rendered }: { card: CharacterCard | null; message: Message; depth: number; text: string; rendered?: string }) {
+  const renderedText = useMemo(
+    () => displayText(card, rendered ?? text, message.role === 'user' ? 1 : 2, depth),
+    [card, text, rendered, depth, message.role],
   );
   const [expanded, setExpanded] = useState(false);
-  if (fullDocument.test(rendered)) {
+  if (fullDocument.test(renderedText)) {
     return <div className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
-      <iframe title={`第 ${message.seq} 楼 HTML 面板`} sandbox="" srcDoc={rendered} referrerPolicy="no-referrer" />
+      <iframe title={`第 ${message.seq} 楼 HTML 面板`} sandbox="" srcDoc={renderedText} referrerPolicy="no-referrer" />
       <button className="panel-expand" onClick={() => setExpanded((value) => !value)}>{expanded ? '收起面板' : '展开面板'}</button>
     </div>;
   }
-  if (hasHtml.test(rendered)) {
-    return <div className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(rendered) }} />;
+  if (hasHtml.test(renderedText)) {
+    return <div className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderedText) }} />;
   }
-  return <div className="message-content plain">{rendered}</div>;
+  return <div className="message-content plain">{renderedText}</div>;
 }
 
 function FoldBlock({ label, text, open, onToggle }: { label: string; text: string; open: boolean; onToggle: () => void }) {

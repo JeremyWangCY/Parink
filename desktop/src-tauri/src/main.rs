@@ -144,6 +144,7 @@ fn main() {
             commands::save_profile,
             commands::delete_profile,
             commands::preview_prompt,
+            commands::render_floors,
             features::settings_bundle,
             features::setting_set,
             features::list_presets,

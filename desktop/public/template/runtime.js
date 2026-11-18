@@ -748,10 +748,19 @@
         return ctx;
     };
 
+    // ejs 给每个 <% %> 块的代码前加「; 」，块之间的文字变成 __append(...)：
+    // `<% } %>` 和下一块 `<% catch (e) { %>`（或 finally / else）分开写时就拼成 `}; catch`，
+    // V8 报 Unexpected token 'catch' / Missing catch or finally after try，整条降级成静态文字。
+    // 两块之间只有空白时并成一块（JS 在 } 和 catch 之间本来也输出不了东西）。不动 ejs.js 本身。
+    var SPLIT_CLAUSE = /\}\s*[_-]?%>\s*<%_?(?=\s*(?:catch|finally|else)\b)/g;
+    function joinClauses(content) {
+        return content.replace(SPLIT_CLAUSE, '} ');
+    }
+
     Job.prototype.render = function (content, data, where) {
         if (typeof content !== 'string' || !content.includes('<%')) return Promise.resolve(content);
         return Promise.resolve().then(function () {
-            var fn = ejs.compile(content, { async: true, outputFunctionName: 'print', _with: true, localsName: 'locals', client: true });
+            var fn = ejs.compile(joinClauses(content), { async: true, outputFunctionName: 'print', _with: true, localsName: 'locals', client: true });
             return fn.call(data, data, function (s) { return s; }, function () { return { template: '' }; }, function (err) { throw err; });
         }).catch(function (err) {
             if (err && typeof err === 'object' && !err.where) err.where = where;

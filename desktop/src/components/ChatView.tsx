@@ -193,6 +193,8 @@ export function ChatView(props: Props) {
   const [speechError, setSpeechError] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
+  // 楼层显示渲染：后端用同一套 EJS（runType=render，最近 20 楼）算出要覆盖的正文。
+  const [renderedFloors, setRenderedFloors] = useState<Record<string, string>>({});
   const speechAudio = useRef<HTMLAudioElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -201,6 +203,18 @@ export function ChatView(props: Props) {
     if (stick.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: props.generation?.phase === 'running' ? 'instant' : 'smooth' });
   }, [props.messages.length, props.generation?.text, props.generation?.phase]);
   useEffect(() => { setDraft(''); props.onSearchClose(); setEditingId(null); setActionsMenuId(null); stick.current = true; }, [props.chat?.id]);
+  // 可见楼层里带模板或渲染钩子的才要跑沙箱；拿不到就静默沿用正则后的正文。
+  const floorSignature = props.messages.map((message) => `${message.id}:${message.swipeId}`).join(',');
+  useEffect(() => {
+    if (!props.chat) return;
+    const ids = props.messages.map((message) => message.id).filter((id) => id > 0);
+    if (ids.length === 0) { setRenderedFloors({}); return; }
+    let alive = true;
+    api.renderFloors(props.chat.id, ids)
+      .then((result) => { if (alive) setRenderedFloors(result); })
+      .catch(() => { if (alive) setRenderedFloors({}); });
+    return () => { alive = false; };
+  }, [props.chat?.id, floorSignature, props.card?.name]);
   useEffect(() => {
     if (actionsMenuId === null) return;
     const onPointer = (event: MouseEvent) => {
@@ -289,7 +303,7 @@ export function ChatView(props: Props) {
               </div>
             </div>
           ) : (
-            <div className="message-content-wrap"><MessageContent card={props.card} message={message} maxSeq={props.messages.at(-1)?.seq ?? message.seq} content={content} /></div>
+            <div className="message-content-wrap"><MessageContent card={props.card} message={message} maxSeq={props.messages.at(-1)?.seq ?? message.seq} content={content} rendered={renderedFloors[String(message.id)]} /></div>
           )}
           {message.role === 'assistant' && <IllustrationStrip chatId={props.chat!.id} records={props.illustrations.filter((record) => record.messageId === message.id)} busy={props.busy}
             onRegenerate={() => props.onIllustrate(message.id)} onDelete={(id) => props.onDeleteIllustration(message.id, id)} onSelect={(id) => props.onSelectIllustration(message.id, id)} />}
