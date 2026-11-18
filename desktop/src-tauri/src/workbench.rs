@@ -30,6 +30,15 @@ pub const STEP_REGEX_OPENING: &str = "regex_opening";
 pub const STEP_REVIEW_FIX: &str = "review_fix";
 pub const STEP_SAVE: &str = "save";
 
+/// 初始化流水线里由模型驱动的步骤（盘点由程序统计、保存由前端按钮触发，都不在此列）。
+pub const PIPELINE: [&str; 5] = [
+    STEP_READ_ANALYZE,
+    STEP_SHEETS_GUIDE,
+    STEP_BOOK,
+    STEP_REGEX_OPENING,
+    STEP_REVIEW_FIX,
+];
+
 /// 初始化流水线的步骤顺序（保存步由前端落盘按钮触发，这里只登记顺序）。
 pub fn step_order() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -151,6 +160,12 @@ pub struct WorkbenchResult {
     pub profile: CardProfile,
     pub step: String,
     pub output: String,
+    /// 本轮降级（重试用尽仍失败、沿用旧值）的步骤 id，前端据此提示。
+    #[serde(default)]
+    pub degraded: Vec<String>,
+    /// 本轮实际跑过的步骤 id（续跑时已完成的步骤不在其中）。
+    #[serde(default)]
+    pub ran: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1195,7 +1210,10 @@ async fn exec_step(
     }
 }
 
-/// 单步执行：最多 [STEP_MAX_ATTEMPTS] 次尝试；失败时降级保留旧值并记录原因，不抛崩整轮。
+/// 单步执行：先跑模型，再用本步校验器验产出。
+///
+/// 每次尝试 = 一次模型调用 + 一次校验；校验不过也当失败重试（最多 [STEP_MAX_ATTEMPTS] 次）。
+/// 重试用尽仍失败时降级：保留旧值、把最后一次失败原因写进 `step_statuses`，不抛崩整轮。
 // 理由：8 个参数是流水线单步所需的状态/档案/档案ID/人物卡/上下文/附加文本/步骤名/展示标签，
 // 各自独立且由调用方按步骤传入；拆上下文结构体会牵动整条流水线编排，保留扁平签名。
 #[allow(clippy::too_many_arguments)]
@@ -1215,11 +1233,24 @@ async fn run_pipeline_step(
     let mut ok = false;
     for attempt in 1..=STEP_MAX_ATTEMPTS {
         match exec_step(state, profile, profile_id, card, context, extra, step).await {
-            Ok(text) => {
-                output = text;
-                ok = true;
-                break;
-            }
+            Ok(text) => match validate_step(step, profile) {
+                Ok(()) => {
+                    output = text;
+                    ok = true;
+                    break;
+                }
+                Err(reason) => {
+                    last_error = reason;
+                    set_status(
+                        profile,
+                        step,
+                        label,
+                        "running",
+                        Some(last_error.clone()),
+                        attempt,
+                    );
+                }
+            },
             Err(error) => {
                 last_error = error;
                 set_status(
@@ -1246,6 +1277,108 @@ async fn run_pipeline_step(
         );
     }
     (output, ok)
+}
+
+/// 每步的校验器：模型产出落到 `profile` 后，用程序规则判断这一步是否真的成立。
+///
+/// 校验不过就当作本步失败进入重试；重试用尽仍不过则降级并保留旧值。
+/// 校验只看程序能判的事实（结构、必填字段、DDL 可解析、标签位置），不判断文笔好坏。
+fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
+    match step {
+        STEP_READ_ANALYZE => {
+            if profile.analysis.trim().is_empty() {
+                return Err("结构分析为空".into());
+            }
+            let accept = profile
+                .contract
+                .get("accept")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            if accept == 0 {
+                return Err("契约没有验收项".into());
+            }
+            Ok(())
+        }
+        STEP_SHEETS_GUIDE => {
+            let blank: Vec<&str> = [
+                ("构思", profile.guidance.plan.as_str()),
+                ("正文", profile.guidance.write.as_str()),
+                ("填表", profile.guidance.update.as_str()),
+                ("总结", profile.guidance.summary.as_str()),
+            ]
+            .iter()
+            .filter(|(_, value)| value.trim().is_empty())
+            .map(|(label, _)| *label)
+            .collect();
+            if !blank.is_empty() {
+                return Err(format!("阶段要求缺：{}", blank.join("、")));
+            }
+            if !profile.guidance.write.contains("<content>") {
+                return Err("正文要求没写明 <content> 标签".into());
+            }
+            for sheet in profile.sheets.as_deref().unwrap_or_default() {
+                if sheet.name.trim().is_empty() {
+                    return Err("记录表缺表名".into());
+                }
+                if sheet.note.trim().is_empty() {
+                    return Err(format!("记录表「{}」缺填表规则", sheet.name));
+                }
+                sheet
+                    .schema()
+                    .map_err(|error| format!("记录表「{}」建表语句无法解析：{error}", sheet.name))?;
+            }
+            Ok(())
+        }
+        STEP_BOOK => {
+            let items = profile
+                .book
+                .as_array()
+                .ok_or_else(|| "世界书改动不是数组".to_owned())?;
+            for item in items {
+                let action = item
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !matches!(action, "keep" | "edit" | "drop" | "add") {
+                    return Err(format!("世界书条目动作非法：{action}"));
+                }
+                if matches!(action, "edit" | "add")
+                    && item
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default()
+                        .is_empty()
+                {
+                    return Err(format!("世界书 {action} 条目缺正文"));
+                }
+            }
+            Ok(())
+        }
+        STEP_REGEX_OPENING => {
+            let regex_ok = profile.regex.is_null() || profile.regex.is_array();
+            if !regex_ok {
+                return Err("正则改动不是数组".into());
+            }
+            if profile.openings.is_empty() {
+                return Err("开场白没有产出".into());
+            }
+            for (key, text) in &profile.openings {
+                if !text.contains("<content>") {
+                    return Err(format!("开场白 {key} 没把正文包进 <content>"));
+                }
+            }
+            Ok(())
+        }
+        STEP_REVIEW_FIX => {
+            if profile.review.is_empty() {
+                return Err("验收没有产出结论".into());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -1297,8 +1430,10 @@ pub async fn workbench_run(
     if ok {
         Ok(WorkbenchResult {
             profile,
+            ran: vec![step.clone()],
             step,
             output,
+            degraded: Vec::new(),
         })
     } else {
         let reason = profile
@@ -1316,6 +1451,7 @@ pub async fn workbench_init(
     card_id: String,
     profile_id: String,
     request: Option<String>,
+    force: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorkbenchResult, String> {
     let card = state
@@ -1331,25 +1467,39 @@ pub async fn workbench_init(
         .map(|value| format!("\n\n【用户要求】\n{}", value.trim()))
         .unwrap_or_default();
 
-    // 1. 盘点：程序统计，不走模型。
-    set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
-    save_profile(&state.store, &card_id, &profile)?;
+    // 续跑：上次已成功的步骤直接跳过，只接着跑没成功的；force=true 则从头重跑。
+    let done: Vec<String> = if force.unwrap_or(false) {
+        Vec::new()
+    } else {
+        profile
+            .step_statuses
+            .iter()
+            .filter(|status| status.state == "success")
+            .map(|status| status.id.clone())
+            .collect()
+    };
 
-    let pipeline = [
-        STEP_READ_ANALYZE,
-        STEP_SHEETS_GUIDE,
-        STEP_BOOK,
-        STEP_REGEX_OPENING,
-        STEP_REVIEW_FIX,
-    ];
+    let mut ran: Vec<String> = Vec::new();
+    let mut degraded: Vec<String> = Vec::new();
+
+    // 1. 盘点：程序统计，不走模型。
+    if !done.iter().any(|id| id == STEP_INVENTORY) {
+        set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
+        save_profile(&state.store, &card_id, &profile)?;
+        ran.push(STEP_INVENTORY.into());
+    }
+
     let mut last_output = String::new();
-    for step in pipeline {
+    for step in PIPELINE {
+        if done.iter().any(|id| id == step) {
+            continue;
+        }
         let label = step_order()
             .into_iter()
             .find(|(id, _)| *id == step)
             .map(|(_, label)| label)
             .unwrap_or(step);
-        let (output, _) = run_pipeline_step(
+        let (output, ok) = run_pipeline_step(
             &state,
             &mut profile,
             &profile_id,
@@ -1360,7 +1510,13 @@ pub async fn workbench_init(
             label,
         )
         .await;
-        last_output = output;
+        if ok {
+            last_output = output;
+        } else {
+            degraded.push(step.to_owned());
+        }
+        ran.push(step.to_owned());
+        // 每步后落盘：中途被打断也能从这一步之后续跑。
         profile.updated_at = now();
         save_profile(&state.store, &card_id, &profile)?;
     }
@@ -1377,6 +1533,8 @@ pub async fn workbench_init(
         profile,
         step: STEP_REVIEW_FIX.into(),
         output: last_output,
+        degraded,
+        ran,
     })
 }
 
@@ -1476,5 +1634,154 @@ mod tests {
             .find(|item| item.id == "f_content_tag")
             .unwrap();
         assert!(content.pass);
+    }
+
+    // ---- 每步校验器 ----
+
+    fn filled_guidance(profile: &mut CardProfile) {
+        profile.guidance.plan = "关注主线伏笔".into();
+        profile.guidance.write = "正文包在 <content>…</content> 里".into();
+        profile.guidance.update = "记录好感度变化".into();
+        profile.guidance.summary = "保留会忘的前情".into();
+    }
+
+    #[test]
+    fn read_analyze_validator_requires_analysis_and_accept_items() {
+        let mut profile = CardProfile::default();
+        assert!(validate_step(STEP_READ_ANALYZE, &profile).is_err());
+        profile.analysis = "结构分析".into();
+        // 契约里没有验收项也算不成立。
+        assert!(validate_step(STEP_READ_ANALYZE, &profile).is_err());
+        profile.contract = json!({ "accept": ["阶段要求齐全"] });
+        assert!(validate_step(STEP_READ_ANALYZE, &profile).is_ok());
+    }
+
+    #[test]
+    fn sheets_guide_validator_catches_missing_stage_and_bad_ddl() {
+        let mut profile = CardProfile::default();
+        assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_err());
+        filled_guidance(&mut profile);
+        assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_ok());
+        // 建表语句解析不了就当失败，进入重试/降级。
+        profile.sheets = Some(vec![Sheet {
+            name: "人物".into(),
+            ddl: "NOT A CREATE TABLE".into(),
+            note: "一行一个角色".into(),
+            examples: String::new(),
+            periodic: false,
+            frequency: 0,
+            keyed: false,
+            index: Vec::new(),
+            export: None,
+            schema: None,
+        }]);
+        assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_err());
+        // 缺填表规则同样不成立。
+        profile.sheets = Some(vec![Sheet {
+            name: "人物".into(),
+            ddl: "CREATE TABLE people (row_id INTEGER PRIMARY KEY, name TEXT -- 姓名)"
+                .into(),
+            note: "  ".into(),
+            examples: String::new(),
+            periodic: false,
+            frequency: 0,
+            keyed: false,
+            index: Vec::new(),
+            export: None,
+            schema: None,
+        }]);
+        assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_err());
+    }
+
+    #[test]
+    fn book_validator_rejects_unknown_action_and_empty_content() {
+        let mut profile = CardProfile::default();
+        profile.book = json!([{ "index": 1, "action": "edit", "content": "新正文" }]);
+        assert!(validate_step(STEP_BOOK, &profile).is_ok());
+        profile.book = json!([{ "index": 1, "action": "rewrite", "content": "新正文" }]);
+        assert!(validate_step(STEP_BOOK, &profile).is_err());
+        profile.book = json!([{ "index": 1, "action": "edit", "content": "   " }]);
+        assert!(validate_step(STEP_BOOK, &profile).is_err());
+        // 没有要改的条目时空数组也是合格产出。
+        profile.book = json!([]);
+        assert!(validate_step(STEP_BOOK, &profile).is_ok());
+    }
+
+    #[test]
+    fn regex_opening_validator_requires_content_tag_in_openings() {
+        let mut profile = CardProfile::default();
+        assert!(validate_step(STEP_REGEX_OPENING, &profile).is_err());
+        profile
+            .openings
+            .insert("primary".into(), "<content>正文</content>".into());
+        assert!(validate_step(STEP_REGEX_OPENING, &profile).is_ok());
+        profile
+            .openings
+            .insert("alternate:0".into(), "旧标签正文".into());
+        assert!(validate_step(STEP_REGEX_OPENING, &profile).is_err());
+    }
+
+    #[test]
+    fn review_fix_validator_requires_a_verdict() {
+        let mut profile = CardProfile::default();
+        assert!(validate_step(STEP_REVIEW_FIX, &profile).is_err());
+        profile.review = evaluate_fixed(&profile);
+        assert!(validate_step(STEP_REVIEW_FIX, &profile).is_ok());
+    }
+
+    #[test]
+    fn pipeline_covers_every_model_step_and_excludes_inventory_and_save() {
+        let ids = PIPELINE.to_vec();
+        assert_eq!(
+            ids,
+            vec![
+                STEP_READ_ANALYZE,
+                STEP_SHEETS_GUIDE,
+                STEP_BOOK,
+                STEP_REGEX_OPENING,
+                STEP_REVIEW_FIX
+            ]
+        );
+        assert!(!ids.contains(&STEP_INVENTORY));
+        assert!(!ids.contains(&STEP_SAVE));
+        // 开场白所在的步骤必须在验收修正之前。
+        let opening = ids.iter().position(|id| *id == STEP_REGEX_OPENING).unwrap();
+        let review = ids.iter().position(|id| *id == STEP_REVIEW_FIX).unwrap();
+        assert!(opening < review);
+    }
+
+    #[test]
+    fn resume_skips_successful_steps_but_keeps_degraded_ones() {
+        let mut profile = CardProfile::default();
+        set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
+        set_status(&mut profile, STEP_READ_ANALYZE, "读卡分析", "success", None, 2);
+        set_status(
+            &mut profile,
+            STEP_SHEETS_GUIDE,
+            "记录表+阶段",
+            "degraded",
+            Some("阶段要求缺：总结".into()),
+            2,
+        );
+        let done: Vec<String> = profile
+            .step_statuses
+            .iter()
+            .filter(|status| status.state == "success")
+            .map(|status| status.id.clone())
+            .collect();
+        assert_eq!(done, vec![STEP_INVENTORY, STEP_READ_ANALYZE]);
+        let pending: Vec<&str> = std::iter::once(STEP_INVENTORY)
+            .chain(PIPELINE)
+            .filter(|id| !done.iter().any(|done| done == id))
+            .collect();
+        assert_eq!(
+            pending,
+            vec![
+                STEP_SHEETS_GUIDE,
+                STEP_BOOK,
+                STEP_REGEX_OPENING,
+                STEP_REVIEW_FIX
+            ]
+        );
     }
 }

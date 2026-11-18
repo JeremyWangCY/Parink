@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, Save, Sparkles, X, XCircle } from './icons';
+import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, RotateCcw, RefreshCw, Save, Sparkles, X, XCircle } from './icons';
 import { api } from '../lib/api';
 import type { CardProfile, Inventory, ModelProfile, StepStatus, WorkbenchResult } from '../types';
-import { FIXED_ACCEPT_TITLES, groupReviewItems, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
+import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
 
 interface Props {
   open: boolean;
@@ -41,11 +41,12 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const [request, setRequest] = useState('');
   const [busy, setBusy] = useState('');
   const [lastOutput, setLastOutput] = useState('');
+  const [lastError, setLastError] = useState('');
   const [tab, setTab] = useState(WORKBENCH_STEPS[0].id);
 
   useEffect(() => {
     if (!open || !cardId) return;
-    setBusy(''); setLastOutput('');
+    setBusy(''); setLastOutput(''); setLastError('');
     void Promise.all([api.workbenchProfile(cardId), api.workbenchInventory(cardId)])
       .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
       .catch((error) => notify(String(error)));
@@ -54,17 +55,25 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   if (!open || !cardId) return null;
   const statuses = stepStatusMap(profile?.stepStatuses ?? []);
 
-  const run = async (step: string) => {
+  const run = async (step: string, force = false) => {
     if (!profileId) { notify('请先选择工作台模型'); return; }
-    setBusy(step);
+    setBusy(step); setLastError('');
     try {
       const result: WorkbenchResult = step === 'init'
-        ? await api.workbenchInit(cardId, profileId, request)
+        ? await api.workbenchInit(cardId, profileId, request, force)
         : await api.workbenchRun(cardId, profileId, step, request);
       setProfile(result.profile); setLastOutput(result.output);
       setTab(step === 'init' ? 'review_fix' : step);
-      notify(`${WORKBENCH_STEPS.find((item) => item.id === step)?.label ?? '工作台'}完成`);
-    } catch (error) { notify(`工作台失败：${String(error)}`); }
+      const degraded = result.degraded ?? [];
+      if (degraded.length > 0) {
+        const summary = failureSummary(result.profile.stepStatuses ?? [], degraded);
+        setLastError(summary);
+        notify(`有 ${degraded.length} 步降级：${summary}`);
+      } else {
+        const resumed = step === 'init' && (result.ran ?? []).length < pendingSteps(result.profile.stepStatuses ?? [], true).length;
+        notify(`${WORKBENCH_STEPS.find((item) => item.id === step)?.label ?? '工作台'}完成${resumed ? '（已跳过前面成功的步骤）' : ''}`);
+      }
+    } catch (error) { setLastError(String(error)); notify(`工作台失败：${String(error)}`); }
     finally { setBusy(''); }
   };
   const patch = (next: Partial<CardProfile>) => setProfile((current) => current ? { ...current, ...next } : current);
@@ -76,6 +85,10 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
     finally { setBusy(''); }
   };
   const passed = (profile?.review ?? []).filter((item) => item.pass).length;
+  const statusesList = profile?.stepStatuses ?? [];
+  const resumePending = pendingSteps(statusesList);
+  const canResume = hasResumePoint(statusesList) && resumePending.length > 0;
+  const failedIds = statusesList.filter((status) => status.state === 'degraded' || status.state === 'failed').map((status) => status.id);
 
   return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="workbench-dialog">
@@ -83,10 +96,14 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
         <div className="workbench-head-actions">
           <select value={profileId} onChange={(event) => setProfileId(event.target.value)}><option value="">选择模型</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select>
           <button className="workbench-init" disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
+          {canResume && <button className="workbench-resume" disabled={Boolean(busy) || !profileId} title={`还差：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
+          {canResume && <button className="workbench-restart" disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
           <button className="icon-button" onClick={onClose}><X size={18} /></button>
         </div>
       </header>
       <div className="workbench-body">
+        {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>上一步没成功，已降级沿用旧值</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
+        {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，结果沿用旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
         <aside className="workbench-rail">
           {inventory && <article className="inventory-card"><span className="eyebrow">盘点</span><strong>{inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
           <div className="workbench-steps">{WORKBENCH_STEPS.map((item) => {

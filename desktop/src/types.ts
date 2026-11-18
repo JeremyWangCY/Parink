@@ -153,7 +153,13 @@ export interface CardProfile {
   review: ReviewItem[]; model: string; updatedAt: number; customs: string[];
   acceptAdded: string[]; acceptRejected: RejectedItem[]; stepStatuses: StepStatus[];
 }
-export interface WorkbenchResult { profile: CardProfile; step: string; output: string }
+export interface WorkbenchResult {
+  profile: CardProfile; step: string; output: string;
+  /** 本轮降级（重试用尽仍失败、沿用旧值）的步骤 id。 */
+  degraded?: string[];
+  /** 本轮实际跑过的步骤 id；续跑时已完成的步骤不在其中。 */
+  ran?: string[];
+}
 export interface Inventory { kind: string; facts: string[]; markers: string[]; entries: number; openings: number; regex: number }
 export interface Illustration {
   id: string; prompt: string; negative: string; model: string; floor: number | null;

@@ -26,6 +26,39 @@ export const WORKBENCH_STEPS: WorkbenchStep[] = [
   { id: 'save', label: '保存', hint: '落盘工作台结果' },
 ];
 
+/** 模型驱动的流水线步骤 id（盘点由程序统计、保存由前端按钮触发，都不在此列）。 */
+export const PIPELINE_STEP_IDS = ['read_analyze', 'sheets_guide', 'book', 'regex_opening', 'review_fix'] as const;
+
+/** 一键初始化会跑的完整步骤序列：盘点 + 模型驱动步骤。 */
+export const INIT_STEP_IDS: string[] = ['inventory', ...PIPELINE_STEP_IDS];
+
+/**
+ * 续跑：返回一键初始化还该跑的步骤（已成功的跳过）。
+ * 与后端 `workbench_init` 的跳过规则一致；`force` 为真时从头全跑。
+ */
+export function pendingSteps(statuses: StepStatus[], force = false): string[] {
+  if (force) return [...INIT_STEP_IDS];
+  const done = new Set(statuses.filter((status) => status.state === 'success').map((status) => status.id));
+  return INIT_STEP_IDS.filter((id) => !done.has(id));
+}
+
+/** 是否存在可续跑的进度（至少一步已成功）。 */
+export function hasResumePoint(statuses: StepStatus[]): boolean {
+  return statuses.some((status) => status.state === 'success');
+}
+
+/** 汇总一轮里降级/失败的步骤，给用户一句能看懂的失败原因。 */
+export function failureSummary(statuses: StepStatus[], ids: string[]): string {
+  const map = stepStatusMap(statuses);
+  return ids
+    .map((id) => {
+      const status = map[id];
+      const label = WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id;
+      return `${label}：${status?.reason ?? '未知原因'}`;
+    })
+    .join('；');
+}
+
 /** 程序内置固定验收项标题（后端给出，模型不可增删）。 */
 export const FIXED_ACCEPT_TITLES: string[] = [
   '阶段要求齐全',

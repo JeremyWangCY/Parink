@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ReviewItem } from '../types';
+import type { ReviewItem, StepStatus } from '../types';
 import {
   classifyAcceptItems,
+  failureSummary,
   FIXED_ACCEPT_TITLES,
   groupReviewItems,
+  hasResumePoint,
+  INIT_STEP_IDS,
   MAX_APPENDED_ACCEPT,
+  pendingSteps,
   stepStatusMap,
   WORKBENCH_STEPS,
 } from './workbench';
@@ -87,5 +91,56 @@ describe('stepStatusMap', () => {
     ]);
     expect(map.book?.state).toBe('degraded');
     expect(map.book?.reason).toBe('JSON 解析失败');
+  });
+});
+
+describe('INIT_STEP_IDS', () => {
+  it('covers every step except the manual save button', () => {
+    expect(INIT_STEP_IDS).toEqual(WORKBENCH_STEPS.filter((step) => step.id !== 'save').map((step) => step.id));
+  });
+});
+
+describe('pendingSteps（断点续跑）', () => {
+  it('runs everything on a fresh profile', () => {
+    expect(pendingSteps([])).toEqual(INIT_STEP_IDS);
+  });
+
+  it('skips steps already marked success and keeps the failed one', () => {
+    const statuses: StepStatus[] = [
+      { id: 'inventory', label: '盘点', state: 'success', reason: null, attempts: 0 },
+      { id: 'read_analyze', label: '读卡分析', state: 'success', reason: null, attempts: 2 },
+      { id: 'sheets_guide', label: '记录表+阶段', state: 'degraded', reason: '阶段要求缺：总结', attempts: 2 },
+    ];
+    const pending = pendingSteps(statuses);
+    expect(pending).toEqual(['sheets_guide', 'book', 'regex_opening', 'review_fix']);
+  });
+
+  it('ignores finished steps when force-restarting', () => {
+    const statuses: StepStatus[] = [{ id: 'inventory', label: '盘点', state: 'success', reason: null, attempts: 0 }];
+    expect(pendingSteps(statuses, true)).toEqual(INIT_STEP_IDS);
+  });
+});
+
+describe('hasResumePoint', () => {
+  it('is false with no progress and true once a step succeeded', () => {
+    expect(hasResumePoint([])).toBe(false);
+    expect(hasResumePoint([{ id: 'inventory', label: '盘点', state: 'success', reason: null, attempts: 0 }])).toBe(true);
+    expect(hasResumePoint([{ id: 'book', label: '世界书', state: 'degraded', reason: 'x', attempts: 2 }])).toBe(false);
+  });
+});
+
+describe('failureSummary', () => {
+  it('names the step and surfaces the persisted reason', () => {
+    const statuses: StepStatus[] = [
+      { id: 'book', label: '世界书', state: 'degraded', reason: '世界书 edit 条目缺正文', attempts: 2 },
+      { id: 'regex_opening', label: '正则+预设+开场白', state: 'failed', reason: '开场白 primary 没把正文包进 <content>', attempts: 2 },
+    ];
+    const summary = failureSummary(statuses, ['book', 'regex_opening']);
+    expect(summary).toContain('世界书：世界书 edit 条目缺正文');
+    expect(summary).toContain('正则+预设+开场白：开场白 primary 没把正文包进 <content>');
+  });
+
+  it('falls back to a readable placeholder when the reason is missing', () => {
+    expect(failureSummary([], ['book'])).toContain('世界书：未知原因');
   });
 });
