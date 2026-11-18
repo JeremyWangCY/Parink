@@ -7,6 +7,7 @@ import {
   groupReviewItems,
   hasResumePoint,
   INIT_STEP_IDS,
+  lockAcceptChecklist,
   MAX_APPENDED_ACCEPT,
   pendingSteps,
   stepStatusMap,
@@ -66,6 +67,57 @@ describe('classifyAcceptItems', () => {
     const verdict = classifyAcceptItems([FIXED_ACCEPT_TITLES[0]]);
     expect(verdict.accepted).toHaveLength(0);
     expect(verdict.rejected[0].reason).toContain('重复');
+  });
+
+  it('treats zero appended items as a valid boundary', () => {
+    // 追加 0 条：靠程序固定清单兜底，不报错、不产生被拒项。
+    const verdict = classifyAcceptItems([]);
+    expect(verdict.accepted).toHaveLength(0);
+    expect(verdict.rejected).toHaveLength(0);
+    const locked = lockAcceptChecklist([]);
+    expect(locked.added).toHaveLength(0);
+    expect(locked.rejected).toHaveLength(0);
+    expect(locked.accept).toEqual(FIXED_ACCEPT_TITLES);
+  });
+
+  it('accepts exactly eight appended items and rejects nothing', () => {
+    const proposed = Array.from({ length: MAX_APPENDED_ACCEPT }, (_, index) => `记录表「人物」要记下第 ${index + 1} 位主要角色的好感度`);
+    const verdict = classifyAcceptItems(proposed);
+    expect(verdict.accepted).toHaveLength(MAX_APPENDED_ACCEPT);
+    expect(verdict.rejected).toHaveLength(0);
+  });
+
+  it('rejects a repeated appended item as a duplicate', () => {
+    const item = '人物表能记下主要角色的好感度，一行一个角色';
+    const verdict = classifyAcceptItems([item, item]);
+    expect(verdict.accepted).toHaveLength(1);
+    expect(verdict.rejected).toHaveLength(1);
+    expect(verdict.rejected[0].reason).toContain('重复');
+  });
+});
+
+describe('lockAcceptChecklist', () => {
+  it('restores every fixed item and keeps the program order', () => {
+    // 模拟模型/前端把固定项删掉，只留一条模糊项。
+    const locked = lockAcceptChecklist(['只留这一条']);
+    expect(locked.accept.slice(0, FIXED_ACCEPT_TITLES.length)).toEqual(FIXED_ACCEPT_TITLES);
+    expect(locked.added).toHaveLength(0);
+    expect(locked.accept).not.toContain('只留这一条');
+    expect(locked.rejected[0].reason.length).toBeGreaterThan(0);
+  });
+
+  it('caps appended items at eight and reports the overflow', () => {
+    const proposed = Array.from({ length: 10 }, (_, index) => `记录表「人物」要记下第 ${index + 1} 位主要角色的好感度`);
+    const locked = lockAcceptChecklist(proposed);
+    expect(locked.added).toHaveLength(MAX_APPENDED_ACCEPT);
+    expect(locked.rejected).toHaveLength(2);
+    expect(locked.accept).toHaveLength(FIXED_ACCEPT_TITLES.length + MAX_APPENDED_ACCEPT);
+  });
+
+  it('cannot be tricked into adding fixed titles as appended items', () => {
+    const locked = lockAcceptChecklist([FIXED_ACCEPT_TITLES[0], FIXED_ACCEPT_TITLES[0]]);
+    expect(locked.accept).toEqual(FIXED_ACCEPT_TITLES);
+    expect(locked.added).toHaveLength(0);
   });
 });
 

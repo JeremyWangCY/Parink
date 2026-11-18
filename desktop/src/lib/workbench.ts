@@ -122,6 +122,10 @@ export function classifyAcceptItems(proposed: string[], fixedTitles: string[] = 
       rejected.push({ item, reason: '与程序固定项重复' });
       continue;
     }
+    if (accepted.includes(item)) {
+      rejected.push({ item, reason: '与已接受的追加项重复' });
+      continue;
+    }
     if (item.length < 8) {
       rejected.push({ item, reason: '过于简短模糊，无法对照产出判断' });
       continue;
@@ -139,6 +143,31 @@ export function classifyAcceptItems(proposed: string[], fixedTitles: string[] = 
   }
 
   return { accepted, rejected };
+}
+
+/**
+ * 锁定验收清单：返回「程序固定项 + 通过校验的追加项」。
+ *
+ * 前端只能传候选追加项；固定项由程序补回且顺序固定，追加项重新过
+ * [classifyAcceptItems]（最多 [MAX_APPENDED_ACCEPT] 条）。与后端
+ * `lock_accept_checklist` 同语义，被拒项带原因返回，不会静默丢弃。
+ */
+export function lockAcceptChecklist(
+  proposed: string[],
+  fixedTitles: string[] = FIXED_ACCEPT_TITLES,
+): { accept: string[]; added: string[]; rejected: RejectedAccept[] } {
+  const candidates: string[] = [];
+  for (const raw of proposed) {
+    const item = raw.trim();
+    if (!item || fixedTitles.includes(item) || candidates.includes(item)) continue;
+    candidates.push(item);
+  }
+  const verdict = classifyAcceptItems(candidates, fixedTitles);
+  return {
+    accept: [...fixedTitles, ...verdict.accepted],
+    added: verdict.accepted,
+    rejected: verdict.rejected,
+  };
 }
 
 /** 把验收结论分成三类：程序固定项 / 模型追加项 / 被拒项。 */

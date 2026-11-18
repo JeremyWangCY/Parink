@@ -196,17 +196,21 @@ pub fn load_profile(store: &gorp_core::Store, card_id: &str) -> Result<CardProfi
         .unwrap_or_default())
 }
 
+/// 落盘前统一锁定验收清单：固定项由程序补齐，追加项重新过校验。
+/// 这是模型无法删改固定清单的最后一道闸，所有写 profile 的路径都经过它。
 fn save_profile(
     store: &gorp_core::Store,
     card_id: &str,
     profile: &CardProfile,
 ) -> Result<(), String> {
+    let mut locked = profile.clone();
+    lock_accept_checklist(&mut locked);
     store
         .doc_put(
             PROFILE_KIND,
             card_id,
             card_id,
-            &serde_json::to_string(profile).map_err(|error| error.to_string())?,
+            &serde_json::to_string(&locked).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())
 }
@@ -226,6 +230,8 @@ pub fn workbench_save(
     state: State<'_, AppState>,
 ) -> Result<CardProfile, String> {
     let mut profile = profile;
+    // 前端可以把整个 profile 传回来，这里按程序清单重建验收项，防止固定项被删改。
+    lock_accept_checklist(&mut profile);
     profile.updated_at = now();
     set_status(&mut profile, STEP_SAVE, "保存", "success", None, 1);
     save_profile(&state.store, &card_id, &profile)?;
@@ -742,12 +748,17 @@ pub struct AcceptVerdict {
     pub rejected: Vec<RejectedItem>,
 }
 
-/// 校验模型提议的追加验收项：固定清单之外最多 8 条；模糊、超范围、重复项拒绝并记录原因。
-pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
-    let fixed_titles: Vec<String> = fixed_accept_items()
+/// 程序固定验收项的标题列表（顺序即展示顺序）。
+pub fn fixed_accept_titles() -> Vec<String> {
+    fixed_accept_items()
         .iter()
         .map(|item| item.title.clone())
-        .collect();
+        .collect()
+}
+
+/// 校验模型提议的追加验收项：固定清单之外最多 8 条；模糊、超范围、重复项拒绝并记录原因。
+pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
+    let fixed_titles = fixed_accept_titles();
     let mut accepted = Vec::new();
     let mut rejected = Vec::new();
 
@@ -771,6 +782,13 @@ pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
             rejected.push(RejectedItem {
                 item: item.clone(),
                 reason: "与程序固定项重复".into(),
+            });
+            continue;
+        }
+        if accepted.iter().any(|existing| existing == &item) {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: "与已接受的追加项重复".into(),
             });
             continue;
         }
@@ -799,6 +817,54 @@ pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
     }
 
     AcceptVerdict { accepted, rejected }
+}
+
+/// 锁定验收清单：`contract.accept` 恒等于「程序固定项 + 通过校验的追加项」。
+///
+/// 模型或前端改动过 `contract.accept`、`accept_added` 时，这里一律按程序清单重建：
+/// 固定项补齐且顺序固定，追加项重新过 [classify_accept_items]（最多 [MAX_APPENDED_ACCEPT] 条），
+/// 不合格的条目落到 `accept_rejected` 并带原因，不会静默消失。
+pub fn lock_accept_checklist(profile: &mut CardProfile) -> AcceptVerdict {
+    let fixed = fixed_accept_titles();
+    let mut proposed: Vec<String> = profile.accept_added.clone();
+    // contract 里固定项之外的条目也当作追加项重新校验（前端可改 contract）。
+    if let Some(items) = profile.contract.get("accept").and_then(Value::as_array) {
+        for item in items {
+            let Some(text) = item.as_str() else { continue };
+            let text = text.trim();
+            if text.is_empty()
+                || fixed.iter().any(|title| title == text)
+                || proposed.iter().any(|existing| existing == text)
+            {
+                continue;
+            }
+            proposed.push(text.to_owned());
+        }
+    }
+    let mut verdict = classify_accept_items(&proposed);
+    // 之前记下的被拒项继续保留，不因为重新锁定而丢失拒绝原因。
+    for rejected in &profile.accept_rejected {
+        if verdict
+            .rejected
+            .iter()
+            .any(|item| item.item == rejected.item)
+        {
+            continue;
+        }
+        verdict.rejected.push(rejected.clone());
+    }
+
+    let mut accept = fixed;
+    accept.extend(verdict.accepted.iter().cloned());
+    match profile.contract.as_object_mut() {
+        Some(object) => {
+            object.insert("accept".into(), json!(accept));
+        }
+        None => profile.contract = json!({ "goal": "", "keep": [], "accept": accept }),
+    }
+    profile.accept_added = verdict.accepted.clone();
+    profile.accept_rejected = verdict.rejected.clone();
+    verdict
 }
 
 fn set_status(
@@ -886,15 +952,11 @@ async fn step_read_analyze(
                 .collect::<Vec<String>>()
         })
         .unwrap_or_default();
-    let verdict = classify_accept_items(&proposed);
-    draft.accept_added = verdict.accepted;
-    draft.accept_rejected = verdict.rejected;
-    let mut accept = fixed_accept_items()
-        .iter()
-        .map(|item| item.title.clone())
-        .collect::<Vec<_>>();
-    accept.extend(draft.accept_added.iter().cloned());
-    draft.contract = json!({ "goal": goal, "keep": keep, "accept": accept });
+    // 模型只提供候选追加项；固定清单与条数上限由程序锁定，模型改不了。
+    draft.accept_added = proposed;
+    draft.accept_rejected = Vec::new();
+    draft.contract = json!({ "goal": goal, "keep": keep });
+    lock_accept_checklist(&mut draft);
     *profile = draft;
     Ok(reply)
 }
@@ -989,11 +1051,21 @@ async fn step_regex_opening(
 }
 
 fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<ReviewItem> {
-    let fixed_titles: Vec<String> = fixed_accept_items()
-        .iter()
-        .map(|item| item.title.clone())
-        .collect();
+    let fixed_titles: Vec<String> = fixed_accept_titles();
+    // 锁定清单：固定项 + 已通过的追加项。模型在评审步临时加进来的条目一律拒收。
+    let locked: Vec<String> = profile
+        .contract
+        .get("accept")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::trim).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_else(|| fixed_titles.clone());
     let mut out = evaluate_fixed(profile);
+    let mut injected: Vec<RejectedItem> = Vec::new();
     for item in model_items {
         let text = item
             .get("item")
@@ -1029,6 +1101,16 @@ fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<Revie
                 continue;
             }
         }
+        if !locked.iter().any(|entry| entry == &text) {
+            // 不在锁定清单里：拒收并说明原因，不能凭模型输出扩充验收范围。
+            if !injected.iter().any(|entry| entry.item == text) {
+                injected.push(RejectedItem {
+                    reason: "不在锁定验收清单内（程序固定项 + 最多 8 条追加项），不予采纳".into(),
+                    item: text,
+                });
+            }
+            continue;
+        }
         out.push(ReviewItem {
             item: text,
             pass,
@@ -1038,7 +1120,7 @@ fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<Revie
         });
     }
     // 被拒项固定列在最后，带拒绝原因。
-    for rejected in &profile.accept_rejected {
+    for rejected in profile.accept_rejected.iter().chain(injected.iter()) {
         out.push(ReviewItem {
             item: rejected.item.clone(),
             pass: false,
@@ -1058,6 +1140,8 @@ async fn step_review_fix(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let mut draft = profile.clone();
+    // 验收前再锁一次清单：确保对照的是程序固定项 + 已通过的追加项。
+    lock_accept_checklist(&mut draft);
     let contract_accept: Vec<String> = draft
         .contract
         .get("accept")
@@ -1068,12 +1152,7 @@ async fn step_review_fix(
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_else(|| {
-            fixed_accept_items()
-                .iter()
-                .map(|item| item.title.clone())
-                .collect()
-        });
+        .unwrap_or_else(fixed_accept_titles);
     let contract_keep: Vec<String> = draft
         .contract
         .get("keep")
@@ -1568,6 +1647,145 @@ mod tests {
     }
 
     #[test]
+    fn zero_appended_items_is_a_valid_boundary() {
+        // 追加 0 条：程序固定清单兑底，不报错、不产生被拒项。
+        let verdict = classify_accept_items(&[]);
+        assert!(verdict.accepted.is_empty());
+        assert!(verdict.rejected.is_empty());
+        let mut profile = CardProfile::default();
+        profile.analysis = "结构分析".into();
+        lock_accept_checklist(&mut profile);
+        assert!(profile.accept_added.is_empty());
+        assert!(profile.accept_rejected.is_empty());
+        let accept = profile
+            .contract
+            .get("accept")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(accept.len(), fixed_accept_titles().len());
+        assert!(validate_step(STEP_READ_ANALYZE, &profile).is_ok());
+    }
+
+    #[test]
+    fn eight_appended_items_are_all_accepted() {
+        let proposed = (1..=MAX_APPENDED_ACCEPT)
+            .map(|index| format!("记录表「人物」要记下第 {index} 位主要角色的好感度"))
+            .collect::<Vec<_>>();
+        let verdict = classify_accept_items(&proposed);
+        assert_eq!(verdict.accepted.len(), MAX_APPENDED_ACCEPT);
+        assert!(verdict.rejected.is_empty());
+    }
+
+    #[test]
+    fn lock_restores_fixed_items_removed_from_contract() {
+        // 模拟模型/前端把固定项从 contract.accept 里删掉、只剩一条自定义项。
+        let mut profile = CardProfile::default();
+        profile.contract = json!({ "goal": "改造", "keep": [], "accept": ["只留这一条"] });
+        lock_accept_checklist(&mut profile);
+        let accept: Vec<String> = profile
+            .contract
+            .get("accept")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect();
+        // 固定项全部回归且排在最前，顺序与程序清单一致。
+        let fixed = fixed_accept_titles();
+        assert_eq!(&accept[..fixed.len()], fixed.as_slice());
+        // 模型塞的模糊条目进不了清单，被拒并带原因。
+        assert!(!accept.iter().any(|item| item == "只留这一条"));
+        assert_eq!(profile.accept_rejected.len(), 1);
+        assert!(!profile.accept_rejected[0].reason.is_empty());
+    }
+
+    #[test]
+    fn lock_rejects_model_forged_fixed_titles_and_caps_added() {
+        let mut profile = CardProfile::default();
+        // 模型把固定项标题当追加项提上来：不会变成两条，只当重复拒收。
+        profile.accept_added = vec![fixed_accept_titles()[0].clone()];
+        lock_accept_checklist(&mut profile);
+        let accept = profile
+            .contract
+            .get("accept")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(accept.len(), fixed_accept_titles().len());
+        assert!(profile.accept_added.is_empty());
+        assert!(profile
+            .accept_rejected
+            .iter()
+            .any(|item| item.reason.contains("重复")));
+
+        // 追加超过 8 条：锁定后只留 8 条，其余进被拒项。
+        let mut profile = CardProfile::default();
+        profile.accept_added = (1..=10)
+            .map(|index| format!("记录表「人物」要记下第 {index} 位主要角色的好感度"))
+            .collect();
+        lock_accept_checklist(&mut profile);
+        assert_eq!(profile.accept_added.len(), MAX_APPENDED_ACCEPT);
+        assert_eq!(profile.accept_rejected.len(), 2);
+        let accept = profile
+            .contract
+            .get("accept")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(
+            accept.len(),
+            fixed_accept_titles().len() + MAX_APPENDED_ACCEPT
+        );
+    }
+
+    #[test]
+    fn lock_is_idempotent_and_dedupes_repeated_items() {
+        let mut profile = CardProfile::default();
+        profile.accept_added = vec![
+            "人物表能记下主要角色的好感度，一行一个角色".to_owned(),
+            "人物表能记下主要角色的好感度，一行一个角色".to_owned(),
+        ];
+        lock_accept_checklist(&mut profile);
+        let first = profile.contract.clone();
+        assert_eq!(profile.accept_added.len(), 1);
+        assert!(profile
+            .accept_rejected
+            .iter()
+            .any(|item| item.reason.contains("重复")));
+        // 再锁一次结果不变，被拒原因也不会重复累积。
+        lock_accept_checklist(&mut profile);
+        assert_eq!(profile.contract, first);
+        assert_eq!(profile.accept_added.len(), 1);
+        assert_eq!(profile.accept_rejected.len(), 1);
+    }
+
+    #[test]
+    fn save_profile_locks_checklist_on_disk() {
+        // 端到端：模型/前端把固定项删光后落盘，重新读回的清单仍然完整。
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let mut profile = CardProfile::default();
+        profile.contract = json!({ "goal": "改造", "keep": [], "accept": ["模型自己写的一条"] });
+        profile.accept_added = vec!["记录表「人物」要记下主要角色的好感度".to_owned()];
+        save_profile(&store, "card-1", &profile).unwrap();
+
+        let loaded = load_profile(&store, "card-1").unwrap();
+        let accept: Vec<String> = loaded
+            .contract
+            .get("accept")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect();
+        let fixed = fixed_accept_titles();
+        assert_eq!(&accept[..fixed.len()], fixed.as_slice());
+        assert_eq!(accept.len(), fixed.len() + 1);
+        assert!(accept
+            .iter()
+            .any(|item| item == "记录表「人物」要记下主要角色的好感度"));
+        assert!(!accept.iter().any(|item| item == "模型自己写的一条"));
+    }
+
+    #[test]
     fn vague_and_out_of_scope_items_rejected_with_reason() {
         let verdict = classify_accept_items(&[
             "写得更好一点".to_owned(),
@@ -1597,6 +1815,44 @@ mod tests {
             classify_accept_items(&["人物表能记下主要角色的好感度，一行一个角色".to_owned()]);
         assert_eq!(verdict.accepted.len(), 1);
         assert!(verdict.rejected.is_empty());
+    }
+
+    #[test]
+    fn merge_model_review_rejects_items_outside_locked_checklist() {
+        let mut profile = CardProfile::default();
+        filled_guidance(&mut profile);
+        profile.accept_added = vec!["人物表能记下主要角色的好感度，一行一个角色".to_owned()];
+        lock_accept_checklist(&mut profile);
+        let review = merge_model_review(
+            &profile,
+            &[
+                json!({ "item": "阶段要求齐全", "pass": false, "note": "模型说不过" }),
+                json!({ "item": "人物表能记下主要角色的好感度，一行一个角色", "pass": true }),
+                // 模型自己临时加一条，想撑大验收范围。
+                json!({ "item": "额外要求：文风要像原作", "pass": true }),
+            ],
+        );
+        // 固定项以程序检查为准：阶段要求已填，所以是 pass。
+        let stage = review
+            .iter()
+            .find(|item| item.item == "阶段要求齐全")
+            .unwrap();
+        assert!(stage.pass);
+        assert_eq!(stage.source, "fixed");
+        // 锁定清单内的追加项保留。
+        assert!(review.iter().any(|item| item.item
+            == "人物表能记下主要角色的好感度，一行一个角色"
+            && item.source == "added"));
+        // 清单外的条目被拒收并带原因，不会变成 added。
+        assert!(!review
+            .iter()
+            .any(|item| item.item == "额外要求：文风要像原作" && item.source == "added"));
+        let rejected = review
+            .iter()
+            .find(|item| item.item == "额外要求：文风要像原作")
+            .unwrap();
+        assert_eq!(rejected.source, "rejected");
+        assert!(rejected.note.contains("不在锁定验收清单内"));
     }
 
     #[test]
