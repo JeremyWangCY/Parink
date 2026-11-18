@@ -6,6 +6,7 @@ import {
   ScrollText, Settings2, Sparkles, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { api } from '../lib/api';
+import { APP_VERSION } from '../lib/version';
 import { watchTheme } from '../lib/theme';
 import type {
   DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, Preset, PresetListEntry, Sheet,
@@ -1016,7 +1017,8 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
 }
 
 function AboutPanel({ notify }: { notify: (message: string) => void }) {
-  const [version, setVersion] = useState('0.1.0');
+  // 兜底值来自 tauri.conf.json（构建时注入），Tauri 窗口里再被 getVersion() 覆盖成安装包实际版本。
+  const [version, setVersion] = useState(APP_VERSION);
   const [latest, setLatest] = useState('');
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState('');

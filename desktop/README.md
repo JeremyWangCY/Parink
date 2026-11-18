@@ -1,6 +1,8 @@
-# GoRP Studio（Windows 桌面端）
+# GoRP（Windows 桌面端）
 
 独立桌面 UI：React + TypeScript + Tauri 2。领域数据与生成协议在仓库根目录的 `core/`，不嵌入 Android 页面。
+
+版本号与产品名的唯一来源是 `src-tauri/tauri.conf.json`（当前 `GoRP 0.2.0`）：安装包名、关于页、窗口标题、CI 产物名都从它派生。改版本时只改这一个文件，再跑 `node scripts/check-version.mjs` 核对 `package.json` / `package-lock.json` / `Cargo.toml` / `Cargo.lock` / `index.html` 是否跟上。
 
 ## 环境
 
