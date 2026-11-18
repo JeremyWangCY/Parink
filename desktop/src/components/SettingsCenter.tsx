@@ -24,6 +24,7 @@ import {
   type BackendSettings, type ImageApi,
 } from '../lib/imageBackend';
 import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
+import { isBuiltinPluginId } from '../lib/plugins';
 import { ExportPanel } from './ExportPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 
@@ -871,14 +872,14 @@ gorp.on('prompt', function (turn) {
       <p className="security-note">外部 JS 插件在隐藏沙箱里运行：prompt 钩子在正文生成前注入备注，reply 钩子在落楼后运行；联网和模型请求只有清单声明权限才会执行。</p>
     </div>
     <div className="settings-form">
-      <h3>自定义插件</h3>
+      <h3>插件列表</h3>
       <div className="doc-list">{plugins.map((item) => {
         const state = enabledMap[item.id];
         return <Fragment key={item.id}>
           <article className={name === item.id ? 'active' : ''}>
             <label className="check-row" style={{ flex: 1, gap: 8 }}>
               <input type="checkbox" checked={state === true} onChange={(event) => void toggleEnabled(item, event.target.checked)} />
-              <span><button className="link" onClick={() => void load(item.id)}>{item.name}</button><small>{state == null ? '启用状态待后端回传 enabled 字段' : state ? '已启用 · 参与钩子与工具循环' : '已禁用 · 不参与生成'}</small></span>
+              <span><button className="link" onClick={() => void load(item.id)}>{item.name}</button><small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '启用状态待后端回传 enabled 字段' : state ? '已启用 · 参与钩子与工具循环' : '已禁用 · 不参与生成'}</small></span>
             </label>
             <button onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
           </article>

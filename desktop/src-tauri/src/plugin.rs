@@ -844,35 +844,42 @@ pub async fn plugin_run(
 }
 
 /// 切换插件启用状态：读写文档内 `enabled` 字段，不恒为 true。
+/// 文档 `name` 沿用列表现值（内置插件是「联网搜索」这类展示名），不能被 id 覆盖。
+pub fn set_plugin_enabled(
+    store: &gorp_core::Store,
+    name: &str,
+    enabled: bool,
+) -> Result<DocumentSummary, String> {
+    let raw = store
+        .doc_get(crate::features::PLUGIN_KIND, name)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "插件不存在".to_owned())?;
+    let mut value: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "source": raw }));
+    value["enabled"] = Value::Bool(enabled);
+    let listed = store
+        .doc_list(crate::features::PLUGIN_KIND)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|item| item.id == name)
+        .ok_or_else(|| "插件保存后读取失败".to_owned())?;
+    store
+        .doc_put(
+            crate::features::PLUGIN_KIND,
+            name,
+            &listed.name,
+            &serde_json::to_string(&value).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(listed)
+}
+
 #[tauri::command]
 pub fn plugin_set_enabled(
     name: String,
     enabled: bool,
     state: State<'_, AppState>,
 ) -> Result<DocumentSummary, String> {
-    let raw = state
-        .store
-        .doc_get(crate::features::PLUGIN_KIND, &name)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "插件不存在".to_owned())?;
-    let mut value: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "source": raw }));
-    value["enabled"] = Value::Bool(enabled);
-    state
-        .store
-        .doc_put(
-            crate::features::PLUGIN_KIND,
-            &name,
-            &name,
-            &serde_json::to_string(&value).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
-    state
-        .store
-        .doc_list(crate::features::PLUGIN_KIND)
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .find(|item| item.id == name)
-        .ok_or_else(|| "插件保存后读取失败".to_owned())
+    set_plugin_enabled(&state.store, &name, enabled)
 }
 
 /// 读取联网插件配置（含启用态、Key 是否已保存）。
@@ -1494,6 +1501,54 @@ gorp.on('prompt', () => 'ok')
             .doc_get(crate::features::PLUGIN_KIND, WEB_SEARCH_PLUGIN_ID)
             .expect("读取失败")
             .is_none());
+    }
+
+    #[test]
+    fn toggling_web_search_keeps_display_name() {
+        let store = temp_store("webtoggle");
+        seed_builtin_plugin(&store).expect("播种失败");
+        let summary = set_plugin_enabled(&store, WEB_SEARCH_PLUGIN_ID, true).expect("启用失败");
+        assert_eq!(summary.name, "联网搜索", "插件列表必须保留展示名");
+        assert!(web_search_plugin_enabled(&store));
+        let disabled = set_plugin_enabled(&store, WEB_SEARCH_PLUGIN_ID, false).expect("禁用失败");
+        assert_eq!(disabled.name, "联网搜索");
+        assert!(!web_search_plugin_enabled(&store));
+    }
+
+    #[test]
+    fn web_search_enabled_persists_across_store_reopen() {
+        let dir = std::env::temp_dir().join(format!(
+            "gorp-plugin-webpersist-{}",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let store = gorp_core::Store::open(dir.clone()).expect("临时 Store 打开失败");
+            seed_builtin_plugin(&store).expect("播种失败");
+            let raw = store
+                .doc_get(crate::features::PLUGIN_KIND, WEB_SEARCH_PLUGIN_ID)
+                .expect("读取失败")
+                .expect("播种后文档应存在");
+            let mut value: Value = serde_json::from_str(&raw).expect("文档应是合法 JSON");
+            value["enabled"] = Value::Bool(true);
+            store
+                .doc_put(
+                    crate::features::PLUGIN_KIND,
+                    WEB_SEARCH_PLUGIN_ID,
+                    WEB_SEARCH_PLUGIN_ID,
+                    &serde_json::to_string(&value).expect("序列化失败"),
+                )
+                .expect("写入失败");
+            assert!(web_search_plugin_enabled(&store));
+        }
+
+        // 重新打开同一数据目录：启用状态必须来自持久化文档，而不是进程内内存。
+        let reopened = gorp_core::Store::open(dir.clone()).expect("重开 Store 失败");
+        assert!(web_search_plugin_enabled(&reopened));
+        // 重启后的首启播种也不得把用户已启用的状态改回默认关。
+        seed_builtin_plugin(&reopened).expect("重开后再播种失败");
+        assert!(web_search_plugin_enabled(&reopened));
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

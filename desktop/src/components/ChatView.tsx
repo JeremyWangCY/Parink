@@ -45,6 +45,7 @@ interface Props {
   onExport: () => Promise<void>;
   onExportNovel: () => Promise<void>;
   onOpenSettings: () => void;
+  settingsOpen: boolean;
   onSearch: (query: string) => Promise<Message[]>;
   onOpenWorkbench: () => void;
   onOpenStory: () => void;
@@ -209,13 +210,15 @@ export function ChatView(props: Props) {
     return () => document.removeEventListener('mousedown', onPointer);
   }, [actionsMenuId]);
   // 联网入口只在 web-search 插件启用时出现；拉取失败或禁用时一律不渲染。
+  // 设置中心关闭后重新拉一次，插件刚被启用/禁用时输入框入口立即跟随，无需切换对话或重启。
   useEffect(() => {
+    if (props.settingsOpen) return;
     let alive = true;
     api.webSearchConfig()
       .then((config) => { if (alive) setWebSearchEnabled(config.enabled); })
       .catch(() => { if (alive) setWebSearchEnabled(false); });
     return () => { alive = false; };
-  }, [props.chat?.id]);
+  }, [props.chat?.id, props.settingsOpen]);
   if (!props.chat || !props.card) return <main className="chat-empty"><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
   const submit = () => {
     const text = draft.trim();
