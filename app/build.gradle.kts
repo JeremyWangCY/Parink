@@ -14,8 +14,9 @@ android {
         applicationId = "dev.gorp.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // versionCode = 主 × 10000 + 次 × 100 + 修订，只增不减；与桌面端 tauri.conf.json 的 0.2.0 保持一致。
+        versionCode = 200
+        versionName = "0.2.0"
     }
 
     buildTypes {
