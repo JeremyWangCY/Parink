@@ -9,6 +9,7 @@ import type {
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
 import { SheetRefillDialog } from './SheetRefillDialog';
+import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   chat: ChatSummary | null;
@@ -124,21 +125,21 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     setTableData((current) => ({ ...current, [table]: current[table].map((row, rowIndex) => rowIndex === index ? { ...row, [column]: value } : row) }));
   };
 
-  return <aside className="inspector">
-    <div className="inspector-tabs">
-      <button className={tab === 'state' ? 'active' : ''} onClick={() => setTab('state')}><Braces size={14} />状态</button>
-      <button className={tab === 'table' ? 'active' : ''} onClick={() => setTab('table')}><Database size={14} />表格</button>
-      <button className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}><Layers size={14} />记忆</button>
-      <button className={tab === 'prompt' ? 'active' : ''} onClick={() => setTab('prompt')}><FileText size={14} />提示</button>
-      <button className={tab === 'card' ? 'active' : ''} onClick={() => setTab('card')}><BookOpen size={14} />卡片</button>
-      <button className={tab === 'run' ? 'active' : ''} onClick={() => setTab('run')}><Activity size={14} />运行</button>
+  return <aside className="inspector" {...uia(UIA_IDS.inspector.root, '检查器')}>
+    <div className="inspector-tabs" role="tablist" {...uia(UIA_IDS.inspector.tabs, '检查器标签')}>
+      <button role="tab" aria-selected={tab === 'state'} {...uia(`${UIA_IDS.inspector.tabPrefix}state`, '状态')} className={tab === 'state' ? 'active' : ''} onClick={() => setTab('state')}><Braces size={14} />状态</button>
+      <button role="tab" aria-selected={tab === 'table'} {...uia(`${UIA_IDS.inspector.tabPrefix}table`, '表格')} className={tab === 'table' ? 'active' : ''} onClick={() => setTab('table')}><Database size={14} />表格</button>
+      <button role="tab" aria-selected={tab === 'memory'} {...uia(`${UIA_IDS.inspector.tabPrefix}memory`, '记忆')} className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}><Layers size={14} />记忆</button>
+      <button role="tab" aria-selected={tab === 'prompt'} {...uia(`${UIA_IDS.inspector.tabPrefix}prompt`, '提示')} className={tab === 'prompt' ? 'active' : ''} onClick={() => setTab('prompt')}><FileText size={14} />提示</button>
+      <button role="tab" aria-selected={tab === 'card'} {...uia(`${UIA_IDS.inspector.tabPrefix}card`, '卡片')} className={tab === 'card' ? 'active' : ''} onClick={() => setTab('card')}><BookOpen size={14} />卡片</button>
+      <button role="tab" aria-selected={tab === 'run'} {...uia(`${UIA_IDS.inspector.tabPrefix}run`, '运行')} className={tab === 'run' ? 'active' : ''} onClick={() => setTab('run')}><Activity size={14} />运行</button>
     </div>
-    {tab === 'state' && <div className="inspector-content">
+    {tab === 'state' && <div className="inspector-content" {...uia(UIA_IDS.inspector.content, '检查器内容')}>
       <div className="metric-grid"><div><strong>{chat?.floors ?? 0}</strong><span>楼层</span></div><div><strong>{card?.book?.entries.length ?? 0}</strong><span>世界书</span></div></div>
       <div className="panel-heading"><span>当前楼变量快照</span><span>{last ? `#${last.seq}` : '—'}</span></div>
-      <textarea className="code-editor" value={variables} onChange={(event) => setVariables(event.target.value)} spellCheck={false} />
-      <button className="secondary full" disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
-      <button className="secondary full" disabled={!last || settling} onClick={() => void settle()}>{settling ? <RefreshCw size={14} className="spin" /> : <Activity size={14} />}按 MVU 规则二次结算</button>
+      <textarea className="code-editor" {...uia(UIA_IDS.inspector.variables, '变量快照编辑器')} value={variables} onChange={(event) => setVariables(event.target.value)} spellCheck={false} />
+      <button className="secondary full" {...uia(UIA_IDS.inspector.saveVariables, '保存变量')} disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
+      <button className="secondary full" {...uia(UIA_IDS.inspector.settleMvu, '按 MVU 规则二次结算')} disabled={!last || settling} onClick={() => void settle()}>{settling ? <RefreshCw size={14} className="spin" /> : <Activity size={14} />}按 MVU 规则二次结算</button>
       {notice && <p className="muted small">{notice}</p>}
       <div className="info-note">变量与当前正文版本关联，切换版本时将恢复对应快照；无内联补丁时可手动二次结算。</div>
     </div>}

@@ -7,6 +7,7 @@ import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
 import { useConfirm } from './ConfirmDialog';
+import { uia, UIA_IDS } from '../lib/uia';
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   const q = query.trim();
@@ -167,7 +168,7 @@ function IllustrationDrawer({ open, chatId, records, onClose }: {
   const current = ordered.find((record) => record.id === active) ?? ordered[ordered.length - 1];
   const src = current ? images[current.id] : '';
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <aside className="illustration-drawer" aria-label="插图库">
+    <aside className="illustration-drawer" {...uia(UIA_IDS.chat.galleryDrawer, '插图库')}>
       <header><div><h2>本对话插图库</h2><p>{ordered.length} 张</p></div><button className="icon-button" title="关闭插图库" onClick={onClose}><X size={17} /></button></header>
       {current ? <div className="drawer-preview">{src ? <img src={src} alt={current.prompt.slice(0, 80)} /> : <span className="drawer-loading"><LoaderCircle size={18} className="spin" />正在读取插图</span>}</div> : <div className="drawer-empty"><Images size={28} /><strong>暂无插图</strong><span>可在楼层操作点击「配图」，或启用插图插件自动生成。</span></div>}
       {current && <dl className="drawer-specs">
@@ -252,7 +253,7 @@ export function ChatView(props: Props) {
       .catch(() => { if (alive) setWebSearchEnabled(false); });
     return () => { alive = false; };
   }, [props.chat?.id, props.settingsOpen]);
-  if (!props.chat || !props.card) return <main className="chat-empty"><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
+  if (!props.chat || !props.card) return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
   const submit = () => {
     const text = draft.trim();
     if (!text || props.busy) return;
@@ -301,12 +302,12 @@ export function ChatView(props: Props) {
     } catch (reason) { setSpeechError(String(reason)); setSpeakingId(null); }
   };
   const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
-  return <main className="chat-workspace" style={{ '--reading-font-size': `${props.reading.fontSize}px`, '--reading-line-height': String(props.reading.lineHeight) } as CSSProperties}>
-    {props.searchOpen && <div className="floor-search"><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
+  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{ '--reading-font-size': `${props.reading.fontSize}px`, '--reading-line-height': String(props.reading.lineHeight) } as CSSProperties}>
+    {props.searchOpen && <div className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')}><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
       {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
     </div>}
-    <div className="messages" ref={scroll} onScroll={(event) => { const target = event.currentTarget; stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
-      <div className="history-actions"><button className="text-button" onClick={() => void props.onLoadOlder()} disabled={props.messages.length < 80 || props.messages[0]?.seq === 0}><span>加载更早楼层</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
+    <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
+      <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void props.onLoadOlder()} disabled={props.messages.length < 80 || props.messages[0]?.seq === 0}><span>加载更早楼层</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
       {props.messages.map((message) => {
         const versions = swipeCount(message.swipes);
         const replaced = props.regeneratingId === message.id && props.generation?.text;
@@ -362,8 +363,8 @@ export function ChatView(props: Props) {
         </div>
       )}
       <div className="composer">
-        <textarea ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? '输入你的行动或对白…  Ctrl + Enter 发送' : '请先在右上角选择或配置模型'} disabled={props.busy} rows={3} />
-        <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{draft.length} 字 · Enter 换行 · Ctrl + Enter 发送</span>{props.busy ? <button className="stop-button" onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
+        <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? '输入你的行动或对白…  Ctrl + Enter 发送' : '请先在右上角选择或配置模型'} disabled={props.busy} rows={3} />
+        <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{draft.length} 字 · Enter 换行 · Ctrl + Enter 发送</span>{props.busy ? <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
       </div>
     </div>
     <IllustrationDrawer open={props.galleryOpen} chatId={props.chat.id} records={props.illustrations} onClose={props.onGalleryClose} />

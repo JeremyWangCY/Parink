@@ -5,6 +5,7 @@ import {
   Images, Maximize2, Minimize2, Minus, Search, Settings2, SlidersHorizontal, Square, Type, X,
 } from './icons';
 import type { CharacterCard, ChatSummary, ModelProfile } from '../types';
+import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   chat: ChatSummary | null;
@@ -73,21 +74,21 @@ export function TopBar(props: Props) {
   const hasChat = Boolean(props.chat);
   const ImmersedIcon = props.immersed ? Minimize2 : Maximize2;
 
-  return <header className="app-topbar" data-tauri-drag-region>
-    <div className="topbar-brand" data-tauri-drag-region>
+  return <header className="app-topbar" {...uia(UIA_IDS.topbar.root, '顶栏')} data-tauri-drag-region>
+    <div className="topbar-brand" {...uia(UIA_IDS.topbar.brand)} data-tauri-drag-region>
       <span className="brand-mark">G</span>
       <div><strong>GoRP</strong><small>桌面写作台</small></div>
     </div>
-    <div className="topbar-context" data-tauri-drag-region>
+    <div className="topbar-context" {...uia(UIA_IDS.topbar.context)} data-tauri-drag-region>
       <strong>{props.chat?.title ?? (props.card ? `${props.card.name} · 选择对话` : '选择角色卡开始')}</strong>
       <span>{props.card ? `${props.card.name}${props.chat ? ` · ${props.chat.floors} 楼` : ''}` : '未选择对话'}</span>
     </div>
     <div className="topbar-actions">
       <div className="model-anchor topbar-model" ref={modelRef}>
-        <button ref={modelTriggerRef} className="model-trigger" aria-haspopup="dialog" aria-expanded={modelOpen} aria-label="生成模型" title="生成模型" onClick={() => { setModelOpen((value) => !value); setModelQuery(''); setReadingOpen(false); setMoreOpen(false); }}>
+        <button ref={modelTriggerRef} className="model-trigger" {...uia(UIA_IDS.topbar.modelTrigger, '生成模型')} aria-haspopup="dialog" aria-expanded={modelOpen} title="生成模型" onClick={() => { setModelOpen((value) => !value); setModelQuery(''); setReadingOpen(false); setMoreOpen(false); }}>
           <span>{currentProfile?.name ?? '选择模型'}</span><ChevronDown size={14} />
         </button>
-        {modelOpen && <section className="model-popover topbar-popover" role="dialog" aria-label="选择生成模型" onKeyDown={(event) => {
+        {modelOpen && <section className="model-popover topbar-popover" role="dialog" {...uia(UIA_IDS.topbar.modelPopover, '选择生成模型')} onKeyDown={(event) => {
           if (filteredProfiles.length === 0) return;
           if (event.key === 'ArrowDown') { event.preventDefault(); setModelActiveIndex((i) => (i + 1) % filteredProfiles.length); }
           else if (event.key === 'ArrowUp') { event.preventDefault(); setModelActiveIndex((i) => (i - 1 + filteredProfiles.length) % filteredProfiles.length); }
@@ -97,7 +98,7 @@ export function TopBar(props: Props) {
           }
         }}>
           <header><strong>选择生成模型</strong><small>正文、填表与审稿共用当前模型配置</small></header>
-          <input className="model-search" autoFocus value={modelQuery} placeholder="搜索模型或服务" aria-label="搜索模型或服务" onChange={(event) => setModelQuery(event.target.value)} />
+          <input className="model-search" autoFocus value={modelQuery} placeholder="搜索模型或服务" {...uia(UIA_IDS.topbar.modelSearch, '搜索模型或服务')} onChange={(event) => setModelQuery(event.target.value)} />
           <div className="model-options" role="listbox" aria-label="生成模型列表">
             {filteredProfiles.map((profile, idx) => <button key={profile.id} role="option" aria-selected={profile.id === props.profileId} className={`model-option ${profile.id === props.profileId ? 'selected' : ''} ${idx === modelActiveIndex ? 'active' : ''}`} onClick={() => { props.onProfileChange(profile.id); setModelOpen(false); modelTriggerRef.current?.focus(); }}>
               <span><strong>{profile.name}</strong><small>{profile.serviceName || '未分组服务'} · {profile.model}</small></span>
@@ -109,8 +110,8 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="reading-anchor" ref={readingRef}>
-        <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" aria-label="阅读排版" aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
-        {readingOpen && <section className="reading-popover topbar-popover">
+        <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" {...uia(UIA_IDS.topbar.readingTrigger, '阅读排版')} aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
+        {readingOpen && <section className="reading-popover topbar-popover" {...uia(UIA_IDS.topbar.readingPopover, '阅读排版面板')}>
           <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <label className="reading-slider"><span>正文字号<em>{props.reading.fontSize}px</em></span><input type="range" min={12} max={24} step={1} value={props.reading.fontSize} onChange={(event) => props.onReadingChange({ ...props.reading, fontSize: Number(event.target.value) })} /></label>
           <label className="reading-slider"><span>行高<em>{props.reading.lineHeight.toFixed(1)}</em></span><input type="range" min={1.2} max={2.4} step={0.1} value={props.reading.lineHeight} onChange={(event) => props.onReadingChange({ ...props.reading, lineHeight: Number(event.target.value) })} /></label>
@@ -119,8 +120,8 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="topbar-more" ref={moreRef}>
-        <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" aria-label="更多工具" aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={17} /></button>
-        {moreOpen && <section className="topbar-menu">
+        <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" {...uia(UIA_IDS.topbar.moreTrigger, '更多工具')} aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={17} /></button>
+        {moreOpen && <section className="topbar-menu" {...uia(UIA_IDS.topbar.moreMenu, '更多工具菜单')}>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span><small>正文关键词</small></button>
           <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span><small>本对话</small></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenWorkbench(); }} disabled={!props.card}><BookOpen size={15} /><span>角色卡工作台</span><small>初始化与验收</small></button>
@@ -133,11 +134,11 @@ export function TopBar(props: Props) {
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExportNovel(); }} disabled={!hasChat}><FileText size={15} /><span>导出小说 EPUB</span><small>按楼层成章</small></button>
         </section>}
       </div>
-      <button className="icon-button" title="设置与 API Key" aria-label="设置与 API Key" onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={18} /></button>
+      <button className="icon-button" title="设置与 API Key" {...uia(UIA_IDS.topbar.settings, '设置与 API Key')} onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={18} /></button>
       <div className="topbar-window-controls">
-        <button className="topbar-window-btn" title="最小化" aria-label="最小化" onClick={() => void getCurrentWindow().minimize()}><Minus size={14} /></button>
-        <button className="topbar-window-btn" title="最大化" aria-label="最大化" onClick={() => void getCurrentWindow().toggleMaximize()}><Square size={12} /></button>
-        <button className="topbar-window-btn close" title="关闭" aria-label="关闭" onClick={() => void getCurrentWindow().close()}><X size={14} /></button>
+        <button className="topbar-window-btn" title="最小化" {...uia(UIA_IDS.topbar.winMinimize, '最小化')} onClick={() => void getCurrentWindow().minimize()}><Minus size={14} /></button>
+        <button className="topbar-window-btn" title="最大化" {...uia(UIA_IDS.topbar.winMaximize, '最大化')} onClick={() => void getCurrentWindow().toggleMaximize()}><Square size={12} /></button>
+        <button className="topbar-window-btn close" title="关闭" {...uia(UIA_IDS.topbar.winClose, '关闭')} onClick={() => void getCurrentWindow().close()}><X size={14} /></button>
       </div>
     </div>
   </header>;

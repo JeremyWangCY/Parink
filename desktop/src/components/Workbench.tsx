@@ -4,6 +4,7 @@ import { Select } from './Select';
 import { api } from '../lib/api';
 import type { CardProfile, Inventory, ModelProfile, StepStatus, WorkbenchResult } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
+import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   open: boolean;
@@ -92,7 +93,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const failedIds = statusesList.filter((status) => status.state === 'degraded' || status.state === 'failed').map((status) => status.id);
 
   return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="workbench-dialog">
+    <section className="workbench-dialog" role="dialog" aria-modal="true" {...uia(UIA_IDS.workbench.root, '角色卡工作台')}>
       <header><div><h2>角色卡工作台</h2></div>
         <div className="workbench-head-actions">
           <Select
@@ -104,10 +105,10 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
               ...profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` })),
             ]}
           />
-          <button className="workbench-init" disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
-          {canResume && <button className="workbench-resume" disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
-          {canResume && <button className="workbench-restart" disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
-          <button className="icon-button" onClick={onClose}><X size={18} /></button>
+          <button className="workbench-init" {...uia(UIA_IDS.workbench.init, '一键初始化')} disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
+          {canResume && <button className="workbench-resume" {...uia(UIA_IDS.workbench.resume, '续跑未完成步骤')} disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
+          {canResume && <button className="workbench-restart" {...uia(UIA_IDS.workbench.restart, '重跑全部步骤')} disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
+          <button className="icon-button" {...uia(UIA_IDS.workbench.close, '关闭工作台')} onClick={onClose}><X size={18} /></button>
         </div>
       </header>
       <div className="workbench-body">
@@ -115,14 +116,14 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
         {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，已保留旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
         <aside className="workbench-rail">
           {inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
-          <div className="workbench-steps">{WORKBENCH_STEPS.map((item) => {
+          <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
             const status = statuses[item.id];
-            return <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
+            return <button key={item.id} role="tab" aria-selected={tab === item.id} {...uia(`${UIA_IDS.workbench.stepPrefix}${item.id}`, item.label)} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
               <span>{item.label} {statusBadge(status, busy === item.id)}</span>
               <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
             </button>;
           })}</div>
-          <label className="workbench-request"><span>全局改写要求（应用于各步骤）</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
+          <label className="workbench-request"><span>全局改写要求（应用于各步骤）</span><textarea {...uia(UIA_IDS.workbench.request, '全局改写要求')} rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
         </aside>
         <main className="workbench-main">
           {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
@@ -136,7 +137,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
           {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
         </main>
       </div>
-      <footer><div><Layers3 size={14} /><span>{profile?.model || '未运行'} · {profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}</span></div><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button></footer>
+      <footer><div><Layers3 size={14} /><span>{profile?.model || '未运行'} · {profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}</span></div><button className="primary" {...uia(UIA_IDS.workbench.save, '保存工作台结果')} disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button></footer>
     </section>
   </div>;
 }

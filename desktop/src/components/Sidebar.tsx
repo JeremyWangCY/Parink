@@ -3,6 +3,7 @@ import { BookOpen, Check, Import, MessageSquare, Pencil, Plus, Search, Settings2
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import type { CardSummary, ChatSummary } from '../types';
+import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   cards: CardSummary[];
@@ -86,31 +87,31 @@ export function Sidebar(props: Props) {
     }
   };
 
-  return <aside className="sidebar">
+  return <aside className="sidebar" {...uia(UIA_IDS.sidebar.root, '侧栏')}>
     <div className="sidebar-actions">
-      <button className="primary" onClick={props.onNewChat} disabled={!props.selectedCardId}><Plus size={16} />新建对话</button>
-      <button className="icon-button" title="导入 JSON / PNG 角色卡" onClick={() => void props.onImport()}><Import size={17} /></button>
+      <button className="primary" {...uia(UIA_IDS.sidebar.newChat, '新建对话')} onClick={props.onNewChat} disabled={!props.selectedCardId}><Plus size={16} />新建对话</button>
+      <button className="icon-button" {...uia(UIA_IDS.sidebar.importCard, '导入角色卡')} title="导入 JSON / PNG 角色卡" onClick={() => void props.onImport()}><Import size={17} /></button>
     </div>
-    <button className="secondary settings-entry" onClick={props.onOpenSettings}><Settings2 size={15} />设置与 API Key</button>
-    <button className="secondary settings-entry" onClick={props.onOpenWorldbooks}><BookOpen size={15} />世界书库</button>
-    <label className="search-field"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色与标签" /></label>
+    <button className="secondary settings-entry" {...uia(UIA_IDS.sidebar.settings, '设置与 API Key')} onClick={props.onOpenSettings}><Settings2 size={15} />设置与 API Key</button>
+    <button className="secondary settings-entry" {...uia(UIA_IDS.sidebar.worldbooks, '世界书库')} onClick={props.onOpenWorldbooks}><BookOpen size={15} />世界书库</button>
+    <label className="search-field"><Search size={15} /><input {...uia(UIA_IDS.sidebar.search, '搜索角色与标签')} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索角色与标签" /></label>
     <div className="sidebar-scroll">
       <div className="section-label"><span>角色卡</span><span>{cards.length}</span></div>
-      <div className="card-list">
+      <div className="card-list" {...uia(UIA_IDS.sidebar.cards, '角色卡列表')}>
         {cards.map((card) => <div key={card.id} className={`card-row ${card.id === props.selectedCardId ? 'selected' : ''}`}>
           <button className="card-main" onClick={() => props.onSelectCard(card)}>
             <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
             <span className="card-copy"><strong>{card.name}</strong><small>{card.creator || '未知作者'} · {card.tags.slice(0, 2).join(' / ') || '未分类'}</small></span>
           </button>
-          <button className="row-action edit" title="编辑角色档案、世界书与正则" onClick={() => props.onEditCard(card)}><Settings2 size={14} /></button>
-          <button className="row-action" title="删除角色卡及其对话" onClick={() => props.onDeleteCard(card)}><Trash2 size={14} /></button>
+          <button className="row-action edit" aria-label={`编辑 ${card.name}`} title="编辑角色档案、世界书与正则" onClick={() => props.onEditCard(card)}><Settings2 size={14} /></button>
+          <button className="row-action" aria-label={`删除 ${card.name}`} title="删除角色卡及其对话" onClick={() => props.onDeleteCard(card)}><Trash2 size={14} /></button>
         </div>)}
         {!cards.length && <div className="sidebar-empty"><BookOpen size={22} /><span>导入一张 SillyTavern 角色卡开始</span></div>}
       </div>
       {props.selectedCardId && <>
         <div className="section-label chats-label"><span>对话</span><span>{chats.length}</span></div>
         {rowError && <p className="error-banner" style={{ margin: '4px 9px' }}>{rowError}<button onClick={() => setRowError('')}>×</button></p>}
-        <div className="chat-list">{chats.map((chat) => {
+        <div className="chat-list" {...uia(UIA_IDS.sidebar.chats, '对话列表')}>{chats.map((chat) => {
           const renaming = renamingId === chat.id;
           return <div key={chat.id} className={`chat-row ${chat.id === props.currentChatId ? 'selected' : ''}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {renaming ? <>

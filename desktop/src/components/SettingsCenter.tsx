@@ -32,6 +32,7 @@ import { Select } from './Select';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { useConfirm } from './ConfirmDialog';
+import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   open: boolean;
@@ -248,14 +249,14 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   };
 
   if (!open) return null;
-  return <div className="settings-center" role="dialog" aria-modal="true" aria-label="GoRP 设置中心">
+  return <div className="settings-center" role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'GoRP 设置中心')}>
     <aside className="settings-rail">
       <header><h1>设置中心</h1></header>
-      <nav>{tabs.map(({ id, label, hint, icon: Icon }) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span></button>)}</nav>
+      <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, hint, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span></button>)}</nav>
       <footer><span>数据保存在本机</span><button onClick={onClose}><X size={16} />关闭</button></footer>
     </aside>
-    <main className="settings-main">
-      <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} aria-label="关闭设置"><X size={20} /></button></header>
+    <main className="settings-main" {...uia(UIA_IDS.settings.main, '设置内容区')}>
+      <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} {...uia(UIA_IDS.settings.close, '关闭设置')}><X size={20} /></button></header>
       {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
       {tab === 'models' && <ModelsPanel profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
       {tab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
