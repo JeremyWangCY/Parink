@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
 import { Switch } from './Switch';
+import { MultiSelect } from './MultiSelect';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
 import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
 
@@ -352,14 +353,27 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             <div className="world-binding">
               <div className="panel-heading"><span>世界书绑定</span><span>{bookBinding.additional.length} 本附加</span></div>
               <p className="muted small">主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）</p>
-              {worldbooks.map((book) => {
-                const primary = book.name === primaryName(bookBinding, card);
-                return <label className="check-pick-row world-binding-row" key={book.name}>
-                  <span><strong>{book.name}</strong><small>{book.entries} 条 · {primary ? '主世界书' : '附加'}</small></span>
-                  <input type="checkbox" checked={primary || bookBinding.additional.includes(book.name)} disabled={primary} onChange={() => void toggleBinding(book.name)} />
-                </label>;
-              })}
-              {worldbooks.length === 0 && <p className="muted small">世界书库暂无独立世界书，可在侧栏打开世界书库创建。</p>}
+              {worldbooks.length > 0 ? (
+                <MultiSelect
+                  variant="compact"
+                  ariaLabel="附加世界书绑定"
+                  values={worldbooks
+                    .filter((book) => book.name === primaryName(bookBinding, card) || bookBinding.additional.includes(book.name))
+                    .map((book) => book.name)}
+                  options={worldbooks.map((book) => {
+                    const primary = book.name === primaryName(bookBinding, card);
+                    return {
+                      value: book.name,
+                      label: book.name,
+                      description: `${book.entries} 条 · ${primary ? '主世界书' : '附加'}`,
+                      disabled: primary,
+                    };
+                  })}
+                  onChange={(_nextValues, bookName) => void toggleBinding(bookName)}
+                />
+              ) : (
+                <p className="muted small">世界书库暂无独立世界书，可在侧栏打开世界书库创建。</p>
+              )}
               {onOpenWorldbooks && <button className="secondary full" onClick={onOpenWorldbooks}><BookOpen size={14} />打开世界书库</button>}
             </div>
           </div>

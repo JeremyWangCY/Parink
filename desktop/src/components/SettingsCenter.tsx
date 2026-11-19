@@ -30,6 +30,7 @@ import { ExportPanel } from './ExportPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { Select } from './Select';
 import { Switch } from './Switch';
+import { MultiSelect } from './MultiSelect';
 import { useConfirm } from './ConfirmDialog';
 
 interface Props {
@@ -801,10 +802,35 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
     <div className="settings-form">
       <h3>阶段 Skill</h3>
       <div className="stage-tabs">{stageOrder.map((id) => <button key={id} className={stage === id ? 'active' : ''} onClick={() => setStage(id)}>{stageLabels[id]}<small>{catalog.filter((item) => (item.stage || 'write') === id).length}</small></button>)}</div>
-      <div className="doc-list skill-list">{stageSkills.map((item) => <label key={`${item.stage}:${item.name}`} className="check-row skill-row"><input type="checkbox" checked={enabled.includes(item.name)} onChange={(event) => {
-        const next = event.target.checked ? [...enabled, item.name] : enabled.filter((value) => value !== item.name);
-        void save(catalog.filter((entry) => !entry.builtin), [...new Set(next)]);
-      }} /><span>{item.name}<small>{item.builtin ? '内置 · 只读' : '自定义'} · {item.description}</small></span>{!item.builtin && <button className="tiny" onClick={(event) => { event.preventDefault(); void save(catalog.filter((entry) => entry.builtin || entry.name !== item.name), enabled.filter((value) => value !== item.name)); }}>删除</button>}</label>)}</div>
+      <MultiSelect
+        className="skill-list"
+        ariaLabel={`${stageLabels[stage]}阶段 Skill`}
+        emptyText="当前阶段暂无 Skill。"
+        values={enabled}
+        options={stageSkills.map((item) => ({
+          value: item.name,
+          label: item.name,
+          description: `${item.builtin ? '内置 · 只读' : '自定义'} · ${item.description}`,
+          action: !item.builtin ? (
+            <button
+              type="button"
+              className="tiny"
+              onClick={() => void save(
+                catalog.filter((entry) => entry.builtin || entry.name !== item.name),
+                enabled.filter((value) => value !== item.name),
+              )}
+            >
+              删除
+            </button>
+          ) : undefined,
+        }))}
+        onChange={(_nextVisible, changedName, checked) => {
+          const next = checked
+            ? [...enabled, changedName]
+            : enabled.filter((value) => value !== changedName);
+          void save(catalog.filter((entry) => !entry.builtin), [...new Set(next)]);
+        }}
+      />
       {message && <p className="key-import-note">{message}</p>}
     </div>
     <div className="settings-form">
@@ -907,11 +933,19 @@ gorp.on('prompt', function (turn) {
         const state = enabledMap[item.id];
         return <Fragment key={item.id}>
           <article className={name === item.id ? 'active' : ''}>
-            <label className="check-row" style={{ flex: 1, gap: 8 }}>
-              <input type="checkbox" checked={state === true} onChange={(event) => void toggleEnabled(item, event.target.checked)} />
-              <span><button className="link" onClick={() => void load(item.id)}>{item.name}</button><small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small></span>
-            </label>
-            <button onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
+            <div className="plugin-row-main">
+              <Switch
+                className="prompt-switch"
+                label={`启用 ${item.name}`}
+                checked={state === true}
+                onChange={(checked) => void toggleEnabled(item, checked)}
+              />
+              <span className="plugin-row-copy">
+                <button type="button" className="link" onClick={() => void load(item.id)}>{item.name}</button>
+                <small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small>
+              </span>
+            </div>
+            <button type="button" aria-label={`删除 ${item.name}`} onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
           </article>
           {item.id === WEB_SEARCH_PLUGIN_ID && <WebSearchPluginConfig enabled={state} notify={notify} />}
         </Fragment>;

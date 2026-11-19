@@ -26,7 +26,7 @@ export function initialActiveIndex(options: SelectOption[], value: string): numb
   return options.findIndex((item) => !item.disabled);
 }
 
-export function nextSelectableIndex(options: SelectOption[], current: number, direction: 1 | -1): number {
+export function nextSelectableIndex(options: readonly { disabled?: boolean }[], current: number, direction: 1 | -1): number {
   if (options.length === 0) return -1;
   const start = current >= 0 && current < options.length ? current : (direction === 1 ? -1 : 0);
   for (let step = 1; step <= options.length; step++) {
@@ -36,7 +36,7 @@ export function nextSelectableIndex(options: SelectOption[], current: number, di
   return -1;
 }
 
-export function edgeSelectableIndex(options: SelectOption[], edge: 'start' | 'end'): number {
+export function edgeSelectableIndex(options: readonly { disabled?: boolean }[], edge: 'start' | 'end'): number {
   if (edge === 'start') return options.findIndex((item) => !item.disabled);
   for (let i = options.length - 1; i >= 0; i--) {
     if (!options[i].disabled) return i;

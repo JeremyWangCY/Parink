@@ -1,6 +1,7 @@
 import type { WorldEntry } from '../types';
 import { splitKeys } from '../lib/worldbook';
 import { Select } from './Select';
+import { Switch } from './Switch';
 
 interface Props {
   entry: WorldEntry;
@@ -48,7 +49,12 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
         { value: '2', label: 'assistant' },
       ]} /></label>
     </div>
-    <div className="check-row"><label><input type="checkbox" checked={entry.enabled} onChange={(event) => onPatch({ enabled: event.target.checked })} />启用</label><label><input type="checkbox" checked={entry.constant} onChange={(event) => onPatch({ constant: event.target.checked })} />常驻</label><label><input type="checkbox" checked={entry.selective} onChange={(event) => onPatch({ selective: event.target.checked })} />需要次关键词</label><label><input type="checkbox" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(event) => patchExtension('ignore_budget', event.target.checked)} />忽略预算</label></div>
+    <div className="entry-switch-row">
+      <label className="switch-inline"><Switch label="启用" checked={entry.enabled} onChange={(checked) => onPatch({ enabled: checked })} /><span>启用</span></label>
+      <label className="switch-inline"><Switch label="常驻" checked={entry.constant} onChange={(checked) => onPatch({ constant: checked })} /><span>常驻</span></label>
+      <label className="switch-inline"><Switch label="需要次关键词" checked={entry.selective} onChange={(checked) => onPatch({ selective: checked })} /><span>需要次关键词</span></label>
+      <label className="switch-inline"><Switch label="忽略预算" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(checked) => patchExtension('ignore_budget', checked)} /><span>忽略预算</span></label>
+    </div>
     <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => onPatch({ content: event.target.value })} /></label>
   </>;
 }

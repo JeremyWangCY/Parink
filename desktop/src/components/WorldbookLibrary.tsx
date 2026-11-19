@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Plus, Save, Trash2, X } from './icons';
 import { useConfirm } from './ConfirmDialog';
+import { MultiSelect } from './MultiSelect';
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
 import {
@@ -199,22 +200,32 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
         {detail && tab === 'bindings' && <div className="card-studio-scroll worldbook-bindings">
           <div className="info-note">绑定关系按角色卡保存，对话通过所属角色卡继承；主世界书默认取角色卡内置书名（为空时取角色卡名）。</div>
           <div className="panel-heading"><span>角色卡与对话</span><span>{boundCards.length} 张卡绑定</span></div>
-          {(usage?.cards ?? []).map((card) => <article className={`worldbook-binding-card ${card.primary || card.additional ? 'bound' : ''}`} key={card.cardId}>
-            <header>
-              <div><strong>{card.cardName}</strong><small>主世界书：{card.primaryName}</small></div>
-              <span className="binding-badge">{card.primary ? '主世界书' : card.additional ? '附加世界书' : '未绑定'}</span>
-            </header>
-            <label className="check-pick-row world-binding-row">
-              <span><strong>作为附加世界书</strong><small>{card.primary ? '当前为主世界书' : '勾选后挂载为附加世界书'}</small></span>
-              <input type="checkbox" checked={card.primary || card.additional} disabled={card.primary} onChange={() => void toggleBinding(card.cardId, detail.name)} />
-            </label>
-            {(card.primary || card.additional) && <div className="worldbook-chats">
-              <span className="muted small">对话 {card.chats.length}</span>
-              {card.chats.length === 0 ? <p className="muted small">当前角色卡暂无对话。</p> : card.chats.map((chat) => <div key={chat.id}><strong>{chat.title}</strong><small>{chat.id.slice(0, 8)} · {chat.floors} 楼</small></div>)}
-            </div>}
-          </article>)}
           {!usage && <p className="muted">正在读取绑定关系…</p>}
-          {usage?.cards.length === 0 && <p className="muted">暂无角色卡。</p>}
+          {usage && usage.cards.length === 0 && <p className="muted">暂无角色卡。</p>}
+          {usage && usage.cards.length > 0 && (
+            <MultiSelect
+              variant="card"
+              ariaLabel={`绑定到世界书「${detail.name}」的角色卡`}
+              values={usage.cards.filter((card) => card.primary || card.additional).map((card) => card.cardId)}
+              options={usage.cards.map((card) => ({
+                value: card.cardId,
+                label: card.cardName,
+                meta: `主世界书：${card.primaryName}`,
+                description: card.primary ? '当前为主世界书' : '选择后挂载为附加世界书',
+                badge: card.primary ? '主世界书' : card.additional ? '附加世界书' : '未绑定',
+                disabled: card.primary,
+                footer: (card.primary || card.additional) ? (
+                  <div className="worldbook-chats">
+                    <span className="muted small">对话 {card.chats.length}</span>
+                    {card.chats.length === 0
+                      ? <p className="muted small">当前角色卡暂无对话。</p>
+                      : card.chats.map((chat) => <div key={chat.id}><strong>{chat.title}</strong><small>{chat.id.slice(0, 8)} · {chat.floors} 楼</small></div>)}
+                  </div>
+                ) : undefined,
+              }))}
+              onChange={(_nextValues, cardId) => void toggleBinding(cardId, detail.name)}
+            />
+          )}
         </div>}
       </main>
     </section>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { Download, LoaderCircle } from './icons';
 import { useConfirm } from './ConfirmDialog';
+import { MultiSelect } from './MultiSelect';
 import { api } from '../lib/api';
 import type { ExportSelection } from '../types';
 
@@ -50,14 +51,20 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
     }
   };
 
+  const selectedKeys = OPTIONS.filter(({ key }) => selection[key]).map(({ key }) => key);
+
   return <div className="settings-form">
     <h3>选择性导出</h3>
-    {OPTIONS.map(({ key, label, description }) => (
-      <label key={key} className="check-pick-row">
-        <span><strong>{label}</strong><small>{description}</small></span>
-        <input type="checkbox" checked={selection[key]} onChange={(event) => toggle(key, event.target.checked)} />
-      </label>
-    ))}
+    <MultiSelect
+      ariaLabel="选择性导出分类"
+      values={selectedKeys}
+      options={OPTIONS.map(({ key, label, description }) => ({
+        value: key,
+        label,
+        description,
+      }))}
+      onChange={(_nextValues, changedKey, checked) => toggle(changedKey as keyof ExportSelection, checked)}
+    />
     <div className="backup-actions">
       <button onClick={() => void exportSelected()} disabled={!anySelected || busy}>
         {busy ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}
