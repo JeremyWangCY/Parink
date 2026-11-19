@@ -721,10 +721,8 @@ fn preset_segments(
                     texts.insert(format!("msg:{index}"), macros.render(&turn.text));
                 }
             }
-            "personaDescription" => {
-                if !options.persona.is_empty() {
-                    texts.insert("persona".into(), macros.render(&options.persona));
-                }
+            "personaDescription" if !options.persona.is_empty() => {
+                texts.insert("persona".into(), macros.render(&options.persona));
             }
             _ => {}
         }

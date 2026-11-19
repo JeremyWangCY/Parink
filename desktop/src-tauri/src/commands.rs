@@ -1295,7 +1295,8 @@ fn due_sheets_for_turn(
 #[allow(dead_code)]
 pub(crate) const GENERATION_STAGES: [&str; 5] = ["plan", "write", "review", "update", "image"];
 
-/// 填表执行核心（可由生产链路与测试共用）：只对到期表发一次模型请求并在成功后落库。
+/// 填表执行核心（供测试直接注入配置验证到期表逻辑；生产路径通过 `run_due_fill` 调用）。
+#[cfg_attr(not(test), allow(dead_code))]
 async fn run_due_fill_with_config(
     store: &gorp_core::Store,
     chat: &ChatSummary,

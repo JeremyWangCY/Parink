@@ -246,6 +246,7 @@ fn seed_web_search(store: &gorp_core::Store) -> Result<(), String> {
 }
 
 /// 内置导演插件当前是否启用：文档不存在、被删或被禁用都返回 false。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn builtin_plugin_enabled(store: &gorp_core::Store) -> bool {
     plugin_enabled(store, Z_ILLUSTRATION_PLUGIN_ID)
 }

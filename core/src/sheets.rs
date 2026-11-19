@@ -149,6 +149,7 @@ impl Schema {
 /// 一张表怎么进世界书，字段与 Kotlin `SheetExport` 一致（列名都按中文表头写）：
 /// - 不拆行：整表一条蓝灯（常驻）；
 /// - 拆行：每行一条绿灯（关键词命中才注入整行），另有一条蓝灯索引；`active_values` 命中的行整行蓝灯。
+///
 /// `inject=false` 的按钮表 / 选项表不进世界书。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

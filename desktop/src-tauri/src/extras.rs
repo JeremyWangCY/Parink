@@ -922,7 +922,7 @@ pub async fn refill_sheet(
         &state,
         &chat.card_id,
         &profile_id,
-        &[target_sheet.clone()],
+        std::slice::from_ref(&target_sheet),
         &base,
         target,
         &messages,
@@ -2111,10 +2111,11 @@ mod budget_loop_tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     type Handler = Arc<dyn Fn(&str, &Value) -> String + Send + Sync>;
+    type RecordedRequests = Arc<Mutex<Vec<(String, Value)>>>;
 
     /// 起一个本地假 HTTP 服务：`/v1/chat/completions` 回模型 SSE，其余路径回检索 JSON。
     /// 返回基础地址和已收到的请求（路径 + body），用来断言模型每轮看到的工具。
-    fn spawn_server(handler: Handler) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    fn spawn_server(handler: Handler) -> (String, RecordedRequests) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();

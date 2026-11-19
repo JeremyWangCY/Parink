@@ -912,6 +912,7 @@ fn json_string_contents(value: &str) -> String {
 
 /// 把占位符换进工作流。字符串占位符按 JSON 转义；整个值就是 %width% 这类时换成数字。
 /// 仅当模板为空、走内置流程时，才把保存的 steps/cfg/sampler 写进默认图。
+#[allow(clippy::too_many_arguments)]
 pub fn apply_comfy_workflow(
     template: &str,
     prompt: &str,

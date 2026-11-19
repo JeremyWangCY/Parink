@@ -122,9 +122,7 @@ fn as_f64(value: Option<&Value>, key: &str) -> Option<f64> {
 
 fn image_secret(api: ImageApi, service_id: &str) -> Result<String, String> {
     let mut candidates = vec![format!("image:{}", api.as_str())];
-    if !service_id.is_empty() && service_id != api.as_str() {
-        candidates.push(format!("image:{service_id}"));
-    } else if !service_id.is_empty() {
+    if !service_id.is_empty() {
         candidates.push(format!("image:{service_id}"));
     }
     candidates.push("image-service".into());

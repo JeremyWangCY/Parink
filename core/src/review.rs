@@ -187,10 +187,7 @@ pub fn apply(text: &str, fixes: &[Fix]) -> (String, usize) {
         }
         let guarded = protected_ranges(&out);
         let mut from = 0usize;
-        loop {
-            let Some(relative) = out[from..].find(&fix.find) else {
-                break;
-            };
+        while let Some(relative) = out[from..].find(&fix.find) {
             let at = from + relative;
             let end = at + fix.find.len() - 1;
             let overlaps = guarded

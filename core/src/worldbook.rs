@@ -63,7 +63,7 @@ pub fn activate(
         .copied()
         .filter(|entry| entry.enabled)
         .collect();
-    usable.sort_by(|a, b| b.insertion_order.cmp(&a.insertion_order));
+    usable.sort_by_key(|entry| std::cmp::Reverse(entry.insertion_order));
 
     let constant: Vec<WorldEntry> = usable
         .iter()

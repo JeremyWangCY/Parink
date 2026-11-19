@@ -136,15 +136,12 @@ fn image_options(
     }) else {
         return options;
     };
-    let text_of = |key: &str| {
-        service
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
-    };
-    options.negative = text_of("negative");
+    options.negative = service
+        .get("negative")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     options
 }
 
