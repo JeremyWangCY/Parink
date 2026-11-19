@@ -667,8 +667,11 @@ html[data-theme="light"] {
 }
 html[data-theme="light"] body,
 html[data-theme="light"] .app-shell,
-html[data-theme="light"] .chat-workspace { background: var(--page); color: var(--text); }
-html[data-theme="light"] .sidebar,
+html[data-theme="light"] .chat-workspace,
+html[data-theme="light"] .settings-center,
+html[data-theme="light"] .settings-main,
+html[data-theme="light"] .card-studio-main { background: var(--page); color: var(--text); }
+html[data-theme="light"] .app-topbar { background: var(--page); color: var(--text); border-bottom-color: var(--line); }
 html[data-theme="light"] .inspector,
 html[data-theme="light"] .settings-dialog,
 html[data-theme="light"] .profile-list,
@@ -676,36 +679,157 @@ html[data-theme="light"] .opening-dialog,
 html[data-theme="light"] .workbench-dialog,
 html[data-theme="light"] .story-dialog,
 html[data-theme="light"] .dice-dialog,
-html[data-theme="light"] .review-dialog { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .review-dialog,
+html[data-theme="light"] .card-studio,
+html[data-theme="light"] .illustration-drawer,
+html[data-theme="light"] .settings-form,
+html[data-theme="light"] .preset-editor,
+html[data-theme="light"] .sheet-card,
+html[data-theme="light"] .worldbook-binding-card { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .topbar-menu,
+html[data-theme="light"] .model-popover,
+html[data-theme="light"] .reading-popover,
+html[data-theme="light"] .actions-menu-popover { background: #ffffff; color: var(--text); border-color: var(--line); box-shadow: 0 4px 16px #00000014; }
+html[data-theme="light"] .sidebar,
+html[data-theme="light"] .settings-rail,
+html[data-theme="light"] .settings-subnav,
+html[data-theme="light"] .card-studio-rail,
+html[data-theme="light"] .workbench-rail { background: var(--raised); color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .settings-dialog > footer { background: var(--raised); border-top-color: var(--soft-line); }
 html[data-theme="light"] .search-field,
 html[data-theme="light"] .composer,
 html[data-theme="light"] .model-select,
-html[data-theme="light"] .sidebar,
+html[data-theme="light"] .model-trigger,
 html[data-theme="light"] input,
-html[data-theme="light"] textarea { background: var(--raised); color: var(--text); border-color: var(--line); }
+html[data-theme="light"] textarea,
+html[data-theme="light"] select,
+html[data-theme="light"] .api-export-panel input[type="password"],
+html[data-theme="light"] .sheet-refill-body select,
+html[data-theme="light"] .sheet-refill-body textarea { background: var(--raised); color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .chat-row input { background: var(--page) !important; }
+html[data-theme="light"] .worldbook-create input { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .model-trigger:hover { background: var(--hover); border-color: #c9ad8a; }
+html[data-theme="light"] .model-popover footer { border-top-color: var(--soft-line); }
+html[data-theme="light"] .model-option { color: var(--text); }
+html[data-theme="light"] .model-option:hover,
+html[data-theme="light"] .model-option.active,
 html[data-theme="light"] .card-row:hover,
-html[data-theme="light"] .chat-row:hover { background: var(--hover); }
+html[data-theme="light"] .chat-row:hover,
+html[data-theme="light"] .settings-rail nav button:hover,
+html[data-theme="light"] .worldbook-book-row:hover { background: var(--hover); color: var(--text); }
 html[data-theme="light"] .card-row.selected,
 html[data-theme="light"] .chat-row.selected,
+html[data-theme="light"] .model-option.selected,
+html[data-theme="light"] .reading-anchor .icon-button.active,
 html[data-theme="light"] .run-state,
-html[data-theme="light"] .profile-list button.active { background: #efe0c8; border-color: #c9ad8a; color: var(--text); }
+html[data-theme="light"] .profile-list button.active,
+html[data-theme="light"] .settings-rail nav button.active,
+html[data-theme="light"] .settings-subnav button.active,
+html[data-theme="light"] .preset-list article.active,
+html[data-theme="light"] .card-studio-rail nav button.active,
+html[data-theme="light"] .world-list button.active,
+html[data-theme="light"] .worldbook-book-row.selected,
+html[data-theme="light"] .worldbook-title-actions button.active,
+html[data-theme="light"] .workbench-steps button.active,
+html[data-theme="light"] .dice-tabs button.active { background: #efe0c8; border-color: #c9ad8a; color: var(--text); }
+html[data-theme="light"] .service-model-list button.active { background: #e5e7eb; color: var(--text); }
 html[data-theme="light"] .metric-grid > div,
 html[data-theme="light"] .entry-list > div,
-html[data-theme="light"] .info-note { background: var(--raised); color: var(--muted); }
+html[data-theme="light"] .info-note,
+html[data-theme="light"] .reading-preview,
+html[data-theme="light"] .drawer-preview,
+html[data-theme="light"] .drawer-empty,
+html[data-theme="light"] .drawer-thumb,
+html[data-theme="light"] .illustration-main img,
+html[data-theme="light"] .memory-item,
+html[data-theme="light"] .prompt-messages details,
+html[data-theme="light"] .preset-list article,
+html[data-theme="light"] .pill,
+html[data-theme="light"] .world-settings,
+html[data-theme="light"] .world-list button,
+html[data-theme="light"] .world-binding,
+html[data-theme="light"] .binding-badge,
+html[data-theme="light"] .gallery-config,
+html[data-theme="light"] .gallery-placeholder,
+html[data-theme="light"] .gallery-image,
+html[data-theme="light"] .test-banner,
+html[data-theme="light"] .dice-tip { background: var(--raised); color: var(--muted); border-color: var(--line); }
+html[data-theme="light"] .reading-preview,
+html[data-theme="light"] .memory-item p,
+html[data-theme="light"] .data-table td,
+html[data-theme="light"] .worldbook-book strong,
+html[data-theme="light"] .test-banner { color: var(--text); }
+html[data-theme="light"] .data-table th,
+html[data-theme="light"] .mini-table th,
+html[data-theme="light"] .message-content.html-inline th,
+html[data-theme="light"] .message-content.html-inline details { background: var(--raised); color: var(--muted); border-color: var(--line); }
+html[data-theme="light"] .message-content.html-inline th,
+html[data-theme="light"] .message-content.html-inline td,
+html[data-theme="light"] .mini-table td,
+html[data-theme="light"] .prompt-list article { border-color: var(--soft-line); }
+html[data-theme="light"] .mini-table input { color: var(--text); background: transparent; border-color: transparent; }
+html[data-theme="light"] .mini-table input:hover,
+html[data-theme="light"] .mini-table input:focus { background: var(--raised); border-color: var(--line); }
+html[data-theme="light"] .toolbar-row button:not(.primary),
+html[data-theme="light"] .tiny-actions button:not(.primary),
+html[data-theme="light"] .settings-form > button:not(.primary),
+html[data-theme="light"] .section-actions button:not(.primary),
+html[data-theme="light"] .backup-actions button:not(.primary),
+html[data-theme="light"] .gallery-actions button:not(.primary),
+html[data-theme="light"] .worldbook-title-actions button:not(.icon-button):not(.primary),
+html[data-theme="light"] .sql-box button,
+html[data-theme="light"] .workbench-resume { color: var(--text); background: var(--raised); border-color: var(--line); }
+html[data-theme="light"] .world-settings button:not(.gorp-switch):not(.primary),
+html[data-theme="light"] .workbench-panel .secondary,
+html[data-theme="light"] .dice-quick button,
+html[data-theme="light"] .panel-expand { color: var(--text); background: #ffffff; border-color: var(--line); }
+html[data-theme="light"] .worldbook-binding-card.bound { border-color: #c9ad8a; }
+html[data-theme="light"] .worldbook-binding-card.bound .binding-badge { color: var(--warn); border-color: #c9ad8a; }
+html[data-theme="light"] .light-toggle { background: var(--raised); color: var(--muted); border-color: var(--line); }
+html[data-theme="light"] .light-blue .light-dot { background: #2f6fad; }
+html[data-theme="light"] .light-blue .light-text { color: #2b5f96; }
+html[data-theme="light"] .light-green .light-text { color: #2d7350; }
 html[data-theme="light"] .message-content { color: var(--text); }
-html[data-theme="light"] .message.user .message-content { color: var(--muted); }
+html[data-theme="light"] .message.user .message-content,
+html[data-theme="light"] .prose-panel p,
+html[data-theme="light"] .run-details dd,
+html[data-theme="light"] .settings-form label,
+html[data-theme="light"] .world-detail label { color: var(--muted); }
 html[data-theme="light"] .message-meta strong,
 html[data-theme="light"] .card-copy strong,
 html[data-theme="light"] .chat-row strong { color: var(--text); }
 html[data-theme="light"] .floor-search,
 html[data-theme="light"] .search-results { background: #ffffff; border-color: var(--line); box-shadow: 0 4px 16px #00000014; }
-html[data-theme="light"] .modal-backdrop { background: #1f243026; }
+html[data-theme="light"] .modal-backdrop,
+html[data-theme="light"] .drawer-backdrop,
+html[data-theme="light"] .card-studio-backdrop,
+html[data-theme="light"] .workbench-backdrop,
+html[data-theme="light"] .story-backdrop,
+html[data-theme="light"] .dice-backdrop,
+html[data-theme="light"] .review-backdrop { background: #1f243026; }
+html[data-theme="light"] .illustration-drawer,
+html[data-theme="light"] .card-studio,
+html[data-theme="light"] .workbench-dialog,
+html[data-theme="light"] .review-dialog { box-shadow: -6px 0 20px #00000014; }
+html[data-theme="light"] .story-dialog,
+html[data-theme="light"] .dice-dialog { box-shadow: 0 -6px 20px #00000014; }
 html[data-theme="light"] .primary { color: #ffffff; background: var(--accent); }
-html[data-theme="light"] .code-editor { color: var(--text); background: #f7f8fa; }
+html[data-theme="light"] .primary:hover { background: #8f4124; }
+html[data-theme="light"] .code-editor,
+html[data-theme="light"] .ddl-block,
+html[data-theme="light"] .prompt-messages pre,
+html[data-theme="light"] .message-content.html-inline pre,
+html[data-theme="light"] .workbench-output,
+html[data-theme="light"] .workbench-output pre { color: var(--text); background: #f7f8fa; border-color: var(--line); }
+html[data-theme="light"] .code-input { color: var(--text) !important; background: #f7f8fa !important; }
+html[data-theme="light"] .message-content.html-panel { background: #ffffff; border-color: var(--line); }
+html[data-theme="light"] .empty-orbit { border-color: var(--line); }
 html[data-theme="light"] .brand-mark,
 html[data-theme="light"] .card-avatar { color: var(--text); border-color: #c9ad8a; }
 html[data-theme="light"] .card-avatar { background: #efe0c8; }
-html[data-theme="light"] .toast { background: #ffffff; color: var(--text); border-color: var(--line); }
+html[data-theme="light"] .toast { background: #ffffff; color: var(--text); border-color: var(--line); box-shadow: 0 4px 16px #00000014; }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c5c8d0; }
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #9aa0aa; }
 /* Desktop versions of the Android workbench, story tools, dice tray and review sheet. */
 .workbench-backdrop, .story-backdrop, .dice-backdrop, .review-backdrop {
   position: fixed; z-index: 55; top: var(--topbar-height); right: 0; bottom: 0; left: 0;
@@ -1236,7 +1360,7 @@ button.light-toggle:hover { background: var(--hover); border-color: var(--contro
   transition: border-color .15s ease, background .15s ease;
 }
 .gorp-multiselect-item.selected {
-  background: #352a22;
+  background: var(--hover);
   border-color: #6d5340;
 }
 .gorp-multiselect-item.disabled {
@@ -1278,15 +1402,16 @@ button.light-toggle:hover { background: var(--hover); border-color: var(--contro
   width: 17px;
   height: 17px;
   margin-top: 2px;
-  color: var(--accent-ink);
+  color: var(--text);
   background: #26201b;
   border: 1px solid #6d5340;
   border-radius: 4px;
   transition: background .15s ease, border-color .15s ease;
 }
 .gorp-multiselect-box.checked {
-  background: var(--accent);
+  background: var(--control);
   border-color: transparent;
+  color: var(--text);
 }
 .gorp-multiselect-copy {
   flex: 1;
@@ -1381,8 +1506,8 @@ html[data-theme="light"] .gorp-multiselect-item {
   border-color: var(--line);
 }
 html[data-theme="light"] .gorp-multiselect-item.selected {
-  background: #f5ebdc;
-  border-color: #c9ad8a;
+  background: #eaedf2;
+  border-color: #b7bcc6;
 }
 html[data-theme="light"] .gorp-multiselect-option:hover:not(:disabled) {
   background: var(--hover);
@@ -1390,15 +1515,19 @@ html[data-theme="light"] .gorp-multiselect-option:hover:not(:disabled) {
 html[data-theme="light"] .gorp-multiselect-box {
   background: #ffffff;
   border-color: #b7bcc6;
+  color: #ffffff;
 }
 html[data-theme="light"] .gorp-multiselect-box.checked {
-  background: var(--accent);
+  background: var(--control);
   border-color: transparent;
   color: #ffffff;
 }
 html[data-theme="light"] .gorp-multiselect-badge {
   background: #ffffff;
   border-color: var(--line);
+}
+html[data-theme="light"] .gorp-multiselect-item.selected .gorp-multiselect-badge {
+  border-color: #b7bcc6;
 }
 html[data-theme="light"] .gorp-select-trigger,
 html[data-theme="light"] .settings-form .gorp-select-trigger {
