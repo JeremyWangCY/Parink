@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Dices, History, LoaderCircle, Scale, Sigma, X } from './icons';
+import { Select } from './Select';
 import { api } from '../lib/api';
 import { checkDetail, checkHeadline, COC_DIFFICULTIES, difficultyLabel } from '../lib/dice';
 import type { DiceCheck, DiceOpposed, DiceStat } from '../types';
@@ -45,7 +46,7 @@ export function DicePanel({ open, chatId, onClose, notify }: Props) {
       {tab === 'check' && <div className="dice-body">
         <div className="dice-controls">
           <label>目标值<input type="number" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
-          <label>难度<select value={difficulty} onChange={(event) => setDifficulty(event.target.value as 'normal' | 'hard' | 'extreme')}>{COC_DIFFICULTIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+          <label>难度<Select value={difficulty} onChange={(val) => setDifficulty(val as 'normal' | 'hard' | 'extreme')} options={COC_DIFFICULTIES.map((item) => ({ value: item.value, label: item.label }))} ariaLabel="难度" /></label>
           <button className="primary" disabled={busy} onClick={() => void runCheck()}>{busy ? <LoaderCircle size={15} className="spin" /> : <Dices size={15} />}掷骰</button>
         </div>
         {check && <div className={`dice-result ${check.success ? 'success' : 'fail'}`}><span className="eyebrow">{difficultyLabel(check.difficulty ?? check.mode)}</span><strong>{check.total}</strong><p>{check.text && check.text.trim() ? checkDetail(check) : `${checkHeadline(check)} · ${checkDetail(check)}`}</p><small>骰面 [{check.rolls.join(', ')}] · 保留 [{check.kept.join(', ')}] · 修正 {check.modifier >= 0 ? '+' : ''}{check.modifier}</small></div>}

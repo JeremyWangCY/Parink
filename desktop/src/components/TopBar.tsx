@@ -35,9 +35,13 @@ export function TopBar(props: Props) {
   const [readingOpen, setReadingOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState('');
+  const [modelActiveIndex, setModelActiveIndex] = useState(0);
   const modelRef = useRef<HTMLDivElement>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const readingRef = useRef<HTMLDivElement>(null);
+  const readingTriggerRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
@@ -45,13 +49,27 @@ export function TopBar(props: Props) {
       if (readingOpen && !readingRef.current?.contains(event.target as Node)) setReadingOpen(false);
       if (moreOpen && !moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (modelOpen) { event.preventDefault(); event.stopPropagation(); setModelOpen(false); modelTriggerRef.current?.focus(); }
+      else if (readingOpen) { event.preventDefault(); event.stopPropagation(); setReadingOpen(false); readingTriggerRef.current?.focus(); }
+      else if (moreOpen) { event.preventDefault(); event.stopPropagation(); setMoreOpen(false); moreTriggerRef.current?.focus(); }
+    };
     document.addEventListener('mousedown', onPointer);
-    return () => document.removeEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [modelOpen, readingOpen, moreOpen]);
 
   const closeMenus = () => { setModelOpen(false); setReadingOpen(false); setMoreOpen(false); };
   const currentProfile = props.profiles.find((profile) => profile.id === props.profileId) ?? null;
   const filteredProfiles = props.profiles.filter((profile) => `${profile.name} ${profile.serviceName ?? ''} ${profile.model}`.toLowerCase().includes(modelQuery.trim().toLowerCase()));
+  useEffect(() => {
+    const selectedIdx = filteredProfiles.findIndex((profile) => profile.id === props.profileId);
+    setModelActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+  }, [modelOpen, modelQuery, props.profileId]);
   const hasChat = Boolean(props.chat);
   const ImmersedIcon = props.immersed ? Minimize2 : Maximize2;
 
@@ -66,14 +84,22 @@ export function TopBar(props: Props) {
     </div>
     <div className="topbar-actions">
       <div className="model-anchor topbar-model" ref={modelRef}>
-        <button className="model-trigger" title="生成模型" onClick={() => { setModelOpen((value) => !value); setModelQuery(''); setReadingOpen(false); setMoreOpen(false); }}>
+        <button ref={modelTriggerRef} className="model-trigger" aria-haspopup="dialog" aria-expanded={modelOpen} aria-label="生成模型" title="生成模型" onClick={() => { setModelOpen((value) => !value); setModelQuery(''); setReadingOpen(false); setMoreOpen(false); }}>
           <span>{currentProfile?.name ?? '选择模型'}</span><ChevronDown size={14} />
         </button>
-        {modelOpen && <section className="model-popover topbar-popover">
+        {modelOpen && <section className="model-popover topbar-popover" role="dialog" aria-label="选择生成模型" onKeyDown={(event) => {
+          if (filteredProfiles.length === 0) return;
+          if (event.key === 'ArrowDown') { event.preventDefault(); setModelActiveIndex((i) => (i + 1) % filteredProfiles.length); }
+          else if (event.key === 'ArrowUp') { event.preventDefault(); setModelActiveIndex((i) => (i - 1 + filteredProfiles.length) % filteredProfiles.length); }
+          else if (event.key === 'Enter' && (event.target as HTMLElement)?.tagName === 'INPUT') {
+            const chosen = filteredProfiles[modelActiveIndex];
+            if (chosen) { event.preventDefault(); props.onProfileChange(chosen.id); setModelOpen(false); modelTriggerRef.current?.focus(); }
+          }
+        }}>
           <header><strong>选择生成模型</strong><small>正文、填表与审稿共用当前模型配置</small></header>
-          <input className="model-search" autoFocus value={modelQuery} placeholder="搜索模型或服务" onChange={(event) => setModelQuery(event.target.value)} />
-          <div className="model-options">
-            {filteredProfiles.map((profile) => <button key={profile.id} className={`model-option ${profile.id === props.profileId ? 'selected' : ''}`} onClick={() => { props.onProfileChange(profile.id); setModelOpen(false); }}>
+          <input className="model-search" autoFocus value={modelQuery} placeholder="搜索模型或服务" aria-label="搜索模型或服务" onChange={(event) => setModelQuery(event.target.value)} />
+          <div className="model-options" role="listbox" aria-label="生成模型列表">
+            {filteredProfiles.map((profile, idx) => <button key={profile.id} role="option" aria-selected={profile.id === props.profileId} className={`model-option ${profile.id === props.profileId ? 'selected' : ''} ${idx === modelActiveIndex ? 'active' : ''}`} onClick={() => { props.onProfileChange(profile.id); setModelOpen(false); modelTriggerRef.current?.focus(); }}>
               <span><strong>{profile.name}</strong><small>{profile.serviceName || '未分组服务'} · {profile.model}</small></span>
               {profile.id === props.profileId && <Check size={15} />}
             </button>)}
@@ -83,7 +109,7 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="reading-anchor" ref={readingRef}>
-        <button className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" aria-label="阅读排版" onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
+        <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" aria-label="阅读排版" aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
         {readingOpen && <section className="reading-popover topbar-popover">
           <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <label className="reading-slider"><span>正文字号<em>{props.reading.fontSize}px</em></span><input type="range" min={12} max={24} step={1} value={props.reading.fontSize} onChange={(event) => props.onReadingChange({ ...props.reading, fontSize: Number(event.target.value) })} /></label>
@@ -93,7 +119,7 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="topbar-more" ref={moreRef}>
-        <button className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" aria-label="更多工具" onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={17} /></button>
+        <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" aria-label="更多工具" aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={17} /></button>
         {moreOpen && <section className="topbar-menu">
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span><small>正文关键词</small></button>
           <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span><small>本对话</small></button>

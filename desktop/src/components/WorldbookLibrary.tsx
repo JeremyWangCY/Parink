@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Plus, Save, Trash2, X } from './icons';
+import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
 import {
@@ -18,6 +19,7 @@ type Tab = 'entries' | 'bindings';
 
 
 export function WorldbookLibrary({ open, onClose, notify }: Props) {
+  const confirm = useConfirm();
   const [books, setBooks] = useState<WorldbookSummary[]>([]);
   const [detail, setDetail] = useState<WorldbookDetail | null>(null);
   const [entries, setEntries] = useState<WorldEntry[]>([]);
@@ -99,7 +101,13 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
   };
 
   const deleteBook = async (name: string) => {
-    if (!window.confirm(`删除世界书「${name}」及其全部条目？角色卡上的关联绑定将变为无效引用。`)) return;
+    const confirmed = await confirm({
+      title: '删除世界书',
+      message: `删除世界书「${name}」及其全部条目？角色卡上的关联绑定将变为无效引用。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusy(true); setError('');
     try {
       await api.deleteWorldbook(name);
@@ -196,7 +204,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
               <div><strong>{card.cardName}</strong><small>主世界书：{card.primaryName}</small></div>
               <span className="binding-badge">{card.primary ? '主世界书' : card.additional ? '附加世界书' : '未绑定'}</span>
             </header>
-            <label className="switch-row world-binding-row">
+            <label className="check-pick-row world-binding-row">
               <span><strong>作为附加世界书</strong><small>{card.primary ? '当前为主世界书' : '勾选后挂载为附加世界书'}</small></span>
               <input type="checkbox" checked={card.primary || card.additional} disabled={card.primary} onChange={() => void toggleBinding(card.cardId, detail.name)} />
             </label>

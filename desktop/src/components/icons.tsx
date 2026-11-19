@@ -685,3 +685,13 @@ export function Globe(props: IconProps) {
     </Svg>
   );
 }
+
+// AlertTriangle：警示三角，危险确认弹窗标题提示
+export function AlertTriangle(props: IconProps) {
+  return (
+    <Svg {...props} label="警告">
+      <path d="M12 4.2 20.2 18.8H3.8z" />
+      <path d="M12 9.8v4.2M12 16.6h.01" />
+    </Svg>
+  );
+}

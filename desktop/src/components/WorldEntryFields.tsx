@@ -1,5 +1,6 @@
 import type { WorldEntry } from '../types';
 import { splitKeys } from '../lib/worldbook';
+import { Select } from './Select';
 
 interface Props {
   entry: WorldEntry;
@@ -34,7 +35,19 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
     <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => onPatch({ comment: event.target.value })} /></label><label>插入顺序<input type="number" value={entry.insertionOrder} onChange={(event) => onPatch({ insertionOrder: Number(event.target.value) })} /></label></div>
     <label>主关键词（逗号分隔）<input value={entry.keys.join(', ')} onChange={(event) => onPatch({ keys: splitKeys(event.target.value) })} /></label>
     <label>次关键词（逗号分隔）<input value={entry.secondaryKeys.join(', ')} onChange={(event) => onPatch({ secondaryKeys: splitKeys(event.target.value) })} /></label>
-    <div className="form-grid three"><label>位置<select value={placement} onChange={(event) => patchPlacement(event.target.value)}><option value="before_char">角色前</option><option value="after_char">角色后</option><option value="depth">按深度插入</option></select></label><label>深度<input type="number" min="0" max="20" value={rawNumber('depth', 4)} onChange={(event) => patchExtension('depth', Number(event.target.value))} /></label><label>角色<select value={rawNumber('role', 0)} onChange={(event) => patchExtension('role', Number(event.target.value))}><option value={0}>system</option><option value={1}>user</option><option value={2}>assistant</option></select></label></div>
+    <div className="form-grid three">
+      <label>位置<Select value={placement} onChange={patchPlacement} ariaLabel="位置" options={[
+        { value: 'before_char', label: '角色前' },
+        { value: 'after_char', label: '角色后' },
+        { value: 'depth', label: '按深度插入' },
+      ]} /></label>
+      <label>深度<input type="number" min="0" max="20" value={rawNumber('depth', 4)} onChange={(event) => patchExtension('depth', Number(event.target.value))} /></label>
+      <label>角色<Select value={String(rawNumber('role', 0))} onChange={(val) => patchExtension('role', Number(val))} ariaLabel="角色" options={[
+        { value: '0', label: 'system' },
+        { value: '1', label: 'user' },
+        { value: '2', label: 'assistant' },
+      ]} /></label>
+    </div>
     <div className="check-row"><label><input type="checkbox" checked={entry.enabled} onChange={(event) => onPatch({ enabled: event.target.checked })} />启用</label><label><input type="checkbox" checked={entry.constant} onChange={(event) => onPatch({ constant: event.target.checked })} />常驻</label><label><input type="checkbox" checked={entry.selective} onChange={(event) => onPatch({ selective: event.target.checked })} />需要次关键词</label><label><input type="checkbox" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(event) => patchExtension('ignore_budget', event.target.checked)} />忽略预算</label></div>
     <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => onPatch({ content: event.target.value })} /></label>
   </>;

@@ -14,12 +14,22 @@ import { Workbench } from './components/Workbench';
 import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
 import { ReviewDialog } from './components/ReviewDialog';
+import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
 import type { CardSummary, CharacterCard, ChatSummary, Illustration, Message, ModelProfile, ReviewRecord } from './types';
 
 export default function App() {
+  return (
+    <ConfirmProvider>
+      <AppContent />
+    </ConfirmProvider>
+  );
+}
+
+function AppContent() {
+  const confirm = useConfirm();
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -141,7 +151,13 @@ export default function App() {
     } catch (error) { setNotice(`导入失败：${String(error)}`); }
   };
   const deleteCard = async (target: CardSummary) => {
-    if (!window.confirm(`删除「${target.name}」及其全部对话？此操作不可撤销。`)) return;
+    const confirmed = await confirm({
+      title: '删除角色卡',
+      message: `删除「${target.name}」及其全部对话？此操作不可撤销。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     await api.deleteCard(target.id);
     const next = await api.listCards(); setCards(next);
     if (selectedCard?.id === target.id) { setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
@@ -218,7 +234,13 @@ export default function App() {
   };
   const deleteAfter = async (seq: number) => {
     if (!chat) return;
-    if (!window.confirm(`删除第 ${seq} 楼之后的全部楼层？此操作不可撤销。`)) return;
+    const confirmed = await confirm({
+      title: '删除后续楼层',
+      message: `删除第 ${seq} 楼之后的全部楼层？此操作不可撤销。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await api.deleteAfter(chat.id, seq);
       await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
@@ -227,7 +249,13 @@ export default function App() {
   };
   const forkFrom = async (seq: number) => {
     if (!chat) return;
-    if (!window.confirm(`从第 ${seq} 楼创建分支？历史将复制到该楼。`)) return;
+    const confirmed = await confirm({
+      title: '创建分支',
+      message: `从第 ${seq} 楼创建分支？历史将复制到该楼。`,
+      confirmLabel: '创建分支',
+      tone: 'default',
+    });
+    if (!confirmed) return;
     try {
       const created = await api.forkChat(chat.id, seq);
       await refreshChats(chat.cardId);

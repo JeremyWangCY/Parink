@@ -28,6 +28,9 @@ import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { isBuiltinPluginId } from '../lib/plugins';
 import { ExportPanel } from './ExportPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
+import { Select } from './Select';
+import { Switch } from './Switch';
+import { useConfirm } from './ConfirmDialog';
 
 interface Props {
   open: boolean;
@@ -100,6 +103,7 @@ function newMedia(kind: 'image' | 'tts'): MediaService {
 }
 
 export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, notify }: Props) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState<Tab>('models');
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -247,12 +251,24 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
       {tab === 'models' && <ModelsPanel profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
       {tab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
-        if (!window.confirm(`删除预设「${name}」？`)) return;
+        const confirmed = await confirm({
+          title: '删除预设',
+          message: `删除预设「${name}」？`,
+          confirmLabel: '确认删除',
+          tone: 'danger',
+        });
+        if (!confirmed) return;
         try { await api.deletePreset(name); await refreshPresets(); notify('预设已删除'); } catch (reason) { setError(String(reason)); }
       }} />}
       {tab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
         onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onDelete={async (name) => {
-          if (!window.confirm(`删除表格模板「${name}」？`)) return;
+          const confirmed = await confirm({
+            title: '删除表格模板',
+            message: `删除表格模板「${name}」？`,
+            confirmLabel: '确认删除',
+            tone: 'danger',
+          });
+          if (!confirmed) return;
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
       {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
@@ -273,6 +289,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
 }
 
 function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfilesChanged }: { profiles: ModelProfile[]; settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void; onSaved: (profile: ModelProfile) => void; onProfilesChanged: () => void }) {
+  const confirm = useConfirm();
   const [profile, setProfile] = useState<ModelProfile>(profiles[0] ?? emptyProfile);
   const [modelKind, setModelKind] = useState<'text' | 'image' | 'tts'>('text');
   const [apiKey, setApiKey] = useState('');
@@ -343,9 +360,13 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
     </nav>
     <div className="models-pane">
     <div className="settings-form text-model-form">
-      <div className="toolbar-row">{profile.id && <><button className="secondary" onClick={() => { const sid = profile.serviceId || profile.id; setCreating(true); setProfile({ ...emptyProfile, id: '', serviceId: sid, serviceName: profile.serviceName || profile.name, endpoint: profile.endpoint, kind: profile.kind }); setApiKey(''); }}><Plus size={15} />添加模型到本服务</button><button className="tiny danger" onClick={async () => { if (!window.confirm(`删除模型「${profile.name}」？同服务下最后一个模型被删除时，服务 Key 也会清理。`)) return; try { await api.deleteProfile(profile.id); onProfilesChanged(); setCreating(true); setProfile(emptyProfile); setApiKey(''); notify('模型已删除'); } catch (reason) { notify(`删除失败：${String(reason)}`); } }}><Trash2 size={14} />删除模型</button></>}</div>
+      <div className="toolbar-row">{profile.id && <><button className="secondary" onClick={() => { const sid = profile.serviceId || profile.id; setCreating(true); setProfile({ ...emptyProfile, id: '', serviceId: sid, serviceName: profile.serviceName || profile.name, endpoint: profile.endpoint, kind: profile.kind }); setApiKey(''); }}><Plus size={15} />添加模型到本服务</button><button className="tiny danger" onClick={async () => { const confirmed = await confirm({ title: '删除模型', message: `删除模型「${profile.name}」？同服务下最后一个模型被删除时，服务 Key 也会清理。`, confirmLabel: '确认删除', tone: 'danger' }); if (!confirmed) return; try { await api.deleteProfile(profile.id); onProfilesChanged(); setCreating(true); setProfile(emptyProfile); setApiKey(''); notify('模型已删除'); } catch (reason) { notify(`删除失败：${String(reason)}`); } }}><Trash2 size={14} />删除模型</button></>}</div>
       <div className="form-grid two"><label>服务名称<input value={profile.serviceName ?? ''} onChange={(event) => update('serviceName', event.target.value)} placeholder="例如：基元律动" /></label><label>模型备注<input value={profile.name} onChange={(event) => update('name', event.target.value)} placeholder="例如：正文 / 填表" /></label></div>
-      <div className="form-grid two"><label>协议<select value={profile.kind} onChange={(event) => { update('kind', event.target.value); update('endpoint', endpoints[event.target.value]); }}><option value="openai">OpenAI 兼容</option><option value="claude">Claude</option><option value="gemini">Gemini</option></select></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
+      <div className="form-grid two"><label>协议<Select value={profile.kind} ariaLabel="协议" onChange={(val) => { update('kind', val); update('endpoint', endpoints[val]); }} options={[
+        { value: 'openai', label: 'OpenAI 兼容' },
+        { value: 'claude', label: 'Claude' },
+        { value: 'gemini', label: 'Gemini' },
+      ]} /></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
       <div className="form-grid two">
         <label>模型<span className="model-fetch-row"><button type="button" className="tiny" disabled={fetchingModels || !profile.endpoint.trim()} onClick={async (event) => {
           event.preventDefault(); event.stopPropagation();
@@ -364,7 +385,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         {imageServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
           <div className="toolbar-row"><strong>{service.name || '图片服务'}</strong><span className={`key-state ${mediaKeyState[`image:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`image:${service.id}`] === undefined ? '' : mediaKeyState[`image:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setImageServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="nai-diffusion-4-5-full" spellCheck={false} /></label></div>
-          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<select value={service.size ?? '1024x1024'} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size: event.target.value } : item))}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label></div>
+          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="图片尺寸" onChange={(size) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size } : item))} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label></div>
           <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label></div>
           <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><span className="muted">可在插图页选择该服务。</span></div>
         </div>)}
@@ -372,7 +393,11 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         {ttsServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
           <div className="toolbar-row"><strong>{service.name || '语音服务'}</strong><span className={`key-state ${mediaKeyState[`tts:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`tts:${service.id}`] === undefined ? '' : mediaKeyState[`tts:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setTtsServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="gpt-4o-mini-tts" spellCheck={false} /></label></div>
-          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://api.openai.com/v1" spellCheck={false} /></label><label>厂商<select value={service.vendor ?? 'openai'} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, vendor: event.target.value } : item))}><option value="openai">OpenAI 兼容 /audio/speech</option><option value="gemini">Gemini</option><option value="minimax">MiniMax</option></select></label></div>
+          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://api.openai.com/v1" spellCheck={false} /></label><label>厂商<Select value={service.vendor ?? 'openai'} ariaLabel="语音厂商" onChange={(vendor) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, vendor } : item))} options={[
+            { value: 'openai', label: 'OpenAI 兼容 /audio/speech' },
+            { value: 'gemini', label: 'Gemini' },
+            { value: 'minimax', label: 'MiniMax' },
+          ]} /></label></div>
           <div className="form-grid two"><label>音色<input value={service.voice ?? ''} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, voice: event.target.value } : item))} placeholder="alloy / Kore / female-shaonv" /></label><span className="muted">用于角色回复朗读，独立保存凭据。</span></div>
           <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button></div>
         </div>)}
@@ -413,7 +438,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         <div className="toolbar-row"><strong>{service.name || (modelKind === 'image' ? '生图服务' : '语音服务')}</strong><span className={`key-state ${mediaKeyState[`${modelKind}:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`${modelKind}:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setMediaServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
         <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => updateMedia(service.id, { name: event.target.value })} /></label><label>模型<input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder={modelKind === 'image' ? 'nai-diffusion-4-5-full' : 'gpt-4o-mini-tts'} spellCheck={false} /></label></div>
         <label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? 'https://image.novelai.net' : 'https://api.openai.com/v1'} spellCheck={false} /></label>
-        {modelKind === 'image' && <div className="form-grid two"><label>尺寸<select value={service.size ?? '1024x1024'} onChange={(event) => updateMedia(service.id, { size: event.target.value })}><option>832x1216</option><option>1216x832</option><option>1024x1024</option></select></label><label>风格<input value={service.style ?? ''} onChange={(event) => updateMedia(service.id, { style: event.target.value })} placeholder="可留空" /></label></div>}
+        {modelKind === 'image' && <div className="form-grid two"><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="生图尺寸" onChange={(size) => updateMedia(service.id, { size })} options={['832x1216', '1216x832', '1024x1024'].map((item) => ({ value: item, label: item }))} /></label><label>风格<input value={service.style ?? ''} onChange={(event) => updateMedia(service.id, { style: event.target.value })} placeholder="可留空" /></label></div>}
         {modelKind === 'tts' && <label>音色<input value={service.voice ?? ''} onChange={(event) => updateMedia(service.id, { voice: event.target.value })} placeholder="alloy / Kore" /></label>}
         <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => {
           try {
@@ -442,7 +467,8 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
   const [sampling, setSampling] = useState<Sampling | null>(null);
   const [rawMode, setRawMode] = useState(false);
   const [raw, setRaw] = useState('{}');
-  useEffect(() => { setSampling(preset?.sampling ?? null); setRaw(JSON.stringify(preset?.raw ?? {}, null, 2)); }, [preset]);
+  const [rawError, setRawError] = useState('');
+  useEffect(() => { setSampling(preset?.sampling ?? null); setRaw(JSON.stringify(preset?.raw ?? {}, null, 2)); setRawError(''); }, [preset]);
   const updateSampling = (key: keyof Sampling, value: string) => {
     if (!sampling) return;
     setSampling({ ...sampling, [key]: value === '' ? null : Number(value) });
@@ -457,12 +483,14 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
         </article>)}</aside>
       <div className="preset-editor">{preset ? <>
         <header className="editor-head"><div><h3>{preset.name}</h3><p>{preset.prompts.length} 条，{preset.prompts.filter((item) => item.enabled).length} 条启用。点击条目切换启用，上下按钮调整顺序。</p></div><div className="tiny-actions"><button onClick={() => setRawMode((value) => !value)}>{rawMode ? '结构化' : '原始 JSON'}</button><button onClick={() => onChoose(preset.name, true)}>设为当前</button></div></header>
-        {rawMode ? <div className="raw-preset"><p className="muted small">直接编辑 SillyTavern 预设 JSON 原文（支持 regex_scripts、extensions、prompt_order 等字段），保存后将重新解析。</p><textarea className="code-editor raw" value={raw} onChange={(event) => setRaw(event.target.value)} spellCheck={false} /><footer className="section-actions"><button className="primary" onClick={() => { try { void onRaw(JSON.parse(raw)); } catch { window.alert('JSON 语法错误，未保存'); } }}><Save size={15} />保存原始预设</button></footer></div> : <>
+        {rawMode ? <div className="raw-preset"><p className="muted small">直接编辑 SillyTavern 预设 JSON 原文（支持 regex_scripts、extensions、prompt_order 等字段），保存后将重新解析。</p><textarea className="code-editor raw" value={raw} onChange={(event) => { setRaw(event.target.value); if (rawError) setRawError(''); }} spellCheck={false} />{rawError && <p className="error-banner">{rawError}</p>}<footer className="section-actions"><button className="primary" onClick={() => { try { const parsed = JSON.parse(raw); setRawError(''); void onRaw(parsed); } catch { setRawError('JSON 语法错误，未保存'); } }}><Save size={15} />保存原始预设</button></footer></div> : <>
         <div className="prompt-list">{preset.prompts.map((item, index) => <article key={item.identifier} className={item.enabled ? 'enabled' : 'disabled'}>
-          <label className="prompt-switch" aria-label={`启用 ${item.name || item.identifier}`}>
-            <input type="checkbox" checked={item.enabled} onChange={() => onToggle(item.identifier, !item.enabled)} />
-            <span className="prompt-switch-track" />
-          </label>
+          <Switch
+            className="prompt-switch"
+            label={`启用 ${item.name || item.identifier}`}
+            checked={item.enabled}
+            onChange={(next) => onToggle(item.identifier, next)}
+          />
           <div className="prompt-copy"><strong>{item.name || item.identifier}</strong><small>{item.marker ? `marker · ${item.identifier}` : `position ${item.position} · depth ${item.depth} · order ${item.order}`}</small></div>
           <div className="tiny-actions"><button onClick={() => onMove(item.identifier, -1)} disabled={index === 0}><ArrowUp size={13} /></button><button onClick={() => onMove(item.identifier, 1)} disabled={index === preset.prompts.length - 1}><ArrowDown size={13} /></button></div>
         </article>)}</div>
@@ -686,26 +714,24 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
     <div className="settings-form">
       <h3>图片后端</h3>
       <div className="form-grid two">
-        <label>图片后端<select value={backend} onChange={(event) => void selectBackend(event.target.value as ImageApi)}>
-          {IMAGE_APIS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select></label>
+        <label>图片后端<Select value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
         <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
       </div>
       <div className="form-grid two">
         <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
-        <label>尺寸<select value={slot.size} onChange={(event) => void updateSlot({ size: event.target.value })}>
-          {!sizeOptions.includes(slot.size) && slot.size ? <option value={slot.size}>{slot.size}</option> : null}
-          {sizeOptions.map((item) => <option key={item}>{item}</option>)}
-        </select></label>
+        <label>尺寸<Select value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
+          ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
+          ...sizeOptions.map((item) => ({ value: item, label: item })),
+        ]} /></label>
       </div>
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
       {params.workflow && <label>工作流<textarea rows={3} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
       {params.sampling && <div className="form-grid three">
-        <label>采样步数<select value={String(slot.steps ?? 28)} onChange={(event) => void updateSlot({ steps: Number(event.target.value) })}><option value="20">20</option><option value="28">28</option><option value="30">30</option><option value="40">40</option></select></label>
-        <label>CFG<select value={String(slot.cfg ?? 7)} onChange={(event) => void updateSlot({ cfg: Number(event.target.value) })}><option value="6">6</option><option value="7">7</option><option value="7.5">7.5</option><option value="9">9</option></select></label>
-        <label>采样器<select value={slot.sampler ?? 'euler_ancestral'} onChange={(event) => void updateSlot({ sampler: event.target.value })}><option>euler_ancestral</option><option>euler</option><option>dpmpp_2m</option><option>dpmpp_sde</option><option>DDIM</option></select></label>
+        <label>采样步数<Select value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>CFG<Select value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>采样器<Select value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
       </div>}
-      <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后按关键词建议插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后按关键词建议插图</small></span><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
       <div className="form-grid two">
         <label>正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
         <label>反面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
@@ -729,9 +755,13 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
       </div>
       <div className="form-grid two">
         <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
-        <label>归属后端<select value={styleFamily} onChange={(event) => setStyleFamily(event.target.value as ImageFamily)}><option value="novelai">NovelAI</option><option value="sd">SD / ComfyUI</option><option value="natural">自然语言</option></select></label>
+        <label>归属后端<Select value={styleFamily} ariaLabel="归属后端" onChange={(val) => setStyleFamily(val as ImageFamily)} options={[
+          { value: 'novelai', label: 'NovelAI' },
+          { value: 'sd', label: 'SD / ComfyUI' },
+          { value: 'natural', label: '自然语言' },
+        ]} /></label>
       </div>
-      <label>尺寸<select value={styleSize} onChange={(event) => setStyleSize(event.target.value)}><option>832x1216</option><option>1216x832</option><option>1024x1024</option><option>1024x1536</option><option>1536x1024</option></select></label>
+      <label>尺寸<Select value={styleSize} ariaLabel="风格尺寸" onChange={setStyleSize} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label>
       <button className="secondary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
     </div>
   </section>;
@@ -779,7 +809,7 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
     </div>
     <div className="settings-form">
       <h3>添加自定义 Skill</h3>
-      <div className="form-grid two"><label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：雨夜描写" /></label><label>阶段<select value={stage} onChange={(event) => setStage(event.target.value)}>{stageOrder.map((id) => <option key={id} value={id}>{stageLabels[id]}</option>)}</select></label></div>
+      <div className="form-grid two"><label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：雨夜描写" /></label><label>阶段<Select value={stage} ariaLabel="Skill 阶段" onChange={setStage} options={stageOrder.map((id) => ({ value: id, label: stageLabels[id] }))} /></label></div>
       <label>说明<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="适用场景" /></label>
       <label>正文<textarea className="code-input" rows={3} value={body} onChange={(event) => setBody(event.target.value)} placeholder="每行一条指令" /></label>
       <button className="primary" disabled={busy || !name.trim() || !body.trim()} onClick={() => void save([...catalog.filter((item) => !item.builtin && item.name !== name.trim()), { name: name.trim(), description: description.trim(), body: body.trim(), builtin: false, stage }], enabled)}><Plus size={15} />保存到本阶段</button>
@@ -787,7 +817,7 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
       <label>默认文风提示<textarea rows={2} value={settings.writing_style ?? ''} onChange={(event) => void saveSetting('writing_style', event.target.value || null)} placeholder="例如：冷静克制、长句、环境描写优先" /></label>
       <div className="form-grid two">
         <label>每轮楼层上限<input type="number" min="1" max="20" value={settings.writing_floor_limit ?? '4'} onChange={(event) => void saveSetting('writing_floor_limit', event.target.value)} /></label>
-        <label className="switch-row"><span><strong>启用审稿</strong><small>生成后复核</small></span><input type="checkbox" checked={settings.writing_review === 'true'} onChange={(event) => void saveSetting('writing_review', event.target.checked ? 'true' : 'false')} /></label>
+        <label className="switch-row"><span><strong>启用审稿</strong><small>生成后复核</small></span><Switch label="启用审稿" checked={settings.writing_review === 'true'} onChange={(checked) => void saveSetting('writing_review', checked ? 'true' : 'false')} /></label>
       </div>
     </div>
   </section>;
@@ -866,10 +896,10 @@ gorp.on('prompt', function (turn) {
   return <section className="settings-section two-column plugins-section">
     <div className="settings-form">
       <h3>内置插件</h3>
-      <label className="switch-row"><span><strong>剧本</strong><small>按进度注入剧本片段</small></span><input type="checkbox" checked={settings.plugin_script !== 'false'} onChange={(event) => void saveSetting('plugin_script', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>插图</strong><small>按分镜或出图块生成插图</small></span><input type="checkbox" checked={settings.illustration_enabled === 'true'} onChange={(event) => void saveSetting('illustration_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>骰子工具</strong><small>允许模型调用 roll_dice</small></span><input type="checkbox" checked={settings.plugin_dice === 'true'} onChange={(event) => void saveSetting('plugin_dice', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>记录表工具</strong><small>允许模型查询与填写 TavernDB 表</small></span><input type="checkbox" checked={settings.plugin_sheets === 'true'} onChange={(event) => void saveSetting('plugin_sheets', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>剧本</strong><small>按进度注入剧本片段</small></span><Switch label="剧本" checked={settings.plugin_script !== 'false'} onChange={(checked) => void saveSetting('plugin_script', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>插图</strong><small>按分镜或出图块生成插图</small></span><Switch label="插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>骰子工具</strong><small>允许模型调用 roll_dice</small></span><Switch label="骰子工具" checked={settings.plugin_dice === 'true'} onChange={(checked) => void saveSetting('plugin_dice', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>记录表工具</strong><small>允许模型查询与填写 TavernDB 表</small></span><Switch label="记录表工具" checked={settings.plugin_sheets === 'true'} onChange={(checked) => void saveSetting('plugin_sheets', checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
       <h3>插件列表</h3>
@@ -992,27 +1022,35 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
   return <section className="settings-section two-column">
     <div className="settings-form">
       <h3>默认模型</h3>
-      <label>默认对话模型<select value={profileId} onChange={(event) => { onProfileChange(event.target.value); void saveSetting('default_profile_id', event.target.value || null); }}><option value="">未配置</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.serviceName ? `${item.serviceName} · ` : ''}{item.model || item.name}</option>)}</select></label>
-      {imageServices.length > 0 && <label>默认生图服务<select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}>{imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>}
-      {ttsServices.length > 0 && <label>默认语音服务<select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} onChange={(event) => void saveSetting('tts_service_id', event.target.value || null)}>{ttsServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>}
+      <label>默认对话模型<Select value={profileId} ariaLabel="默认对话模型" onChange={(next) => { onProfileChange(next); void saveSetting('default_profile_id', next || null); }} options={[
+        { value: '', label: '未配置' },
+        ...profiles.map((item) => ({ value: item.id, label: `${item.serviceName ? `${item.serviceName} · ` : ''}${item.model || item.name}` })),
+      ]} /></label>
+      {imageServices.length > 0 && <label>默认生图服务<Select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} ariaLabel="默认生图服务" onChange={(next) => void saveSetting('image_service_id', next || null)} options={imageServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
+      {ttsServices.length > 0 && <label>默认语音服务<Select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} ariaLabel="默认语音服务" onChange={(next) => void saveSetting('tts_service_id', next || null)} options={ttsServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
       <h3>阅读习惯</h3>
-      <label>主题<select value={settings.theme ?? 'dark'} onChange={(event) => { const mode = event.target.value as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }}><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
+      <label>主题<Select value={settings.theme ?? 'dark'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
+        { value: 'dark', label: '深色' },
+        { value: 'light', label: '浅色' },
+        { value: 'system', label: '跟随系统' },
+      ]} /></label>
       <div className="form-grid two"><label>正文字号<input type="number" min="12" max="24" value={settings.reading_font_size ?? '16'} onChange={(event) => void saveSetting('reading_font_size', event.target.value)} /></label><label>行高<input type="number" min="1.2" max="2.4" step="0.1" value={settings.reading_line_height ?? '1.75'} onChange={(event) => void saveSetting('reading_line_height', event.target.value)} /></label></div>
-      <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><input type="checkbox" checked={settings.streaming !== 'false'} onChange={(event) => void saveSetting('streaming', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><input type="checkbox" checked={settings.auto_scroll !== 'false'} onChange={(event) => void saveSetting('auto_scroll', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
       <h3>状态与记忆</h3>
-      <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><input type="checkbox" checked={settings.mvu_enabled !== 'false'} onChange={(event) => void saveSetting('mvu_enabled', event.target.checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><input type="checkbox" checked={settings.memory_enabled !== 'false'} onChange={(event) => void saveSetting('memory_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
       <label>自动纪要间隔（楼）<input type="number" min="0" max="200" value={settings.memory_every ?? '8'} onChange={(event) => void saveSetting('memory_every', event.target.value)} /></label>
-      <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><input type="checkbox" checked={settings.table_enabled !== 'false'} onChange={(event) => void saveSetting('table_enabled', event.target.checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
       <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
   </section>;
 }
 
 function AboutPanel({ notify }: { notify: (message: string) => void }) {
+  const confirm = useConfirm();
   // 兜底值来自 tauri.conf.json（构建时注入），Tauri 窗口里再被 getVersion() 覆盖成安装包实际版本。
   const [version, setVersion] = useState(APP_VERSION);
   const [latest, setLatest] = useState('');
@@ -1030,7 +1068,13 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   const restoreBackup = async () => {
     const path = await pickFile({ multiple: false, filters: [{ name: 'GoRP 全量备份（Windows / Android 通用）', extensions: ['zip', 'gorpbackup'] }] });
     if (!path) return;
-    if (!window.confirm('恢复全量备份将覆盖当前角色卡、对话、插图、预设、表格、记忆、API 配置与凭据。支持恢复 Windows / Android 导出的 .zip 备份包，建议先导出当前备份。是否继续？')) return;
+    const confirmed = await confirm({
+      title: '恢复全量备份',
+      message: '恢复全量备份将覆盖当前角色卡、对话、插图、预设、表格、记忆、API 配置与凭据。支持恢复 Windows / Android 导出的 .zip 备份包，建议先导出当前备份。是否继续？',
+      confirmLabel: '确认恢复',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try { await api.restoreBackup(path, backupPassword || undefined); notify('恢复完成（旧数据已备份至 rollback 目录），正在重新载入…'); setTimeout(() => window.location.reload(), 900); }
     catch (reason) { notify(`恢复失败：${String(reason)}`); }
   };
@@ -1101,7 +1145,10 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
   const totalGrouped = groups.reduce((sum, group) => sum + group.illustrations.length, 0);
   return <section className="settings-section gallery-section">
     <div className="gallery-config">
-      <label>图片服务<select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} onChange={(event) => void saveSetting('image_service_id', event.target.value || null)}><option value="">使用模型页默认服务</option>{imageServices.map((service) => <option key={service.id} value={service.id}>{service.name} · {service.model}</option>)}</select></label>
+      <label>图片服务<Select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} ariaLabel="图片服务" onChange={(val) => void saveSetting('image_service_id', val || null)} options={[
+        { value: '', label: '使用模型页默认服务' },
+        ...imageServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` })),
+      ]} /></label>
       <p className="security-note">当前服务：<code>{selectedImage ? `${selectedImage.name} · ${selectedImage.model}` : '未登记'}</code>；风格：<code>{selectedImage?.style || '未设置'}</code>；尺寸：<code>{selectedImage?.size || '默认'}</code>。</p>
       <div className="gallery-composer"><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面主体、场景、构图与光线。" /><button className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>{busy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{busy ? '生成中…' : '生成并入库'}</button></div>
     </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { Download, LoaderCircle } from './icons';
+import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import type { ExportSelection } from '../types';
 
@@ -13,6 +14,7 @@ const OPTIONS: { key: keyof ExportSelection; label: string; description: string 
 ];
 
 export function ExportPanel({ notify }: { notify: (message: string) => void }) {
+  const confirm = useConfirm();
   const [selection, setSelection] = useState<ExportSelection>({
     settings: false, texts: false, illustrations: false, api: false, cards: false,
   });
@@ -24,7 +26,13 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
 
   const exportSelected = async () => {
     if (!anySelected || busy) return;
-    if (!window.confirm('将按勾选分类导出 .zip 备份包，继续？')) return;
+    const confirmed = await confirm({
+      title: '导出所选内容',
+      message: '将按勾选分类导出 .zip 备份包，继续？',
+      confirmLabel: '继续导出',
+      tone: 'default',
+    });
+    if (!confirmed) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const path = await saveDialog({
       defaultPath: `GoRP-export-${stamp}.zip`,
@@ -45,7 +53,7 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
   return <div className="settings-form">
     <h3>选择性导出</h3>
     {OPTIONS.map(({ key, label, description }) => (
-      <label key={key} className="switch-row">
+      <label key={key} className="check-pick-row">
         <span><strong>{label}</strong><small>{description}</small></span>
         <input type="checkbox" checked={selection[key]} onChange={(event) => toggle(key, event.target.checked)} />
       </label>

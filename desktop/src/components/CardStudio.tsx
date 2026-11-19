@@ -3,6 +3,8 @@ import { BookOpen, Braces, Download, ImageUp, Images, Plus, Save, SlidersHorizon
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
+import { Select } from './Select';
+import { Switch } from './Switch';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
 import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
 
@@ -311,20 +313,33 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               <label>篇幅下限（字符）<input type="number" min="0" max="20000" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /></label>
               <label>篇幅上限（字符）<input type="number" min="0" max="20000" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></label>
             </div>
-            <label>叙述人称<select value={settings.person ?? ''} onChange={(event) => setSettings({ ...settings, person: (event.target.value === '' ? null : event.target.value) as Person | null })}>
-              <option value="">不指定（跟随默认）</option>
-              <option value="first">第一人称</option>
-              <option value="second">第二人称</option>
-              <option value="third">第三人称</option>
-            </select></label>
-            <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><input type="checkbox" checked={settings.checks === true} onChange={(event) => setSettings({ ...settings, checks: event.target.checked })} /></label>
-            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><input type="checkbox" checked={settings.autoIllustrate === true} onChange={(event) => setSettings({ ...settings, autoIllustrate: event.target.checked })} /></label>
+            <label>叙述人称<Select
+              value={settings.person ?? ''}
+              ariaLabel="叙述人称"
+              onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
+              options={[
+                { value: '', label: '不指定（跟随默认）' },
+                { value: 'first', label: '第一人称' },
+                { value: 'second', label: '第二人称' },
+                { value: 'third', label: '第三人称' },
+              ]}
+            /></label>
+            <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
+            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
             <h3>分阶段模型</h3>
             <div className="form-grid two">
-              {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<select value={settings.stageModels?.[key] ?? ''} onChange={(event) => setStageModel(key, event.target.value)}>
-                <option value="">跟随全局选中模型</option>
-                {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.serviceName ? `${profile.serviceName} · ` : ''}{profile.model || profile.name}</option>)}
-              </select></label>)}
+              {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<Select
+                value={settings.stageModels?.[key] ?? ''}
+                ariaLabel={`${label}阶段模型`}
+                onChange={(val) => setStageModel(key, val)}
+                options={[
+                  { value: '', label: '跟随全局选中模型' },
+                  ...profiles.map((profile) => ({
+                    value: profile.id,
+                    label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
+                  })),
+                ]}
+              /></label>)}
             </div>
             <button className="primary" disabled={settingsBusy} onClick={() => void saveSettings()}><Save size={15} />{settingsBusy ? '保存中…' : '保存卡级设置'}</button>
             {settingsMessage && <p className="error-banner">{settingsMessage}<button onClick={() => setSettingsMessage('')}>×</button></p>}
@@ -332,14 +347,14 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         </div>}
         {tab === 'world' && <div className="world-editor">
           <div className="card-studio-scroll">
-            <div className="world-settings"><label>世界书名称<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label><label>扫描深度<input type="number" min="0" max="20" value={scanDepth} onChange={(event) => setScanDepth(Number(event.target.value))} /></label><label>Token 预算<input type="number" min="0" max="50000" value={tokenBudget} onChange={(event) => setTokenBudget(Number(event.target.value))} /></label><label className="switch-inline"><input type="checkbox" checked={recursive} onChange={(event) => setRecursive(event.target.checked)} />递归扫描</label><button onClick={() => { setEntries([...entries, { ...emptyEntry, id: null, comment: `条目 ${entries.length + 1}` }]); setSelected(entries.length); }}><Plus size={14} />新增条目</button><button className="primary" onClick={() => void saveBook()}><Save size={14} />保存世界书</button></div>
+            <div className="world-settings"><label>世界书名称<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label><label>扫描深度<input type="number" min="0" max="20" value={scanDepth} onChange={(event) => setScanDepth(Number(event.target.value))} /></label><label>Token 预算<input type="number" min="0" max="50000" value={tokenBudget} onChange={(event) => setTokenBudget(Number(event.target.value))} /></label><label className="switch-inline"><Switch label="递归扫描" checked={recursive} onChange={setRecursive} /><span>递归扫描</span></label><button onClick={() => { setEntries([...entries, { ...emptyEntry, id: null, comment: `条目 ${entries.length + 1}` }]); setSelected(entries.length); }}><Plus size={14} />新增条目</button><button className="primary" onClick={() => void saveBook()}><Save size={14} />保存世界书</button></div>
             <div className="world-list">{entries.map((item, index) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
             <div className="world-binding">
               <div className="panel-heading"><span>世界书绑定</span><span>{bookBinding.additional.length} 本附加</span></div>
               <p className="muted small">主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）</p>
               {worldbooks.map((book) => {
                 const primary = book.name === primaryName(bookBinding, card);
-                return <label className="switch-row world-binding-row" key={book.name}>
+                return <label className="check-pick-row world-binding-row" key={book.name}>
                   <span><strong>{book.name}</strong><small>{book.entries} 条 · {primary ? '主世界书' : '附加'}</small></span>
                   <input type="checkbox" checked={primary || bookBinding.additional.includes(book.name)} disabled={primary} onChange={() => void toggleBinding(book.name)} />
                 </label>;

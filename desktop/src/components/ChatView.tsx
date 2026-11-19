@@ -6,6 +6,7 @@ import { shouldAutoScroll, swipeCount } from '../lib/generation';
 import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
+import { useConfirm } from './ConfirmDialog';
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   const q = query.trim();
@@ -78,6 +79,7 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSe
   onDelete: (id: string) => Promise<void>;
   onSelect: (id: string) => Promise<void>;
 }) {
+  const confirm = useConfirm();
   const ordered = [...records].sort((left, right) => left.createdAt - right.createdAt);
   const signature = ordered.map((record) => `${record.id}:${record.selected}`).join('|');
   const [index, setIndex] = useState(0);
@@ -110,7 +112,13 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSe
     anchor.click();
   };
   const remove = async () => {
-    if (!window.confirm('删除当前插图？删除后无法从本地恢复。')) return;
+    const confirmed = await confirm({
+      title: '删除插图',
+      message: '删除当前插图？删除后无法从本地恢复。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setDeleting(true);
     try { await onDelete(current.id); } finally { setDeleting(false); }
   };
@@ -220,8 +228,19 @@ export function ChatView(props: Props) {
     const onPointer = (event: MouseEvent) => {
       if (actionsMenuRef.current && !actionsMenuRef.current.contains(event.target as Node)) setActionsMenuId(null);
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setActionsMenuId(null);
+      }
+    };
     document.addEventListener('mousedown', onPointer);
-    return () => document.removeEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [actionsMenuId]);
   // 联网入口只在 web-search 插件启用时出现；拉取失败或禁用时一律不渲染。
   // 设置中心关闭后重新拉一次，插件刚被启用/禁用时输入框入口立即跟随，无需切换对话或重启。

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Import, MessageSquare, Pencil, Plus, Search, Settings2, Trash2, X } from './icons';
+import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import type { CardSummary, ChatSummary } from '../types';
 
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export function Sidebar(props: Props) {
+  const confirm = useConfirm();
   const [query, setQuery] = useState('');
   const cards = useMemo(() => props.cards.filter((card) => `${card.name} ${card.creator} ${card.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase())), [props.cards, query]);
   const [localChats, setLocalChats] = useState<ChatSummary[]>(props.chats);
@@ -67,7 +69,13 @@ export function Sidebar(props: Props) {
     }
   };
   const removeChat = async (chat: ChatSummary) => {
-    if (!window.confirm(`删除对话「${chat.title}」及其全部消息？此操作不可撤销。`)) return;
+    const confirmed = await confirm({
+      title: '删除对话',
+      message: `删除对话「${chat.title}」及其全部消息？此操作不可撤销。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await api.deleteChat(chat.id);
       if (chat.id === props.currentChatId) props.onCurrentChatDeleted?.();

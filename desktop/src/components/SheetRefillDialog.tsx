@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import type { ModelProfile, Sheet, SheetRefillResult, TableData, TableRow } from '../types';
 import { diffTableRows } from '../lib/tableRefill';
 import { RefreshCw, RotateCcw, X } from './icons';
+import { Select } from './Select';
 
 interface Props {
   chatId: string;
@@ -70,10 +71,18 @@ export function SheetRefillDialog({ chatId, sheet, rows, onClose, onSaved }: Pro
       <div className="sheet-refill-body">
         <p className={error || failed ? 'sheet-refill-state failed' : 'sheet-refill-state'}>{stateText}</p>
         <div className="form-grid two">
-          <label>使用模型<select value={profileId} disabled={running} onChange={(event) => setProfileId(event.target.value)}>
-            {profiles.length === 0 && <option value="">未配置</option>}
-            {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.serviceName ? `${profile.serviceName} · ` : ''}{profile.model || profile.name}</option>)}
-          </select></label>
+          <label>使用模型<Select
+            value={profileId}
+            disabled={running}
+            onChange={setProfileId}
+            ariaLabel="使用模型"
+            options={profiles.length === 0
+              ? [{ value: '', label: '未配置' }]
+              : profiles.map((profile) => ({
+                  value: profile.id,
+                  label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
+                }))}
+          /></label>
           <label>修正说明（可选）<textarea rows={4} disabled={running} value={guidance} onChange={(event) => setGuidance(event.target.value)} placeholder="例如：补充受伤状态；不要恢复已离场角色（仅作用于当前表）。" /></label>
         </div>
         {error && <p className="error-banner">{error}</p>}

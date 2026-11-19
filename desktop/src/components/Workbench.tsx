@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, RotateCcw, RefreshCw, Save, Sparkles, X, XCircle } from './icons';
+import { Select } from './Select';
 import { api } from '../lib/api';
 import type { CardProfile, Inventory, ModelProfile, StepStatus, WorkbenchResult } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
@@ -94,7 +95,15 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
     <section className="workbench-dialog">
       <header><div><h2>角色卡工作台</h2></div>
         <div className="workbench-head-actions">
-          <select value={profileId} onChange={(event) => setProfileId(event.target.value)}><option value="">选择模型</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}</select>
+          <Select
+            value={profileId}
+            onChange={setProfileId}
+            ariaLabel="工作台模型"
+            options={[
+              { value: '', label: '选择模型' },
+              ...profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` })),
+            ]}
+          />
           <button className="workbench-init" disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
           {canResume && <button className="workbench-resume" disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
           {canResume && <button className="workbench-restart" disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
