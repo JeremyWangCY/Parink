@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
 import type { CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
+import { loadIllustrationData } from '../lib/illustrationCache';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
 import { weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
@@ -119,7 +120,7 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onRedraw, onRe
   useEffect(() => {
     let active = true;
     setSrc('');
-    if (current) void api.illustrationData(chatId, current.id).then((data) => { if (active) setSrc(data); }).catch(() => undefined);
+    if (current) void loadIllustrationData(chatId, current.id).then((data) => { if (active) setSrc(data); }).catch(() => undefined);
     return () => { active = false; };
   }, [chatId, current?.id]);
   if (!current) return null;
@@ -199,7 +200,7 @@ function IllustrationDrawer({ open, chatId, records, onClose, onSelect, onReroll
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    void Promise.all(records.map(async (record) => [record.id, await api.illustrationData(chatId, record.id)] as const))
+    void Promise.all(records.map(async (record) => [record.id, await loadIllustrationData(chatId, record.id)] as const))
       .then((entries) => { if (alive) setImages(Object.fromEntries(entries)); })
       .catch(() => { if (alive) setImages({}); });
     return () => { alive = false; };
@@ -345,6 +346,45 @@ export function ChatView(props: Props) {
       .catch(() => { if (alive) setWebSearchEnabled(false); });
     return () => { alive = false; };
   }, [props.chat?.id, props.settingsOpen]);
+  const illustrationsByMsg = useMemo(() => {
+    const map = new Map<number, Illustration[]>();
+    for (const record of props.illustrations) {
+      if (record.messageId == null) continue;
+      const list = map.get(record.messageId);
+      if (list) list.push(record);
+      else map.set(record.messageId, [record]);
+    }
+    return map;
+  }, [props.illustrations]);
+  const { stripByMsg, inlineByMsg } = useMemo(() => {
+    const strip = new Map<number, Illustration[]>();
+    const inline = new Map<number, Illustration[]>();
+    const maxSeq = props.messages.at(-1)?.seq ?? 0;
+    for (const message of props.messages) {
+      if (message.role !== 'assistant') continue;
+      const floorIllustrations = illustrationsByMsg.get(message.id) ?? [];
+      if (floorIllustrations.length === 0) continue;
+      const inlineCandidates = floorIllustrations.filter(
+        (record) => record.selected && ((record.anchor && record.anchor.trim().length >= 4) || record.block !== null),
+      );
+      inline.set(message.id, inlineCandidates);
+      const inlineIds = new Set<string>();
+      if (inlineCandidates.length > 0) {
+        const depth = Math.max(0, maxSeq - message.seq);
+        const bodySource = displayText(props.card, renderedFloors[String(message.id)] ?? parseReplyTags(message.content).content, 2, depth);
+        const segments = splitDisplaySegments(bodySource);
+        if (!segments.some((s) => s.kind === 'html') &&
+            !/<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i.test(bodySource)) {
+          const { pieces } = weaveAnchoredIllustrations(bodySource, inlineCandidates);
+          for (const p of pieces) {
+            if (p.kind === 'image') inlineIds.add(p.record.id);
+          }
+        }
+      }
+      strip.set(message.id, floorIllustrations.filter((record) => !inlineIds.has(record.id)));
+    }
+    return { stripByMsg: strip, inlineByMsg: inline };
+  }, [props.messages, props.card, renderedFloors, illustrationsByMsg]);
   if (!props.chat || !props.card) return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
   const submit = () => {
     const text = draft.trim();
@@ -409,38 +449,20 @@ export function ChatView(props: Props) {
   return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
     '--reading-font-size': `${props.reading.fontSize}px`,
     '--reading-line-height': String(props.reading.lineHeight),
-    '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : '"Segoe UI", "Microsoft YaHei UI", sans-serif',
+    '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : 'var(--font-ui)',
   } as CSSProperties}>
     {props.searchOpen && <div className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')}><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
       {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
     </div>}
     <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
       <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void props.onLoadOlder()} disabled={props.messages.length < 80 || props.messages[0]?.seq === 0}><span>加载更早楼层</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
-      {props.messages.map((message) => {
+      {props.messages.map((message, messageIndex) => {
         const versions = swipeCount(message.swipes);
         const replaced = props.regeneratingId === message.id && props.generation?.text;
         const content = replaced ? props.generation!.text : message.content;
-        const floorIllustrations = message.role === 'assistant'
-          ? props.illustrations.filter((record) => record.messageId === message.id)
-          : [];
-        const inlineCandidates = floorIllustrations.filter(
-          (record) => record.selected && ((record.anchor && record.anchor.trim().length >= 4) || record.block !== null),
-        );
-        const inlineIds = new Set<string>();
-        if (inlineCandidates.length > 0 && !replaced) {
-          const depth = Math.max(0, (props.messages.at(-1)?.seq ?? message.seq) - message.seq);
-          const bodySource = displayText(props.card, renderedFloors[String(message.id)] ?? parseReplyTags(content).content, 2, depth);
-          const segments = splitDisplaySegments(bodySource);
-          if (!segments.some((s) => s.kind === 'html') &&
-              !/<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i.test(bodySource)) {
-            const { pieces } = weaveAnchoredIllustrations(bodySource, inlineCandidates);
-            for (const p of pieces) {
-              if (p.kind === 'image') inlineIds.add(p.record.id);
-            }
-          }
-        }
-        const messageIndex = props.messages.findIndex((item) => item.id === message.id);
-        const stripRecords = floorIllustrations.filter((record) => !inlineIds.has(record.id));
+        const floorIllustrations = message.role === 'assistant' ? (illustrationsByMsg.get(message.id) ?? []) : [];
+        const inlineCandidates = message.role === 'assistant' ? (inlineByMsg.get(message.id) ?? []) : [];
+        const stripRecords = replaced ? floorIllustrations : (stripByMsg.get(message.id) ?? []);
         return <article id={`message-${message.id}`} key={message.id} className={`message ${message.role}`}>
           <div className="message-meta"><span className={`role-dot ${message.role}`} /><strong>{message.role === 'user' ? '你' : message.role === 'opening' ? '开场' : props.card!.name}</strong><span>#{message.seq}</span><time>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
           {editingId === message.id ? (

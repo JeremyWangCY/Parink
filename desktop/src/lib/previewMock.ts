@@ -1,0 +1,330 @@
+import type {
+  CardSummary,
+  CharacterCard,
+  ChatMemory,
+  ChatSummary,
+  DocumentSummary,
+  Illustration,
+  Message,
+  ModelProfile,
+  PromptPreview,
+  UsageSummary,
+} from '../types';
+
+const DEMO_CARDS: CardSummary[] = [
+  {
+    id: 'demo-card-1',
+    name: '林雾 · 雨夜茶馆',
+    creator: 'GoRP Studio',
+    tags: ['奇幻', '悬疑', '慢热'],
+    hasCover: false,
+    sourceSha256: 'demo1',
+    cardSha256: 'demo1',
+    importedAt: Date.now() - 86400_000 * 3,
+    updatedAt: Date.now() - 3600_000,
+  },
+  {
+    id: 'demo-card-2',
+    name: '苏砚 · 轨交零号线',
+    creator: 'GoRP Studio',
+    tags: ['都市', '怪谈'],
+    hasCover: false,
+    sourceSha256: 'demo2',
+    cardSha256: 'demo2',
+    importedAt: Date.now() - 86400_000 * 7,
+    updatedAt: Date.now() - 7200_000,
+  },
+  {
+    id: 'demo-card-3',
+    name: '白鸦 · 钟楼档案馆',
+    creator: 'GoRP Studio',
+    tags: ['蒸汽朋克', '推理'],
+    hasCover: false,
+    sourceSha256: 'demo3',
+    cardSha256: 'demo3',
+    importedAt: Date.now() - 86400_000 * 12,
+    updatedAt: Date.now() - 14400_000,
+  },
+];
+
+const DEMO_CARD_DETAIL: CharacterCard = {
+  raw: {},
+  spec: 'chara_card_v3',
+  name: '林雾 · 雨夜茶馆',
+  description: '在旧城石板巷尽头经营一间只在雨夜亮灯的茶馆，收集客人们遗落的时间与秘密。',
+  personality: '冷静克制、观察敏锐、语气温润却保有分寸感。',
+  scenario: '梅雨季的深夜，巷口铜铃轻响，炉上老陶壶正滚着水汽。',
+  firstMes: '铜铃响过第三声，门帘掀起一阵潮湿的风。',
+  mesExample: '',
+  systemPrompt: '',
+  postHistoryInstructions: '',
+  creatorNotes: '示例角色卡（浏览器设计预览模式）',
+  creator: 'GoRP Studio',
+  characterVersion: '3.0',
+  tags: ['奇幻', '悬疑', '慢热'],
+  alternateGreetings: ['她把刚沏好的岩茶推到桌沿，指节轻轻叩了叩桌面。'],
+  extensions: {},
+  book: {
+    name: '旧城雨夜设定集',
+    scanDepth: 4,
+    tokenBudget: 2048,
+    recursive: true,
+    entries: [
+      {
+        id: 1,
+        comment: '雨夜茶馆规矩',
+        keys: ['茶馆', '规矩'],
+        secondaryKeys: [],
+        content: '凡雨夜入馆者，须以一段未曾向人提起的往事换一壶热茶。',
+        enabled: true,
+        constant: true,
+        selective: false,
+        insertionOrder: 100,
+        position: 'before_char',
+        raw: { uid: 1, comment: '雨夜茶馆规矩', enabled: true, disable: false },
+      },
+      {
+        id: 2,
+        comment: '旧城钟声异象',
+        keys: ['钟声', '三点十七分'],
+        secondaryKeys: [],
+        content: '钟楼每逢大雨便停在三点十七分，巷内水洼会倒映出十年前的街景。',
+        enabled: true,
+        constant: false,
+        selective: false,
+        insertionOrder: 90,
+        position: 'before_char',
+        raw: { uid: 2, comment: '旧城钟声异象', enabled: true, disable: false },
+      },
+      {
+        id: 3,
+        comment: '地下书库密道（未启用）',
+        keys: ['书库', '密道'],
+        secondaryKeys: [],
+        content: '茶馆后院井台下藏着通往旧城档案馆的石阶。',
+        enabled: false,
+        constant: false,
+        selective: false,
+        insertionOrder: 80,
+        position: 'after_char',
+        raw: { uid: 3, comment: '地下书库密道（未启用）', enabled: false, disable: true },
+      },
+    ],
+  },
+};
+
+const DEMO_CHATS: ChatSummary[] = [
+  {
+    id: 'demo-chat-1',
+    cardId: 'demo-card-1',
+    title: '梅雨夜的铜铃声',
+    openingId: 'primary',
+    preview: '她把伞靠在门边，指尖还沾着雨水……',
+    createdAt: Date.now() - 7200_000,
+    updatedAt: Date.now() - 120_000,
+    floors: 4,
+  },
+  {
+    id: 'demo-chat-2',
+    cardId: 'demo-card-1',
+    title: '分支：停摆的挂钟',
+    openingId: 'primary',
+    preview: '墙上的旧摆钟停在三点十七分。',
+    createdAt: Date.now() - 86400_000,
+    updatedAt: Date.now() - 3600_000 * 5,
+    floors: 12,
+  },
+];
+
+const DEMO_MESSAGES: Message[] = [
+  {
+    id: 101,
+    chatId: 'demo-chat-1',
+    seq: 0,
+    role: 'opening',
+    content:
+      '梅雨季的雨丝斜斜打在青石板上，巷尾那盏昏黄的纸灯笼被风吹得轻轻晃动。\n\n林雾将陶壶从炭炉上提起，沸水落入白瓷盏，带起一缕温热的焙火香。*她听见门楣铜铃轻响，抬眼看向推门而入的来客。*\n\n「雨势渐大了，先喝口热茶暖暖手吧。今晚你想换什么故事？」',
+    createdAt: Date.now() - 3600_000,
+    variables: JSON.stringify({ stat_data: { 好感度: 42, 信任度: 35, 地点: '雨夜茶馆·大堂', 时间: '03:17' } }, null, 2),
+    swipes: null,
+    swipeId: 0,
+  },
+  {
+    id: 102,
+    chatId: 'demo-chat-1',
+    seq: 1,
+    role: 'user',
+    content: '我收起还在滴水的黑伞，在靠窗的木桌旁坐下，把一枚发黑的黄铜怀表推到桌面中央。「这只表从昨晚起就停在三点十七分，我想知道它在旧城里到底代表什么。」',
+    createdAt: Date.now() - 2400_000,
+    variables: null,
+    swipes: null,
+    swipeId: 0,
+  },
+  {
+    id: 103,
+    chatId: 'demo-chat-1',
+    seq: 2,
+    role: 'assistant',
+    content:
+      '林雾的目光在黄铜怀表上停顿了两秒，指尖轻轻拂过表盖边缘那道细密的刻痕。\n\n> 「三点十七分……」她声音放得很轻，像是怕惊动窗外雨幕里的什么东西。\n\n「这枚表不是普通钟表匠的手艺，内盖里应该刻着旧城档案馆的编号。*她为你斟满第二盏茶，琥珀色的茶汤在灯光下泛着微光。*」\n\n「如果你打算今夜去钟楼，最好在雾起之前动身。不过在那之前，你得先告诉我——这只表是谁交到你手里的？」',
+    createdAt: Date.now() - 1200_000,
+    variables: JSON.stringify({ stat_data: { 好感度: 48, 信任度: 44, 持有物品: ['黄铜怀表'], 地点: '雨夜茶馆·窗边', 时间: '03:17' } }, null, 2),
+    swipes: JSON.stringify(['版本一', '版本二']),
+    swipeId: 1,
+  },
+];
+
+const DEMO_PROFILES: ModelProfile[] = [
+  {
+    id: 'prof-ds',
+    name: 'DeepSeek V3 · 正文',
+    kind: 'openai',
+    endpoint: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+    temperature: 0.8,
+    maxTokens: 4096,
+    updatedAt: Date.now(),
+    serviceId: 'svc-ds',
+    serviceName: 'DeepSeek',
+    reasoning: 'medium',
+    contextSize: 65536,
+  },
+  {
+    id: 'prof-claude',
+    name: 'Claude Sonnet · 审校',
+    kind: 'claude',
+    endpoint: 'https://api.anthropic.com',
+    model: 'claude-sonnet-4-5',
+    temperature: 0.6,
+    maxTokens: 4096,
+    updatedAt: Date.now(),
+    serviceId: 'svc-claude',
+    serviceName: 'Anthropic',
+    reasoning: 'high',
+    contextSize: 128000,
+  },
+];
+
+const DEMO_USAGE: UsageSummary = {
+  totals: {
+    inputTokens: 18420,
+    cachedTokens: 12300,
+    outputTokens: 2150,
+    calls: 4,
+    millis: 9420,
+    toolCalls: 2,
+    firstTokenMillis: 410,
+    cacheHitPct: 67,
+    estimatedCostUsd: 0.0148,
+  },
+  byStage: [
+    { stage: 'plan', calls: 1, inputTokens: 4200, cachedTokens: 2800, outputTokens: 320, millis: 1850, firstTokenMillis: 310, toolCalls: 2, costUsd: 0.0021 },
+    { stage: 'write', calls: 1, inputTokens: 9600, cachedTokens: 6900, outputTokens: 1280, millis: 5230, firstTokenMillis: 490, toolCalls: 0, costUsd: 0.0089 },
+    { stage: 'tables', calls: 1, inputTokens: 2800, cachedTokens: 1700, outputTokens: 310, millis: 1410, firstTokenMillis: 390, toolCalls: 0, costUsd: 0.0023 },
+    { stage: 'review', calls: 1, inputTokens: 1820, cachedTokens: 900, outputTokens: 240, millis: 930, firstTokenMillis: 450, toolCalls: 0, costUsd: 0.0015 },
+  ],
+  rounds: [
+    { at: Date.now() - 60_000, chatId: 'demo-chat-1', stage: 'plan', model: 'deepseek-chat', inputTokens: 4200, cachedTokens: 2800, outputTokens: 320, millis: 1850, firstTokenMillis: 310, toolCalls: 2, costUsd: 0.0021 },
+    { at: Date.now() - 45_000, chatId: 'demo-chat-1', stage: 'write', model: 'claude-sonnet-4-5', inputTokens: 9600, cachedTokens: 6900, outputTokens: 1280, millis: 5230, firstTokenMillis: 490, toolCalls: 0, costUsd: 0.0089 },
+    { at: Date.now() - 25_000, chatId: 'demo-chat-1', stage: 'tables', model: 'deepseek-chat', inputTokens: 2800, cachedTokens: 1700, outputTokens: 310, millis: 1410, firstTokenMillis: 390, toolCalls: 0, costUsd: 0.0023 },
+    { at: Date.now() - 10_000, chatId: 'demo-chat-1', stage: 'review', model: 'gpt-4o-mini', inputTokens: 1820, cachedTokens: 900, outputTokens: 240, millis: 930, firstTokenMillis: 450, toolCalls: 0, costUsd: 0.0015 },
+  ],
+};
+
+const DEMO_PREVIEW: PromptPreview = {
+  tokens: 1842,
+  activatedWorldBook: ['雨夜茶馆规矩', '旧城钟声异象'],
+  userChars: 86,
+  assistantChars: 342,
+  worldBookEntries: [
+    { index: 0, uid: 1, comment: '雨夜茶馆规矩', keys: ['茶馆', '规矩'], enabled: true, constant: true, activated: true },
+    { index: 1, uid: 2, comment: '旧城钟声异象', keys: ['钟声', '三点十七分'], enabled: true, constant: false, activated: true },
+    { index: 2, uid: 3, comment: '地下书库密道（未启用）', keys: ['书库', '密道'], enabled: false, constant: false, activated: false },
+  ],
+  messages: [
+    { role: 'system', content: '你正在扮演林雾。保持克制、温润、有电影镜头感的中文叙事。\n【雨夜茶馆规矩】凡雨夜入馆者，须以一段未曾向人提起的往事换一壶热茶。' },
+    { role: 'assistant', content: DEMO_MESSAGES[0].content },
+    { role: 'user', content: DEMO_MESSAGES[1].content },
+  ],
+};
+
+const DEMO_MEMORY: ChatMemory = {
+  summaries: [
+    { from: 1, to: 3, text: '梅雨夜，玩家携一枚停在 03:17 的黄铜怀表来到雨夜茶馆；林雾认出表壳刻痕与旧城档案馆有关，提议在雾起前动身去钟楼。' },
+  ],
+  tables: [],
+  options: { at: 103, items: ['说明怀表来历', '追问旧城档案馆', '起身冒雨前往钟楼'] },
+  script: [],
+};
+
+const DEMO_SETTINGS: Record<string, string> = {
+  theme: 'dark',
+  default_profile_id: 'prof-ds',
+  reading_font_size: '16',
+  reading_line_height: '1.8',
+  reading_serif: 'false',
+  streaming: 'true',
+  auto_scroll: 'true',
+  mvu_enabled: 'true',
+  memory_enabled: 'true',
+  table_enabled: 'true',
+  plugin_script: 'true',
+  plugin_dice: 'true',
+  plugin_sheets: 'true',
+};
+
+const DEMO_PLUGINS: DocumentSummary[] = [
+  { kind: 'plugin', id: 'web-search', name: '联网搜索', updatedAt: Date.now() },
+  { kind: 'plugin', id: 'z-illustration', name: '插图导演', updatedAt: Date.now() },
+];
+
+export function isBrowserPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hasTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  if (hasTauri) return false;
+  return Boolean(import.meta.env?.DEV) || new URLSearchParams(window.location.search).get('preview') === '1';
+}
+
+export async function previewInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  switch (cmd) {
+    case 'list_cards': return DEMO_CARDS as unknown as T;
+    case 'card_cover': return null as unknown as T;
+    case 'read_card': return DEMO_CARD_DETAIL as unknown as T;
+    case 'list_chats': return DEMO_CHATS as unknown as T;
+    case 'list_messages': return DEMO_MESSAGES as unknown as T;
+    case 'list_profiles': return DEMO_PROFILES as unknown as T;
+    case 'profile_key_present': return true as unknown as T;
+    case 'media_key_present': return false as unknown as T;
+    case 'settings_bundle': return { ...DEMO_SETTINGS } as unknown as T;
+    case 'setting_set': {
+      const k = String(args?.key ?? '');
+      const v = args?.value;
+      if (v == null) delete DEMO_SETTINGS[k];
+      else DEMO_SETTINGS[k] = String(v);
+      return undefined as unknown as T;
+    }
+    case 'usage_stats': return DEMO_USAGE as unknown as T;
+    case 'preview_prompt': return DEMO_PREVIEW as unknown as T;
+    case 'get_memory': return DEMO_MEMORY as unknown as T;
+    case 'list_illustrations': return ([] as Illustration[]) as unknown as T;
+    case 'list_all_illustrations': return [] as unknown as T;
+    case 'list_gallery': return [] as unknown as T;
+    case 'list_sheets': return [] as unknown as T;
+    case 'get_table_data': return {} as unknown as T;
+    case 'list_presets': return [] as unknown as T;
+    case 'list_plugins': return DEMO_PLUGINS as unknown as T;
+    case 'list_ui_plugins': return [] as unknown as T;
+    case 'list_styles': return [] as unknown as T;
+    case 'list_image_styles': return [] as unknown as T;
+    case 'list_writing_skills': return { catalog: [], enabled: [] } as unknown as T;
+    case 'list_story_scripts': return [] as unknown as T;
+    case 'list_worldbooks': return [{ name: '旧城雨夜设定集', entries: 3 }] as unknown as T;
+    case 'web_search_config': return { enabled: true, endpoint: '', maxResults: 8, region: 'zh-CN', timeoutSecs: 20, keyPresent: false } as unknown as T;
+    case 'render_floors': return {} as unknown as T;
+    case 'frame_context': return { data: {}, scripts: [] } as unknown as T;
+    case 'acu_dice_state': return null as unknown as T;
+    case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
+    default:
+      return null as unknown as T;
+  }
+}

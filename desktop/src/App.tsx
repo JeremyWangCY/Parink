@@ -19,6 +19,7 @@ import { PluginSheet } from './components/PluginSheet';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
+import { isBrowserPreview } from './lib/previewMock';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
 import type { CardSummary, CharacterCard, ChatSummary, DocumentSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
@@ -246,6 +247,7 @@ function AppContent() {
     }
   };
   useEffect(() => {
+    if (isBrowserPreview()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<{ plugin: string; chatId?: string | null; effect: { type: string; text: string } }>('plugin-notice', (event) => {

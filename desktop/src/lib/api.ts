@@ -1,5 +1,11 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { isBrowserPreview, previewInvoke } from './previewMock';
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isBrowserPreview()) return previewInvoke<T>(cmd, args);
+  return args === undefined ? tauriInvoke<T>(cmd) : tauriInvoke<T>(cmd, args);
+}
 import type {
   AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatScriptState, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
@@ -210,5 +216,6 @@ export const api = {
 };
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {
+  if (isBrowserPreview()) return Promise.resolve(() => {});
   return listen<GenerationEvent>('generation', ({ payload }) => callback(payload));
 }

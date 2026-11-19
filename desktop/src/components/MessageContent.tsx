@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Dices, LoaderCircle, RotateCcw, Trash2 } from './icons';
 import type { CharacterCard, Illustration, Message } from '../types';
-import { api } from '../lib/api';
+import { loadIllustrationData } from '../lib/illustrationCache';
 import { stripImageBlocks, weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
 import { parseReplyTags } from '../lib/tags';
@@ -47,7 +47,7 @@ const allowedStyles = new Set([
   'grid-template-columns', 'gap', 'justify-content', 'align-items', 'opacity',
 ]);
 
-export function MessageContent({
+export const MessageContent = memo(function MessageContent({
   card,
   message,
   maxSeq,
@@ -110,7 +110,7 @@ export function MessageContent({
     {tags.plan && <FoldBlock label="构思" open={planOpen} onToggle={() => setPlanOpen((value) => !value)} text={tags.plan} />}
     {tags.think && <FoldBlock label="思考" open={thinkOpen} onToggle={() => setThinkOpen((value) => !value)} text={tags.think} />}
   </div>;
-}
+});
 
 function InlineIllustrationFigure({
   chatId,
@@ -136,7 +136,7 @@ function InlineIllustrationFigure({
   useEffect(() => {
     let alive = true;
     setSrc('');
-    void api.illustrationData(chatId, record.id).then((data) => {
+    void loadIllustrationData(chatId, record.id).then((data) => {
       if (alive) setSrc(data);
     }).catch(() => undefined);
     return () => { alive = false; };
@@ -167,6 +167,106 @@ function InlineIllustrationFigure({
   );
 }
 
+/** 对齐 Kotlin `RichText.kt` 的轻量正文排版：引用、标题、代码块、分隔线，以及行内粗体/斜体动作/删除线/行内代码。 */
+function renderInlineProse(text: string): ReactNode[] {
+  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*)/g;
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  let key = 0;
+  for (const match of text.matchAll(tokenRe)) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) out.push(text.slice(cursor, idx));
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      out.push(<code key={key++} className="prose-code">{token.slice(1, -1)}</code>);
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      out.push(<del key={key++}>{token.slice(2, -2)}</del>);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      out.push(<em key={key++} className="prose-action">{token.slice(1, -1)}</em>);
+    } else {
+      out.push(token);
+    }
+    cursor = idx + token.length;
+  }
+  if (cursor < text.length) out.push(text.slice(cursor));
+  return out;
+}
+
+function RichProse({ text }: { text: string }) {
+  const blocks = useMemo(() => {
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const result: Array<
+      | { kind: 'p'; text: string }
+      | { kind: 'quote'; text: string }
+      | { kind: 'heading'; level: number; text: string }
+      | { kind: 'code'; text: string }
+      | { kind: 'hr' }
+    > = [];
+    let para: string[] = [];
+    let quote: string[] = [];
+    let inCode = false;
+    let codeLines: string[] = [];
+    const flushPara = () => {
+      if (para.length) { result.push({ kind: 'p', text: para.join('\n') }); para = []; }
+    };
+    const flushQuote = () => {
+      if (quote.length) { result.push({ kind: 'quote', text: quote.join('\n') }); quote = []; }
+    };
+    for (const line of lines) {
+      if (line.trimStart().startsWith('```')) {
+        flushPara(); flushQuote();
+        if (inCode) {
+          result.push({ kind: 'code', text: codeLines.join('\n') });
+          codeLines = [];
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) { codeLines.push(line); continue; }
+      const trimmed = line.trim();
+      if (!trimmed) { flushPara(); flushQuote(); continue; }
+      if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+        flushPara(); flushQuote(); result.push({ kind: 'hr' }); continue;
+      }
+      const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+      if (hMatch) {
+        flushPara(); flushQuote(); result.push({ kind: 'heading', level: hMatch[1].length, text: hMatch[2] }); continue;
+      }
+      if (trimmed.startsWith('>')) {
+        flushPara();
+        quote.push(trimmed.replace(/^>\s?/, ''));
+        continue;
+      }
+      flushQuote();
+      para.push(line);
+    }
+    if (inCode && codeLines.length) result.push({ kind: 'code', text: codeLines.join('\n') });
+    flushPara(); flushQuote();
+    return result;
+  }, [text]);
+
+  if (blocks.length === 0) return null;
+  return (
+    <div className="rich-prose">
+      {blocks.map((block, idx) => {
+        if (block.kind === 'hr') return <hr key={idx} className="prose-hr" />;
+        if (block.kind === 'code') return <pre key={idx} className="prose-pre"><code>{block.text}</code></pre>;
+        if (block.kind === 'heading') {
+          return <h4 key={idx} className={`prose-heading h${block.level}`}>{renderInlineProse(block.text)}</h4>;
+        }
+        if (block.kind === 'quote') {
+          return <blockquote key={idx} className="prose-quote">{renderInlineProse(block.text)}</blockquote>;
+        }
+        return <p key={idx} className="prose-p">{renderInlineProse(block.text)}</p>;
+      })}
+    </div>
+  );
+}
+
 function PlainTextBlock({
   text,
   chatId,
@@ -191,7 +291,7 @@ function PlainTextBlock({
         <div className="message-content plain woven">
           {pieces.map((piece, idx) =>
             piece.kind === 'text' ? (
-              <div key={`t-${idx}`} className="plain-segment">{piece.text}</div>
+              <div key={`t-${idx}`} className="plain-segment"><RichProse text={piece.text} /></div>
             ) : (
               <InlineIllustrationFigure
                 key={piece.record.id}
@@ -211,7 +311,7 @@ function PlainTextBlock({
   const cleaned = text.includes('<imgthink>') || text.toLowerCase().includes('image###')
     ? stripImageBlocks(text)
     : text;
-  return <div className="message-content plain">{cleaned}</div>;
+  return <div className="message-content plain"><RichProse text={cleaned} /></div>;
 }
 
 function BodyBlock({
