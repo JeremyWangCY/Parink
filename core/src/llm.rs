@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -16,12 +17,18 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// 流式空闲超时：连续 90 秒没有收到任何 chunk 判为超时（不是整个响应的总超时，长回复不受影响）。
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// 统一构造 HTTP 客户端；三协议入口与模型列表都走这里。
+/// 统一复用 HTTP 客户端连接池；三协议入口与模型列表都走这里。
 fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(existing) = CLIENT.get() {
+        return Ok(existing.clone());
+    }
+    let built = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
-        .map_err(|error| CoreError::Invalid(format!("HTTP 客户端初始化失败：{error}")))
+        .map_err(|error| CoreError::Invalid(format!("HTTP 客户端初始化失败：{error}")))?;
+    let _ = CLIENT.set(built.clone());
+    Ok(built)
 }
 
 /// 带工具的多协议单轮流式请求（OPENAI / CLAUDE / GEMINI 三协议都带 tools 并解析 tool_calls）。

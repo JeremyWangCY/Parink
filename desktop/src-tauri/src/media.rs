@@ -183,9 +183,10 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
     let steps = as_u32(slot, "steps")
         .or_else(|| as_u32(matching.as_ref(), "steps"))
         .unwrap_or(28);
+    let default_cfg = if api == ImageApi::NovelAi { 5.0 } else { 7.0 };
     let cfg = as_f64(slot, "cfg")
         .or_else(|| as_f64(matching.as_ref(), "cfg"))
-        .unwrap_or(7.0);
+        .unwrap_or(default_cfg);
     let sampler =
         slot_or_service_text(slot, matching.as_ref(), "sampler").if_empty("euler_ancestral");
     let service_id = matching

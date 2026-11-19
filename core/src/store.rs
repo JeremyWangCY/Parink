@@ -1519,6 +1519,7 @@ fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<()> {
 
 fn open_connection(root: &Path) -> Result<Connection> {
     let conn = Connection::open(root.join("gorp.db"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.execute_batch(SCHEMA)?;

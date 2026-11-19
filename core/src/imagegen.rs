@@ -1,4 +1,6 @@
 use std::io::{Cursor, Read};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use regex::Regex;
@@ -174,6 +176,8 @@ pub struct ImageOptions {
     pub style: String,
     /// ComfyUI API 格式工作流；空则用内置文生图流程。
     pub workflow: String,
+    /// 分镜规划产出的分角色提示词（NovelAI V4/V5 写入 `v4_prompt.caption.char_captions`）。
+    pub characters: Vec<String>,
 }
 
 impl Default for ImageOptions {
@@ -187,8 +191,22 @@ impl Default for ImageOptions {
             api: String::new(),
             style: String::new(),
             workflow: String::new(),
+            characters: Vec::new(),
         }
     }
+}
+
+fn image_http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(180))
+        .build()?;
+    let _ = CLIENT.set(built);
+    Ok(CLIENT.get().expect("image HTTP client initialized"))
 }
 
 /// OpenAI-compatible image generation. Accepts b64_json or a result URL.
@@ -209,7 +227,7 @@ pub async fn generate_ex(
     let api = ImageApi::from_name(&options.api)
         .unwrap_or_else(|| image_api_of(&config.endpoint, &config.model, &options.vendor));
     match api {
-        ImageApi::NovelAi => generate_nai(config, prompt, size, &options.negative).await,
+        ImageApi::NovelAi => generate_nai(config, prompt, size, options).await,
         ImageApi::SdWebUi => generate_sd(config, prompt, size, options).await,
         ImageApi::ComfyUi => generate_comfy(config, prompt, size, options).await,
         ImageApi::OpenAi => generate_natural(config, prompt, size, &options.style).await,
@@ -266,12 +284,15 @@ fn natural_body(model: &str, prompt: &str, size: &str, style: &str) -> Value {
 
 /// 自然语言系降级：剥掉标签权重语法 `(word:1.2)` / `(word)` / `[word]`，逗号转空格，压掉多余空白。
 pub fn strip_tag_weights(input: &str) -> String {
-    let weight = Regex::new(r"\(([^()]*?):\s*[0-9.]+\)").unwrap();
+    static WEIGHT_RE: OnceLock<Regex> = OnceLock::new();
+    static BRACKETS_RE: OnceLock<Regex> = OnceLock::new();
+    static SPACES_RE: OnceLock<Regex> = OnceLock::new();
+    let weight = WEIGHT_RE.get_or_init(|| Regex::new(r"\(([^()]*?):\s*[0-9.]+\)").unwrap());
     let mut text = weight.replace_all(input, "$1").into_owned();
-    let brackets = Regex::new(r"[()\[\]]").unwrap();
+    let brackets = BRACKETS_RE.get_or_init(|| Regex::new(r"[()\[\]]").unwrap());
     text = brackets.replace_all(&text, "").into_owned();
     text = text.replace(',', " ");
-    let spaces = Regex::new(r"\s+").unwrap();
+    let spaces = SPACES_RE.get_or_init(|| Regex::new(r"\s+").unwrap());
     spaces.replace_all(text.trim(), " ").into_owned()
 }
 
@@ -310,9 +331,7 @@ async fn generate_sd(
         options.cfg,
         &options.sampler,
     );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()?;
+    let client = image_http_client()?;
     let mut request = client
         .post(normalize_sd_endpoint(&config.endpoint))
         .json(&body);
@@ -349,9 +368,7 @@ async fn generate_natural(
     style: &str,
 ) -> Result<Vec<u8>> {
     let endpoint = normalize_endpoint(&config.endpoint);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()?;
+    let client = image_http_client()?;
     let body = natural_body(&config.model, prompt, size, style);
     let response = client
         .post(&endpoint)
@@ -368,7 +385,7 @@ async fn generate_natural(
         )));
     }
     let value: Value = serde_json::from_str(&text)?;
-    decode_openai_image(&value, &client).await
+    decode_openai_image(&value, client).await
 }
 
 async fn decode_openai_image(value: &Value, client: &reqwest::Client) -> Result<Vec<u8>> {
@@ -434,7 +451,7 @@ async fn generate_nai(
     config: &ImageConfig,
     prompt: &str,
     size: &str,
-    negative: &str,
+    options: &ImageOptions,
 ) -> Result<Vec<u8>> {
     if config.api_key.trim().is_empty() {
         return Err(CoreError::Invalid("先填写 NovelAI API Key".into()));
@@ -445,22 +462,27 @@ async fn generate_nai(
         .map(|value| value.as_secs() as i64)
         .unwrap_or(0)
         % 4_294_967_296;
-    let body = nai_body(config, prompt, width, height, seed, negative);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()?;
+    let body = nai_body_with_options(config, prompt, width, height, seed, options);
+    let client = image_http_client()?;
     let urls = nai_candidate_urls(&config.endpoint);
     let mut last_error: Option<CoreError> = None;
     let mut response = None;
-    for url in urls {
+    for (index, url) in urls.iter().enumerate() {
+        let has_fallback = index + 1 < urls.len();
         match client
-            .post(&url)
+            .post(url)
             .bearer_auth(config.api_key.trim())
             .json(&body)
             .send()
             .await
         {
             Ok(value) => {
+                // 镜像端点路径不一致时（如直接挂在根路径而非 `/ai/generate-image`）会返回 404/405，
+                // 有候选地址时继续回退，避免在第一个 404 就提前中止。
+                if has_fallback && matches!(value.status().as_u16(), 404 | 405) {
+                    response = Some(value);
+                    continue;
+                }
                 response = Some(value);
                 break;
             }
@@ -494,6 +516,23 @@ async fn generate_nai(
 
 const DEFAULT_NAI_NEGATIVE: &str = "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, bad face, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli";
 
+fn normalize_nai_sampler(sampler: &str) -> String {
+    let trimmed = sampler.trim();
+    if trimmed.is_empty() {
+        return "k_euler_ancestral".to_owned();
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "euler_ancestral" | "euler a" => "k_euler_ancestral".to_owned(),
+        "euler" => "k_euler".to_owned(),
+        "dpmpp_2s_ancestral" => "k_dpmpp_2s_ancestral".to_owned(),
+        "dpmpp_2m" => "k_dpmpp_2m".to_owned(),
+        "dpmpp_2m_sde" => "k_dpmpp_2m_sde".to_owned(),
+        "dpmpp_sde" => "k_dpmpp_sde".to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn nai_body(
     config: &ImageConfig,
     prompt: &str,
@@ -502,25 +541,52 @@ fn nai_body(
     seed: i64,
     negative: &str,
 ) -> Value {
+    let options = ImageOptions {
+        negative: negative.to_owned(),
+        cfg: 5.0,
+        ..Default::default()
+    };
+    nai_body_with_options(config, prompt, width, height, seed, &options)
+}
+
+fn nai_body_with_options(
+    config: &ImageConfig,
+    prompt: &str,
+    width: u64,
+    height: u64,
+    seed: i64,
+    options: &ImageOptions,
+) -> Value {
     let model = config.model.trim();
     let v5 = model.contains("diffusion-5");
     let v4 = model.contains("diffusion-4") || v5;
-    let negative = if negative.trim().is_empty() {
+    let negative = if options.negative.trim().is_empty() {
         DEFAULT_NAI_NEGATIVE
     } else {
-        negative.trim()
+        options.negative.trim()
     };
     let prompt = if v4 {
         format!("{prompt}, very aesthetic, masterpiece, no text")
     } else {
         prompt.to_owned()
     };
+    let steps = if options.steps > 0 {
+        options.steps.clamp(1, 50)
+    } else {
+        28
+    };
+    let scale = if options.cfg.is_finite() && options.cfg > 0.0 {
+        options.cfg.clamp(1.0, 20.0)
+    } else {
+        5.0
+    };
+    let sampler = normalize_nai_sampler(&options.sampler);
     let mut parameters = json!({
         "width": width,
         "height": height,
-        "scale": 5.0,
-        "sampler": "k_euler_ancestral",
-        "steps": 28,
+        "scale": scale,
+        "sampler": sampler,
+        "steps": steps,
         "n_samples": 1,
         "ucPreset": 3,
         "qualityToggle": true,
@@ -537,13 +603,34 @@ fn nai_body(
         parameters["params_version"] = json!(3);
     }
     if v4 {
+        let char_captions: Vec<Value> = options
+            .characters
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                json!({
+                    "char_caption": text,
+                    "centers": [{ "x": 0.5, "y": 0.5 }]
+                })
+            })
+            .collect();
+        let neg_char_captions: Vec<Value> = char_captions
+            .iter()
+            .map(|_| {
+                json!({
+                    "char_caption": "",
+                    "centers": [{ "x": 0.5, "y": 0.5 }]
+                })
+            })
+            .collect();
         parameters["v4_prompt"] = json!({
-            "caption": { "base_caption": prompt, "char_captions": [] },
+            "caption": { "base_caption": prompt, "char_captions": char_captions },
             "use_coords": false,
             "use_order": true
         });
         parameters["v4_negative_prompt"] = json!({
-            "caption": { "base_caption": negative, "char_captions": [] },
+            "caption": { "base_caption": negative, "char_captions": neg_char_captions },
             "legacy_uc": false
         });
     }
@@ -1796,5 +1883,105 @@ mod tests {
             writer.finish().unwrap();
         }
         assert_eq!(decode_nai_image(&buffer, "application/zip").unwrap(), png);
+    }
+
+    #[test]
+    fn nai_body_with_options_honors_sampling_and_v4_char_captions() {
+        let options = ImageOptions {
+            negative: "blurry".into(),
+            steps: 32,
+            cfg: 5.5,
+            sampler: "euler_ancestral".into(),
+            characters: vec![
+                "girl, silver hair, smiling".into(),
+                "boy, dark coat, holding lantern".into(),
+            ],
+            ..Default::default()
+        };
+        let body = nai_body_with_options(
+            &config("https://image.novelai.net", "nai-diffusion-4-5-full"),
+            "1girl, 1boy, night street",
+            832,
+            1216,
+            99,
+            &options,
+        );
+        let params = &body["parameters"];
+        assert_eq!(params["steps"], 32);
+        assert_eq!(params["scale"], 5.5);
+        assert_eq!(params["sampler"], "k_euler_ancestral");
+        let pos_chars = params["v4_prompt"]["caption"]["char_captions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(pos_chars.len(), 2);
+        assert_eq!(pos_chars[0]["char_caption"], "girl, silver hair, smiling");
+        assert_eq!(
+            pos_chars[1]["char_caption"],
+            "boy, dark coat, holding lantern"
+        );
+        let neg_chars = params["v4_negative_prompt"]["caption"]["char_captions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(neg_chars.len(), 2);
+        assert_eq!(neg_chars[0]["char_caption"], "");
+    }
+
+    #[tokio::test]
+    async fn nai_mirror_falls_back_when_first_candidate_returns_404() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+        let png_reply = png.clone();
+        let server = tokio::spawn(async move {
+            let mut seen_paths = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("")
+                    .to_owned();
+                seen_paths.push(path.clone());
+                if path == "/ai/generate-image" {
+                    let resp =
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+                    socket.write_all(resp.as_bytes()).await.unwrap();
+                } else {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        png_reply.len()
+                    );
+                    socket.write_all(header.as_bytes()).await.unwrap();
+                    socket.write_all(&png_reply).await.unwrap();
+                }
+            }
+            seen_paths
+        });
+
+        let cfg = ImageConfig {
+            endpoint: format!("http://{addr}"),
+            model: "nai-diffusion-4-5-full".into(),
+            api_key: "test-key".into(),
+        };
+        let bytes = generate_ex(
+            &cfg,
+            "1girl",
+            "512x512",
+            &ImageOptions {
+                api: "novelai".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(bytes, png);
+        let paths = server.await.unwrap();
+        assert_eq!(paths, vec!["/ai/generate-image", "/"]);
     }
 }

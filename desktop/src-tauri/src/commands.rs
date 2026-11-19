@@ -444,15 +444,20 @@ pub async fn speak_text(text: String, state: State<'_, AppState>) -> Result<Spee
         let value: Value = serde_json::from_slice(&bytes).map_err(stringify)?;
         let hex = value["data"]["audio"]
             .as_str()
-            .ok_or_else(|| "MiniMax 返回里没有音频".to_owned())?;
-        let mut audio = Vec::with_capacity(hex.len() / 2);
-        let chars: Vec<char> = hex.chars().collect();
-        for pair in chars.chunks(2) {
-            if pair.len() == 2 {
-                let value = u8::from_str_radix(&format!("{}{}", pair[0], pair[1]), 16)
-                    .map_err(|error| format!("音频解码失败：{error}"))?;
-                audio.push(value);
-            }
+            .ok_or_else(|| "MiniMax 返回里没有音频".to_owned())?
+            .trim();
+        let hex_bytes = hex.as_bytes();
+        let (pairs, remainder) = hex_bytes.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err("音频解码失败：十六进制长度不为偶数".into());
+        }
+        let mut audio = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            let pair_str =
+                std::str::from_utf8(pair).map_err(|error| format!("音频解码失败：{error}"))?;
+            let byte = u8::from_str_radix(pair_str, 16)
+                .map_err(|error| format!("音频解码失败：{error}"))?;
+            audio.push(byte);
         }
         return Ok(SpeechReply {
             audio: format!("data:audio/mp3;base64,{}", BASE64.encode(audio)),
