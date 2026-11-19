@@ -294,6 +294,13 @@ pub(crate) fn skills_from_settings(store: &gorp_core::Store) -> Vec<gorp_core::w
         .collect()
 }
 
+pub(crate) fn skills_for_stage(
+    store: &gorp_core::Store,
+    stage: &str,
+) -> Vec<gorp_core::writing::Skill> {
+    gorp_core::writing::for_stage(&skills_from_settings(store), stage)
+}
+
 #[tauri::command]
 pub fn list_writing_skills(state: State<'_, AppState>) -> Result<Value, String> {
     let raw = state
@@ -562,13 +569,14 @@ pub async fn review_message(
         .collect::<Vec<_>>()
         .join("\n\n");
     let config = model_config(&state.store, &profile_id, 0.2, 1800)?;
+    let review_skills = skills_for_stage(&state.store, "review");
     let prompt_text = review::task(
         &card_context(&card),
         &previous,
         None,
         Some(&profile.guidance.write),
         &message.content,
-        &skills_from_settings(&state.store),
+        &review_skills,
     );
     let request = vec![
         PromptMessage::system(review::SYSTEM),

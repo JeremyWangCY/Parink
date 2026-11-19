@@ -10,6 +10,9 @@ pub struct Skill {
     /// write / review / plan / update / image；旧数据没有这个字段时按正文阶段。
     #[serde(default = "default_stage")]
     pub stage: String,
+    /// 适用的生图后端家族（如 "novelai"）；为空表示不限家族。
+    #[serde(default)]
+    pub family: String,
 }
 
 fn default_stage() -> String {
@@ -24,6 +27,20 @@ impl Skill {
             body: body.trim().into(),
             builtin: true,
             stage: stage.into(),
+            family: String::new(),
+        }
+    }
+
+    fn builtin_for_family(
+        name: &str,
+        description: &str,
+        stage: &str,
+        family: &str,
+        body: &str,
+    ) -> Self {
+        Self {
+            family: family.into(),
+            ..Self::builtin(name, description, stage, body)
         }
     }
 }
@@ -113,10 +130,11 @@ pub fn builtins() -> Vec<Skill> {
 - 有玩家人物出场时至少保底一张；没有人物也可以出一张环境或道具特写。
 - 一张图只讲一件事，不把几个动作硬塞进同一个画面。"#,
         ),
-        Skill::builtin(
+        Skill::builtin_for_family(
             "NAI V5 提示词",
             "仅 NovelAI V5 生效：danbooru 标签骨架 + 中文自然语言、分角色栏、权重语法；其他后端自动不套用。",
             "image",
+            "novelai",
             r#"- 标签为骨、中文为肉：人数、景别、发色瞳色服装等离散属性、场景名词用英文 danbooru 标签；复杂动作链、「A 对 B 做了什么」、氛围、英文难译的概念可以用一句中文。
 - 人数标签只写在 scene；每个人物各写一行 characters，只写自己的外貌、服装、动作、表情和朝向，用 boy / girl，不写人数。人物之间的动作用 source# / target# / mutual# 标明谁对谁。
 - 人物名字用固定的英文标识，写在这个人物提示词开头，不加权重，不进 scene 和负面词；同一个人物每张图拼写一致，外貌每次写全。
@@ -150,6 +168,67 @@ pub fn catalog(custom: &[Skill]) -> Vec<Skill> {
         }
     }
     out
+}
+
+/// 按阶段过滤 Skill；`stage` 为空串时视作默认阶段 `"write"`。
+pub fn for_stage(skills: &[Skill], stage: &str) -> Vec<Skill> {
+    let target = stage.trim();
+    skills
+        .iter()
+        .filter(|skill| {
+            let current = skill.stage.trim();
+            let effective = if current.is_empty() { "write" } else { current };
+            effective.eq_ignore_ascii_case(target)
+        })
+        .cloned()
+        .collect()
+}
+
+fn image_skill_applies(skill: &Skill, family: &str) -> bool {
+    let current = crate::imagegen::ImageFamily::from_name(family);
+    let declared = skill.family.trim();
+    if !declared.is_empty() {
+        return match (crate::imagegen::ImageFamily::from_name(declared), current) {
+            (Some(expected), Some(actual)) => expected == actual,
+            _ => declared.eq_ignore_ascii_case(family.trim()),
+        };
+    }
+    if skill.name.to_ascii_lowercase().contains("nai") {
+        return current == Some(crate::imagegen::ImageFamily::NovelAi)
+            || family.trim().eq_ignore_ascii_case("novelai");
+    }
+    true
+}
+
+/// 按插图阶段 + 绘图服务家族过滤 Skill（对齐 Kotlin `StagePresets.Entry.appliesTo`）：
+/// 仅保留 `stage == "image"` 的条目；若声明了 `family` 则按家族匹配，否则名称含 `NAI`
+/// （不区分大小写）的条目仅对 NovelAI 生效，其余插图 Skill 对所有绘图后端生效。
+pub fn for_image_stage(skills: &[Skill], family: &str) -> Vec<Skill> {
+    for_stage(skills, "image")
+        .into_iter()
+        .filter(|skill| image_skill_applies(skill, family))
+        .collect()
+}
+
+/// 组装插图阶段上下文包：仅包含已启用且匹配当前生图家族的插图 Skill（如「挑镜头」与仅对
+/// NovelAI 生效的「NAI V5 提示词」）。该包专供插图阶段内部使用，不进正文提示词，
+/// 也不作为生图底层 API 的正向 Tag。
+pub fn image_stage_pack(skills: &[Skill], family: &str) -> Option<String> {
+    let image_skills = for_image_stage(skills, family);
+    if image_skills.is_empty() {
+        return None;
+    }
+    let body = image_skills
+        .iter()
+        .map(|skill| {
+            format!(
+                "## {}\n适用：{}\n{}",
+                skill.name, skill.description, skill.body
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Some(format!("【插图 Skills】\n{body}"))
 }
 
 pub fn prompt(skills: &[Skill], tools: bool) -> Option<String> {
@@ -202,6 +281,7 @@ mod tests {
             body: "不应覆盖内置正文".into(),
             builtin: false,
             stage: "write".into(),
+            family: String::new(),
         }]);
         let builtin = catalog
             .iter()
@@ -209,8 +289,112 @@ mod tests {
             .unwrap();
         assert!(builtin.builtin);
         assert!(!builtin.body.contains("不应覆盖"));
-        let prompt = prompt(&catalog, false).unwrap();
-        assert!(prompt.contains("## 文风·克制"));
-        assert!(prompt.contains("评审只改硬伤"));
+        let prompt_all = prompt(&catalog, false).unwrap();
+        assert!(prompt_all.contains("## 文风·克制"));
+        assert!(prompt_all.contains("评审只改硬伤"));
+
+        let write_only = for_stage(&catalog, "write");
+        let write_prompt = prompt(&write_only, false).unwrap();
+        assert!(write_prompt.contains("## 文风·克制"));
+        assert!(!write_prompt.contains("挑镜头"));
+        assert!(!write_prompt.contains("NAI V5 提示词"));
+        assert!(!write_prompt.contains("评审只改硬伤"));
+    }
+
+    #[test]
+    fn legacy_skill_json_without_family_deserializes() {
+        let legacy = r#"{"name":"旧Skill","description":"desc","body":"body","builtin":false,"stage":"image"}"#;
+        let parsed: Skill = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.family, "");
+        assert_eq!(parsed.stage, "image");
+    }
+
+    #[test]
+    fn builtins_include_image_stage_skills_with_novelai_family() {
+        let items = builtins();
+        let shot = items.iter().find(|item| item.name == "挑镜头").unwrap();
+        assert_eq!(shot.stage, "image");
+        assert_eq!(shot.family, "");
+        let nai = items.iter().find(|item| item.name == "NAI V5 提示词").unwrap();
+        assert_eq!(nai.stage, "image");
+        assert_eq!(nai.family, "novelai");
+    }
+
+    #[test]
+    fn for_stage_and_image_family_filtering_match_contract() {
+        let mut skills = builtins();
+        skills.push(Skill {
+            name: "自定义 NAI 光影".into(),
+            description: "仅名称含 NAI".into(),
+            body: "nai body".into(),
+            builtin: false,
+            stage: "image".into(),
+            family: String::new(),
+        });
+        skills.push(Skill {
+            name: "默认阶段自定义".into(),
+            description: "空 stage 默认 write".into(),
+            body: "write body".into(),
+            builtin: false,
+            stage: String::new(),
+            family: String::new(),
+        });
+
+        let write_names: Vec<_> = for_stage(&skills, "write")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(write_names.contains(&"文风·克制".to_owned()));
+        assert!(write_names.contains(&"默认阶段自定义".to_owned()));
+        assert!(!write_names.contains(&"挑镜头".to_owned()));
+        assert!(!write_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!write_names.contains(&"评审范围".to_owned()));
+
+        let nai_names: Vec<_> = for_image_stage(&skills, "novelai")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(nai_names.contains(&"挑镜头".to_owned()));
+        assert!(nai_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(nai_names.contains(&"自定义 NAI 光影".to_owned()));
+        assert!(!nai_names.contains(&"文风·克制".to_owned()));
+
+        let openai_names: Vec<_> = for_image_stage(&skills, "openai")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(openai_names.contains(&"挑镜头".to_owned()));
+        assert!(!openai_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!openai_names.contains(&"自定义 NAI 光影".to_owned()));
+
+        let sd_names: Vec<_> = for_image_stage(&skills, "sd")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(sd_names.contains(&"挑镜头".to_owned()));
+        assert!(!sd_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!sd_names.contains(&"自定义 NAI 光影".to_owned()));
+    }
+
+    #[test]
+    fn image_stage_pack_includes_only_filtered_image_skills() {
+        let skills = builtins();
+        let pack_nai = image_stage_pack(&skills, "novelai").unwrap();
+        assert!(pack_nai.contains("【插图 Skills】"));
+        assert!(pack_nai.contains("挑镜头"));
+        assert!(pack_nai.contains("NAI V5 提示词"));
+        assert!(!pack_nai.contains("分镜世界书"));
+        assert!(!pack_nai.contains("每轮必出图"));
+        assert!(!pack_nai.contains("文风·克制"));
+
+        let pack_openai = image_stage_pack(&skills, "openai").unwrap();
+        assert!(pack_openai.contains("挑镜头"));
+        assert!(!pack_openai.contains("NAI V5 提示词"));
+        assert!(!pack_openai.contains("分镜世界书"));
+        assert!(!pack_openai.contains("每轮必出图"));
+
+        let write_only = for_stage(&skills, "write");
+        assert!(image_stage_pack(&write_only, "novelai").is_none());
+        assert!(image_stage_pack(&[], "openai").is_none());
     }
 }

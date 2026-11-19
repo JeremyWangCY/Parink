@@ -57,7 +57,8 @@ pub fn task(
         out.push_str("\n\n【本轮构思】\n");
         out.push_str(plan.trim());
     }
-    if let Some(skills) = crate::writing::prompt(skills, false) {
+    let review_skills = crate::writing::for_stage(skills, "review");
+    if let Some(skills) = crate::writing::prompt(&review_skills, false) {
         out.push_str("\n\n");
         out.push_str(&skills);
     }
@@ -254,5 +255,16 @@ mod tests {
         let value = serde_json::to_value(Verdict::default()).unwrap();
         assert!(value.get("fixes").is_some());
         assert!(json!([]).is_array());
+    }
+
+    #[test]
+    fn task_only_injects_review_stage_skills() {
+        let builtins = crate::writing::builtins();
+        let prompt = task("卡设定", "前文", None, None, "正文", &builtins);
+        assert!(prompt.contains("评审范围"));
+        assert!(prompt.contains("评审只改硬伤"));
+        assert!(!prompt.contains("挑镜头"));
+        assert!(!prompt.contains("NAI V5 提示词"));
+        assert!(!prompt.contains("文风·克制"));
     }
 }

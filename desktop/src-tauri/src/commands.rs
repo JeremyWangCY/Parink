@@ -1548,7 +1548,7 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&story);
     }
-    if let Some(skills) = writing::prompt(&feature.skills, false) {
+    if let Some(skills) = write_stage_skills_prompt(&feature.skills) {
         note.push_str("\n\n");
         note.push_str(&skills);
     }
@@ -1695,13 +1695,14 @@ pub async fn generate(
                 let mut review_config = config_for_profile(&review_profile);
                 review_config.temperature = 0.2;
                 review_config.max_tokens = 1800;
+                let review_skills = writing::for_stage(&feature.skills, "review");
                 match auto_review(
                     &card,
                     &text,
                     &history,
                     request.plan.as_deref(),
                     &feature.profile.guidance.write,
-                    &feature.skills,
+                    &review_skills,
                     &review_config,
                 )
                 .await
@@ -1826,8 +1827,14 @@ pub async fn generate(
             // 卡级 autoIllustrate 为真时自动配图。
             if settings.auto_illustrate() && setting_on(&store, "illustration_enabled") {
                 let image_started = Instant::now();
-                match crate::illustrations::illustrate_message(&state, &chat.id, message.id, None)
-                    .await
+                match crate::illustrations::illustrate_message(
+                    &state,
+                    &chat.id,
+                    message.id,
+                    None,
+                    Some(&request.profile_id),
+                )
+                .await
                 {
                     Ok(_) => record_stage_usage(
                         &store,
@@ -2265,6 +2272,11 @@ fn emit(
             error,
         },
     );
+}
+
+pub(crate) fn write_stage_skills_prompt(skills: &[writing::Skill]) -> Option<String> {
+    let write_skills = writing::for_stage(skills, "write");
+    writing::prompt(&write_skills, false)
 }
 
 fn stringify(error: impl std::fmt::Display) -> String {
@@ -3820,5 +3832,15 @@ fi
                 let _ = fs::remove_dir_all(&root);
             }
         }
+    }
+
+    #[test]
+    fn write_stage_skills_prompt_excludes_image_and_review_skills() {
+        let prompt = super::write_stage_skills_prompt(&super::writing::builtins())
+            .expect("write stage should still include default write skills");
+        assert!(prompt.contains("文风·克制"));
+        assert!(!prompt.contains("挑镜头"));
+        assert!(!prompt.contains("NAI V5 提示词"));
+        assert!(!prompt.contains("评审只改硬伤"));
     }
 }
