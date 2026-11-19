@@ -13,6 +13,7 @@ import { WorldbookLibrary } from './components/WorldbookLibrary';
 import { Workbench } from './components/Workbench';
 import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
+import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
@@ -50,6 +51,7 @@ function AppContent() {
   const [workbenchId, setWorkbenchId] = useState<string | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
   const [diceOpen, setDiceOpen] = useState(false);
+  const [debugMessageId, setDebugMessageId] = useState<number | null>(null);
   const [reviewRecord, setReviewRecord] = useState<ReviewRecord | null>(null);
   const [illustrations, setIllustrations] = useState<Illustration[]>([]);
   const [memoryOptions, setMemoryOptions] = useState<string[]>([]);
@@ -390,7 +392,7 @@ function AppContent() {
         onRegenerate={(id) => runGeneration(undefined, id)} onSwipe={swipe} onLoadOlder={loadOlder} onFork={fork} onExport={exportChat} onExportNovel={exportNovel}
         onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
-        onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
+        onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
@@ -400,6 +402,7 @@ function AppContent() {
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />
     <DicePanel open={diceOpen} chatId={chat?.id ?? null} onClose={() => setDiceOpen(false)} notify={setNotice} />
+    <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
     <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); }} notify={setNotice} onProfilesChanged={() => {
       void api.listProfiles().then((next) => { setProfiles(next); setProfileId((current) => next.some((item) => item.id === current) ? current : next[0]?.id ?? ''); }).catch((error) => setNotice(String(error)));
     }} onSavedProfile={(profile) => {

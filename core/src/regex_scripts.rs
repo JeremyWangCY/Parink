@@ -105,7 +105,7 @@ pub fn apply(
     out
 }
 
-fn compile(source: &str) -> Result<Regex, regex::Error> {
+pub fn compile(source: &str) -> Result<Regex, regex::Error> {
     let trimmed = source.trim();
     if let Some(rest) = trimmed.strip_prefix('/') {
         if let Some((pattern, flags)) = rest.rsplit_once('/') {
@@ -240,6 +240,156 @@ fn render_replacement(template: &str, caps: &Captures<'_>, source: &str) -> Stri
     }
 }
 
+const REGEX_EDIT_KEYS: [&str; 12] = [
+    "findRegex",
+    "replaceString",
+    "scriptName",
+    "disabled",
+    "placement",
+    "markdownOnly",
+    "promptOnly",
+    "runOnEdit",
+    "minDepth",
+    "maxDepth",
+    "trimStrings",
+    "substituteRegex",
+];
+
+/// 对样文执行单条正则替换，返回（命中次数，替换后文本）；供调试器 `test_regex` 复用。
+pub fn test_regex_pattern(
+    find_regex: &str,
+    replace_string: &str,
+    sample: &str,
+) -> std::result::Result<(usize, String), String> {
+    if find_regex.trim().is_empty() {
+        return Err("findRegex 不能为空".into());
+    }
+    let re = compile(find_regex).map_err(|error| format!("正则语法错误：{error}"))?;
+    let hits = re.find_iter(sample).count();
+    let output = re
+        .replace_all(sample, |caps: &Captures<'_>| {
+            render_replacement(replace_string, caps, sample)
+        })
+        .into_owned();
+    Ok((hits, output))
+}
+
+/// 将工作台 / 调试器的正则决策数组 (`keep` / `edit` / `drop` / `add`) 套用到当前正则脚本数组上，
+/// 不改原数组；校验动作、索引边界、重复操作和正则编译合法性。
+pub fn apply_regex_decisions(
+    decisions: &Value,
+    current: &[Value],
+) -> std::result::Result<Vec<Value>, String> {
+    let Some(items) = decisions.as_array() else {
+        return Err("正则修改应是 JSON 数组".into());
+    };
+    let mut out = current.to_vec();
+    let mut touched = std::collections::BTreeSet::new();
+
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err("正则修改每项应是对象".into());
+        };
+        let action = obj
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match action {
+            "keep" => {}
+            "drop" => {
+                let index = obj
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&v| v < current.len())
+                    .ok_or_else(|| format!("正则序号无效（共 {} 条）", current.len()))?;
+                if !touched.insert(index) {
+                    return Err(format!("正则序号 {index} 出现了两次"));
+                }
+                let mut script = out[index].as_object().cloned().unwrap_or_default();
+                script.insert("disabled".into(), Value::Bool(true));
+                out[index] = Value::Object(script);
+            }
+            "edit" => {
+                let index = obj
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&v| v < current.len())
+                    .ok_or_else(|| format!("正则序号无效（共 {} 条）", current.len()))?;
+                if !touched.insert(index) {
+                    return Err(format!("正则序号 {index} 出现了两次"));
+                }
+                let mut script = out[index].as_object().cloned().unwrap_or_default();
+                let mut changed = false;
+                for key in REGEX_EDIT_KEYS {
+                    if let Some(value) = obj.get(key) {
+                        script.insert(key.to_owned(), value.clone());
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    return Err(format!("正则 #{index} 没给要改的字段"));
+                }
+                let find = script
+                    .get("findRegex")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if find.trim().is_empty() {
+                    return Err(format!("正则 #{index} 的 findRegex 不能为空"));
+                }
+                compile(find).map_err(|error| format!("正则 #{index} 语法错误：{error}"))?;
+                out[index] = Value::Object(script);
+            }
+            "add" => {
+                let find = obj
+                    .get("findRegex")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if find.trim().is_empty() {
+                    return Err("新增正则缺 findRegex".into());
+                }
+                compile(find).map_err(|error| format!("新增正则语法错误：{error}"))?;
+                let mut script = serde_json::Map::new();
+                script.insert(
+                    "id".into(),
+                    Value::String(format!("custom-{}", out.len() + 1)),
+                );
+                script.insert(
+                    "scriptName".into(),
+                    Value::String(
+                        obj.get("scriptName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("新增正则")
+                            .to_owned(),
+                    ),
+                );
+                script.insert("findRegex".into(), Value::String(find.to_owned()));
+                script.insert(
+                    "replaceString".into(),
+                    Value::String(
+                        obj.get("replaceString")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                );
+                script.insert("disabled".into(), Value::Bool(false));
+                script.insert("placement".into(), serde_json::json!([2]));
+                for key in REGEX_EDIT_KEYS {
+                    if let Some(value) = obj.get(key) {
+                        script.insert(key.to_owned(), value.clone());
+                    }
+                }
+                out.push(Value::Object(script));
+            }
+            other => return Err(format!("正则 action 只能是 keep/edit/drop/add：{other}")),
+        }
+    }
+
+    Ok(out)
+}
+
 fn text(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
 }
@@ -276,5 +426,47 @@ mod tests {
             apply("<THINK>foo</THINK>", &scripts, 2, 0, false),
             "<THINK>foo</THINK>"
         );
+    }
+
+    #[test]
+    fn applies_regex_decisions_and_tests_pattern() {
+        let current = vec![json!({
+            "scriptName": "状态栏",
+            "findRegex": "/<status>([\\s\\S]*?)</status>/g",
+            "replaceString": "<div>$1</div>",
+            "placement": [2],
+            "disabled": false
+        })];
+        let next = super::apply_regex_decisions(
+            &json!([
+                { "index": 0, "action": "edit", "replaceString": "<section>$1</section>" },
+                { "action": "add", "scriptName": "去思考", "findRegex": "/<think>[\\s\\S]*?</think>/g", "replaceString": "" }
+            ]),
+            &current,
+        )
+        .unwrap();
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0]["replaceString"], "<section>$1</section>");
+        assert_eq!(next[1]["scriptName"], "去思考");
+
+        let dropped =
+            super::apply_regex_decisions(&json!([{ "index": 0, "action": "drop" }]), &next)
+                .unwrap();
+        assert_eq!(dropped[0]["disabled"], true);
+
+        let (hits, output) =
+            super::test_regex_pattern("/(hello)/gi", "[$1]", "Hello world HELLO").unwrap();
+        assert_eq!(hits, 2);
+        assert_eq!(output, "[Hello] world [HELLO]");
+
+        assert!(
+            super::apply_regex_decisions(&json!([{ "index": 9, "action": "drop" }]), &current)
+                .is_err()
+        );
+        assert!(super::apply_regex_decisions(
+            &json!([{ "action": "add", "findRegex": "[unclosed", "replaceString": "" }]),
+            &current
+        )
+        .is_err());
     }
 }

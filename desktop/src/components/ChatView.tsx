@@ -53,6 +53,7 @@ interface Props {
   onOpenStory: () => void;
   onOpenDice: () => void;
   onReview: (messageId: number) => void;
+  onDebug?: (messageId: number) => void;
   onEditMessage: (messageId: number, content: string) => Promise<void>;
   onEditMessageAndRecompute?: (messageId: number, content: string) => Promise<void>;
   onDeleteAfter: (seq: number) => Promise<void>;
@@ -365,6 +366,7 @@ export function ChatView(props: Props) {
                   <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); startEdit(message); }}><Pencil size={13} />编辑</button>
                   <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); void props.onForkFrom(message.seq); }}><GitBranch size={13} />创建分支</button>
                   {message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onReview(message.id); }}><PenLine size={13} />审阅</button>}
+                  {props.onDebug && message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onDebug!(message.id); }}><Search size={13} />调试</button>}
                   {message.role === 'assistant' && <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); void speak(message); }}><Volume2 size={13} />{speakingId === message.id ? '停止' : '朗读'}</button>}
                   <div className="topbar-menu-sep" />
                   <button className="actions-menu-item danger" disabled={props.busy} onClick={() => { setActionsMenuId(null); void props.onDeleteAfter(message.seq); }}><Trash2 size={13} />删除后续</button>

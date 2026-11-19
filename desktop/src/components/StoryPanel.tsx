@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Clapperboard, Lightbulb, ListChecks, LoaderCircle, Plus, Save, Trash2, X } from './icons';
 import { Select } from './Select';
 import { api } from '../lib/api';
-import type { StoryState } from '../types';
+import type { PlotThread, StoryState } from '../types';
 
 interface Props { open: boolean; chatId: string | null; onClose: () => void; notify: (message: string) => void }
 
@@ -10,15 +10,23 @@ const empty: StoryState = { threads: [], clues: [], options: [], script: null };
 
 export function StoryPanel({ open, chatId, onClose, notify }: Props) {
   const [story, setStory] = useState<StoryState>(empty);
+  const [plotThreads, setPlotThreads] = useState<PlotThread[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (open && chatId) void api.storyGet(chatId).then(setStory).catch((error) => notify(String(error)));
+    if (!open || !chatId) return;
+    void api.storyGet(chatId).then(setStory).catch((error) => notify(String(error)));
+    void api.listPlotThreads(chatId).then(setPlotThreads).catch(() => setPlotThreads([]));
   }, [open, chatId, notify]);
   if (!open || !chatId) return null;
   const save = async () => {
     setBusy(true);
-    try { await api.storySave(chatId, story); notify('剧情设定已保存，将在下一轮生成时生效'); }
-    catch (error) { notify(`保存失败：${String(error)}`); }
+    try {
+      await Promise.all([
+        api.storySave(chatId, story),
+        api.savePlotThreads(chatId, plotThreads).catch(() => []),
+      ]);
+      notify('剧情设定与伏笔表已保存，将在下一轮生成时生效');
+    } catch (error) { notify(`保存失败：${String(error)}`); }
     finally { setBusy(false); }
   };
   const id = () => Math.random().toString(36).slice(2, 9);
@@ -34,6 +42,20 @@ export function StoryPanel({ open, chatId, onClose, notify }: Props) {
         </section>
         <section><header><ListChecks size={16} /><h3>可选行动</h3></header><textarea rows={7} value={story.options.join('\n')} onChange={(event) => setStory({ ...story, options: event.target.value.split('\n').filter((line) => line.trim()) })} placeholder="每行一项，生成时仅作参考" /></section>
         <section><header><Clapperboard size={16} /><h3>剧本</h3></header><div className="story-row"><input value={story.script?.name ?? ''} placeholder="剧本名" onChange={(event) => setStory({ ...story, script: { ...(story.script ?? { name: '', text: '', progress: 0 }), name: event.target.value } })} /><label className="story-progress">进度<input type="range" min={0} max={100} step={1} value={story.script?.progress ?? 0} onChange={(event) => setStory({ ...story, script: { ...(story.script ?? { name: '', text: '', progress: 0 }), progress: Number(event.target.value) } })} /><output>{story.script?.progress ?? 0}%</output></label></div><textarea rows={10} value={story.script?.text ?? ''} placeholder="当前进度附近的剧本片段（生成时仅作方向参考）" onChange={(event) => setStory({ ...story, script: { name: story.script?.name ?? '', text: event.target.value, progress: story.script?.progress ?? 0 } })} /></section>
+        <section style={{ gridColumn: '1 / -1' }}>
+          <header><Lightbulb size={16} /><h3>Agent 伏笔表（自动随楼层增删回滚）</h3><button onClick={() => setPlotThreads([...plotThreads, { id: (plotThreads.reduce((max, item) => Math.max(max, item.id), 0)) + 1, text: '', opened: 1, payoff: '', closed: null }])}><Plus size={14} />添加</button></header>
+          {plotThreads.map((item, index) => (
+            <article key={item.id}>
+              <div className="story-row">
+                <span className="muted">#{item.id} · 第 {item.opened} 楼</span>
+                <input value={item.text} placeholder="伏笔内容" onChange={(event) => setPlotThreads(plotThreads.map((t, i) => i === index ? { ...t, text: event.target.value } : t))} />
+                <button type="button" onClick={() => setPlotThreads(plotThreads.map((t, i) => i === index ? { ...t, closed: t.closed == null ? t.opened : null } : t))}>{item.closed == null ? '未收' : `第 ${item.closed} 楼已收`}</button>
+                <button className="story-delete-btn" onClick={() => setPlotThreads(plotThreads.filter((_, i) => i !== index))} aria-label="删除伏笔"><Trash2 size={13} /></button>
+              </div>
+              <input value={item.payoff} placeholder="预期回收方式（可空）" onChange={(event) => setPlotThreads(plotThreads.map((t, i) => i === index ? { ...t, payoff: event.target.value } : t))} />
+            </article>
+          ))}
+        </section>
       </div>
       <footer><span /><div><button onClick={() => setStory(empty)}>清空</button><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}保存剧情工具</button></div></footer>
     </section>

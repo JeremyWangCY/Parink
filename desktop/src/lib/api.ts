@@ -1,13 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
-  CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DiceCheck, DiceOpposed,
-  DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport, ExportSelection, GalleryGroup,
-  GenerationEvent, Illustration, ImagePreset, Inventory,
-  Message, ModelProfile, Preset, PresetListEntry, PromptPreview, ReviewRecord, Sampling, Sheet,
-  SheetExport, SheetListEntry, StoryState, TableData, UsageSummary, WebSearchConfig, WebSearchConfigPayload,
-  WorkbenchResult, WorldbookBinding, WorldbookDetail, WorldbookSummary, WorldbookUsage, WritingSkill,
-  SheetRefillResult,
+  CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
+  DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
+  ExportSelection, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
+  Message, ModelProfile, PlotThread, Preset, PresetListEntry, PromptPreview, ReviewRecord,
+  Sampling, Sheet, SheetExport, SheetListEntry, StoryState, TableData, UsageSummary,
+  WebSearchConfig, WebSearchConfigPayload, WorkbenchResult, WorldbookBinding, WorldbookDetail,
+  WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
 } from '../types';
 
 export const api = {
@@ -147,6 +147,17 @@ export const api = {
   restoreBackup: (path: string, password?: string) => invoke<void>('restore_backup', { path, password }),
   listWritingSkills: () => invoke<{ catalog: WritingSkill[]; enabled: string[] }>('list_writing_skills'),
   saveWritingSkills: (custom: WritingSkill[], enabled: string[]) => invoke<void>('save_writing_skills', { custom, enabled }),
+  distillWritingSkill: (sample: string, request: string | null, stage: string, profileId: string) =>
+    invoke<WritingSkill>('distill_writing_skill', { sample, request, stage, profileId }),
+  listPlotThreads: (chatId: string) => invoke<PlotThread[]>('list_plot_threads', { chatId }),
+  savePlotThreads: (chatId: string, items: PlotThread[]) => invoke<PlotThread[]>('save_plot_threads', { chatId, items }),
+  embedTexts: (profileId: string, texts: string[]) => invoke<number[][]>('embed_texts', { profileId, texts }),
+  rerankDocuments: (profileId: string, query: string, documents: string[], top?: number) =>
+    invoke<[number, number][]>('rerank_documents', { profileId, query, documents, top: top ?? null }),
+  runDebugger: (chatId: string, messageId: number | null, problem: string, profileId: string) =>
+    invoke<DebugReport>('run_debugger', { chatId, messageId, problem, profileId }),
+  applyDebuggerRegex: (chatId: string, regex: unknown) =>
+    invoke<void>('apply_debugger_regex', { chatId, regex }),
   dataDirectory: () => invoke<string>('data_directory'),
 
   // ---- Round B 冻结契约（编排者维护，勿改）----

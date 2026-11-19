@@ -198,7 +198,7 @@ pub fn load_profile(store: &gorp_core::Store, card_id: &str) -> Result<CardProfi
 
 /// 落盘前统一锁定验收清单：固定项由程序补齐，追加项重新过校验。
 /// 这是模型无法删改固定清单的最后一道闸，所有写 profile 的路径都经过它。
-fn save_profile(
+fn save_profile_locked(
     store: &gorp_core::Store,
     card_id: &str,
     profile: &CardProfile,
@@ -213,6 +213,161 @@ fn save_profile(
             &serde_json::to_string(&locked).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())
+}
+
+pub(crate) fn save_profile(
+    store: &gorp_core::Store,
+    card_id: &str,
+    profile: &CardProfile,
+) -> Result<(), String> {
+    save_profile_locked(store, card_id, profile)
+}
+
+fn parse_profile_book_edits(
+    value: &Value,
+    entries: &[gorp_core::model::WorldEntry],
+) -> Vec<gorp_core::book_edits::BookEdit> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if item.get("fields").is_some_and(Value::is_object) {
+            if let Ok(mut edit) =
+                serde_json::from_value::<gorp_core::book_edits::BookEdit>(item.clone())
+            {
+                if edit.hash == 0 {
+                    if let Some(entry) = edit.index.and_then(|i| entries.get(i)) {
+                        if edit.comment.is_empty() {
+                            edit.comment = entry.comment.clone();
+                        }
+                        edit.hash = gorp_core::book_edits::java_string_hash(&entry.content);
+                    }
+                }
+                out.push(edit);
+                continue;
+            }
+        }
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let action = obj
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if action == "keep" || action.is_empty() {
+            continue;
+        }
+        let reason = obj
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut fields = serde_json::Map::new();
+        for key in gorp_core::book_edits::FIELDS {
+            if let Some(val) = obj.get(key) {
+                let skip_empty = match val {
+                    Value::String(s) => s.trim().is_empty(),
+                    Value::Array(arr) => arr.is_empty() && action == "edit",
+                    _ => false,
+                };
+                if !skip_empty {
+                    fields.insert(key.to_owned(), val.clone());
+                }
+            }
+        }
+        if action == "add" {
+            out.push(gorp_core::book_edits::BookEdit {
+                action: "add".into(),
+                index: None,
+                comment: String::new(),
+                hash: 0,
+                fields,
+                reason,
+            });
+        } else if matches!(action, "edit" | "drop") {
+            let Some(idx) = obj
+                .get("index")
+                .and_then(Value::as_i64)
+                .and_then(|v| usize::try_from(v).ok())
+            else {
+                continue;
+            };
+            let Some(entry) = entries.get(idx) else {
+                continue;
+            };
+            out.push(gorp_core::book_edits::BookEdit {
+                action: action.to_owned(),
+                index: Some(idx),
+                comment: entry.comment.clone(),
+                hash: gorp_core::book_edits::java_string_hash(&entry.content),
+                fields: if action == "drop" {
+                    serde_json::Map::new()
+                } else {
+                    fields
+                },
+                reason,
+            });
+        }
+    }
+    out
+}
+
+/// 将工作台/调试器改造结果（世界书补丁与正则修改）在运行期覆盖到角色卡副本上，原卡文件保持不动。
+/// 当卡级设置 `profile == Some(false)` 时直接返回原卡。
+pub(crate) fn apply_profile_to_card(
+    store: &gorp_core::Store,
+    card_id: &str,
+    mut card: CharacterCard,
+) -> CharacterCard {
+    if !store
+        .card_settings(card_id)
+        .unwrap_or_default()
+        .use_profile()
+    {
+        return card;
+    }
+    let Ok(profile) = load_profile(store, card_id) else {
+        return card;
+    };
+    if profile.book.as_array().is_some_and(|arr| !arr.is_empty()) {
+        let entries = card
+            .book
+            .as_ref()
+            .map(|book| book.entries.as_slice())
+            .unwrap_or(&[]);
+        let edits = parse_profile_book_edits(&profile.book, entries);
+        if !edits.is_empty() {
+            card.book = gorp_core::book_edits::apply_book_edits(card.book.as_ref(), &edits);
+        }
+    }
+    if let Some(regex_items) = profile.regex.as_array().filter(|arr| !arr.is_empty()) {
+        let has_actions = regex_items
+            .iter()
+            .any(|item| item.get("action").and_then(Value::as_str).is_some());
+        let resolved = if has_actions {
+            let current = card
+                .extensions
+                .get("regex_scripts")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            gorp_core::regex_scripts::apply_regex_decisions(&profile.regex, current)
+                .map(Value::Array)
+                .ok()
+        } else {
+            Some(Value::Array(regex_items.clone()))
+        };
+        if let Some(next_scripts) = resolved {
+            if !card.extensions.is_object() {
+                card.extensions = json!({});
+            }
+            if let Some(ext) = card.extensions.as_object_mut() {
+                ext.insert("regex_scripts".into(), next_scripts);
+            }
+        }
+    }
+    card
 }
 
 #[tauri::command]
@@ -2093,6 +2248,72 @@ mod tests {
                 STEP_REGEX_OPENING,
                 STEP_REVIEW_FIX
             ]
+        );
+    }
+
+    #[test]
+    fn apply_profile_to_card_overlays_book_and_regex_without_mutating_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let imported = store
+            .import_card(json!({
+                "spec": "chara_card_v2",
+                "data": {
+                    "name": "艾拉",
+                    "first_mes": "开场",
+                    "character_book": {
+                        "name": "主书",
+                        "entries": [
+                            { "id": 1, "comment": "背景", "keys": ["港城"], "content": "旧背景", "enabled": true }
+                        ]
+                    },
+                    "extensions": {
+                        "regex_scripts": [
+                            { "scriptName": "状态栏", "findRegex": "/old/g", "replaceString": "new", "disabled": false }
+                        ]
+                    }
+                }
+            }))
+            .unwrap();
+
+        let mut profile = CardProfile::default();
+        profile.book = json!([
+            { "index": 0, "action": "edit", "content": "改造后背景", "reason": "精简" },
+            { "action": "add", "comment": "酒馆", "content": "夜里很热闹", "keys": ["酒馆"] }
+        ]);
+        profile.regex = json!([
+            { "index": 0, "action": "edit", "replaceString": "patched" },
+            { "action": "add", "scriptName": "去噪声", "findRegex": "/noise/g", "replaceString": "" }
+        ]);
+        save_profile(&store, &imported.id, &profile).unwrap();
+
+        let raw_card = store.read_card(&imported.id).unwrap();
+        let effective = super::apply_profile_to_card(&store, &imported.id, raw_card.clone());
+        let book = effective.book.as_ref().unwrap();
+        assert_eq!(book.entries.len(), 2);
+        assert_eq!(book.entries[0].content, "改造后背景");
+        assert_eq!(book.entries[1].comment, "酒馆");
+        let scripts = effective.extensions["regex_scripts"].as_array().unwrap();
+        assert_eq!(scripts.len(), 2);
+        assert_eq!(scripts[0]["replaceString"], "patched");
+        assert_eq!(scripts[1]["scriptName"], "去噪声");
+
+        // 原卡未被改动；关掉 Setup.profile 后恢复原卡效果。
+        let persisted_raw = store.read_card(&imported.id).unwrap();
+        assert_eq!(persisted_raw.book.as_ref().unwrap().entries.len(), 1);
+        assert_eq!(
+            persisted_raw.book.as_ref().unwrap().entries[0].content,
+            "旧背景"
+        );
+
+        let mut settings = store.card_settings(&imported.id).unwrap();
+        settings.profile = Some(false);
+        store.save_card_settings(&imported.id, &settings).unwrap();
+        let disabled = super::apply_profile_to_card(&store, &imported.id, raw_card);
+        assert_eq!(disabled.book.as_ref().unwrap().entries.len(), 1);
+        assert_eq!(
+            disabled.extensions["regex_scripts"].as_array().unwrap()[0]["replaceString"],
+            "new"
         );
     }
 }

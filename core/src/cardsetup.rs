@@ -69,6 +69,8 @@ pub struct CardSettings {
     pub frequencies: std::collections::BTreeMap<String, u32>,
     /// 落楼后是否自动配图。
     pub auto_illustrate: Option<bool>,
+    /// 是否启用工作台/调试器产出的改造配置覆盖原卡（默认开启，对齐 Kotlin Setup.profile）。
+    pub profile: Option<bool>,
     pub stage_models: StageModels,
 }
 
@@ -89,6 +91,10 @@ impl CardSettings {
 
     pub fn auto_illustrate(&self) -> bool {
         self.auto_illustrate.unwrap_or(false)
+    }
+
+    pub fn use_profile(&self) -> bool {
+        self.profile.unwrap_or(true)
     }
 
     /// 篇幅区间的规范化版本，保证 min <= max。
@@ -190,6 +196,7 @@ fn legacy_setups(root: &Path, card_id: &str) -> Option<CardSettings> {
             .and_then(Value::as_str)
             .and_then(legacy_person),
         auto_illustrate: raw.get("image").and_then(Value::as_bool),
+        profile: raw.get("profile").and_then(Value::as_bool),
         ..Default::default()
     })
 }

@@ -1,4 +1,8 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::model::PromptMessage;
+use crate::{CoreError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -269,6 +273,72 @@ pub const SUMMARY: &str = "你是互动小说的记录员，负责把一段已�
 
 pub const DISTILL: &str = "你是写作教练，负责从样文里提炼可执行的写作方法，整理成给小说写手看的写作 Skill。\n只总结样文里确实体现出来的手法，不自行发明；不评价好坏，不复述剧情。";
 
+pub const DISTILL_SYSTEM: &str =
+    "你是写作教练，负责从样文里提炼可执行的写作方法，整理成给小说写手看的写作 Skill。\n\
+只总结样文里确实体现出来的手法，不自行发明；不评价好坏，不复述剧情。";
+
+/// 文风提炼提示词（对齐 Kotlin `Stages.distill`）。
+#[must_use]
+pub fn distill_prompt(sample: &str, request: Option<&str>) -> Vec<PromptMessage> {
+    let mut user = String::new();
+    if let Some(req) = request.map(str::trim).filter(|value| !value.is_empty()) {
+        user.push_str("【要求】\n");
+        user.push_str(req);
+        user.push_str("\n\n");
+    }
+    user.push_str("【样文】\n");
+    user.push_str(sample.trim());
+    user.push_str(
+        "\n\n只输出 JSON：{\"name\":\"简短的名字\",\"description\":\"什么场景用、什么场景不用（一两句）\",\"body\":\"完整的写作方法\"}。\
+body 写清适用场景、不适用场景、具体的写法规则（句式、节奏、视角、描写重点、对白处理、用词倾向）和一两个短例子；例子自己写，不要整段照抄样文。",
+    );
+    vec![
+        PromptMessage::system(DISTILL_SYSTEM),
+        PromptMessage::user(user),
+    ]
+}
+
+/// 解析模型提炼出的写作 Skill JSON（支持直接 JSON 或 Markdown 代码块包裹）。
+pub fn parse_distilled_skill(reply: &str, stage: &str) -> Result<Skill> {
+    let trimmed = reply.trim();
+    let parsed = serde_json::from_str::<Value>(trimmed).ok().or_else(|| {
+        let start = trimmed.find('{')?;
+        let end = trimmed.rfind('}')?;
+        (start < end)
+            .then(|| serde_json::from_str::<Value>(&trimmed[start..=end]).ok())
+            .flatten()
+    });
+    let Some(Value::Object(obj)) = parsed else {
+        return Err(CoreError::Invalid("要一个 JSON 对象".into()));
+    };
+    let text = |key: &str| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let name = text("name");
+    let description = text("description");
+    let body = text("body");
+    if name.is_empty() || body.is_empty() {
+        return Err(CoreError::Invalid("name 和 body 不能为空".into()));
+    }
+    let stage = if stage.trim().is_empty() {
+        "write".into()
+    } else {
+        stage.trim().to_owned()
+    };
+    Ok(Skill {
+        name,
+        description,
+        body,
+        builtin: false,
+        stage,
+        family: String::new(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +469,22 @@ mod tests {
         let write_only = for_stage(&skills, "write");
         assert!(image_stage_pack(&write_only, "novelai").is_none());
         assert!(image_stage_pack(&[], "openai").is_none());
+    }
+
+    #[test]
+    fn distill_prompt_and_parse_extract_skill() {
+        let prompt = super::distill_prompt("雨下得很大，他只点了一支烟。", Some("偏冷峻"));
+        assert_eq!(prompt.len(), 2);
+        assert!(prompt[1].content.contains("【要求】\n偏冷峻"));
+        assert!(prompt[1].content.contains("雨下得很大"));
+
+        let reply = "```json\n{\"name\":\"冷峻短句\",\"description\":\"悬疑夜景适用\",\"body\":\"- 句短\\n- 克制形容\"}\n```";
+        let skill = super::parse_distilled_skill(reply, "write").unwrap();
+        assert_eq!(skill.name, "冷峻短句");
+        assert_eq!(skill.description, "悬疑夜景适用");
+        assert!(!skill.builtin);
+        assert_eq!(skill.stage, "write");
+
+        assert!(super::parse_distilled_skill("{\"name\":\"\"}", "write").is_err());
     }
 }

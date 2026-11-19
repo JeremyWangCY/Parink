@@ -72,6 +72,8 @@ const endpoints: Record<string, string> = {
   responses: 'https://api.openai.com/v1',
   claude: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  embedding: 'https://api.openai.com/v1',
+  rerank: 'https://api.openai.com/v1',
 };
 
 type MediaService = { id: string; name: string; endpoint: string; model: string; size?: string; style?: string; voice?: string; vendor?: string; api?: string; workflow?: string; negative?: string; steps?: number; cfg?: number; sampler?: string };
@@ -285,7 +287,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
-      {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} />}
+      {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} profileId={profileId} />}
       {tab === 'plugins' && <PluginsPanel settings={settings} saveSetting={saveSetting} plugins={plugins} profileId={profileId} notify={notify}
         onReload={refreshDocs}
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
@@ -378,6 +380,8 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         { value: 'responses', label: 'OpenAI Responses' },
         { value: 'claude', label: 'Claude' },
         { value: 'gemini', label: 'Gemini' },
+        { value: 'embedding', label: '向量（Embedding）' },
+        { value: 'rerank', label: '重排（Rerank）' },
       ]} /></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
       <div className="form-grid two">
         <label>模型<span className="model-fetch-row"><button type="button" className="tiny" disabled={fetchingModels || !profile.endpoint.trim()} onClick={async (event) => {
@@ -390,19 +394,32 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         <label>服务 API Key<span className="model-fetch-row"><span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '已保存 Key' : '未配置 Key'}</span><button type="button" className="tiny" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空保留原密钥' : '写入系统凭据库'} autoComplete="off" /></label>
       </div>
       <datalist id="profile-model-options">{availableModels.map((name) => <option key={name} value={name} />)}</datalist>
-      <div className="form-grid two"><label>温度 <output>{profile.temperature.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={profile.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></label><label>最大输出 Token<input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></label></div>
-      <div className="form-grid two">
-        <label>思考强度<Select value={profile.reasoning ?? ''} ariaLabel="思考强度" onChange={(val) => update('reasoning', val || null)} options={[
-          { value: '', label: '自动' },
-          { value: 'minimal', label: '最低 (minimal)' },
-          { value: 'low', label: '低 (low)' },
-          { value: 'medium', label: '中 (medium)' },
-          { value: 'high', label: '高 (high)' },
-          { value: 'max', label: '最高 (max)' },
-        ]} /></label>
-        <label>上下文长度（0 不限）<input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></label>
-      </div>
-      <p className="security-note">预设采样参数优先于模型默认参数。</p>
+      {profile.kind === 'embedding' || profile.kind === 'rerank' ? (
+        <div className="form-grid two">
+          <label>检索服务商<Select value={profile.style ?? ''} ariaLabel="检索服务商" onChange={(val) => update('style', val)} options={[
+            { value: '', label: '自动识别' },
+            { value: 'openai', label: 'OpenAI / 硅基 / Jina' },
+            { value: 'gemini', label: 'Gemini' },
+            { value: 'cohere', label: 'Cohere' },
+            { value: 'voyage', label: 'Voyage' },
+          ]} /></label>
+          <p className="security-note" style={{ alignSelf: 'end' }}>用于向量召回 / 重排，点击「测试连接」可检验维度或排序结果。</p>
+        </div>
+      ) : <>
+        <div className="form-grid two"><label>温度 <output>{profile.temperature.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={profile.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></label><label>最大输出 Token<input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></label></div>
+        <div className="form-grid two">
+          <label>思考强度<Select value={profile.reasoning ?? ''} ariaLabel="思考强度" onChange={(val) => update('reasoning', val || null)} options={[
+            { value: '', label: '自动' },
+            { value: 'minimal', label: '最低 (minimal)' },
+            { value: 'low', label: '低 (low)' },
+            { value: 'medium', label: '中 (medium)' },
+            { value: 'high', label: '高 (high)' },
+            { value: 'max', label: '最高 (max)' },
+          ]} /></label>
+          <label>上下文长度（0 不限）<input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></label>
+        </div>
+        <p className="security-note">预设采样参数优先于模型默认参数。</p>
+      </>}
       <div className="diagnostic-card">
         <h4>生图与语音服务</h4>
         {imageServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
@@ -812,13 +829,18 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
 const stageLabels: Record<string, string> = { write: '正文', review: '评审', plan: '构思', update: '填表', image: '插图' };
 const stageOrder = ['write', 'review', 'plan', 'update', 'image'];
 
-function WritingPanel({ settings, saveSetting }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void> }) {
+function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; profileId: string }) {
   const [catalog, setCatalog] = useState<WritingSkill[]>([]);
   const [enabled, setEnabled] = useState<string[]>([]);
   const [stage, setStage] = useState('write');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [body, setBody] = useState('');
+  const [showDistill, setShowDistill] = useState(false);
+  const [sampleText, setSampleText] = useState('');
+  const [distillRequest, setDistillRequest] = useState('');
+  const [distilling, setDistilling] = useState(false);
+  const [distillError, setDistillError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const load = useCallback(async () => {
@@ -837,6 +859,19 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
       setMessage('已保存。内置 Skill 为只读，支持按阶段启用或停用。');
     } catch (reason) { setMessage(`保存失败：${String(reason)}`); }
     finally { setBusy(false); }
+  };
+  const distill = async () => {
+    if (!sampleText.trim()) return;
+    setDistilling(true); setDistillError('');
+    try {
+      const skill = await api.distillWritingSkill(sampleText, distillRequest.trim() || null, stage, profileId);
+      if (!name.trim()) setName(skill.name);
+      setDescription(skill.description);
+      setBody(skill.body);
+      setShowDistill(false);
+      setMessage(`已提炼「${skill.name}」，可调整后保存到本阶段。`);
+    } catch (reason) { setDistillError(String(reason)); }
+    finally { setDistilling(false); }
   };
   const stageSkills = catalog.filter((item) => (item.stage || 'write') === stage);
   return <section className="settings-section two-column writing-section">
@@ -875,7 +910,18 @@ function WritingPanel({ settings, saveSetting }: { settings: Record<string, stri
       {message && <p className="key-import-note">{message}</p>}
     </div>
     <div className="settings-form">
-      <h3>添加自定义 Skill</h3>
+      <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
+        <h3>添加自定义 Skill</h3>
+        <button type="button" className="tiny" onClick={() => setShowDistill((v) => !v)}>样文提炼</button>
+      </div>
+      {showDistill && (
+        <div className="diagnostic-card">
+          <label>样文<textarea rows={3} value={sampleText} disabled={distilling} onChange={(event) => setSampleText(event.target.value)} placeholder="贴一段想学的文字，提炼成写作方法" /></label>
+          <label>提炼侧重点（可空）<input value={distillRequest} disabled={distilling} onChange={(event) => setDistillRequest(event.target.value)} placeholder="例如：对白节奏与留白" /></label>
+          {distillError && <p className="error-banner">{distillError}</p>}
+          <button type="button" className="secondary" disabled={distilling || !sampleText.trim()} onClick={() => void distill()}>{distilling ? '提炼中…' : '提炼文风'}</button>
+        </div>
+      )}
       <div className="form-grid two"><label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：雨夜描写" /></label><label>阶段<Select value={stage} ariaLabel="Skill 阶段" onChange={setStage} options={stageOrder.map((id) => ({ value: id, label: stageLabels[id] }))} /></label></div>
       <label>说明<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="适用场景" /></label>
       <label>正文<textarea className="code-input" rows={3} value={body} onChange={(event) => setBody(event.target.value)} placeholder="每行一条指令" /></label>

@@ -73,11 +73,40 @@ pub async fn test_profile(
         .profile(&profile_id)
         .map_err(stringify)?
         .ok_or_else(|| "配置不存在".to_owned())?;
+    let kind = profile.kind.trim().to_ascii_lowercase();
+    let api_key = read_secret(&profile.id)?;
+    if kind == "embedding" {
+        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
+        let cfg = gorp_core::retrieval::RetrievalConfig {
+            vendor,
+            base_url: profile.endpoint,
+            model: profile.model,
+            api_key,
+        };
+        let vectors = gorp_core::retrieval::embed(&cfg, &["hi".into()])
+            .await
+            .map_err(stringify)?;
+        let dims = vectors.first().map(Vec::len).unwrap_or(0);
+        return Ok(format!("{dims} 维"));
+    }
+    if kind == "rerank" {
+        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
+        let cfg = gorp_core::retrieval::RetrievalConfig {
+            vendor,
+            base_url: profile.endpoint,
+            model: profile.model,
+            api_key,
+        };
+        let ranked = gorp_core::retrieval::rerank(&cfg, "hi", &["hello".into(), "world".into()], 2)
+            .await
+            .map_err(stringify)?;
+        return Ok(format!("排出 {} 条", ranked.len()));
+    }
     let config = ModelConfig {
         kind: profile.kind,
         endpoint: profile.endpoint,
         model: profile.model,
-        api_key: read_secret(&profile.id)?,
+        api_key,
         temperature: 0.0,
         max_tokens: 16,
         ..Default::default()
@@ -654,7 +683,7 @@ fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
 }
 
 /// 阶段模型解析：卡级 `stageModel` 命中已存在的 profile 就换 profile，否则回退请求里的 profile。
-fn resolve_stage_profile(
+pub(crate) fn resolve_stage_profile(
     store: &gorp_core::Store,
     fallback_id: &str,
     stage: &str,
@@ -680,12 +709,25 @@ fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
     )
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_write_tools(
     store: &gorp_core::Store,
     state: &AppState,
     card: Option<&CharacterCard>,
     stat: Option<&Value>,
     history: &[Message],
+) -> Vec<AgentTool> {
+    build_agent_tools(store, state, card, None, stat, history, false)
+}
+
+pub(crate) fn build_agent_tools(
+    store: &gorp_core::Store,
+    state: &AppState,
+    card: Option<&CharacterCard>,
+    card_id: Option<&str>,
+    stat: Option<&Value>,
+    history: &[Message],
+    include_threads: bool,
 ) -> Vec<AgentTool> {
     let mut tools = Vec::new();
     // 联网工具只在 `web-search` 内置插件处于启用状态时才加入；旧的 `plugin_search` 通用开关不再参与判定。
@@ -836,6 +878,71 @@ pub(crate) fn build_write_tools(
             },
             kind: agent::ToolKind::RecallHistory,
             flags: ToolFlags::local(),
+        });
+    }
+    if let Some(cid) = card_id {
+        if crate::features::table_enabled(store).unwrap_or(false) {
+            let sheets = crate::features::resolve_card_sheets(store, cid).unwrap_or_default();
+            if !sheets.is_empty() {
+                let sheet_list: String = sheets
+                    .iter()
+                    .map(|sheet| sheet.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("、");
+                tools.push(AgentTool {
+                    spec: ToolSpec {
+                        name: "read_table".into(),
+                        description: format!(
+                            "查记录表的整行。query 按字面过滤行，不给就列全表。可用表：{sheet_list}"
+                        ),
+                        parameters: serde_json::json!({
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "description": "表名" },
+                                "query": { "type": "string", "description": "要找的人名、地名等" },
+                                "offset": { "type": "integer", "description": "从第几行起，默认 0" },
+                            },
+                            "required": ["name"],
+                        }),
+                    },
+                    kind: agent::ToolKind::ReadTable,
+                    flags: ToolFlags::local(),
+                });
+            }
+        }
+    }
+    if include_threads {
+        tools.push(AgentTool {
+            spec: ToolSpec {
+                name: "thread_open".into(),
+                description: "埋一条伏笔或悬念，记进伏笔表，之后每轮都会提醒你。只记以后要收的线，不记已经结束的事。".into(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "text": { "type": "string", "description": "伏笔是什么，一句话" },
+                        "payoff": { "type": "string", "description": "打算怎么收、大概什么时候，可空" },
+                    },
+                    "required": ["text"],
+                }),
+            },
+            kind: agent::ToolKind::ThreadOpen,
+            flags: ToolFlags::other(),
+        });
+        tools.push(AgentTool {
+            spec: ToolSpec {
+                name: "thread_close".into(),
+                description: "这一轮把伏笔表里的某条收掉了（揭晓、兑现或放弃），按编号标成已收。"
+                    .into(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer", "description": "伏笔编号" },
+                    },
+                    "required": ["id"],
+                }),
+            },
+            kind: agent::ToolKind::ThreadClose,
+            flags: ToolFlags::other(),
         });
     }
     tools
@@ -1169,6 +1276,112 @@ impl ToolDispatcher for AgentDispatcher<'_> {
         .unwrap_or_else(|error| format!("错误：{error}"))
     }
 
+    fn read_table(&self, args: &Value) -> String {
+        let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let offset = Self::arg_offset(args);
+        let Ok(Some(chat)) = self.state.store.get_chat(&self.chat_id) else {
+            return "错误：对话不存在".into();
+        };
+        let Ok(sheets) = crate::features::resolve_card_sheets(&self.state.store, &chat.card_id)
+        else {
+            return "错误：无法读取记录表".into();
+        };
+        let Some(sheet) = sheets.iter().find(|sheet| {
+            sheet.name == name
+                || sheet
+                    .schema()
+                    .map(|schema| schema.table.eq_ignore_ascii_case(name))
+                    .unwrap_or(false)
+        }) else {
+            let names: Vec<&str> = sheets.iter().map(|s| s.name.as_str()).collect();
+            return format!("错误：没有表「{name}」，有：{}", names.join("、"));
+        };
+        let table_key = sheet
+            .schema()
+            .map(|schema| schema.table)
+            .unwrap_or_else(|_| sheet.name.clone());
+        let tables = self.memory.latest_tables();
+        let rows = tables.get(&table_key).map(Vec::as_slice).unwrap_or(&[]);
+        if rows.is_empty() {
+            return format!("「{}」是空的", sheet.name);
+        }
+        let query_trimmed = query.trim();
+        let query_lower = query_trimmed.to_ascii_lowercase();
+        let matched: Vec<gorp_core::sheets::Row> = if query_lower.is_empty() {
+            rows.to_vec()
+        } else {
+            rows.iter()
+                .filter(|row| {
+                    row.values()
+                        .any(|val| val.to_ascii_lowercase().contains(&query_lower))
+                })
+                .cloned()
+                .collect()
+        };
+        if matched.is_empty() {
+            return format!("「{}」里没有「{query_trimmed}」", sheet.name);
+        }
+        const MAX_ROWS: usize = 30;
+        let start = offset.min(matched.len());
+        let end = (start + MAX_ROWS).min(matched.len());
+        let rendered = match gorp_core::sheets::rows_text(sheet, &matched[start..end]) {
+            Ok(text) => text,
+            Err(error) => return format!("错误：{error}"),
+        };
+        if end < matched.len() {
+            format!(
+                "{rendered}\n（共 {} 行，下一页 offset={end}）",
+                matched.len()
+            )
+        } else {
+            rendered
+        }
+    }
+
+    fn thread_open(&self, args: &Value) -> String {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
+        let payoff = args
+            .get("payoff")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let floor = self.history.last().map(|m| m.seq + 1).unwrap_or(0);
+        let Ok(mut book) = load_threads(&self.state.store, &self.chat_id) else {
+            return "错误：伏笔表读取失败".into();
+        };
+        match book.open_thread(floor, text, payoff) {
+            Ok(id) => match save_threads(&self.state.store, &self.chat_id, &book) {
+                Ok(()) => format!("已记为 #{id}"),
+                Err(error) => format!("错误：{error}"),
+            },
+            Err(error) => format!("错误：{error}"),
+        }
+    }
+
+    fn thread_close(&self, args: &Value) -> String {
+        let Some(id) = args
+            .get("id")
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
+        else {
+            return "错误：缺参数 id".into();
+        };
+        let floor = self.history.last().map(|m| m.seq + 1).unwrap_or(0);
+        let Ok(mut book) = load_threads(&self.state.store, &self.chat_id) else {
+            return "错误：伏笔表读取失败".into();
+        };
+        match book.close_thread(floor, id) {
+            Ok(()) => match save_threads(&self.state.store, &self.chat_id, &book) {
+                Ok(()) => format!("#{id} 已收"),
+                Err(error) => format!("错误：{error}"),
+            },
+            Err(error) => format!("错误：{error}"),
+        }
+    }
+
     fn web_search_runtime(&self) -> crate::webtools::WebSearchRuntime {
         crate::webtools::WebSearchRuntime::load(&self.state.store)
     }
@@ -1419,7 +1632,8 @@ pub async fn generate(
         .get_chat(&request.chat_id)
         .map_err(stringify)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = store.read_card(&chat.card_id).map_err(stringify)?;
+    let raw_card = store.read_card(&chat.card_id).map_err(stringify)?;
+    let card = crate::workbench::apply_profile_to_card(&store, &chat.card_id, raw_card);
     // 卡级设置（窗口/阶段模型/篇幅/人数/纪要周期/自动配图）；取不到时用默认值。
     let settings = store.card_settings(&chat.card_id).unwrap_or_default();
     let input_text = request.input.clone().unwrap_or_default();
@@ -1571,6 +1785,10 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&story);
     }
+    if let Some(threads_note) = load_threads(&store, &request.chat_id)?.note() {
+        note.push_str("\n\n");
+        note.push_str(&threads_note);
+    }
     if let Some(skills) = write_stage_skills_prompt(&feature.skills) {
         note.push_str("\n\n");
         note.push_str(&skills);
@@ -1619,12 +1837,14 @@ pub async fn generate(
     if let Some(max_tokens) = settings.max_tokens {
         config.max_tokens = max_tokens as i64;
     }
-    let tools = build_write_tools(
+    let tools = build_agent_tools(
         &store,
         &state,
         Some(&card),
+        Some(&chat.card_id),
         feature.stat.as_ref(),
         &history_full,
+        true,
     );
     let generation_id = uuid::Uuid::new_v4().to_string();
     let cancel = CancellationToken::new();
@@ -2049,7 +2269,11 @@ pub async fn settle_variables(
         .get_chat(&chat_id)
         .map_err(stringify)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = state.store.read_card(&chat.card_id).map_err(stringify)?;
+    let card = crate::workbench::apply_profile_to_card(
+        &state.store,
+        &chat.card_id,
+        state.store.read_card(&chat.card_id).map_err(stringify)?,
+    );
     let messages = state.store.all_messages(&chat_id).map_err(stringify)?;
     let history = messages.clone();
     let last = messages
@@ -2150,6 +2374,109 @@ pub fn update_variables(
         .map_err(stringify)
 }
 
+pub const THREADS_KIND: &str = "threads";
+
+pub(crate) fn load_threads(
+    store: &gorp_core::Store,
+    chat_id: &str,
+) -> Result<gorp_core::threads::ThreadBook, String> {
+    let items: Vec<gorp_core::threads::PlotThread> = store
+        .doc_get(THREADS_KIND, chat_id)
+        .map_err(stringify)?
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    Ok(gorp_core::threads::ThreadBook { items })
+}
+
+pub(crate) fn save_threads(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    book: &gorp_core::threads::ThreadBook,
+) -> Result<(), String> {
+    let encoded = serde_json::to_string(&book.items).map_err(stringify)?;
+    store
+        .doc_put(THREADS_KIND, chat_id, chat_id, &encoded)
+        .map_err(stringify)
+}
+
+pub(crate) fn rewind_threads(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    floor: i32,
+) -> Result<(), String> {
+    let mut book = load_threads(store, chat_id)?;
+    if book.items.is_empty() {
+        return Ok(());
+    }
+    book.rewind(floor);
+    save_threads(store, chat_id, &book)
+}
+
+#[tauri::command]
+pub fn list_plot_threads(
+    chat_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
+    load_threads(&state.store, &chat_id).map(|book| book.items)
+}
+
+#[tauri::command]
+pub fn save_plot_threads(
+    chat_id: String,
+    items: Vec<gorp_core::threads::PlotThread>,
+    state: State<'_, AppState>,
+) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
+    let book = gorp_core::threads::ThreadBook { items };
+    save_threads(&state.store, &chat_id, &book)?;
+    Ok(book.items)
+}
+
+fn retrieval_config_for_profile(
+    store: &gorp_core::Store,
+    profile_id: &str,
+) -> Result<gorp_core::retrieval::RetrievalConfig, String> {
+    let profile = store
+        .profile(profile_id)
+        .map_err(stringify)?
+        .ok_or_else(|| "模型配置不存在".to_owned())?;
+    let vendor =
+        gorp_core::retrieval::infer_vendor(&profile.kind, &profile.endpoint, &profile.style);
+    Ok(gorp_core::retrieval::RetrievalConfig {
+        vendor,
+        base_url: profile.endpoint,
+        model: profile.model,
+        api_key: read_secret(&profile.id)?,
+    })
+}
+
+#[tauri::command]
+pub async fn embed_texts(
+    profile_id: String,
+    texts: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<Vec<f32>>, String> {
+    let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
+    gorp_core::retrieval::embed(&cfg, &texts)
+        .await
+        .map_err(stringify)
+}
+
+#[tauri::command]
+pub async fn rerank_documents(
+    profile_id: String,
+    query: String,
+    documents: Vec<String>,
+    top: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<(usize, f64)>, String> {
+    let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
+    let limit = top.unwrap_or(documents.len()).max(1);
+    gorp_core::retrieval::rerank(&cfg, &query, &documents, limit)
+        .await
+        .map_err(stringify)
+}
+
 fn collect_chat_state(
     store: &gorp_core::Store,
     chat_id: &str,
@@ -2167,6 +2494,7 @@ fn collect_chat_state(
         .as_deref()
         .and_then(|text| serde_json::from_str::<gorp_core::story::StoryState>(text).ok())
         .unwrap_or_default();
+    let threads = load_threads(store, chat_id)?.items;
     let prefix = format!("{chat_id}:");
     let mut reviews = std::collections::BTreeMap::new();
     for summary in store
@@ -2192,6 +2520,7 @@ fn collect_chat_state(
         floor_ids,
         memory,
         story,
+        threads,
         reviews,
         branches: Vec::new(),
     })
@@ -2219,6 +2548,12 @@ fn restore_chat_state(
                 &encoded_story,
             )
             .map_err(stringify)?;
+    }
+    if !state.threads.is_empty() {
+        let book = gorp_core::threads::ThreadBook {
+            items: state.threads.clone(),
+        };
+        save_threads(store, target_chat_id, &book)?;
     }
     let remapped_reviews =
         gorp_core::state_bundle::remap_reviews(&state.reviews, id_map, target_chat_id);
@@ -2249,10 +2584,23 @@ pub(crate) fn fork_chat_with_state(
     chat_id: &str,
     through_seq: Option<i32>,
 ) -> Result<ChatSummary, String> {
-    let source_state = collect_chat_state(store, chat_id)?;
+    let mut source_state = collect_chat_state(store, chat_id)?;
     let (forked, pairs) = store
         .fork_chat_with_map(chat_id, through_seq)
         .map_err(stringify)?;
+    let fork_floor = store
+        .all_messages(&forked.id)
+        .map_err(stringify)?
+        .last()
+        .map(|message| message.seq)
+        .unwrap_or(0);
+    if !source_state.threads.is_empty() {
+        let mut book = gorp_core::threads::ThreadBook {
+            items: source_state.threads,
+        };
+        book.rewind(fork_floor);
+        source_state.threads = book.items;
+    }
     let id_map: std::collections::BTreeMap<i64, i64> = pairs.into_iter().collect();
     restore_chat_state(store, &forked.id, &source_state, &id_map)?;
     crate::illustrations::copy_for_fork(store.root(), chat_id, &forked.id, &id_map)?;
@@ -2693,7 +3041,11 @@ pub async fn render_floors(
         .get_chat(&chat_id)
         .map_err(stringify)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = state.store.read_card(&chat.card_id).map_err(stringify)?;
+    let card = crate::workbench::apply_profile_to_card(
+        &state.store,
+        &chat.card_id,
+        state.store.read_card(&chat.card_id).map_err(stringify)?,
+    );
     let history = state.store.all_messages(&chat_id).map_err(stringify)?;
     let mut rendered = std::collections::HashMap::new();
     for id in message_ids {
@@ -2719,21 +3071,24 @@ pub struct PromptPreview {
     pub activated_world_book: Vec<String>,
 }
 
-#[tauri::command]
-pub async fn preview_prompt(
-    chat_id: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn build_preview_prompt(
+    app: &AppHandle,
+    state: &AppState,
+    chat_id: &str,
 ) -> Result<PromptPreview, String> {
     let chat = state
         .store
-        .get_chat(&chat_id)
+        .get_chat(chat_id)
         .map_err(stringify)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = state.store.read_card(&chat.card_id).map_err(stringify)?;
-    let history = state.store.all_messages(&chat_id).map_err(stringify)?;
+    let card = crate::workbench::apply_profile_to_card(
+        &state.store,
+        &chat.card_id,
+        state.store.read_card(&chat.card_id).map_err(stringify)?,
+    );
+    let history = state.store.all_messages(chat_id).map_err(stringify)?;
     let feature =
-        load_generation_features(&state.store, &card, &chat.card_id, &chat_id, &history, None)?;
+        load_generation_features(&state.store, &card, &chat.card_id, chat_id, &history, None)?;
     let options = BuildOptions {
         user_name: feature.user_name,
         persona: feature.persona,
@@ -2750,7 +3105,7 @@ pub async fn preview_prompt(
     };
     let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
     // 预览只渲染不落盘：setvar 的产物在这里丢弃。
-    crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, false).await?;
+    crate::ejs::render_prompt(app, state, &card, &history, &options, &mut prompt, false).await?;
     let tokens = prompt
         .messages
         .iter()
@@ -2779,6 +3134,15 @@ pub async fn preview_prompt(
             })
             .collect(),
     })
+}
+
+#[tauri::command]
+pub async fn preview_prompt(
+    chat_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PromptPreview, String> {
+    build_preview_prompt(&app, &state, &chat_id).await
 }
 
 #[cfg(test)]
@@ -4270,5 +4634,84 @@ fi
             .join("illustrations")
             .join(&imported.id)
             .exists());
+    }
+
+    #[test]
+    fn threads_and_read_table_persist_and_rewind_on_fork_and_delete() {
+        let store = temp_store("threads-table");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾拉", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+        store
+            .doc_put(
+                crate::features::SHEET_KIND,
+                "测试表",
+                "测试表",
+                &serde_json::to_string(&vec![sheet.clone()]).unwrap(),
+            )
+            .unwrap();
+        store.set_setting("active_sheet", Some("测试表")).unwrap();
+
+        let chat = store.create_chat(&card.id, None).unwrap();
+        let u1 = store.append_user(&chat.id, "一").unwrap();
+        let a1 = store.commit_assistant(&chat.id, "答一", None).unwrap();
+        let _u2 = store.append_user(&chat.id, "二").unwrap();
+        let _a2 = store.commit_assistant(&chat.id, "答二", None).unwrap();
+
+        let mut row = std::collections::BTreeMap::new();
+        row.insert("row_id".into(), "1".into());
+        row.insert("内容".into(), "艾拉在港口观察船只".into());
+        let mut tables = TableData::new();
+        tables.insert("actors".into(), vec![row.clone()]);
+        let mut memory = ChatMemory::default();
+        memory.put_tables_with_filled(a1.id, tables, vec!["角色表".into()]);
+        crate::features::save_memory(&store, &chat.id, &memory).unwrap();
+
+        let rendered_row = gorp_core::sheets::rows_text(&sheet, &[row]).unwrap();
+        assert!(rendered_row.contains("港口观察船只"));
+
+        let mut book = gorp_core::threads::ThreadBook::default();
+        let id1 = book
+            .open_thread(a1.seq, "码头货箱异常", "第4章查明")
+            .unwrap();
+        let _id2 = book
+            .open_thread(a1.seq + 2, "神秘怀表", "教堂揭晓")
+            .unwrap();
+        book.close_thread(a1.seq + 2, id1).unwrap();
+        super::save_threads(&store, &chat.id, &book).unwrap();
+
+        let forked = super::fork_chat_with_state(&store, &chat.id, Some(a1.seq)).unwrap();
+        let forked_threads = super::load_threads(&store, &forked.id).unwrap();
+        assert_eq!(forked_threads.items.len(), 1);
+        assert_eq!(forked_threads.items[0].id, id1);
+        assert_eq!(forked_threads.items[0].closed, None);
+
+        store.delete_messages_after(&chat.id, u1.seq + 1).unwrap();
+        super::rewind_threads(&store, &chat.id, a1.seq).unwrap();
+        let rewound = super::load_threads(&store, &chat.id).unwrap();
+        assert_eq!(rewound.items.len(), 1);
+        assert_eq!(rewound.items[0].id, id1);
+        assert_eq!(rewound.items[0].closed, None);
+
+        let state = test_state(store);
+        let loaded_card = state.store.read_card(&card.id).unwrap();
+        let history = state.store.all_messages(&chat.id).unwrap();
+        let tools = super::build_agent_tools(
+            &state.store,
+            &state,
+            Some(&loaded_card),
+            Some(&card.id),
+            None,
+            &history,
+            true,
+        );
+        let names: Vec<&str> = tools.iter().map(|t| t.spec.name.as_str()).collect();
+        assert!(names.contains(&"read_table"));
+        assert!(names.contains(&"thread_open"));
+        assert!(names.contains(&"thread_close"));
     }
 }

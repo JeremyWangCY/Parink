@@ -3,6 +3,7 @@
 mod agent;
 mod api_transfer;
 mod commands;
+mod debugger;
 mod ejs;
 mod extras;
 mod features;
@@ -140,6 +141,10 @@ fn main() {
             commands::fork_chat,
             commands::export_chat,
             commands::import_chat,
+            commands::list_plot_threads,
+            commands::save_plot_threads,
+            commands::embed_texts,
+            commands::rerank_documents,
             commands::list_profiles,
             commands::save_profile,
             commands::delete_profile,
@@ -196,6 +201,7 @@ fn main() {
             features::data_directory,
             extras::list_writing_skills,
             extras::save_writing_skills,
+            extras::distill_writing_skill,
             extras::story_get,
             extras::story_save,
             extras::plan_turn,
@@ -221,6 +227,8 @@ fn main() {
             workbench::workbench_inventory,
             workbench::workbench_run,
             workbench::workbench_init,
+            debugger::run_debugger,
+            debugger::apply_debugger_regex,
             sandbox::sandbox_ready,
             sandbox::sandbox_debug,
             sandbox::template_result,

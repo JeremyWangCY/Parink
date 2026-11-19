@@ -210,7 +210,24 @@ export interface CardSettings {
   summaryEvery?: number | null;
   frequencies?: Record<string, number>;
   autoIllustrate?: boolean | null;
+  profile?: boolean | null;
   stageModels?: StageModels;
+}
+
+export interface PlotThread {
+  id: number;
+  text: string;
+  opened: number;
+  payoff: string;
+  closed?: number | null;
+}
+
+export interface DebugReport {
+  cause: string;
+  diagnosis: string;
+  fix: string;
+  regex?: unknown[] | null;
+  calls?: string[];
 }
 
 export interface UsageRecord {

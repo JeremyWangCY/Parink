@@ -28,10 +28,25 @@ pub struct ApiExportResult {
 
 /// One profile becomes one Android service with one chat model.
 fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
-    let protocol = match profile.kind.to_ascii_lowercase().as_str() {
+    let kind_lower = profile.kind.to_ascii_lowercase();
+    let model_kind = match kind_lower.as_str() {
+        "embedding" => "EMBEDDING",
+        "rerank" => "RERANK",
+        _ => "CHAT",
+    };
+    let protocol = match kind_lower.as_str() {
         "claude" | "anthropic" => "CLAUDE",
         "gemini" => "GEMINI",
         "responses" => "RESPONSES",
+        "embedding" | "rerank"
+            if gorp_core::retrieval::infer_vendor(
+                &kind_lower,
+                &profile.endpoint,
+                &profile.style,
+            ) == "gemini" =>
+        {
+            "GEMINI"
+        }
         _ => "OPENAI",
     };
     let model_id = format!("{}-model", profile.id);
@@ -45,11 +60,12 @@ fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
         "models": [{
             "id": model_id,
             "model": profile.model,
-            "kind": "CHAT",
+            "kind": model_kind,
             "temperature": profile.temperature,
             "maxTokens": profile.max_tokens,
             "reasoning": profile.reasoning,
             "contextSize": profile.context_size,
+            "style": profile.style,
         }],
     })
 }
@@ -271,7 +287,7 @@ pub fn import_api_bundle(
             .and_then(Value::as_str)
             .unwrap_or("OPENAI")
             .to_ascii_lowercase();
-        let kind = match protocol.as_str() {
+        let chat_kind = match protocol.as_str() {
             "claude" | "anthropic" => "claude",
             "gemini" => "gemini",
             "responses" => "responses",
@@ -287,12 +303,7 @@ pub fn import_api_bundle(
                         model
                             .get("kind")
                             .and_then(Value::as_str)
-                            .map(|kind| {
-                                kind != "IMAGE"
-                                    && kind != "EMBEDDING"
-                                    && kind != "RERANK"
-                                    && kind != "TTS"
-                            })
+                            .map(|kind| kind != "IMAGE" && kind != "TTS")
                             .unwrap_or(true)
                     })
                     .cloned()
@@ -327,10 +338,32 @@ pub fn import_api_bundle(
             } else {
                 service_name.to_string()
             };
+            let model_kind = model
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("CHAT")
+                .to_ascii_uppercase();
+            let resolved_kind = match model_kind.as_str() {
+                "EMBEDDING" => "embedding",
+                "RERANK" => "rerank",
+                _ => chat_kind,
+            };
+            let style = model
+                .get("style")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if matches!(resolved_kind, "embedding" | "rerank") && protocol == "gemini" {
+                        "gemini".into()
+                    } else {
+                        String::new()
+                    }
+                });
             let profile = gorp_core::model::ModelProfile {
                 id: profile_id.clone(),
                 name: label,
-                kind: kind.to_string(),
+                kind: resolved_kind.to_string(),
                 endpoint: base_url.to_string(),
                 model: model_name.to_string(),
                 temperature: model
@@ -349,11 +382,7 @@ pub fn import_api_bundle(
                     .and_then(Value::as_str)
                     .unwrap_or("1024x1024")
                     .to_string(),
-                style: model
-                    .get("style")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                style,
                 voice: model
                     .get("voice")
                     .and_then(Value::as_str)

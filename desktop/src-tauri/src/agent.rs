@@ -43,7 +43,10 @@ pub enum ToolKind {
     ReadEntries,
     SearchBook,
     ReadVariables,
+    ReadTable,
     RecallHistory,
+    ThreadOpen,
+    ThreadClose,
 }
 
 pub struct AgentTool {
@@ -81,6 +84,21 @@ pub trait ToolDispatcher: Send + Sync {
 
     /// 原生本地：按编码 / 关键词召回纪要与楼层（`recall_history`）。
     fn recall_history(&self, args: &Value) -> String;
+
+    /// 原生本地：按过滤关键词查记录表整行（`read_table`）。
+    fn read_table(&self, _args: &Value) -> String {
+        "当前上下文不支持查表".into()
+    }
+
+    /// 剧情伏笔：记录新埋下的伏笔（`thread_open`，无去重缓存）。
+    fn thread_open(&self, _args: &Value) -> String {
+        "当前上下文不支持记录伏笔".into()
+    }
+
+    /// 剧情伏笔：按编号收掉已埋伏笔（`thread_close`，无去重缓存）。
+    fn thread_close(&self, _args: &Value) -> String {
+        "当前上下文不支持关闭伏笔".into()
+    }
 
     /// 联网插件运行时配置：检索地址/Key/条数/区域/超时，由命令面从 Store + 凭据库注入。
     fn web_search_runtime(&self) -> webtools::WebSearchRuntime;
@@ -192,11 +210,15 @@ where
                 CALL_LIMITED.to_owned()
             } else {
                 budget.record(flags);
+                let bypass_cache =
+                    matches!(kind, Some(ToolKind::ThreadOpen | ToolKind::ThreadClose));
                 let key = format!("{}|{}", call.name, call.arguments);
-                if seen.contains(&key) {
+                if !bypass_cache && seen.contains(&key) {
                     "（同样的参数前面已经查过，结果见上文，不再重复）".to_owned()
                 } else {
-                    seen.insert(key);
+                    if !bypass_cache {
+                        seen.insert(key);
+                    }
                     execute(kind, dispatcher, call, chat_id, &web_config).await
                 }
             };
@@ -255,6 +277,9 @@ async fn execute<D: ToolDispatcher>(
         ToolKind::ReadEntries => dispatcher.read_entries(&call.arguments),
         ToolKind::SearchBook => dispatcher.search_book(&call.arguments),
         ToolKind::ReadVariables => dispatcher.read_variables(&call.arguments),
+        ToolKind::ReadTable => dispatcher.read_table(&call.arguments),
         ToolKind::RecallHistory => dispatcher.recall_history(&call.arguments),
+        ToolKind::ThreadOpen => dispatcher.thread_open(&call.arguments),
+        ToolKind::ThreadClose => dispatcher.thread_close(&call.arguments),
     }
 }

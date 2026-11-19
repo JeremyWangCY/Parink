@@ -16,7 +16,9 @@ use tauri::{AppHandle, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentOutcome, AgentTool, ToolDispatcher};
-use crate::commands::{agent_dispatch_context, build_write_tools, read_secret, AgentDispatcher};
+use crate::commands::{
+    agent_dispatch_context, build_agent_tools, load_threads, read_secret, AgentDispatcher,
+};
 use crate::features;
 use crate::workbench;
 use crate::AppState;
@@ -349,6 +351,42 @@ pub fn save_writing_skills(
         .map_err(text)
 }
 
+pub(crate) async fn distill_writing_skill_with_config(
+    config: &ModelConfig,
+    sample: &str,
+    request: Option<&str>,
+    stage: &str,
+) -> Result<gorp_core::writing::Skill, String> {
+    if sample.trim().is_empty() {
+        return Err("样文不能为空".into());
+    }
+    let prompt = gorp_core::writing::distill_prompt(sample, request);
+    let reply = stream_model(config, &prompt, CancellationToken::new(), |_| {})
+        .await
+        .map_err(text)?;
+    gorp_core::writing::parse_distilled_skill(&reply, stage).map_err(text)
+}
+
+#[tauri::command]
+pub async fn distill_writing_skill(
+    sample: String,
+    request: Option<String>,
+    stage: Option<String>,
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<gorp_core::writing::Skill, String> {
+    let settings = CardSettings::default();
+    let stage_profile = resolve_profile(&state.store, &profile_id, "write", &settings)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.3, 1800)?;
+    distill_writing_skill_with_config(
+        &config,
+        &sample,
+        request.as_deref(),
+        stage.as_deref().unwrap_or("write"),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn story_get(chat_id: String, state: State<'_, AppState>) -> Result<StoryState, String> {
     Ok(story_state(&state.store, &chat_id))
@@ -427,17 +465,34 @@ pub(crate) async fn plan_turn_inner(
         .get_chat(chat_id)
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = state.store.read_card(&chat.card_id).map_err(text)?;
+    let raw_card = state.store.read_card(&chat.card_id).map_err(text)?;
+    let card = crate::workbench::apply_profile_to_card(&state.store, &chat.card_id, raw_card);
     let profile = workbench::load_profile(&state.store, &chat.card_id)?;
     let story = story_state(&state.store, chat_id);
+    let threads = load_threads(&state.store, chat_id)?;
     let history = state.store.all_messages(chat_id).map_err(text)?;
     let transcript = transcript(&history, settings.window() as usize);
     // 构思工具与正文同一套；预算实例独立（见 run_plan_agent）。
     let (memory, stat, user_name) =
         agent_dispatch_context(&state.store, &card, &chat.card_id, chat_id, &history)?;
-    let tools = build_write_tools(&state.store, state, Some(&card), stat.as_ref(), &history);
+    let tools = build_agent_tools(
+        &state.store,
+        state,
+        Some(&card),
+        Some(&chat.card_id),
+        stat.as_ref(),
+        &history,
+        true,
+    );
     let plan_guidance = profile.guidance.plan;
-    let story_prompt = story.prompt().unwrap_or_default();
+    let mut story_parts = Vec::new();
+    if let Some(prompt) = story.prompt() {
+        story_parts.push(prompt);
+    }
+    if let Some(note) = threads.note() {
+        story_parts.push(note);
+    }
+    let story_prompt = story_parts.join("\n\n");
     let system = format!(
         "你是长篇互动小说的剧情策划，只做构思，不写正文。\n根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。\n人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。\n\n【本卡的构思要求】\n{}",
         if plan_guidance.trim().is_empty() { "（未设置）" } else { plan_guidance.trim() }
@@ -1222,10 +1277,12 @@ pub fn delete_after(
     keep_through_seq: i32,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    state
+    let deleted = state
         .store
         .delete_messages_after(&chat_id, keep_through_seq)
-        .map_err(text)
+        .map_err(text)?;
+    crate::commands::rewind_threads(&state.store, &chat_id, keep_through_seq)?;
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -2929,5 +2986,32 @@ mod budget_loop_tests {
         assert_eq!(reqs.len(), 2);
         assert!(reqs[1].1.to_string().contains("平静"));
         assert!(!reqs[1].1.to_string().contains("旧错心情"));
+    }
+
+    #[tokio::test]
+    async fn distill_writing_skill_with_config_parses_distilled_json() {
+        let (base, requests) = spawn_server(Arc::new(|_path, _body| {
+            text_reply(
+                r#"```json
+{"name":"雨夜白描","description":"用于潮湿孤寂的开场与独白；不用于多人快节奏打斗。","body":"- 多用短句与环境声效\n- 情绪藏在动作里"}
+```"#,
+            )
+        }));
+        let cfg = config(&base);
+        let skill = super::distill_writing_skill_with_config(
+            &cfg,
+            "雨敲着铁皮屋檐，他把火机按灭。",
+            Some("突出节制"),
+            "write",
+        )
+        .await
+        .unwrap();
+        assert_eq!(skill.name, "雨夜白描");
+        assert_eq!(skill.stage, "write");
+        assert!(!skill.builtin);
+        assert!(skill.body.contains("环境声效"));
+        let reqs = requests.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert!(reqs[0].1.to_string().contains("突出节制"));
     }
 }

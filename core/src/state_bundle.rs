@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::memory::ChatMemory;
 use crate::story::StoryState;
+use crate::threads::PlotThread;
 
 /// jsonl 首行 `chat_metadata.gorp_state` 承载的单局对话完整状态（不含插图 PNG）。
 /// 对齐 Kotlin `StateBundle.GorpState`：插图只在同库分支时按映射整目录拷，绝不进 jsonl。
@@ -15,6 +16,8 @@ pub struct GorpState {
     pub floor_ids: Vec<i64>,
     pub memory: ChatMemory,
     pub story: StoryState,
+    /// 对话伏笔列表（按楼层序号记，分支时按目标楼层截断回滚）。
+    pub threads: Vec<PlotThread>,
     /// 评审日志，键为旧 `message_id`（JSON 对象键会自动转为字符串）。
     pub reviews: BTreeMap<i64, Value>,
     /// 分支树元数据预留扩展位；单聊导入无法重建跨对话父子关系，导入时不写回。
@@ -297,6 +300,13 @@ mod tests {
                     progress: 10,
                 }),
             },
+            threads: vec![PlotThread {
+                id: 1,
+                text: "港口黑影".into(),
+                opened: 1,
+                payoff: "第三章揭晓".into(),
+                closed: None,
+            }],
             reviews: BTreeMap::from([(20, json!({"messageId": 20, "chatId": "c1", "score": 90}))]),
             branches: vec![],
         };
