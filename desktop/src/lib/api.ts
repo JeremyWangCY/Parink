@@ -113,6 +113,8 @@ export const api = {
   sheetDetail: (name: string) => invoke<Sheet[]>('sheet_detail', { name }),
   updateSheetExport: (template: string, sheet: string, exportConfig: SheetExport) =>
     invoke<Sheet[]>('update_sheet_export', { template, sheet, export: exportConfig }),
+  updateSheetFrequency: (template: string, sheet: string, frequency: number) =>
+    invoke<Sheet[]>('update_sheet_frequency', { template, sheet, frequency }),
   selectSheets: (name: string | null) => invoke<void>('select_sheets', { name }),
   deleteSheets: (name: string) => invoke<void>('delete_sheets', { name }),
   getMemory: (chatId: string) => invoke<ChatMemory>('get_memory', { chatId }),
@@ -122,7 +124,6 @@ export const api = {
   rollDice: (chatId: string, expression: string) => invoke<DiceResult>('roll_dice', { chatId, expression }),
   diceLog: (chatId: string) => invoke<DiceResult[]>('dice_log', { chatId }),
   settleVariables: (chatId: string, profileId: string) => invoke<{ stat: unknown; changes?: string; messageId: number }>('settle_variables', { chatId, profileId }),
-  summarizeMemory: (chatId: string, profileId: string, from: number, to: number) => invoke<ChatMemory>('summarize_memory', { chatId, profileId, from, to }),
   getTableData: (chatId: string) => invoke<TableData>('get_table_data', { chatId }),
   saveTableData: (chatId: string, data: TableData) => invoke<ChatMemory>('save_table_data', { chatId, data }),
   runTableSql: (chatId: string, sql: string) => invoke<{ data: TableData; failures: string[]; changed: number }>('run_table_sql', { chatId, sql }),

@@ -7,7 +7,7 @@ import { Select } from './Select';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
 
 interface Props {
   open: boolean;
@@ -33,6 +33,7 @@ const emptySettings: CardSettings = {
   person: null,
   checks: null,
   summaryEvery: null,
+  frequencies: {},
   autoIllustrate: null,
   stageModels: { plan: null, write: null, update: null, review: null, image: null },
 };
@@ -49,6 +50,16 @@ function sameValue(a: unknown, b: unknown): boolean {
   return (a ?? null) === (b ?? null);
 }
 
+function normalizeFrequencies(map?: Record<string, number> | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(map ?? {})) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      out[key] = Math.trunc(value);
+    }
+  }
+  return out;
+}
+
 /** 保存后回读校验：逐字段比对，返回不一致字段的中文标签。 */
 function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   const labels: Record<string, string> = {
@@ -58,6 +69,12 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   const diff: string[] = [];
   for (const key of Object.keys(labels) as Array<keyof CardSettings>) {
     if (!sameValue(saved[key], reread[key])) diff.push(labels[key]);
+  }
+  const savedFreqs = normalizeFrequencies(saved.frequencies);
+  const rereadFreqs = normalizeFrequencies(reread.frequencies);
+  const freqKeys = new Set([...Object.keys(savedFreqs), ...Object.keys(rereadFreqs)]);
+  if ([...freqKeys].some((key) => savedFreqs[key] !== rereadFreqs[key])) {
+    diff.push('逐表频率');
   }
   for (const stage of stageModelKeys.map((item) => item.key)) {
     if (!sameValue(saved.stageModels?.[stage], reread.stageModels?.[stage])) diff.push(`阶段模型 · ${stage}`);
@@ -84,6 +101,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
   // ---- 卡级设置 / 封面 / 导出 ----
   const [settings, setSettings] = useState<CardSettings>(emptySettings);
+  const [cardSheets, setCardSheets] = useState<Sheet[]>([]);
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -114,8 +132,18 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       setRegexJson(JSON.stringify(extensions.regex_scripts ?? [], null, 2));
       setAdvanced(JSON.stringify(extensions, null, 2));
     }).catch((reason) => setError(String(reason)));
-    void api.cardSettingsGet(cardId).then((next) => setSettings({ ...emptySettings, ...next, stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) } }))
+    void api.cardSettingsGet(cardId).then((next) => setSettings({ ...emptySettings, ...next, frequencies: { ...(next.frequencies ?? {}) }, stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) } }))
       .catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
+    const loadActiveSheets = async (): Promise<Sheet[]> => {
+      if (typeof api.listSheets !== 'function' || typeof api.sheetDetail !== 'function') return [];
+      const list = await api.listSheets();
+      const active = list.find((item) => item.active);
+      return active ? await api.sheetDetail(active.name) : [];
+    };
+    const loadCardSheets = typeof api.workbenchProfile === 'function'
+      ? api.workbenchProfile(cardId).then((profile) => profile?.sheets?.length ? profile.sheets : loadActiveSheets())
+      : loadActiveSheets();
+    void loadCardSheets.then(setCardSheets).catch(() => setCardSheets([]));
     void api.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     void api.cardCover(cardId).then(setCoverUrl).catch(() => setCoverUrl(null));
     void api.getWorldbookBinding(cardId).then((binding) => setBookBinding(parseBinding(binding)))
@@ -173,6 +201,19 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   const setNumber = (key: 'window' | 'wordsMin' | 'wordsMax' | 'summaryEvery', raw: string) => {
     setSettings((current) => ({ ...current, [key]: raw === '' ? null : Number(raw) }));
   };
+  const setSheetFrequency = (sheetName: string, raw: string) => {
+    setSettings((current) => {
+      const next = { ...(current.frequencies ?? {}) };
+      if (raw === '') {
+        delete next[sheetName];
+      } else {
+        const parsed = Math.trunc(Number(raw));
+        if (!Number.isFinite(parsed) || parsed <= 0) delete next[sheetName];
+        else next[sheetName] = Math.min(100, parsed);
+      }
+      return { ...current, frequencies: next };
+    });
+  };
   const setStageModel = (stage: keyof StageModels, value: string) => {
     setSettings((current) => ({
       ...current,
@@ -188,7 +229,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       if (diff.length > 0) {
         setSettingsMessage(`回读校验不一致（${diff.join('、')}），请检查后重试。`);
       } else {
-        setSettings({ ...emptySettings, ...reread, stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) } });
+        setSettings({ ...emptySettings, ...reread, frequencies: { ...(reread.frequencies ?? {}) }, stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) } });
         notify('卡级设置已保存，回读校验一致');
       }
     } catch (reason) {
@@ -327,6 +368,42 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             /></label>
             <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
             <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            {(() => {
+              const freqNames = Array.from(new Set([
+                ...cardSheets.map((sheet) => sheet.name),
+                ...Object.keys(settings.frequencies ?? {}),
+              ]));
+              if (freqNames.length === 0) return null;
+              return <>
+                <h3>逐表更新频率覆盖</h3>
+                <p className="muted">留空跟随表格自身或上方纪要周期；填入层数后，仅对该角色卡覆盖对应表的填表间隔。</p>
+                <div className="form-grid two">
+                  {freqNames.map((name) => {
+                    const sheet = cardSheets.find((item) => item.name === name);
+                    const overrideVal = settings.frequencies?.[name];
+                    const placeholder = sheet?.frequency && sheet.frequency > 0
+                      ? `跟随表（每 ${sheet.frequency} 层）`
+                      : sheet?.periodic
+                        ? `跟随纪要周期（每 ${settings.summaryEvery ?? 5} 层）`
+                        : '跟随默认（每 1 层）';
+                    return (
+                      <label key={name}>
+                        {name}（层）
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={overrideVal && overrideVal > 0 ? overrideVal : ''}
+                          placeholder={placeholder}
+                          aria-label={`${name} 频率覆盖`}
+                          onChange={(event) => setSheetFrequency(name, event.target.value)}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </>;
+            })()}
             <h3>分阶段模型</h3>
             <div className="form-grid two">
               {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<Select

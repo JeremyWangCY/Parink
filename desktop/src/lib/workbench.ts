@@ -19,7 +19,7 @@ export interface WorkbenchStep {
 export const WORKBENCH_STEPS: WorkbenchStep[] = [
   { id: 'inventory', label: '盘点', hint: '程序统计部件与协议' },
   { id: 'read_analyze', label: '读卡分析', hint: '精读 + 结构分析 + 契约' },
-  { id: 'sheets_guide', label: '记录表+阶段', hint: '数据表与四阶段要求' },
+  { id: 'sheets_guide', label: '记录表+阶段', hint: '数据表与阶段要求' },
   { id: 'book', label: '世界书', hint: '条目改写/关闭/新增' },
   { id: 'regex_opening', label: '正则+预设+开场白', hint: '正则适配与开场白标签' },
   { id: 'review_fix', label: '验收修正', hint: '固定清单 + 追加项评审回修' },

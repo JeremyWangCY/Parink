@@ -39,8 +39,6 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   const [summaryTo, setSummaryTo] = useState(4);
   const [summaryText, setSummaryText] = useState('');
   const [memoryNotice, setMemoryNotice] = useState('');
-  const [summaryProfile, setSummaryProfile] = useState('');
-  const [summarizing, setSummarizing] = useState(false);
   const [preview, setPreview] = useState<PromptPreview | null>(null);
   const [promptNotice, setPromptNotice] = useState('');
   const [usage, setUsage] = useState<UsageSummary | null>(null);
@@ -65,7 +63,6 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   useEffect(() => {
     if (!chat || tab !== 'memory') return;
     void api.getMemory(chat.id).then(setMemory).catch((reason) => setMemoryNotice(String(reason)));
-    void api.listProfiles().then((profiles) => setSummaryProfile((current) => current || profiles[0]?.id || ''));
     const lastSeq = messages.at(-1)?.seq ?? 1;
     setSummaryTo(lastSeq);
     setSummaryFrom(Math.max(1, (memory?.summaries.at(-1)?.to ?? 0) + 1));
@@ -116,15 +113,6 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     if (!chat) return;
     setMemory(await api.deleteMemorySummary(chat.id, from));
   };
-  const summarize = async () => {
-    if (!chat || !summaryProfile) { setMemoryNotice('请先在设置中心添加模型配置'); return; }
-    setSummarizing(true); setMemoryNotice('模型正在总结…');
-    try {
-      const next = await api.summarizeMemory(chat.id, summaryProfile, summaryFrom, summaryTo);
-      setMemory(next); setSummaryText(''); setMemoryNotice('模型纪要已写入');
-    } catch (reason) { setMemoryNotice(String(reason)); }
-    finally { setSummarizing(false); }
-  };
   const saveLight = async (sheet: Sheet, exportConfig: SheetExport) => {
     if (!sheetTemplate) return;
     try {
@@ -167,6 +155,9 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={enabled ? () => void saveLight(sheet, toggleSheetLight(sheet)) : undefined}
               title={enabled ? `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表按 Kotlin 规则不进入世界书'} />
+            {(sheet.frequency && sheet.frequency > 1)
+              ? <span className="muted small">每 {sheet.frequency} 层随填表更新</span>
+              : sheet.periodic ? <span className="muted small">定期随填表更新</span> : null}
           </div>
           <div className="mini-table-wrap"><table className="mini-table"><thead><tr><th className="table-light-cell">状态灯</th>{sheet.schema?.columns.map((column) => <th key={column.name}>{column.label}</th>)}</tr></thead><tbody>
             {rows.length === 0 ? <tr><td colSpan={(sheet.schema?.columns.length ?? 0) + 1} className="empty-row">空表 · 可用 SQL 或等待模型填表</td></tr> : rows.map((row, index) => {
@@ -185,9 +176,9 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     </div>}
     {tab === 'memory' && <div className="inspector-content">
       <div className="panel-heading"><span>长期记忆纪要</span><span>{memory?.summaries.length ?? 0} 条</span></div>
-      {!memory?.summaries.length && <div className="empty-panel"><Layers size={20} /><p>暂无纪要，可手动添加或由模型总结生成。</p></div>}
-      {memory?.summaries.map((summary) => <article className="memory-item" key={summary.from}><header><strong>第 {summary.from}–{summary.to} 楼</strong><button onClick={() => void deleteSummary(summary.from)}>删除</button></header><p>{summary.text}</p></article>)}
-      <div className="memory-form"><div className="form-grid two"><label>起始楼<input type="number" min="1" value={summaryFrom} onChange={(event) => setSummaryFrom(Number(event.target.value))} /></label><label>结束楼<input type="number" min="1" value={summaryTo} onChange={(event) => setSummaryTo(Number(event.target.value))} /></label></div><label>纪要<textarea rows={5} value={summaryText} onChange={(event) => setSummaryText(event.target.value)} placeholder="概括这段楼层里的人物、地点、目标、关系变化与未解决冲突。" /></label><button className="secondary full" disabled={!summaryText.trim()} onClick={() => void saveSummary()}><Save size={14} />保存纪要</button><button className="secondary full" disabled={summarizing} onClick={() => void summarize()}>{summarizing ? <RefreshCw size={14} className="spin" /> : <Layers size={14} />}用模型总结所选楼层</button></div>
+      {!memory?.summaries.length && <div className="empty-panel"><Layers size={20} /><p>暂无纪要，可手动添加。</p></div>}
+      {memory?.summaries.map((summary) => <article className="memory-item" key={summary.from}><header><strong>第 {summary.from}–{summary.to} 楼</strong><span><button type="button" style={{ color: 'var(--muted)', marginRight: 8 }} onClick={() => { setSummaryFrom(summary.from); setSummaryTo(summary.to); setSummaryText(summary.text); }}>编辑</button><button type="button" onClick={() => void deleteSummary(summary.from)}>删除</button></span></header><p>{summary.text}</p></article>)}
+      <div className="memory-form"><div className="form-grid two"><label>起始楼<input type="number" min="1" value={summaryFrom} onChange={(event) => setSummaryFrom(Number(event.target.value))} /></label><label>结束楼<input type="number" min="1" value={summaryTo} onChange={(event) => setSummaryTo(Number(event.target.value))} /></label></div><label>纪要<textarea rows={5} value={summaryText} onChange={(event) => setSummaryText(event.target.value)} placeholder="概括这段楼层里的人物、地点、目标、关系变化与未解决冲突。" /></label><button className="secondary full" disabled={!summaryText.trim()} onClick={() => void saveSummary()}><Save size={14} />保存纪要</button></div>
       {memoryNotice && <p className="muted small">{memoryNotice}</p>}
       <div className="info-note">后续生成将把纪要注入 system 上下文；对应楼层被删除后纪要自动失效。</div>
     </div>}

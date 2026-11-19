@@ -239,6 +239,13 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       notify(`「${sheet.name}」已切换为${sheetLightState({ ...sheet, export: exportConfig }).label}，已写入数据库`);
     } catch (reason) { setError(String(reason)); }
   };
+  const saveSheetFrequency = async (sheet: Sheet, frequency: number) => {
+    if (!sheetName) return;
+    try {
+      setSheetDetail(await api.updateSheetFrequency(sheetName, sheet.name, frequency));
+      notify(frequency > 1 ? `「${sheet.name}」已设为每 ${frequency} 层更新` : `「${sheet.name}」已设为每层更新`);
+    } catch (reason) { setError(String(reason)); }
+  };
 
   if (!open) return null;
   return <div className="settings-center" role="dialog" aria-modal="true" aria-label="GoRP 设置中心">
@@ -262,7 +269,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         try { await api.deletePreset(name); await refreshPresets(); notify('预设已删除'); } catch (reason) { setError(String(reason)); }
       }} />}
       {tab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
-        onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onDelete={async (name) => {
+        onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onFrequency={saveSheetFrequency} onDelete={async (name) => {
           const confirmed = await confirm({
             title: '删除表格模板',
             message: `删除表格模板「${name}」？`,
@@ -504,10 +511,11 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
   </section>;
 }
 
-function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onLight, onDelete, onRefreshData }: {
+function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onLight, onFrequency, onDelete, onRefreshData }: {
   list: SheetListEntry[]; detail: Sheet[]; selected: string; chatId: string | null;
   tableData: TableData; onImport: () => void; onChoose: (name: string, activate: boolean) => void;
   onLight: (sheet: Sheet, exportConfig: SheetExport) => Promise<void>;
+  onFrequency: (sheet: Sheet, frequency: number) => Promise<void>;
   onDelete: (name: string) => void; onRefreshData: () => Promise<void>;
 }) {
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
@@ -521,13 +529,31 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
         {detail.map((sheet) => {
           const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
           const light = sheetLightState(sheet, rows);
+          const freqValue = sheet.frequency && sheet.frequency > 0 ? sheet.frequency : '';
           return <article key={sheet.name} className="sheet-card">
-          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
+          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}{sheet.frequency && sheet.frequency > 0 ? ` · 每 ${sheet.frequency} 层` : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
               title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}`} />
             <span className="muted small">{light.light === 'off' ? '不参与注入' : '点击状态灯切换'}</span>
+            <label className="muted small" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              更新频率（层）
+              <input
+                type="number"
+                min="1"
+                max="100"
+                style={{ width: 84 }}
+                value={freqValue}
+                placeholder={sheet.periodic ? '跟随卡周期' : '每层(1)'}
+                aria-label={`${sheet.name} 更新频率`}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  const next = raw === '' ? 0 : Math.max(0, Math.min(100, Math.trunc(Number(raw) || 0)));
+                  void onFrequency(sheet, next);
+                }}
+              />
+            </label>
           </div>
           <pre className="ddl-block">{sheet.ddl}</pre>
           {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
@@ -1076,7 +1102,6 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <h3>状态与记忆</h3>
       <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
-      <label>自动纪要间隔（楼）<input type="number" min="0" max="200" value={settings.memory_every ?? '8'} onChange={(event) => void saveSetting('memory_every', event.target.value)} /></label>
       <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
       <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>

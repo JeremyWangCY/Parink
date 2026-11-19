@@ -86,7 +86,7 @@ export interface SheetExport {
 }
 export interface Sheet {
   name: string; ddl: string; note: string; examples: string;
-  periodic: boolean; keyed: boolean; index: string[]; export: SheetExport | null;
+  periodic: boolean; frequency?: number; keyed: boolean; index: string[]; export: SheetExport | null;
   schema: SheetSchema | null;
 }
 export interface SheetListEntry {
@@ -207,6 +207,7 @@ export interface CardSettings {
   temperature?: number | null;
   maxTokens?: number | null;
   summaryEvery?: number | null;
+  frequencies?: Record<string, number>;
   autoIllustrate?: boolean | null;
   stageModels?: StageModels;
 }

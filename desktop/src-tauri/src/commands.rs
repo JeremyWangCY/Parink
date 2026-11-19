@@ -1961,68 +1961,6 @@ async fn auto_review(
     })
 }
 
-async fn summarize_range(
-    store: &gorp_core::Store,
-    chat_id: &str,
-    profile_id: &str,
-    from: i32,
-    to: i32,
-) -> Result<ChatMemory, String> {
-    if from < 1 || to < from {
-        return Err("纪要楼层范围无效".into());
-    }
-    let profile = store
-        .profile(profile_id)
-        .map_err(stringify)?
-        .ok_or_else(|| "请选择用于总结的模型配置".to_owned())?;
-    let config = ModelConfig {
-        kind: profile.kind,
-        endpoint: profile.endpoint,
-        model: profile.model,
-        api_key: read_secret(&profile.id)?,
-        temperature: 0.2,
-        max_tokens: 900,
-    };
-    let messages = store.all_messages(chat_id).map_err(stringify)?;
-    let transcript = messages
-        .iter()
-        .filter(|message| message.seq >= from && message.seq <= to)
-        .map(|message| {
-            format!(
-                "[{}] {}{}",
-                message.seq,
-                if message.role == "user" {
-                    "玩家"
-                } else {
-                    "角色"
-                },
-                message.content
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if transcript.is_empty() {
-        return Err("所选楼层没有正文".into());
-    }
-    let capped: String = transcript.chars().take(24_000).collect();
-    let request = vec![
-        PromptMessage::system("你是长期记忆整理员。用中文写一段紧凑纪要，保留人物、地点、关系、目标、物品、承诺与未解决冲突；不要复述原文，不要编造。只输出纪要正文。"),
-        PromptMessage::user(format!("请总结第 {from}–{to} 楼：\n\n{capped}")),
-    ];
-    let summary = stream_model(&config, &request, CancellationToken::new(), |_| {})
-        .await
-        .map_err(stringify)?
-        .trim()
-        .to_owned();
-    if summary.is_empty() {
-        return Err("模型没有返回纪要".into());
-    }
-    let mut memory = features::load_memory(store, chat_id)?;
-    memory.put_summary(from as i64, to as i64, summary);
-    features::save_memory(store, chat_id, &memory)?;
-    Ok(memory)
-}
-
 #[tauri::command]
 pub fn roll_dice(
     chat_id: String,
@@ -2137,17 +2075,6 @@ pub async fn settle_variables(
         "changes": mvu::changes(Some(&stat), Some(&applied.stat)),
         "messageId": last.id,
     }))
-}
-
-#[tauri::command]
-pub async fn summarize_memory(
-    chat_id: String,
-    profile_id: String,
-    from: i32,
-    to: i32,
-    state: State<'_, AppState>,
-) -> Result<ChatMemory, String> {
-    summarize_range(&state.store, &chat_id, &profile_id, from, to).await
 }
 
 #[tauri::command]

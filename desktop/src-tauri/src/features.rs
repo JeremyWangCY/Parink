@@ -48,7 +48,6 @@ pub fn settings_bundle(state: State<'_, AppState>) -> Result<HashMap<String, Str
         "reading_font_size",
         "reading_line_height",
         "memory_enabled",
-        "memory_every",
         "table_enabled",
         "mvu_enabled",
         "illustration_enabled",
@@ -531,15 +530,11 @@ pub fn sheet_detail(name: String, state: State<'_, AppState>) -> Result<Vec<Shee
     parse_sheets(&text)
 }
 
-/// 写回一张表的蓝灯 / 绿灯设置，并同步旧的 `keyed` / `index` 字段。
-///
-/// 返回写入后的整份模板，前端可直接替换当前详情，无需再读一次；`doc_put` 是同步
-/// SQLite 事务，命令返回时数据已经落盘，重启后仍能从同一文档读回。
-pub(crate) fn update_sheet_export_in_store(
+fn mutate_sheet_in_store(
     store: &Store,
     template: &str,
     sheet_name: &str,
-    export: &SheetExport,
+    mutate: impl FnOnce(&mut Sheet),
 ) -> Result<Vec<Sheet>, String> {
     let text = store
         .doc_get(SHEET_KIND, template)
@@ -550,9 +545,7 @@ pub(crate) fn update_sheet_export_in_store(
         .iter_mut()
         .find(|sheet| sheet.name == sheet_name)
         .ok_or_else(|| format!("表格模板「{template}」里没有表「{sheet_name}」"))?;
-    sheet.export = Some(export.clone());
-    sheet.keyed = export.split;
-    sheet.index = export.index.clone();
+    mutate(sheet);
     store
         .doc_put(
             SHEET_KIND,
@@ -564,6 +557,37 @@ pub(crate) fn update_sheet_export_in_store(
     Ok(sheets)
 }
 
+/// 写回一张表的蓝灯 / 绿灯设置，并同步旧的 `keyed` / `index` 字段。
+///
+/// 返回写入后的整份模板，前端可直接替换当前详情，无需再读一次；`doc_put` 是同步
+/// SQLite 事务，命令返回时数据已经落盘，重启后仍能从同一文档读回。
+pub(crate) fn update_sheet_export_in_store(
+    store: &Store,
+    template: &str,
+    sheet_name: &str,
+    export: &SheetExport,
+) -> Result<Vec<Sheet>, String> {
+    mutate_sheet_in_store(store, template, sheet_name, |sheet| {
+        sheet.export = Some(export.clone());
+        sheet.keyed = export.split;
+        sheet.index = export.index.clone();
+    })
+}
+
+/// 写回一张表的更新频率（每几层一次）；`<= 0` 表示清除固定间隔，`> 1` 同步标记 `periodic = true`。
+pub(crate) fn update_sheet_frequency_in_store(
+    store: &Store,
+    template: &str,
+    sheet_name: &str,
+    frequency: i64,
+) -> Result<Vec<Sheet>, String> {
+    let normalized = frequency.clamp(0, 100);
+    mutate_sheet_in_store(store, template, sheet_name, |sheet| {
+        sheet.frequency = normalized;
+        sheet.periodic = normalized > 1;
+    })
+}
+
 #[tauri::command]
 pub fn update_sheet_export(
     template: String,
@@ -572,6 +596,16 @@ pub fn update_sheet_export(
     state: State<'_, AppState>,
 ) -> Result<Vec<Sheet>, String> {
     update_sheet_export_in_store(&state.store, &template, &sheet, &export)
+}
+
+#[tauri::command]
+pub fn update_sheet_frequency(
+    template: String,
+    sheet: String,
+    frequency: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<Sheet>, String> {
+    update_sheet_frequency_in_store(&state.store, &template, &sheet, frequency)
 }
 
 #[tauri::command]
@@ -1176,5 +1210,47 @@ mod tests {
         assert_eq!(export.active_column.as_deref(), Some("row_id"));
         assert_eq!(export.active_values, vec!["2", "4"]);
         assert!(persisted[0].keyed);
+    }
+
+    #[test]
+    fn sheet_frequency_write_is_visible_immediately_and_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let sheets = sheets::bundled_default_sheets().unwrap();
+        store
+            .doc_put(
+                SHEET_KIND,
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&sheets).unwrap(),
+            )
+            .unwrap();
+
+        let updated = update_sheet_frequency_in_store(&store, "默认表格", "纪要表", 3).unwrap();
+        let chronicle = updated.iter().find(|sheet| sheet.name == "纪要表").unwrap();
+        assert_eq!(chronicle.frequency, 3);
+        assert!(chronicle.periodic);
+
+        let cleared = update_sheet_frequency_in_store(&store, "默认表格", "纪要表", 0).unwrap();
+        let chronicle = cleared.iter().find(|sheet| sheet.name == "纪要表").unwrap();
+        assert_eq!(chronicle.frequency, 0);
+        assert!(!chronicle.periodic);
+
+        let updated_actor =
+            update_sheet_frequency_in_store(&store, "默认表格", "任务表", 4).unwrap();
+        let actor = updated_actor
+            .iter()
+            .find(|sheet| sheet.name == "任务表")
+            .unwrap();
+        assert_eq!(actor.frequency, 4);
+        assert!(actor.periodic);
+
+        drop(store);
+        let reopened = Store::open(directory.path()).unwrap();
+        let persisted =
+            parse_sheets(&reopened.doc_get(SHEET_KIND, "默认表格").unwrap().unwrap()).unwrap();
+        let actor = persisted.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        assert_eq!(actor.frequency, 4);
+        assert!(actor.periodic);
     }
 }

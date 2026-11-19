@@ -174,9 +174,9 @@ function ReadAnalyzePanel({ profile, onChange, onRun, busy }: { profile: CardPro
 function GuideEditor({ profile, onChange }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void }) {
   const guide = profile.guidance;
   const set = (key: keyof typeof guide, value: string) => onChange({ guidance: { ...guide, [key]: value } });
-  return <section className="workbench-panel"><header><div><h3>阶段要求</h3><p className="muted">分别注入构思、正文、填表与总结阶段的系统提示词。</p></div></header>
+  return <section className="workbench-panel"><header><div><h3>阶段要求</h3><p className="muted">分别注入构思、正文与填表阶段的系统提示词。</p></div></header>
     {([
-      ['plan', '构思阶段'], ['write', '正文阶段'], ['update', '填表阶段'], ['summary', '总结阶段'],
+      ['plan', '构思阶段'], ['write', '正文阶段'], ['update', '填表阶段'],
     ] as const).map(([key, label]) => <label key={key}>{label}<textarea rows={5} value={guide[key]} onChange={(event) => set(key, event.target.value)} /></label>)}
   </section>;
 }
