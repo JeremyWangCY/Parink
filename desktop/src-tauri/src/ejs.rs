@@ -39,10 +39,7 @@ pub fn floor_variables(history: &[Message]) -> (Map<String, Value>, Map<String, 
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
         })
         .unwrap_or(Value::Null);
-    (
-        as_object(root.get("local")),
-        as_object(root.get("message")),
-    )
+    (as_object(root.get("local")), as_object(root.get("message")))
 }
 
 /// 把渲染返回的变量写回：`global` 落 `settings`，`local`/`message` 交给调用方随楼层落盘。
@@ -347,25 +344,27 @@ mod tests {
         .unwrap();
         assert!(!display_needed(&card, "普通正文"));
         assert!(display_needed(&card, "HP=<%= 1 + 1 %>"));
-        card.book = Some(serde_json::from_value(json!({
-            "name": "书",
-            "entries": [{
-                "id": 1,
-                "comment": "[RENDER:BEFORE]",
-                "keys": [],
-                "secondaryKeys": [],
-                "content": "前置",
-                "enabled": false,
-                "constant": true,
-                "selective": false,
-                "insertionOrder": 1,
-                "position": "before_char"
-            }],
-            "scanDepth": 2,
-            "tokenBudget": 0,
-            "recursive": false
-        }))
-        .unwrap());
+        card.book = Some(
+            serde_json::from_value(json!({
+                "name": "书",
+                "entries": [{
+                    "id": 1,
+                    "comment": "[RENDER:BEFORE]",
+                    "keys": [],
+                    "secondaryKeys": [],
+                    "content": "前置",
+                    "enabled": false,
+                    "constant": true,
+                    "selective": false,
+                    "insertionOrder": 1,
+                    "position": "before_char"
+                }],
+                "scanDepth": 2,
+                "tokenBudget": 0,
+                "recursive": false
+            }))
+            .unwrap(),
+        );
         assert!(display_needed(&card, "普通正文"));
     }
 }

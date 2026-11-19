@@ -651,9 +651,7 @@ fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
             || work.join("illustrations").is_dir()
             || work.join("images").is_dir(),
         api: has_items("profiles"),
-        cards: has_items("cards")
-            || work.join("cards").is_dir()
-            || work.join("setups").is_dir(),
+        cards: has_items("cards") || work.join("cards").is_dir() || work.join("setups").is_dir(),
     }
 }
 
@@ -1905,7 +1903,9 @@ mod tests {
 
         // 导入后的仅文本对话可继续追加消息，且外键约束在导入后已恢复开启。
         dst_store.append_user(&chat.id, "继续推进").unwrap();
-        dst_store.commit_assistant(&chat.id, "后续回复", None).unwrap();
+        dst_store
+            .commit_assistant(&chat.id, "后续回复", None)
+            .unwrap();
         assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 5);
     }
 
@@ -1939,15 +1939,22 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let dst_store = Store::open(target.path()).unwrap();
         let (live_card, live_chat) = seed_selective_data(&dst_store, target.path());
-        dst_store.set_setting("existing_key", Some("keep-me")).unwrap();
-        dst_store.set_setting("api_key", Some("sk-local-keep")).unwrap();
+        dst_store
+            .set_setting("existing_key", Some("keep-me"))
+            .unwrap();
+        dst_store
+            .set_setting("api_key", Some("sk-local-keep"))
+            .unwrap();
         dst_store
             .doc_put("gallery", "gal-1", "图库", r#"{"items":[]}"#)
             .unwrap();
 
         restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
 
-        assert_eq!(dst_store.setting("theme").unwrap().as_deref(), Some("light"));
+        assert_eq!(
+            dst_store.setting("theme").unwrap().as_deref(),
+            Some("light")
+        );
         assert!(dst_store.doc_get("preset", "导入预设").unwrap().is_some());
         assert!(dst_store.doc_get("style", "导入文风").unwrap().is_some());
         assert!(dst_store.doc_get("plugin", "导入插件").unwrap().is_some());
@@ -1956,7 +1963,10 @@ mod tests {
         assert_eq!(dst_store.list_cards().unwrap().len(), 1);
         assert_eq!(dst_store.list_cards().unwrap()[0].id, live_card.id);
         assert_eq!(dst_store.all_messages(&live_chat.id).unwrap().len(), 3);
-        assert!(dst_store.doc_get("memory", &live_chat.id).unwrap().is_some());
+        assert!(dst_store
+            .doc_get("memory", &live_chat.id)
+            .unwrap()
+            .is_some());
         assert!(dst_store.doc_get("preset", "预设一").unwrap().is_some());
         assert!(dst_store.doc_get("gallery", "gal-1").unwrap().is_some());
         assert_eq!(dst_store.profiles().unwrap().len(), 1);
@@ -1992,7 +2002,11 @@ mod tests {
         src_store
             .doc_put("gallery", "src-gal", "源图库", r#"{"items":["img1.png"]}"#)
             .unwrap();
-        fs::write(source.path().join("images").join("src-img.png"), b"\x89PNG src").unwrap();
+        fs::write(
+            source.path().join("images").join("src-img.png"),
+            b"\x89PNG src",
+        )
+        .unwrap();
         let src_illus = source.path().join("illustrations").join(&src_chat.id);
         fs::create_dir_all(&src_illus).unwrap();
         fs::write(src_illus.join("scene.json"), r#"{"scene":1}"#).unwrap();
@@ -2037,7 +2051,9 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let dst_store = Store::open(target.path()).unwrap();
         let dst_card = dst_store
-            .import_card(json!({"spec":"chara_card_v2","data":{"name":"本地卡","first_mes":"本地开场"}}))
+            .import_card(
+                json!({"spec":"chara_card_v2","data":{"name":"本地卡","first_mes":"本地开场"}}),
+            )
             .unwrap();
         let dst_chat = dst_store.create_chat(&dst_card.id, None).unwrap();
         dst_store.append_user(&dst_chat.id, "本地发言").unwrap();
@@ -2048,7 +2064,11 @@ mod tests {
         local_profile.service_id = "prof-local".into();
         dst_store.save_profile(&local_profile).unwrap();
         fs::create_dir_all(target.path().join("images")).unwrap();
-        fs::write(target.path().join("images").join("local.png"), b"\x89PNG local").unwrap();
+        fs::write(
+            target.path().join("images").join("local.png"),
+            b"\x89PNG local",
+        )
+        .unwrap();
 
         // 1) 仅插图导入：新增图库与图片，保留本地图片与其他分类。
         restore_backup(&dst_store, illus_zip.to_str().unwrap()).unwrap();
@@ -2064,7 +2084,10 @@ mod tests {
         assert_eq!(profiles.len(), 2);
         assert!(profiles.iter().any(|p| p.id == "prof-1"));
         assert!(profiles.iter().any(|p| p.id == "prof-local"));
-        assert_eq!(dst_store.setting("local_opt").unwrap().as_deref(), Some("1"));
+        assert_eq!(
+            dst_store.setting("local_opt").unwrap().as_deref(),
+            Some("1")
+        );
 
         // 3) 仅角色卡导入：新增 src_card，保留 dst_card 及其对话；再次导入同一卡片也不级联删对话。
         restore_backup(&dst_store, cards_zip.to_str().unwrap()).unwrap();
@@ -2082,7 +2105,9 @@ mod tests {
 
         // 对同一张卡建一条对话后再次导入仅角色卡包，验证 ON CONFLICT DO UPDATE 不会级联清掉已有对话。
         let attached_chat = dst_store.create_chat(&src_card.id, None).unwrap();
-        dst_store.append_user(&attached_chat.id, "卡上新对话").unwrap();
+        dst_store
+            .append_user(&attached_chat.id, "卡上新对话")
+            .unwrap();
         restore_backup(&dst_store, cards_zip.to_str().unwrap()).unwrap();
         assert_eq!(dst_store.all_messages(&attached_chat.id).unwrap().len(), 2);
     }
@@ -2121,7 +2146,9 @@ mod tests {
                 entry.read_to_end(&mut buf).unwrap();
                 writer.start_file(&name, options).unwrap();
                 if name == MARKER {
-                    writer.write_all(br#"{"version":1,"at":1,"selective":true}"#).unwrap();
+                    writer
+                        .write_all(br#"{"version":1,"at":1,"selective":true}"#)
+                        .unwrap();
                 } else {
                     writer.write_all(&buf).unwrap();
                 }

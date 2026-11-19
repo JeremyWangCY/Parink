@@ -1249,7 +1249,10 @@ mod tests {
         let reopened = Store::open(directory.path()).unwrap();
         let persisted =
             parse_sheets(&reopened.doc_get(SHEET_KIND, "默认表格").unwrap().unwrap()).unwrap();
-        let actor = persisted.iter().find(|sheet| sheet.name == "任务表").unwrap();
+        let actor = persisted
+            .iter()
+            .find(|sheet| sheet.name == "任务表")
+            .unwrap();
         assert_eq!(actor.frequency, 4);
         assert!(actor.periodic);
     }

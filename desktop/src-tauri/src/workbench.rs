@@ -1402,9 +1402,9 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 if sheet.note.trim().is_empty() {
                     return Err(format!("记录表「{}」缺填表规则", sheet.name));
                 }
-                sheet
-                    .schema()
-                    .map_err(|error| format!("记录表「{}」建表语句无法解析：{error}", sheet.name))?;
+                sheet.schema().map_err(|error| {
+                    format!("记录表「{}」建表语句无法解析：{error}", sheet.name)
+                })?;
             }
             Ok(())
         }
@@ -1981,8 +1981,7 @@ mod tests {
         // 缺填表规则同样不成立。
         profile.sheets = Some(vec![Sheet {
             name: "人物".into(),
-            ddl: "CREATE TABLE people (row_id INTEGER PRIMARY KEY, name TEXT -- 姓名)"
-                .into(),
+            ddl: "CREATE TABLE people (row_id INTEGER PRIMARY KEY, name TEXT -- 姓名)".into(),
             note: "  ".into(),
             examples: String::new(),
             periodic: false,
@@ -2056,7 +2055,14 @@ mod tests {
     fn resume_skips_successful_steps_but_keeps_degraded_ones() {
         let mut profile = CardProfile::default();
         set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
-        set_status(&mut profile, STEP_READ_ANALYZE, "读卡分析", "success", None, 2);
+        set_status(
+            &mut profile,
+            STEP_READ_ANALYZE,
+            "读卡分析",
+            "success",
+            None,
+            2,
+        );
         set_status(
             &mut profile,
             STEP_SHEETS_GUIDE,

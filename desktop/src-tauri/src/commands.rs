@@ -1587,7 +1587,8 @@ pub async fn generate(
     let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
     // setvar 回写：全局变量在 render_prompt 里落库，楼层变量并进这一楼的 variables。
     let floor_vars =
-        crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, true).await?;
+        crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, true)
+            .await?;
     apply_sampling(&mut config, &prompt.sampling);
     if let Some(temperature) = settings.temperature {
         config.temperature = temperature;
@@ -2790,10 +2791,16 @@ mod tests {
 
         let settings = gorp_core::CardSettings::default();
         // 第 8 层：距第 5 层只过 3 层，纪要表未到期；角色表（每层）到期。
-        assert!(!super::due_sheet(&recap, &memory, &messages, 8, &settings, 1));
-        assert!(super::due_sheet(&actor, &memory, &messages, 8, &settings, 1));
+        assert!(!super::due_sheet(
+            &recap, &memory, &messages, 8, &settings, 1
+        ));
+        assert!(super::due_sheet(
+            &actor, &memory, &messages, 8, &settings, 1
+        ));
         // 第 10 层：距第 5 层已过 5 层，纪要表必须到期！
-        assert!(super::due_sheet(&recap, &memory, &messages, 10, &settings, 1));
+        assert!(super::due_sheet(
+            &recap, &memory, &messages, 10, &settings, 1
+        ));
     }
 
     #[test]
@@ -2914,7 +2921,9 @@ mod tests {
 
         for idx in 1..=3 {
             store.append_user(&chat.id, &format!("u{idx}")).unwrap();
-            store.commit_assistant(&chat.id, &format!("a{idx}"), None).unwrap();
+            store
+                .commit_assistant(&chat.id, &format!("a{idx}"), None)
+                .unwrap();
         }
         let messages = store.all_messages(&chat.id).unwrap();
         let target = messages.last().unwrap().clone(); // seq = 6
@@ -2957,8 +2966,8 @@ mod tests {
         )
         .unwrap();
         let settings = gorp_core::CardSettings::default();
-        let due = super::due_sheets_for_turn(&store, &card.id, &chat.id, target.seq, &settings)
-            .unwrap();
+        let due =
+            super::due_sheets_for_turn(&store, &card.id, &chat.id, target.seq, &settings).unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].name, "纪要表");
     }
@@ -3039,8 +3048,8 @@ mod tests {
                         }
                         let body_start = end + 4;
                         let body_end = (body_start + len).min(buf.len());
-                        let body: Value =
-                            serde_json::from_slice(&buf[body_start..body_end]).unwrap_or(Value::Null);
+                        let body: Value = serde_json::from_slice(&buf[body_start..body_end])
+                            .unwrap_or(Value::Null);
                         let user_prompt = body["messages"][0]["content"]
                             .as_str()
                             .unwrap_or_default()
@@ -3048,29 +3057,30 @@ mod tests {
                         recorded.lock().unwrap().push(user_prompt.clone());
                         turn += 1;
 
-                        let (status, content_type, resp) =
-                            if fail_flag.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                                (
-                                    "500 Internal Server Error",
-                                    "application/json",
-                                    r#"{"error":{"message":"boom"}}"#.to_owned(),
-                                )
-                            } else {
-                                let sql = if user_prompt.contains("【定期更新的表】纪要表") {
-                                    format!(
+                        let (status, content_type, resp) = if fail_flag
+                            .swap(false, std::sync::atomic::Ordering::SeqCst)
+                        {
+                            (
+                                "500 Internal Server Error",
+                                "application/json",
+                                r#"{"error":{"message":"boom"}}"#.to_owned(),
+                            )
+                        } else {
+                            let sql = if user_prompt.contains("【定期更新的表】纪要表") {
+                                format!(
                                         "<tableEdit>INSERT OR REPLACE INTO actors (row_id, 内容) VALUES (1, '角色第{turn}轮'); INSERT INTO chronicle (row_id, 内容) VALUES ({turn}, '纪要第{turn}轮');</tableEdit>"
                                     )
-                                } else {
-                                    format!(
+                            } else {
+                                format!(
                                         "<tableEdit>INSERT OR REPLACE INTO actors (row_id, 内容) VALUES (1, '角色第{turn}轮');</tableEdit>"
                                     )
-                                };
-                                let sse = format!(
-                                    "data: {}\n\ndata: [DONE]\n\n",
-                                    serde_json::json!({"choices":[{"delta":{"content":sql}}]})
-                                );
-                                ("200 OK", "text/event-stream", sse)
                             };
+                            let sse = format!(
+                                "data: {}\n\ndata: [DONE]\n\n",
+                                serde_json::json!({"choices":[{"delta":{"content":sql}}]})
+                            );
+                            ("200 OK", "text/event-stream", sse)
+                        };
                         let http = format!(
                             "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             resp.len(),
@@ -3100,7 +3110,9 @@ mod tests {
 
         // 第 1 轮 (seq=2) & 第 2 轮 (seq=4)：纪要表(5层)未到期，每次仅发 1 个填表请求（仅角色表）。
         for turn_idx in 1..=2 {
-            store.append_user(&chat.id, &format!("玩家{turn_idx}")).unwrap();
+            store
+                .append_user(&chat.id, &format!("玩家{turn_idx}"))
+                .unwrap();
             let msg = store
                 .commit_assistant(&chat.id, &format!("正文{turn_idx}"), None)
                 .unwrap();
@@ -3111,7 +3123,11 @@ mod tests {
             let mem = crate::features::load_memory(&store, &chat.id).unwrap();
             let all = store.all_messages(&chat.id).unwrap();
             assert_eq!(mem.tables.last().unwrap().filled, vec!["角色表"]);
-            assert_eq!(super::last_filled_floor(&mem, &all, &recap), 0, "未到期的纪要表不得提前记 last_filled");
+            assert_eq!(
+                super::last_filled_floor(&mem, &all, &recap),
+                0,
+                "未到期的纪要表不得提前记 last_filled"
+            );
             assert!(!mem.latest_tables().contains_key("chronicle"));
         }
         {
@@ -3133,7 +3149,11 @@ mod tests {
             .expect("第3轮应触发一次合并填表");
         {
             let reqs = requests.lock().unwrap();
-            assert_eq!(reqs.len(), 3, "只应发 1 次请求（总共第 3 次），不能另发总结请求");
+            assert_eq!(
+                reqs.len(),
+                3,
+                "只应发 1 次请求（总共第 3 次），不能另发总结请求"
+            );
             let prompt3 = &reqs[2];
             assert!(prompt3.contains("角色表"));
             assert!(prompt3.contains("纪要表"));
@@ -3164,8 +3184,16 @@ mod tests {
         let mem4 = crate::features::load_memory(&store, &chat.id).unwrap();
         let all4 = store.all_messages(&chat.id).unwrap();
         assert_eq!(mem4.tables.last().unwrap().filled, vec!["角色表"]);
-        assert_eq!(super::last_filled_floor(&mem4, &all4, &recap), msg3.seq, "未触发的纪要表 last_filled 保持在 msg3");
-        assert_eq!(mem4.latest_tables()["chronicle"][0]["内容"], "纪要第3轮", "后续非周期填表不能丢掉已有纪要");
+        assert_eq!(
+            super::last_filled_floor(&mem4, &all4, &recap),
+            msg3.seq,
+            "未触发的纪要表 last_filled 保持在 msg3"
+        );
+        assert_eq!(
+            mem4.latest_tables()["chronicle"][0]["内容"],
+            "纪要第3轮",
+            "后续非周期填表不能丢掉已有纪要"
+        );
 
         // 覆盖测试：给该卡把「纪要表」覆写成每 2 层更新（frequencies["纪要表"]=2）；
         // 在第 5 轮 (seq=10) 前先重设 msg4 为第 4 轮刚填完后的状态，到第 5 轮 seq=10 时距 msg3(seq=6) 过 4 >= 2；
@@ -3181,7 +3209,11 @@ mod tests {
         assert!(!err.is_empty());
         let mem5_err = crate::features::load_memory(&store, &chat.id).unwrap();
         let all5 = store.all_messages(&chat.id).unwrap();
-        assert_eq!(super::last_filled_floor(&mem5_err, &all5, &recap), msg3.seq, "失败不得推进 last_filled");
+        assert_eq!(
+            super::last_filled_floor(&mem5_err, &all5, &recap),
+            msg3.seq,
+            "失败不得推进 last_filled"
+        );
         assert_eq!(mem5_err.latest_tables()["chronicle"].len(), 1);
 
         // 重试成功：覆盖 2 生效，同一请求写出第 2 条纪要；旧纪要与长期摘要都还在。
@@ -3189,7 +3221,10 @@ mod tests {
             .await
             .unwrap();
         let mem5_ok = crate::features::load_memory(&store, &chat.id).unwrap();
-        assert_eq!(mem5_ok.tables.last().unwrap().filled, vec!["角色表", "纪要表"]);
+        assert_eq!(
+            mem5_ok.tables.last().unwrap().filled,
+            vec!["角色表", "纪要表"]
+        );
         assert_eq!(super::last_filled_floor(&mem5_ok, &all5, &recap), msg5.seq);
         assert_eq!(mem5_ok.latest_tables()["chronicle"].len(), 2);
         assert_eq!(mem5_ok.summaries.len(), 1);
@@ -3410,7 +3445,17 @@ fi
             locked: String,
         }
 
-        fn isolated_dirs(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+        fn isolated_dirs(
+            root: &Path,
+        ) -> (
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+            PathBuf,
+        ) {
             (
                 root.join("home"),
                 root.join("config"),
@@ -3423,7 +3468,9 @@ fi
         }
 
         fn validate_isolated_root(root: &Path) {
-            let text = root.to_str().expect("isolated root path must be valid UTF-8");
+            let text = root
+                .to_str()
+                .expect("isolated root path must be valid UTF-8");
             assert!(
                 text.starts_with("/tmp/"),
                 "isolated root must reside under /tmp/: {text}"
@@ -3529,7 +3576,10 @@ fi
                     .unwrap_or_else(|err| panic!("invalid {key} pid: {err}"))
             };
             SessionMeta {
-                bus: map.get("bus").cloned().expect("missing bus in session meta"),
+                bus: map
+                    .get("bus")
+                    .cloned()
+                    .expect("missing bus in session meta"),
                 dbus_run_pid: parse_pid("dbus_run_pid"),
                 dbus_daemon_pid: parse_pid("dbus_daemon_pid"),
                 gkd_pid: parse_pid("gkd_pid"),
@@ -3596,7 +3646,10 @@ fi
             );
             let home = std::env::var("HOME").expect("HOME must be set");
             let xdg_data = std::env::var("XDG_DATA_HOME").expect("XDG_DATA_HOME must be set");
-            assert!(home.starts_with("/tmp/"), "HOME must be isolated under /tmp/");
+            assert!(
+                home.starts_with("/tmp/"),
+                "HOME must be isolated under /tmp/"
+            );
             assert!(
                 xdg_data.starts_with("/tmp/"),
                 "XDG_DATA_HOME must be isolated under /tmp/"
@@ -3688,8 +3741,7 @@ fi
 
             save_image_service_key(img_svc_id.clone(), img_key)
                 .expect("save_image_service_key failed");
-            save_tts_service_key(tts_svc_id.clone(), tts_key)
-                .expect("save_tts_service_key failed");
+            save_tts_service_key(tts_svc_id.clone(), tts_key).expect("save_tts_service_key failed");
 
             println!(
                 "[session_a] text_saved=true image_saved=true tts_saved=true text_profile_id={text_prof_id} text_service_id={text_svc_id} img_service_id={img_svc_id} tts_service_id={tts_svc_id}"
@@ -3707,9 +3759,8 @@ fi
             app.manage(test_state(store));
             let state = app.state::<super::super::AppState>();
 
-            let text_key_present =
-                profile_key_present(text_prof_id.clone(), state.clone())
-                    .expect("profile_key_present failed");
+            let text_key_present = profile_key_present(text_prof_id.clone(), state.clone())
+                .expect("profile_key_present failed");
             let missing_profile_present =
                 profile_key_present(format!("prodtcmd-missing-prof-{run_id}"), state.clone())
                     .expect("missing profile_key_present failed");
@@ -3737,10 +3788,16 @@ fi
             );
 
             assert!(text_key_present, "profile_key_present returned false");
-            assert!(!missing_profile_present, "missing profile unexpectedly present");
+            assert!(
+                !missing_profile_present,
+                "missing profile unexpectedly present"
+            );
             assert!(image_key_present, "media_key_present(image) returned false");
             assert!(tts_key_present, "media_key_present(tts) returned false");
-            assert!(!missing_media_present, "missing media service unexpectedly present");
+            assert!(
+                !missing_media_present,
+                "missing media service unexpectedly present"
+            );
             assert!(text_key_match, "text secret mismatch (redacted)");
             assert!(image_key_match, "image secret mismatch (redacted)");
             assert!(tts_key_match, "tts secret mismatch (redacted)");
@@ -3803,7 +3860,10 @@ fi
             assert_eq!(meta_b.locked, "false");
             assert_session_processes_exited("session_b", &meta_b);
 
-            assert_ne!(meta_a.bus, meta_b.bus, "D-Bus address must differ across sessions");
+            assert_ne!(
+                meta_a.bus, meta_b.bus,
+                "D-Bus address must differ across sessions"
+            );
             assert_ne!(
                 meta_a.dbus_run_pid, meta_b.dbus_run_pid,
                 "dbus-run-session PID must differ across sessions"

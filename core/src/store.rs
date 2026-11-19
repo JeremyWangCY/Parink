@@ -8,9 +8,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::backup::{
-    ExportSelection, GALLERY_DOC_KIND, SETTINGS_DOC_KINDS, TEXT_DOC_KINDS,
-};
+use crate::backup::{ExportSelection, GALLERY_DOC_KIND, SETTINGS_DOC_KINDS, TEXT_DOC_KINDS};
 
 use crate::card::parse_card;
 use crate::card_file::decode_card_bytes;
@@ -602,7 +600,10 @@ impl Store {
             }
         }
         for value in &documents {
-            let kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let kind = value
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let selected = (selection.settings && SETTINGS_DOC_KINDS.contains(&kind))
                 || (selection.texts && TEXT_DOC_KINDS.contains(&kind))
                 || (selection.illustrations && kind == GALLERY_DOC_KIND);
@@ -1403,12 +1404,27 @@ fn upsert_snapshot_document(tx: &Transaction<'_>, value: &Value) -> Result<()> {
              createdAt = excluded.createdAt,
              updatedAt = excluded.updatedAt",
         params![
-            value.get("kind").and_then(Value::as_str).unwrap_or_default(),
+            value
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
             value.get("id").and_then(Value::as_str).unwrap_or_default(),
-            value.get("name").and_then(Value::as_str).unwrap_or_default(),
-            value.get("data").and_then(Value::as_str).unwrap_or_default(),
-            value.get("createdAt").and_then(Value::as_i64).unwrap_or_else(now),
-            value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
+            value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value
+                .get("data")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value
+                .get("createdAt")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(now),
+            value
+                .get("updatedAt")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(now),
         ],
     )?;
     Ok(())
@@ -2039,7 +2055,10 @@ mod tests {
         store.set_setting("active_style", Some("雨夜霓虹")).unwrap();
 
         let reopened = Store::open(directory.path()).unwrap();
-        let raw = reopened.doc_get("style", "雨夜霓虹").unwrap().expect("style should persist");
+        let raw = reopened
+            .doc_get("style", "雨夜霓虹")
+            .unwrap()
+            .expect("style should persist");
         let preset = parse_image_preset("雨夜霓虹", &serde_json::from_str(&raw).unwrap());
         assert!(preset.positive.contains("neon rain"));
         assert_eq!(preset.negative, "lowres, text, watermark");
@@ -2056,10 +2075,7 @@ mod tests {
             Some("lowres, text, watermark")
         );
         assert_eq!(
-            reopened
-                .setting("illustration_prompt")
-                .unwrap()
-                .as_deref(),
+            reopened.setting("illustration_prompt").unwrap().as_deref(),
             Some(positive)
         );
     }

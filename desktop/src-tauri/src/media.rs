@@ -114,9 +114,10 @@ fn as_u32(value: Option<&Value>, key: &str) -> Option<u32> {
 }
 
 fn as_f64(value: Option<&Value>, key: &str) -> Option<f64> {
-    value
-        .and_then(|item| item.get(key))
-        .and_then(|raw| raw.as_f64().or_else(|| raw.as_u64().map(|number| number as f64)))
+    value.and_then(|item| item.get(key)).and_then(|raw| {
+        raw.as_f64()
+            .or_else(|| raw.as_u64().map(|number| number as f64))
+    })
 }
 
 fn image_secret(api: ImageApi, service_id: &str) -> Result<String, String> {
@@ -154,9 +155,7 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
         .and_then(|value| ImageApi::from_name(&value))
         .or_else(|| selected_service.as_ref().map(service_api))
         .unwrap_or(ImageApi::OpenAi);
-    let slot = slots
-        .as_ref()
-        .and_then(|value| value.get(api.as_str()));
+    let slot = slots.as_ref().and_then(|value| value.get(api.as_str()));
     let matching = list
         .iter()
         .find(|item| service_api(item) == api)
@@ -173,7 +172,11 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
             .as_str(),
     );
     let size = slot_or_service_text(slot, matching.as_ref(), "size")
-        .if_empty(setting(store, "illustration_size").unwrap_or_default().as_str())
+        .if_empty(
+            setting(store, "illustration_size")
+                .unwrap_or_default()
+                .as_str(),
+        )
         .if_empty(setting(store, "image_size").unwrap_or_default().as_str())
         .if_empty("1024x1024");
     let style = slot_or_service_text(slot, matching.as_ref(), "style")
@@ -185,8 +188,8 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
     let cfg = as_f64(slot, "cfg")
         .or_else(|| as_f64(matching.as_ref(), "cfg"))
         .unwrap_or(7.0);
-    let sampler = slot_or_service_text(slot, matching.as_ref(), "sampler")
-        .if_empty("euler_ancestral");
+    let sampler =
+        slot_or_service_text(slot, matching.as_ref(), "sampler").if_empty("euler_ancestral");
     let service_id = matching
         .as_ref()
         .map(|item| text_of(item, "id"))

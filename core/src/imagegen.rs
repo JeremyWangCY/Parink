@@ -141,8 +141,7 @@ pub fn image_api_of(endpoint: &str, model: &str, vendor: &str) -> ImageApi {
     {
         return ImageApi::Gemini;
     }
-    if endpoint.contains("comfy") || endpoint.contains(":8188") || model.ends_with(".safetensors")
-    {
+    if endpoint.contains("comfy") || endpoint.contains(":8188") || model.ends_with(".safetensors") {
         return ImageApi::ComfyUi;
     }
     if endpoint.contains(":7860")
@@ -431,7 +430,12 @@ fn parse_size(size: &str) -> (u64, u64) {
 
 /// NovelAI 的官方/镜像出图：请求体按 Kotlin `ImageFormats.novelAiBody` 的
 /// V4/V5 形状生成，回复可能是 JSON base64、PNG 或 zip 包里的 PNG。
-async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str, negative: &str) -> Result<Vec<u8>> {
+async fn generate_nai(
+    config: &ImageConfig,
+    prompt: &str,
+    size: &str,
+    negative: &str,
+) -> Result<Vec<u8>> {
     if config.api_key.trim().is_empty() {
         return Err(CoreError::Invalid("先填写 NovelAI API Key".into()));
     }
@@ -490,7 +494,14 @@ async fn generate_nai(config: &ImageConfig, prompt: &str, size: &str, negative: 
 
 const DEFAULT_NAI_NEGATIVE: &str = "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, bad face, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli";
 
-fn nai_body(config: &ImageConfig, prompt: &str, width: u64, height: u64, seed: i64, negative: &str) -> Value {
+fn nai_body(
+    config: &ImageConfig,
+    prompt: &str,
+    width: u64,
+    height: u64,
+    seed: i64,
+    negative: &str,
+) -> Value {
     let model = config.model.trim();
     let v5 = model.contains("diffusion-5");
     let v4 = model.contains("diffusion-4") || v5;
@@ -998,10 +1009,7 @@ fn comfy_base(endpoint: &str) -> String {
     endpoint.trim().trim_end_matches('/').to_owned()
 }
 
-async fn comfy_send(
-    request: reqwest::RequestBuilder,
-    api_key: &str,
-) -> Result<reqwest::Response> {
+async fn comfy_send(request: reqwest::RequestBuilder, api_key: &str) -> Result<reqwest::Response> {
     let request = if api_key.trim().is_empty() {
         request
     } else {
@@ -1066,11 +1074,8 @@ async fn generate_comfy(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let history = comfy_send(
-            client.get(format!("{base}/history/{id}")),
-            &config.api_key,
-        )
-        .await?;
+        let history =
+            comfy_send(client.get(format!("{base}/history/{id}")), &config.api_key).await?;
         if !history.status().is_success() {
             continue;
         }
@@ -1090,7 +1095,13 @@ async fn generate_comfy(
         let image = comfy_send(client.get(url), &config.api_key).await?;
         let status = image.status();
         if !status.is_success() {
-            let detail: String = image.text().await.unwrap_or_default().chars().take(600).collect();
+            let detail: String = image
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(600)
+                .collect();
             return Err(CoreError::Invalid(format!(
                 "ComfyUI 返回 {status}：{detail}"
             )));
@@ -1166,14 +1177,18 @@ async fn generate_gemini(config: &ImageConfig, prompt: &str) -> Result<Vec<u8>> 
     let encoded = gemini_image(&value).ok_or_else(|| {
         CoreError::Invalid(format!(
             "Gemini 没有返回图片：{}",
-            text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect::<String>()
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect::<String>()
         ))
     })?;
     BASE64
         .decode(encoded)
         .map_err(|error| CoreError::Invalid(format!("图片 base64 无效：{error}")))
 }
-
 
 fn normalize_endpoint(endpoint: &str) -> String {
     let trimmed = endpoint.trim().trim_end_matches('/');
@@ -1309,11 +1324,46 @@ mod tests {
     #[test]
     fn image_api_defaults_match_kotlin_enum() {
         let expected = [
-            (ImageApi::OpenAi, "openai", "OpenAI 兼容", "https://api.openai.com/v1", "gpt-image-1", true),
-            (ImageApi::SdWebUi, "sd_webui", "SD WebUI", "http://127.0.0.1:7860", "sd_xl_base_1.0", false),
-            (ImageApi::ComfyUi, "comfyui", "ComfyUI", "http://127.0.0.1:8188", "sd_xl_base_1.0.safetensors", false),
-            (ImageApi::NovelAi, "novelai", "NovelAI", "https://image.novelai.net", "nai-diffusion-4-5-full", true),
-            (ImageApi::Gemini, "gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash-image", true),
+            (
+                ImageApi::OpenAi,
+                "openai",
+                "OpenAI 兼容",
+                "https://api.openai.com/v1",
+                "gpt-image-1",
+                true,
+            ),
+            (
+                ImageApi::SdWebUi,
+                "sd_webui",
+                "SD WebUI",
+                "http://127.0.0.1:7860",
+                "sd_xl_base_1.0",
+                false,
+            ),
+            (
+                ImageApi::ComfyUi,
+                "comfyui",
+                "ComfyUI",
+                "http://127.0.0.1:8188",
+                "sd_xl_base_1.0.safetensors",
+                false,
+            ),
+            (
+                ImageApi::NovelAi,
+                "novelai",
+                "NovelAI",
+                "https://image.novelai.net",
+                "nai-diffusion-4-5-full",
+                true,
+            ),
+            (
+                ImageApi::Gemini,
+                "gemini",
+                "Gemini",
+                "https://generativelanguage.googleapis.com/v1beta",
+                "gemini-2.5-flash-image",
+                true,
+            ),
         ];
         for (api, id, label, url, model, needs_key) in expected {
             assert_eq!(api.as_str(), id);
@@ -1357,12 +1407,24 @@ mod tests {
 
     #[test]
     fn apply_comfy_workflow_uses_sampling_only_on_default_graph() {
-        let default_graph = apply_comfy_workflow("", "a", "b", 1024, 1024, 1, "m.safetensors", Some((30, 6.0, "euler"))).unwrap();
+        let default_graph = apply_comfy_workflow(
+            "",
+            "a",
+            "b",
+            1024,
+            1024,
+            1,
+            "m.safetensors",
+            Some((30, 6.0, "euler")),
+        )
+        .unwrap();
         assert_eq!(default_graph["3"]["inputs"]["steps"], 30);
         assert_eq!(default_graph["3"]["inputs"]["cfg"], 6.0);
         assert_eq!(default_graph["3"]["inputs"]["sampler_name"], "euler");
         let custom = r#"{"1":{"class_type":"SaveImage","inputs":{"text":"%prompt%","steps":28}}}"#;
-        let custom_graph = apply_comfy_workflow(custom, "hello", "", 8, 8, 1, "m", Some((40, 9.0, "ddim"))).unwrap();
+        let custom_graph =
+            apply_comfy_workflow(custom, "hello", "", 8, 8, 1, "m", Some((40, 9.0, "ddim")))
+                .unwrap();
         assert_eq!(custom_graph["1"]["inputs"]["text"], "hello");
         assert_eq!(custom_graph["1"]["inputs"]["steps"], 28);
     }
@@ -1637,7 +1699,6 @@ mod tests {
 
     #[test]
     fn strip_tag_weights_removes_markers_and_collapses_commas() {
-
         assert_eq!(
             strip_tag_weights("(masterpiece:1.2), best quality, [1girl], solo"),
             "masterpiece best quality 1girl solo"

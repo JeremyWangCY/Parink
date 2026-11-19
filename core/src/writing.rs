@@ -315,7 +315,10 @@ mod tests {
         let shot = items.iter().find(|item| item.name == "挑镜头").unwrap();
         assert_eq!(shot.stage, "image");
         assert_eq!(shot.family, "");
-        let nai = items.iter().find(|item| item.name == "NAI V5 提示词").unwrap();
+        let nai = items
+            .iter()
+            .find(|item| item.name == "NAI V5 提示词")
+            .unwrap();
         assert_eq!(nai.stage, "image");
         assert_eq!(nai.family, "novelai");
     }

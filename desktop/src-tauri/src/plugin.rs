@@ -1527,10 +1527,8 @@ gorp.on('prompt', () => 'ok')
 
     #[test]
     fn web_search_enabled_persists_across_store_reopen() {
-        let dir = std::env::temp_dir().join(format!(
-            "gorp-plugin-webpersist-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("gorp-plugin-webpersist-{}", uuid::Uuid::new_v4()));
         {
             let store = gorp_core::Store::open(dir.clone()).expect("临时 Store 打开失败");
             seed_builtin_plugin(&store).expect("播种失败");

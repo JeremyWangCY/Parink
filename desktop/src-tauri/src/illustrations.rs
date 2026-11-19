@@ -171,7 +171,9 @@ fn resolve_style_prompts(
         if let Ok(docs) = store.doc_list(crate::features::STYLE_KIND) {
             let wanted = setting_text(store, "active_style");
             if !wanted.is_empty() {
-                if let Some(doc) = docs.iter().find(|item| item.name == wanted || item.id == wanted)
+                if let Some(doc) = docs
+                    .iter()
+                    .find(|item| item.name == wanted || item.id == wanted)
                 {
                     if let Ok(Some(raw)) = store.doc_get(crate::features::STYLE_KIND, &doc.id) {
                         if let Ok(value) = serde_json::from_str(&raw) {
@@ -736,9 +738,7 @@ pub(crate) fn apply_planned_shot(
     prepared: &PreparedIllustration,
     shots: &[PlannedShot],
 ) -> Result<AppliedIllustration, String> {
-    let primary = shots
-        .first()
-        .ok_or_else(|| "插图分镜结果为空".to_owned())?;
+    let primary = shots.first().ok_or_else(|| "插图分镜结果为空".to_owned())?;
     let image_shot = imagegen::Shot {
         title: primary.title.clone(),
         scene: primary.scene.clone(),
@@ -824,7 +824,10 @@ async fn call_storyboard_planner(
         .map_err(|error| format!("插图分镜模型调用失败：{error}"))
 }
 
-fn resolve_illustration_size(store: &gorp_core::Store, media: &crate::media::MediaConfig) -> String {
+fn resolve_illustration_size(
+    store: &gorp_core::Store,
+    media: &crate::media::MediaConfig,
+) -> String {
     if !media.size.is_empty() {
         return media.size.clone();
     }
@@ -1003,12 +1006,7 @@ mod tests {
             .set_setting(
                 "writing_skills_enabled",
                 Some(
-                    &serde_json::to_string(&vec![
-                        "文风·克制",
-                        "挑镜头",
-                        "NAI V5 提示词",
-                    ])
-                    .unwrap(),
+                    &serde_json::to_string(&vec!["文风·克制", "挑镜头", "NAI V5 提示词"]).unwrap(),
                 ),
             )
             .unwrap();
@@ -1052,7 +1050,10 @@ mod tests {
             &media,
             imagegen::ImageApi::NovelAi,
         );
-        let nai_pack = nai.stage_pack.as_deref().expect("NovelAI 应组装 stage_pack");
+        let nai_pack = nai
+            .stage_pack
+            .as_deref()
+            .expect("NovelAI 应组装 stage_pack");
         assert!(nai_pack.contains("挑镜头"));
         assert!(nai_pack.contains("NAI V5 提示词"));
         assert!(!nai_pack.contains("分镜世界书"));
@@ -1136,12 +1137,7 @@ mod tests {
             .set_setting(
                 "writing_skills_enabled",
                 Some(
-                    &serde_json::to_string(&vec![
-                        "文风·克制",
-                        "挑镜头",
-                        "NAI V5 提示词",
-                    ])
-                    .unwrap(),
+                    &serde_json::to_string(&vec!["文风·克制", "挑镜头", "NAI V5 提示词"]).unwrap(),
                 ),
             )
             .unwrap();
@@ -1174,12 +1170,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn illustrate_message_with_consumes_stage_pack_and_applies_plan_without_leaking_director(
-    ) {
-        let (store, _summary, chat_id, message_id) = setup_sample_chat(
-            "orch",
-            "林澈收起黑伞，站在积水倒映霓虹的雨夜车站檐下。",
-        );
+    async fn illustrate_message_with_consumes_stage_pack_and_applies_plan_without_leaking_director()
+    {
+        let (store, _summary, chat_id, message_id) =
+            setup_sample_chat("orch", "林澈收起黑伞，站在积水倒映霓虹的雨夜车站檐下。");
         let media = crate::media::MediaConfig {
             model: "nai-diffusion-4-5-full".into(),
             ..Default::default()
@@ -1225,7 +1219,7 @@ mod tests {
   ]
 }
 ```"#
-                    .to_owned())
+                        .to_owned())
                 }
             },
             move |image_prompt, options| {
@@ -1238,10 +1232,7 @@ mod tests {
         .expect("编排生图应成功");
 
         // (a) 分镜规划调用被执行，且提示词包含 stage_pack（已启用插图 Skills），不含分镜世界书。
-        assert_eq!(
-            planner_called.load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
+        assert_eq!(planner_called.load(std::sync::atomic::Ordering::SeqCst), 1);
         let planner_prompt = captured_planner_prompt
             .lock()
             .unwrap()
@@ -1322,10 +1313,7 @@ mod tests {
         .await
         .expect("已有出图块时应直接出图");
 
-        assert_eq!(
-            planner_called.load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(planner_called.load(std::sync::atomic::Ordering::SeqCst), 0);
         let image_prompt = captured_image_prompt.lock().unwrap().clone().unwrap();
         assert!(image_prompt.contains("rain station platform, neon lights"));
         assert!(!image_prompt.contains("每轮必出图"));
@@ -1363,10 +1351,7 @@ mod tests {
         .await
         .expect("无 stage_pack 时应回退正文直出");
 
-        assert_eq!(
-            planner_called.load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
+        assert_eq!(planner_called.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(record.prompt.contains("林澈独自坐在无人的车站长椅上"));
     }
 
@@ -1421,9 +1406,15 @@ mod tests {
             style: String::new(),
             voice: String::new(),
         };
-        store.save_profile(&make_profile("prof-img", "ImageStage")).unwrap();
-        store.save_profile(&make_profile("prof-default", "DefaultModel")).unwrap();
-        store.save_profile(&make_profile("prof-fallback", "WriteFallback")).unwrap();
+        store
+            .save_profile(&make_profile("prof-img", "ImageStage"))
+            .unwrap();
+        store
+            .save_profile(&make_profile("prof-default", "DefaultModel"))
+            .unwrap();
+        store
+            .save_profile(&make_profile("prof-fallback", "WriteFallback"))
+            .unwrap();
 
         let summary = store
             .import_card(json!({

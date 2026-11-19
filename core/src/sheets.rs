@@ -452,10 +452,7 @@ pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
             Vec::new()
         };
         sheets.push((
-            sheet
-                .get("orderNo")
-                .and_then(json_i64)
-                .unwrap_or(i64::MAX),
+            sheet.get("orderNo").and_then(json_i64).unwrap_or(i64::MAX),
             Sheet {
                 name: sheet
                     .get("name")

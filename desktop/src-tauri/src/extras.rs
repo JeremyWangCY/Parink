@@ -258,8 +258,9 @@ fn fill_prompt(
             "\n\n【本次重填要求】\n{}\n只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。",
             text.trim()
         ),
-        Some(_) => "\n\n【本次重填】只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。"
-            .to_owned(),
+        Some(_) => {
+            "\n\n【本次重填】只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。".to_owned()
+        }
         None => String::new(),
     };
     format!(
@@ -747,15 +748,7 @@ pub(crate) async fn update_tables_with_config(
     let memory = features::load_memory(store, chat_id)?;
     let data = memory.latest_tables();
     let (sql, applied, usage) = fill_sheet_sql_with_config(
-        store,
-        card_id,
-        config,
-        sheets,
-        &data,
-        target,
-        &messages,
-        settings,
-        None,
+        store, card_id, config, sheets, &data, target, &messages, settings, None,
     )
     .await?;
     if !applied.failures.is_empty() {
@@ -937,7 +930,14 @@ pub async fn refill_sheet(
         guidance.as_deref(),
     )
     .await?;
-    commit_sheet_refill(&state.store, &chat_id, target.id, &target_sheet, &applied, sql)
+    commit_sheet_refill(
+        &state.store,
+        &chat_id,
+        target.id,
+        &target_sheet,
+        &applied,
+        sql,
+    )
 }
 
 #[tauri::command]
@@ -2010,11 +2010,14 @@ mod refill_tests {
         assert!(applied.failures.is_empty(), "{:?}", applied.failures);
         assert_eq!(applied.changed, 1);
 
-        let result = commit_sheet_refill(&store, &chat_id, second, &actors, &applied, sql.into())
-            .unwrap();
+        let result =
+            commit_sheet_refill(&store, &chat_id, second, &actors, &applied, sql.into()).unwrap();
         assert_eq!(result.before[0]["内容"], "填错角色");
         assert_eq!(result.after[0]["内容"], "重填角色");
-        assert_eq!(result.data["items"], table_data("重填角色", "新物品")["items"]);
+        assert_eq!(
+            result.data["items"],
+            table_data("重填角色", "新物品")["items"]
+        );
 
         drop(store);
         let reopened = Store::open(directory.path()).unwrap();
@@ -2096,7 +2099,7 @@ mod ejs_aux_tests {
 #[cfg(test)]
 mod budget_loop_tests {
     use super::*;
-    use crate::agent::{self, AgentTool, ToolKind, ToolDispatcher};
+    use crate::agent::{self, AgentTool, ToolDispatcher, ToolKind};
     use crate::webtools::WebSearchRuntime;
     use gorp_core::model::{ModelConfig, ToolSpec};
     use gorp_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS, LOCAL_SPENT};
