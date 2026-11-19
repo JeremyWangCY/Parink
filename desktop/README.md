@@ -48,6 +48,14 @@ cd desktop
 npm run tauri build
 ```
 
+### Linux 隔离密钥环（opt-in）回归
+
+模型设置（文本 `save_profile` / 生图 `save_image_service_key` / 语音 `save_tts_service_key`）的跨 D-Bus 会话持久化回归默认标记为 `#[ignore]`，以便默认 `cargo test -p gorp-desktop --features tauri/custom-protocol` 不依赖宿主系统凭据服务。需要验证跨会话持久性时，可在无图形界面环境中执行隔离脚本（全部状态放在 `/tmp/`，不触碰真实用户密钥环，不写入明文密钥）：
+
+```bash
+bash desktop/scripts/verify-model-settings-keyring.sh
+```
+
 NSIS 安装包输出到仓库根目录 `target/release/bundle/nsis/`。
 
 截至 2026-11-16 的本机结果：Rust 核心 33 项测试全部通过，`cargo check -p gorp-desktop --all-targets` 通过，前端 TypeScript + Vite 生产构建通过，NSIS 安装包由当前源码重新生成。真实 API Key 生成、真实角色卡 GUI 走查和真实 Windows ↔ Android 备份互换尚未做 GUI 验收，不能写成已验证。
