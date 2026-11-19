@@ -112,10 +112,23 @@ export interface ChatMemory {
   script: { at: number; offset: number }[];
 }
 export interface DocumentSummary { kind: string; id: string; name: string; updatedAt: number }
+export interface WorldBookPreviewEntry {
+  index: number;
+  uid?: number | null;
+  comment: string;
+  keys: string[];
+  enabled: boolean;
+  constant: boolean;
+  activated: boolean;
+}
+
 export interface PromptPreview {
   messages: { role: string; content: string }[];
   tokens: number;
   activatedWorldBook: string[];
+  userChars?: number;
+  assistantChars?: number;
+  worldBookEntries?: WorldBookPreviewEntry[];
 }
 
 export interface DiceCheck {
@@ -281,14 +294,34 @@ export interface UsageRecord {
   at: number; chatId: string; stage: string; model: string;
   inputTokens: number; cachedTokens: number; outputTokens: number;
   millis: number; firstTokenMillis: number; toolCalls: number;
+  costUsd?: number | null;
 }
 
 export interface UsageTotals {
   inputTokens: number; cachedTokens: number; outputTokens: number;
   calls: number; millis: number; toolCalls: number;
+  firstTokenMillis?: number;
+  cacheHitPct?: number;
+  estimatedCostUsd?: number;
 }
 
-export interface UsageSummary { rounds: UsageRecord[]; totals: UsageTotals }
+export interface UsageStageTotals {
+  stage: string;
+  calls: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  millis: number;
+  firstTokenMillis: number;
+  toolCalls: number;
+  costUsd: number;
+}
+
+export interface UsageSummary {
+  rounds: UsageRecord[];
+  totals: UsageTotals;
+  byStage?: UsageStageTotals[];
+}
 
 export interface GalleryGroup {
   chatId: string; chatTitle: string; cardName: string; illustrations: Illustration[];
@@ -356,4 +389,26 @@ export interface FrameRuntime {
 export interface FrameContext {
   data: Record<string, unknown>;
   scripts: ScriptLayerScript[];
+}
+
+export type PanelNode =
+  | { type: 'text'; text: string; style: string }
+  | { type: 'button'; id: string; label: string }
+  | { type: 'input'; id: string; label: string; value: string; lines: number }
+  | { type: 'toggle'; id: string; label: string; value: boolean }
+  | { type: 'select'; id: string; label: string; options: string[]; value: string }
+  | { type: 'row'; children: PanelNode[] }
+  | { type: 'column'; children: PanelNode[] }
+  | { type: 'divider' };
+
+export interface PluginSourcePreview {
+  source: string;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  permissions: string[];
+  hooks: string[];
+  hosts: string[];
+  tools: string[];
 }

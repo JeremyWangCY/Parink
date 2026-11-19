@@ -6,10 +6,11 @@ import {
   ScrollText, Settings2, Sparkles, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { api } from '../lib/api';
+import { formatCostUsd, stageColor, stageLabel as usageStageLabel, summarizeUsage } from '../lib/usage';
 import { APP_VERSION } from '../lib/version';
 import { watchTheme } from '../lib/theme';
 import type {
-  DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, Preset, PresetListEntry, Sheet,
+  DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, PluginSourcePreview, Preset, PresetListEntry, Sheet,
   SheetExport, SheetListEntry, Sampling, StoryScriptSummary, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
@@ -352,6 +353,24 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
   const mediaServices = modelKind === 'image' ? imageServices : ttsServices;
   const setMediaServices = modelKind === 'image' ? setImageServices : setTtsServices;
   const updateMedia = (id: string, patch: Partial<MediaService>) => setMediaServices((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
+  const [testingMediaId, setTestingMediaId] = useState<string | null>(null);
+  const [mediaTestNotice, setMediaTestNotice] = useState('');
+  const testMedia = async (kind: 'image' | 'tts', service: MediaService) => {
+    setTestingMediaId(service.id);
+    setMediaTestNotice(`正在测试「${service.name || kind}」…`);
+    try {
+      await saveSetting(kind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(kind === 'image' ? imageServices : ttsServices));
+      const msg = await api.testMediaService(kind, service.id);
+      setMediaTestNotice(msg);
+      notify(msg);
+    } catch (reason) {
+      const err = `测试失败：${String(reason)}`;
+      setMediaTestNotice(err);
+      notify(err);
+    } finally {
+      setTestingMediaId(null);
+    }
+  };
   const serviceGroups = profiles.reduce<{ id: string; name: string; models: ModelProfile[] }[]>((groups, item) => {    const id = item.serviceId || item.id;
     let group = groups.find((entry) => entry.id === id);
     if (!group) { group = { id, name: item.serviceName || item.name, models: [] }; groups.push(group); }
@@ -427,7 +446,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="nai-diffusion-4-5-full" spellCheck={false} /></label></div>
           <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="图片尺寸" onChange={(size) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size } : item))} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label></div>
           <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label></div>
-          <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><span className="muted">可在插图页选择该服务。</span></div>
+          <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia('image', service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button><span className="muted">可在插图页选择该服务。</span></div>
         </div>)}
         <div className="key-import-row"><button className="secondary" onClick={() => setImageServices((items) => [...items, newMedia('image')])}><Plus size={15} />添加生图服务</button><button className="primary" onClick={async () => { await saveSetting('image_services', JSON.stringify(imageServices)); notify('生图服务列表已保存'); }}><Save size={15} />保存服务列表</button></div>
         {ttsServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
@@ -439,8 +458,9 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
             { value: 'minimax', label: 'MiniMax' },
           ]} /></label></div>
           <div className="form-grid two"><label>音色<input value={service.voice ?? ''} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, voice: event.target.value } : item))} placeholder="alloy / Kore / female-shaonv" /></label><span className="muted">用于角色回复朗读，独立保存凭据。</span></div>
-          <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button></div>
+          <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label><div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia('tts', service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button></div></div>
         </div>)}
+        {mediaTestNotice && <p className="test-banner">{mediaTestNotice}</p>}
         <div className="key-import-row"><button className="secondary" onClick={() => setTtsServices((items) => [...items, newMedia('tts')])}><Plus size={15} />添加语音服务</button><button className="primary" onClick={async () => { await saveSetting('tts_services', JSON.stringify(ttsServices)); notify('语音服务列表已保存'); }}><Save size={15} />保存语音服务列表</button></div>
       </div>
       <div className="key-import">
@@ -480,7 +500,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
         <label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? 'https://image.novelai.net' : 'https://api.openai.com/v1'} spellCheck={false} /></label>
         {modelKind === 'image' && <div className="form-grid two"><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="生图尺寸" onChange={(size) => updateMedia(service.id, { size })} options={['832x1216', '1216x832', '1024x1024'].map((item) => ({ value: item, label: item }))} /></label><label>风格<input value={service.style ?? ''} onChange={(event) => updateMedia(service.id, { style: event.target.value })} placeholder="可留空" /></label></div>}
         {modelKind === 'tts' && <label>音色<input value={service.voice ?? ''} onChange={(event) => updateMedia(service.id, { voice: event.target.value })} placeholder="alloy / Kore" /></label>}
-        <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} autoComplete="off" /></label><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => {
+        <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} autoComplete="off" /></label><div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => {
           try {
             await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices));
             if (modelKind === 'image') await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim());
@@ -489,9 +509,10 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
             void refreshMediaKey(modelKind, service.id);
             notify('服务与 Key 已保存');
           } catch (reason) { notify(`保存失败：${String(reason)}`); }
-        }}><KeyRound size={15} />保存 Key</button></div>
+        }}><KeyRound size={15} />保存 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia(modelKind, service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button></div></div>
       </div>)}
       </div>
+      {mediaTestNotice && <p className="test-banner">{mediaTestNotice}</p>}
       <div className="key-import-row"><button className="secondary" onClick={() => setMediaServices((items) => [...items, newMedia(modelKind)])}><Plus size={15} />添加{modelKind === 'image' ? '生图' : '语音'}服务</button><button className="primary" onClick={async () => { await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices)); notify('服务列表已保存'); }}><Save size={16} />保存服务列表</button></div>
     </div></div>}
   </section>;
@@ -1008,6 +1029,7 @@ function PluginsPanel({ settings, saveSetting, plugins, onSavePlugin, onDeletePl
   plugins: DocumentSummary[]; onSavePlugin: (name: string, data: unknown) => Promise<void>; onDeletePlugin: (name: string) => Promise<void>;
   onReload: () => Promise<void>; profileId: string; notify: (message: string) => void;
 }) {
+  const confirm = useConfirm();
   const [name, setName] = useState('');
   const [source, setSource] = useState(`/*@gorp {"id":"smoke-test","name":"冒烟测试","version":"1","description":"检查插件沙箱能否运行","permissions":["storage","prompt"],"hooks":["prompt"]} */
 gorp.on('prompt', function (turn) {
@@ -1016,6 +1038,8 @@ gorp.on('prompt', function (turn) {
   return '这是插件的提示词备注：保持角色语气。'
 })
 `);
+  const [importUrl, setImportUrl] = useState('');
+  const [importing, setImporting] = useState(false);
   const [result, setResult] = useState('');
   // enabled：true/false 来自后端文档；null = 列表摘要未回传 enabled 字段，状态未知，不写死 true。
   const [enabledMap, setEnabledMap] = useState<Record<string, boolean | null>>({});
@@ -1073,6 +1097,49 @@ gorp.on('prompt', function (turn) {
       setResult(JSON.stringify(out, null, 2));
     } catch (reason) { setResult(String(reason)); }
   };
+  const confirmInstallPreview = async (preview: PluginSourcePreview) => {
+    const existing = plugins.some((item) => item.id === preview.id);
+    const permText = preview.permissions.length ? preview.permissions.join('、') : '无特殊权限';
+    const hostText = preview.hosts.length ? `\n可访问域名：${preview.hosts.join('、')}` : '';
+    const toolText = preview.tools.length ? `\n提供工具：${preview.tools.join('、')}` : '';
+    const ok = await confirm({
+      title: `${existing ? '更新' : '安装'}插件「${preview.name}」v${preview.version}`,
+      message: `${preview.description || '无描述'}\n\n声明权限：${permText}${hostText}${toolText}`,
+      confirmLabel: existing ? '确认更新' : '确认安装',
+    });
+    if (!ok) return;
+    setName(preview.id);
+    setSource(preview.source);
+    await onSavePlugin(preview.id, { source: preview.source, enabled: true });
+    setResult(`已安装插件「${preview.name}」`);
+  };
+  const importPluginFromFile = async () => {
+    if (typeof api.inspectPluginFile !== 'function') return;
+    const picked = await pickFile({ multiple: false, filters: [{ name: 'GoRP 插件脚本', extensions: ['js'] }] });
+    if (typeof picked !== 'string') return;
+    setImporting(true);
+    try {
+      const preview = await api.inspectPluginFile(picked);
+      await confirmInstallPreview(preview);
+    } catch (reason) {
+      setResult(`导入失败：${String(reason)}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+  const importPluginFromUrl = async () => {
+    if (typeof api.inspectPluginUrl !== 'function' || !importUrl.trim()) return;
+    setImporting(true);
+    try {
+      const preview = await api.inspectPluginUrl(importUrl.trim());
+      await confirmInstallPreview(preview);
+      setImportUrl('');
+    } catch (reason) {
+      setResult(`下载导入失败：${String(reason)}`);
+    } finally {
+      setImporting(false);
+    }
+  };
   return <section className="settings-section two-column plugins-section">
     <div className="settings-form">
       <h3>内置插件</h3>
@@ -1104,6 +1171,13 @@ gorp.on('prompt', function (turn) {
           {item.id === WEB_SEARCH_PLUGIN_ID && <WebSearchPluginConfig enabled={state} notify={notify} />}
         </Fragment>;
       })}</div>
+      <div className="plugin-import-box">
+        <div className="button-row">
+          <button type="button" className="secondary" disabled={importing} onClick={() => void importPluginFromFile()}>从本地 .js 导入</button>
+          <input value={importUrl} onChange={(event) => setImportUrl(event.target.value)} placeholder="https://…/plugin.js" spellCheck={false} />
+          <button type="button" className="secondary" disabled={importing || !importUrl.trim()} onClick={() => void importPluginFromUrl()}>{importing ? '下载中…' : '从网址安装'}</button>
+        </div>
+      </div>
       <label>插件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="默认取清单 id" /></label>
       <label>插件源码<textarea className="code-input" rows={7} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false} /></label>
       <p className="muted">清单：{manifest.name || '未识别'} · id={manifest.id || '缺失'} · 权限={manifest.permissions?.join('、') || '无'} · 钩子={manifest.hooks?.join('、') || '无'}</p>
@@ -1223,6 +1297,7 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
         { value: 'system', label: '跟随系统' },
       ]} /></label>
       <div className="form-grid two"><label>正文字号<input type="number" min="12" max="24" value={settings.reading_font_size ?? '16'} onChange={(event) => void saveSetting('reading_font_size', event.target.value)} /></label><label>行高<input type="number" min="1.2" max="2.4" step="0.1" value={settings.reading_line_height ?? '1.75'} onChange={(event) => void saveSetting('reading_line_height', event.target.value)} /></label></div>
+      <label className="switch-row"><span><strong>宋体 / 衬线字体</strong><small>长篇连续阅读比无衬线更省眼</small></span><Switch label="宋体 / 衬线字体" checked={settings.reading_serif === 'true'} onChange={(checked) => void saveSetting('reading_serif', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
     </div>
@@ -1425,23 +1500,53 @@ function UsagePanel({ notify }: { notify: (message: string) => void }) {
   }, [notify]);
   useEffect(() => { void load(); }, [load]);
   const totals = summary?.totals;
+  const stats = summary ? summarizeUsage(summary) : null;
+  const formattedCost = stats ? formatCostUsd(stats.estimatedCostUsd) : '';
   return <section className="settings-section">
     <div className="toolbar-row"><button onClick={() => void load()}>{loading ? <RefreshCw size={15} className="spin" /> : <RefreshCw size={15} />}刷新</button></div>
-    {!summary || summary.rounds.length === 0 ? <div className="empty-state"><Activity size={34} /><h3>暂无用量记录</h3><p>暂无模型调用记录</p></div> : <>
+    {!summary || summary.rounds.length === 0 || !stats ? <div className="empty-state"><Activity size={34} /><h3>暂无用量记录</h3><p>暂无模型调用记录</p></div> : <>
       <dl className="run-details">
         <div><dt>调用次数</dt><dd>{totals?.calls ?? 0}</dd></div>
         <div><dt>输入 tokens</dt><dd>{totals?.inputTokens ?? 0}</dd></div>
-        <div><dt>缓存 tokens</dt><dd>{totals?.cachedTokens ?? 0}</dd></div>
+        <div><dt>缓存 tokens</dt><dd>{totals?.cachedTokens ?? 0}（命中 {stats.cacheHitPct}%）</dd></div>
         <div><dt>输出 tokens</dt><dd>{totals?.outputTokens ?? 0}</dd></div>
         <div><dt>工具调用次数</dt><dd>{totals?.toolCalls ?? 0}</dd></div>
+        <div><dt>平均首字</dt><dd>{stats.firstTokenMillis}ms</dd></div>
         <div><dt>总耗时</dt><dd>{((totals?.millis ?? 0) / 1000).toFixed(1)}s</dd></div>
+        <div><dt>估算费用</dt><dd>{formattedCost || '—'}</dd></div>
       </dl>
+      {stats.stages.length > 0 && (
+        <div className="usage-stages-panel">
+          <div className="usage-stage-bar" role="img" aria-label="阶段耗时占比条">
+            {stats.stages.map((st) => (
+              <span
+                key={st.stage}
+                style={{ width: `${Math.max(4, st.sharePct)}%`, background: stageColor(st.stage) }}
+                title={`${usageStageLabel(st.stage)} · ${(st.millis / 1000).toFixed(1)}s (${st.sharePct}%)`}
+              />
+            ))}
+          </div>
+          <div className="usage-stage-legend">
+            {stats.stages.map((st) => (
+              <span key={st.stage} className="usage-stage-pill">
+                <i style={{ background: stageColor(st.stage) }} />
+                {usageStageLabel(st.stage)} · {st.calls} 次 · {(st.millis / 1000).toFixed(1)}s ({st.sharePct}%)
+                {st.costUsd > 0 ? ` · ${formatCostUsd(st.costUsd)}` : ''}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="usage-rounds">
         {summary.rounds.slice(-12).reverse().map((record, index) => (
           <div className="usage-row" key={`${record.at}-${index}`}>
-            <span className="usage-stage">{stageLabels[record.stage] ?? record.stage}</span>
+            <span className="usage-stage">{usageStageLabel(record.stage) || stageLabels[record.stage] || record.stage}</span>
             <span className="usage-model">{record.model || '—'}</span>
-            <span className="usage-tokens">{record.inputTokens} → {record.outputTokens} · {record.millis}ms · 首字 {record.firstTokenMillis}ms{record.toolCalls ? ` · 工具 ${record.toolCalls}` : ''}</span>
+            <span className="usage-tokens">
+              {record.inputTokens} → {record.outputTokens} · {record.millis}ms · 首字 {record.firstTokenMillis}ms
+              {record.toolCalls ? ` · 工具 ${record.toolCalls}` : ''}
+              {record.costUsd ? ` · ${formatCostUsd(record.costUsd)}` : ''}
+            </span>
           </div>
         ))}
       </div>

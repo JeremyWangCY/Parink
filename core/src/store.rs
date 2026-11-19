@@ -1784,6 +1784,7 @@ fn map_usage_record(row: &Row<'_>) -> rusqlite::Result<UsageRecord> {
         millis: row.get::<_, i64>("millis")? as u64,
         first_token_millis: row.get::<_, i64>("firstTokenMillis")? as u64,
         tool_calls: row.get::<_, i64>("toolCalls")? as u64,
+        cost_usd: None,
     })
 }
 
@@ -2111,6 +2112,7 @@ mod tests {
                 millis: 1000,
                 first_token_millis: 200,
                 tool_calls: 1,
+                cost_usd: None,
             })
             .unwrap();
         store

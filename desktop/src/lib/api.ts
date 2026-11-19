@@ -4,7 +4,7 @@ import type {
   AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatScriptState, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
   ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
-  Message, ModelProfile, PlotThread, Preset, PresetListEntry, PromptPreview, ReviewRecord,
+  Message, ModelProfile, PanelNode, PlotThread, PluginSourcePreview, Preset, PresetListEntry, PromptPreview, ReviewRecord,
   Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
@@ -24,6 +24,7 @@ export const api = {
   saveTtsServiceKey: (serviceId: string, key: string) => invoke<void>('save_tts_service_key', { serviceId, key }),
   mediaKeyPresent: (kind: 'image' | 'tts', serviceId: string) => invoke<boolean>('media_key_present', { kind, serviceId }),
   speakText: (text: string) => invoke<{ audio: string; format: string }>('speak_text', { text }),
+  testMediaService: (kind: 'image' | 'tts', serviceId: string) => invoke<string>('test_media_service', { kind, serviceId }),
   importKeyFile: (path: string, password: string, profileId?: string) =>
     invoke<{ serviceCount: number; appliedText: boolean; keptExisting: boolean; message: string }>('import_key_file', { path, password, profileId }),
   exportApiBundle: (path: string, profileIds: string[], password?: string) =>
@@ -199,6 +200,13 @@ export const api = {
   deleteStoryScript: (name: string) => invoke<boolean>('delete_story_script', { name }),
   chatScriptState: (chatId: string) => invoke<ChatScriptState | null>('chat_script_state', { chatId }),
   seekChatScript: (chatId: string, offset: number) => invoke<ChatScriptState | null>('seek_chat_script', { chatId, offset }),
+
+  // ---- 插件面板与文件/URL 导入 ----
+  listUiPlugins: () => invoke<DocumentSummary[]>('list_ui_plugins'),
+  runPluginPanel: (id: string, chatId: string | null, action: string | null, values: Record<string, unknown>, profileId?: string) =>
+    invoke<PanelNode[]>('run_plugin_panel', { id, chatId, action, values, profileId: profileId || null }),
+  inspectPluginFile: (path: string) => invoke<PluginSourcePreview>('inspect_plugin_file', { path }),
+  inspectPluginUrl: (url: string) => invoke<PluginSourcePreview>('inspect_plugin_url', { url }),
 };
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {

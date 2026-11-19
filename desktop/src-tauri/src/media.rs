@@ -224,11 +224,19 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
     image_config_for(store, None)
 }
 
-/// 语音配置：与生图一样，服务在模型页登记，Key 只存一份。
-pub fn tts_config(store: &Store) -> Result<MediaConfig, String> {
+/// 语音配置：可指定服务 id，未指定则取默认语音服务，再退回旧版全局 tts_*。
+pub fn tts_config_for(
+    store: &Store,
+    preferred_service_id: Option<&str>,
+) -> Result<MediaConfig, String> {
     let list = services(store, "tts_services");
-    let selected = setting(store, "tts_service_id")
-        .and_then(|id| find_service(&list, &id).cloned())
+    let selected = preferred_service_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| find_service(&list, id).cloned())
+        .or_else(|| {
+            setting(store, "tts_service_id").and_then(|id| find_service(&list, &id).cloned())
+        })
         .or_else(|| list.first().cloned());
     if let Some(service) = selected {
         let id = text_of(&service, "id");
@@ -253,6 +261,11 @@ pub fn tts_config(store: &Store) -> Result<MediaConfig, String> {
         vendor: "openai".into(),
         ..MediaConfig::default()
     })
+}
+
+/// 语音配置：与生图一样，服务在模型页登记，Key 只存一份。
+pub fn tts_config(store: &Store) -> Result<MediaConfig, String> {
+    tts_config_for(store, None)
 }
 
 trait EmptyFallback {

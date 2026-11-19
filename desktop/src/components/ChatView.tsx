@@ -72,8 +72,8 @@ interface Props {
   onSelectIllustration: (messageId: number, id: string) => Promise<void>;
   pluginDraft: { id: number; text: string } | null;
   onPluginDraftConsumed: () => void;
-  reading: { fontSize: number; lineHeight: number };
-  onReadingChange: (next: { fontSize: number; lineHeight: number }) => void;
+  reading: { fontSize: number; lineHeight: number; serif?: boolean };
+  onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean }) => void;
   immersed: boolean;
   onToggleImmersed: () => void;
   galleryOpen: boolean;
@@ -184,9 +184,14 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onRedraw, onRe
   </div>;
 }
 
-function IllustrationDrawer({ open, chatId, records, onClose }: {
+function IllustrationDrawer({ open, chatId, records, onClose, onSelect, onReroll, onDelete, onJumpToMessage }: {
   open: boolean; chatId: string; records: Illustration[]; onClose: () => void;
+  onSelect: (messageId: number, id: string) => Promise<void>;
+  onReroll?: (messageId: number, id: string) => Promise<void>;
+  onDelete: (messageId: number, id: string) => Promise<void>;
+  onJumpToMessage: (messageId: number) => void;
 }) {
+  const confirm = useConfirm();
   const signature = records.map((record) => record.id).join('|');
   const ordered = [...records].sort((left, right) => left.createdAt - right.createdAt);
   const [active, setActive] = useState<string | null>(null);
@@ -202,10 +207,40 @@ function IllustrationDrawer({ open, chatId, records, onClose }: {
   if (!open) return null;
   const current = ordered.find((record) => record.id === active) ?? ordered[ordered.length - 1];
   const src = current ? images[current.id] : '';
+  const slotVersions = current
+    ? ordered.filter((record) => (current.slotId ? record.slotId === current.slotId : record.id === current.id))
+    : [];
+  const slotIndex = current ? slotVersions.findIndex((record) => record.id === current.id) : -1;
+  const removeCurrent = async () => {
+    if (!current) return;
+    const confirmed = await confirm({
+      title: '删除插图',
+      message: '删除这一版插图？删除后无法恢复。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    await onDelete(current.messageId ?? 0, current.id);
+  };
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <aside className="illustration-drawer" {...uia(UIA_IDS.chat.galleryDrawer, '插图库')}>
       <header><div><h2>本对话插图库</h2><p>{ordered.length} 张</p></div><button className="icon-button" title="关闭插图库" onClick={onClose}><X size={17} /></button></header>
       {current ? <div className="drawer-preview">{src ? <img src={src} alt={current.prompt.slice(0, 80)} /> : <span className="drawer-loading"><LoaderCircle size={18} className="spin" />正在读取插图</span>}</div> : <div className="drawer-empty"><Images size={28} /><strong>暂无插图</strong><span>可在楼层操作点击「配图」，或启用插图插件自动生成。</span></div>}
+      {current && slotVersions.length > 1 && (
+        <div className="drawer-version-bar">
+          <button type="button" className="icon-button" aria-label="上一版插图" disabled={slotIndex <= 0} onClick={() => setActive(slotVersions[slotIndex - 1].id)}><ChevronLeft size={14} /></button>
+          <span>第 {slotIndex + 1} / {slotVersions.length} 版{current.selected ? ' · 当前使用' : ' · 历史版本'}</span>
+          <button type="button" className="icon-button" aria-label="下一版插图" disabled={slotIndex < 0 || slotIndex >= slotVersions.length - 1} onClick={() => setActive(slotVersions[slotIndex + 1].id)}><ChevronRight size={14} /></button>
+        </div>
+      )}
+      {current && (
+        <div className="drawer-actions">
+          <button type="button" className="secondary" disabled={current.selected} onClick={() => void onSelect(current.messageId ?? 0, current.id)}><Check size={13} />{current.selected ? '当前版本' : '用这张'}</button>
+          {onReroll && <button type="button" className="secondary" onClick={() => void onReroll(current.messageId ?? 0, current.id)}><RotateCcw size={13} />重画</button>}
+          {current.messageId != null && <button type="button" className="secondary" onClick={() => { onClose(); onJumpToMessage(current.messageId!); }}>定位楼层</button>}
+          <button type="button" className="secondary danger" onClick={() => void removeCurrent()}><Trash2 size={13} />删除</button>
+        </div>
+      )}
       {current && <dl className="drawer-specs">
         <dt>楼层</dt><dd>{current.floor ?? current.messageId ?? '未记录'}</dd>
         <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
@@ -371,7 +406,11 @@ export function ChatView(props: Props) {
     } catch (reason) { setSpeechError(String(reason)); setSpeakingId(null); }
   };
   const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
-  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{ '--reading-font-size': `${props.reading.fontSize}px`, '--reading-line-height': String(props.reading.lineHeight) } as CSSProperties}>
+  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
+    '--reading-font-size': `${props.reading.fontSize}px`,
+    '--reading-line-height': String(props.reading.lineHeight),
+    '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : '"Segoe UI", "Microsoft YaHei UI", sans-serif',
+  } as CSSProperties}>
     {props.searchOpen && <div className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')}><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
       {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
     </div>}
@@ -534,6 +573,19 @@ export function ChatView(props: Props) {
         notify={props.notify}
       />
     )}
-    <IllustrationDrawer open={props.galleryOpen} chatId={props.chat.id} records={props.illustrations} onClose={props.onGalleryClose} />
+    <IllustrationDrawer
+      open={props.galleryOpen}
+      chatId={props.chat.id}
+      records={props.illustrations}
+      onClose={props.onGalleryClose}
+      onSelect={props.onSelectIllustration}
+      onReroll={props.onRerollIllustration}
+      onDelete={props.onDeleteIllustration}
+      onJumpToMessage={(messageId) => {
+        const match = props.messages.find((item) => item.id === messageId);
+        if (match) void jumpTo(match);
+        else document.getElementById(`message-${messageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }}
+    />
   </main>;
 }

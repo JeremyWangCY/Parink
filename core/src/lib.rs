@@ -36,7 +36,10 @@ pub mod writing;
 pub use cardsetup::{CardSettings, StageModels, StageSkills};
 pub use model::*;
 pub use store::Store;
-pub use usage::{Usage, UsageRecord, UsageSummary, UsageTotals};
+pub use usage::{
+    estimate_cost_usd, price_for_model, ModelPrice, StageTotals, Usage, UsageRecord, UsageSummary,
+    UsageTotals,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {

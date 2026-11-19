@@ -15,12 +15,13 @@ import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
 import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
+import { PluginSheet } from './components/PluginSheet';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
-import type { CardSummary, CharacterCard, ChatSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
+import type { CardSummary, CharacterCard, ChatSummary, DocumentSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
 
 export default function App() {
   return (
@@ -54,31 +55,43 @@ function AppContent() {
   const [workbenchId, setWorkbenchId] = useState<string | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
   const [diceOpen, setDiceOpen] = useState(false);
+  const [pluginSheetOpen, setPluginSheetOpen] = useState(false);
+  const [uiPlugins, setUiPlugins] = useState<DocumentSummary[]>([]);
   const [debugMessageId, setDebugMessageId] = useState<number | null>(null);
   const [reviewRecord, setReviewRecord] = useState<ReviewRecord | null>(null);
   const [illustrations, setIllustrations] = useState<Illustration[]>([]);
   const [memoryOptions, setMemoryOptions] = useState<string[]>([]);
   const [pluginDraft, setPluginDraft] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
-  const [reading, setReading] = useState({ fontSize: 16, lineHeight: 1.75 });
+  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
   const [immersed, setImmersed] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const changeReading = useCallback((next: { fontSize: number; lineHeight: number }) => {
+  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
     void api.settingSet('reading_line_height', String(next.lineHeight)).catch(() => undefined);
+    void api.settingSet('reading_serif', next.serif ? 'true' : 'false').catch(() => undefined);
   }, []);
   const applyReadingFromSettings = useCallback((settings: Record<string, string>) => {
     const size = Number(settings.reading_font_size ?? 16);
     const line = Number(settings.reading_line_height ?? 1.75);
-    setReading({ fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16, lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75 });
+    setReading({
+      fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16,
+      lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75,
+      serif: settings.reading_serif === 'true',
+    });
   }, []);
   const loadReading = useCallback(async () => {
     try {
       applyReadingFromSettings(await api.settingsBundle());
     } catch { /* 读取失败沿用默认阅读参数 */ }
   }, [applyReadingFromSettings]);
+  const refreshUiPlugins = useCallback(async () => {
+    if (typeof api.listUiPlugins !== 'function') return;
+    try { setUiPlugins(await api.listUiPlugins()); } catch { setUiPlugins([]); }
+  }, []);
+  useEffect(() => { void refreshUiPlugins(); }, [refreshUiPlugins]);
 
   const refreshChats = useCallback(async (cardId: string) => {
     const next = await api.listChats(cardId);
@@ -440,6 +453,7 @@ function AppContent() {
         onOpenSettings={() => setSettingsOpen(true)} galleryOpen={galleryOpen} onToggleGallery={() => setGalleryOpen((value) => !value)}
         searchOpen={searchOpen} onToggleSearch={() => setSearchOpen((value) => !value)}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)}
+        hasUiPlugins={uiPlugins.length > 0} onOpenPlugins={() => setPluginSheetOpen(true)}
         onFork={() => void fork()} onExport={exportChat} onExportNovel={exportNovel} />
       <div className="app-body">
       <Sidebar cards={cards} covers={covers} chats={chats} selectedCardId={selectedCard?.id ?? null} currentChatId={chat?.id ?? null}
@@ -460,7 +474,7 @@ function AppContent() {
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
         frameContext={frameContext}
-        scriptOverlayVisible={!settingsOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
+        scriptOverlayVisible={!settingsOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
         onFrameSend={(text, trigger) => {
           if (trigger) {
             if (!busy) void runGeneration(text);
@@ -482,10 +496,11 @@ function AppContent() {
         onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
         notify={setNotice}
       />
-      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
+      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
       </div>
     </div>
     <WindowGrips />
+    <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />
     <DicePanel
@@ -500,7 +515,7 @@ function AppContent() {
       }}
     />
     <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
-    <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); }} notify={setNotice} onProfilesChanged={() => {
+    <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onProfilesChanged={() => {
       void api.listProfiles().then((next) => { setProfiles(next); setProfileId((current) => next.some((item) => item.id === current) ? current : next[0]?.id ?? ''); }).catch((error) => setNotice(String(error)));
     }} onSavedProfile={(profile) => {
       setProfiles((current) => [profile, ...current.filter((item) => item.id !== profile.id)]); chooseProfile(profile.id);

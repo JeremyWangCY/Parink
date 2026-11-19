@@ -375,14 +375,10 @@ pub struct SpeechReply {
     pub format: String,
 }
 
-/// 朗读：只使用模型页登记的语音服务和它自己的 Key，不碰正文模型的 Key。
-#[tauri::command]
-pub async fn speak_text(text: String, state: State<'_, AppState>) -> Result<SpeechReply, String> {
-    let text = text.trim().to_owned();
-    if text.is_empty() {
-        return Err("朗读文本为空".into());
-    }
-    let config = crate::media::tts_config(&state.store)?;
+async fn synthesize_speech(
+    config: &crate::media::MediaConfig,
+    text: &str,
+) -> Result<SpeechReply, String> {
     if config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
         return Err("先在「设置 → 模型」登记语音服务和模型".into());
     }
@@ -528,6 +524,80 @@ pub async fn speak_text(text: String, state: State<'_, AppState>) -> Result<Spee
         audio: format!("data:audio/mp3;base64,{}", BASE64.encode(bytes)),
         format: "mp3".into(),
     })
+}
+
+/// 朗读：只使用模型页登记的语音服务和它自己的 Key，不碰正文模型的 Key。
+#[tauri::command]
+pub async fn speak_text(text: String, state: State<'_, AppState>) -> Result<SpeechReply, String> {
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Err("朗读文本为空".into());
+    }
+    let config = crate::media::tts_config(&state.store)?;
+    synthesize_speech(&config, &text).await
+}
+
+/// 测试媒体服务连通性（生图 / 语音），对齐 Kotlin `Probe.kt`。
+#[tauri::command]
+pub async fn test_media_service(
+    kind: String,
+    service_id: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "image" => {
+            let media = crate::media::image_config_for(&state.store, Some(&service_id))?;
+            if media.endpoint.trim().is_empty() || media.model.trim().is_empty() {
+                return Err("请先填写生图服务的地址与模型".into());
+            }
+            let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+                gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+            });
+            if api.needs_key() && media.api_key.trim().is_empty() {
+                return Err("该生图服务尚未保存 API Key".into());
+            }
+            let bytes = gorp_core::imagegen::generate_ex(
+                &gorp_core::imagegen::ImageConfig {
+                    endpoint: media.endpoint,
+                    model: media.model.clone(),
+                    api_key: media.api_key,
+                },
+                "minimalist blue dot on white background",
+                if media.size.is_empty() {
+                    "512x512"
+                } else {
+                    media.size.as_str()
+                },
+                &gorp_core::imagegen::ImageOptions {
+                    api: media.api,
+                    vendor: media.vendor,
+                    style: String::new(),
+                    workflow: media.workflow,
+                    steps: media.steps.min(12),
+                    cfg: media.cfg,
+                    sampler: media.sampler,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(stringify)?;
+            Ok(format!(
+                "生图连通成功（{} KB · {}）",
+                (bytes.len() / 1024).max(1),
+                media.model
+            ))
+        }
+        "tts" => {
+            let config = crate::media::tts_config_for(&state.store, Some(&service_id))?;
+            let reply = synthesize_speech(&config, "你好").await?;
+            Ok(format!(
+                "语音连通成功（{} · {} KB）",
+                reply.format,
+                (reply.audio.len() / 1024).max(1)
+            ))
+        }
+        other => Err(format!("不支持的媒体服务类型：{other}")),
+    }
 }
 
 fn pcm_to_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
@@ -1417,6 +1487,7 @@ fn record_stage_usage(
         millis,
         first_token_millis,
         tool_calls,
+        cost_usd: gorp_core::estimate_cost_usd(model, usage.input, usage.cached, usage.output),
     };
     let _ = store.record_usage(&record);
 }
@@ -3095,12 +3166,79 @@ pub async fn render_floors(
     Ok(rendered)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldBookPreviewEntry {
+    pub index: usize,
+    pub uid: Option<i64>,
+    pub comment: String,
+    pub keys: Vec<String>,
+    pub enabled: bool,
+    pub constant: bool,
+    pub activated: bool,
+}
+
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptPreview {
     pub messages: Vec<gorp_core::model::PromptMessage>,
     pub tokens: usize,
     pub activated_world_book: Vec<String>,
+    #[serde(default)]
+    pub user_chars: usize,
+    #[serde(default)]
+    pub assistant_chars: usize,
+    #[serde(default)]
+    pub world_book_entries: Vec<WorldBookPreviewEntry>,
+}
+
+/// 统计玩家与助手非空白字数，并比对世界书全量条目的激活/未激活/未启用状态。
+pub(crate) fn summarize_prompt_worldbook(
+    card: &CharacterCard,
+    history: &[Message],
+    activated: &[gorp_core::model::WorldEntry],
+) -> (usize, usize, Vec<WorldBookPreviewEntry>) {
+    let mut user_chars = 0usize;
+    let mut assistant_chars = 0usize;
+    for msg in history {
+        let count = msg.content.chars().filter(|c| !c.is_whitespace()).count();
+        if msg.role == "user" {
+            user_chars += count;
+        } else {
+            assistant_chars += count;
+        }
+    }
+    let entries = card
+        .book
+        .as_ref()
+        .map(|book| {
+            book.entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    let is_activated = entry.enabled
+                        && activated.iter().any(|hit| {
+                            (entry.id.is_some() && hit.id == entry.id)
+                                || (hit.comment == entry.comment && hit.content == entry.content)
+                        });
+                    WorldBookPreviewEntry {
+                        index,
+                        uid: entry.id,
+                        comment: if entry.comment.trim().is_empty() {
+                            entry.content.chars().take(24).collect()
+                        } else {
+                            entry.comment.clone()
+                        },
+                        keys: entry.keys.clone(),
+                        enabled: entry.enabled,
+                        constant: entry.constant,
+                        activated: is_activated,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (user_chars, assistant_chars, entries)
 }
 
 pub(crate) async fn build_preview_prompt(
@@ -3151,6 +3289,8 @@ pub(crate) async fn build_preview_prompt(
             (ascii as f64 / 4.0 + other as f64 * 0.6) as usize
         })
         .sum();
+    let (user_chars, assistant_chars, world_book_entries) =
+        summarize_prompt_worldbook(&card, &history, &prompt.activated);
     Ok(PromptPreview {
         messages: prompt.messages,
         tokens,
@@ -3165,6 +3305,9 @@ pub(crate) async fn build_preview_prompt(
                 }
             })
             .collect(),
+        user_chars,
+        assistant_chars,
+        world_book_entries,
     })
 }
 
@@ -4815,5 +4958,87 @@ fi
         card_settings.stage_skills.write = Some(Vec::new());
         let cleared = crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
         assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn summarize_prompt_worldbook_tracks_chars_and_activation_states() {
+        let entry_on = gorp_core::model::WorldEntry {
+            id: Some(1),
+            comment: "常驻".into(),
+            keys: vec![],
+            secondary_keys: vec![],
+            content: "世界背景".into(),
+            enabled: true,
+            constant: true,
+            selective: false,
+            insertion_order: 100,
+            position: "before_char".into(),
+            raw: Value::Null,
+        };
+        let mut entry_wait = entry_on.clone();
+        entry_wait.id = Some(2);
+        entry_wait.comment = "未激活关键词".into();
+        entry_wait.constant = false;
+        entry_wait.keys = vec!["龙".into()];
+        let mut entry_off = entry_on.clone();
+        entry_off.id = Some(3);
+        entry_off.comment = "关闭条目".into();
+        entry_off.enabled = false;
+        let card = CharacterCard {
+            raw: Value::Null,
+            spec: "chara_card_v2".into(),
+            name: "测试".into(),
+            description: String::new(),
+            personality: String::new(),
+            scenario: String::new(),
+            first_mes: String::new(),
+            mes_example: String::new(),
+            system_prompt: String::new(),
+            post_history_instructions: String::new(),
+            creator_notes: String::new(),
+            character_version: String::new(),
+            creator: String::new(),
+            tags: vec![],
+            alternate_greetings: vec![],
+            extensions: Value::Null,
+            book: Some(gorp_core::model::CharacterBook {
+                name: "默认".into(),
+                entries: vec![entry_on.clone(), entry_wait, entry_off],
+                scan_depth: 2,
+                token_budget: 0,
+                recursive: false,
+            }),
+        };
+        let history = vec![
+            Message {
+                id: 1,
+                chat_id: "c1".into(),
+                seq: 0,
+                role: "assistant".into(),
+                content: "你好 世界".into(),
+                swipes: None,
+                swipe_id: 0,
+                variables: None,
+                created_at: 0,
+            },
+            Message {
+                id: 2,
+                chat_id: "c1".into(),
+                seq: 1,
+                role: "user".into(),
+                content: "早 安!".into(),
+                swipes: None,
+                swipe_id: 0,
+                variables: None,
+                created_at: 0,
+            },
+        ];
+        let (u, a, entries) = super::summarize_prompt_worldbook(&card, &history, &[entry_on]);
+        assert_eq!(u, 3);
+        assert_eq!(a, 4);
+        assert_eq!(entries.len(), 3);
+        assert!(entries[0].activated && entries[0].enabled);
+        assert!(!entries[1].activated && entries[1].enabled);
+        assert!(!entries[2].activated && !entries[2].enabled);
     }
 }

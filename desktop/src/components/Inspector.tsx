@@ -3,11 +3,13 @@ import {
   Activity, BookOpen, Braces, Database, FileText, Layers, RefreshCw, Save, Search,
 } from './icons';
 import { api } from '../lib/api';
+import { formatCostUsd, stageColor, stageLabel, summarizeUsage } from '../lib/usage';
 import type {
-  CharacterCard, ChatMemory, ChatSummary, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary,
+  CharacterCard, ChatMemory, ChatSummary, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary, WorldBookPreviewEntry,
 } from '../types';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
+import { Switch } from './Switch';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { uia, UIA_IDS } from '../lib/uia';
 
@@ -20,11 +22,14 @@ interface Props {
   onSaveVariables: (messageId: number, variables: string | null) => Promise<void>;
   onOpenCardStudio: () => void;
   onOpenWorldbooks: () => void;
+  onCardUpdated?: () => Promise<void> | void;
 }
 
 type Tab = 'state' | 'table' | 'memory' | 'prompt' | 'card' | 'run';
 
-export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks }: Props) {
+type WorldBookFilter = 'all' | 'active' | 'inactive' | 'disabled';
+
+export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated }: Props) {
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
   const [variables, setVariables] = useState('');
@@ -43,6 +48,8 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const [memoryNotice, setMemoryNotice] = useState('');
   const [preview, setPreview] = useState<PromptPreview | null>(null);
   const [promptNotice, setPromptNotice] = useState('');
+  const [wbFilter, setWbFilter] = useState<WorldBookFilter>('all');
+  const [wbQuery, setWbQuery] = useState('');
   const [usage, setUsage] = useState<UsageSummary | null>(null);
 
   useEffect(() => { setVariables(last?.variables ?? '{\n  \n}'); setNotice(''); }, [last?.id, last?.variables]);
@@ -137,6 +144,63 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const setCell = (table: string, index: number, column: string, value: string) => {
     setTableData((current) => ({ ...current, [table]: current[table].map((row, rowIndex) => rowIndex === index ? { ...row, [column]: value } : row) }));
   };
+  const toggleWorldbookEntry = async (target: WorldBookPreviewEntry, nextEnabled: boolean) => {
+    if (!chat) return;
+    try {
+      const latestCard = typeof api.readCard === 'function' ? await api.readCard(chat.cardId) : card;
+      const book = latestCard?.book;
+      if (!book) return;
+      const entries = book.entries.map((entry, idx) => {
+        const matches = idx === target.index || (target.uid != null && entry.id === target.uid);
+        if (!matches) return entry.raw ?? { ...entry };
+        const rawObj = entry.raw && typeof entry.raw === 'object' ? { ...(entry.raw as Record<string, unknown>) } : {
+          uid: entry.id ?? idx,
+          comment: entry.comment,
+          key: entry.keys,
+          keysecondary: entry.secondaryKeys,
+          content: entry.content,
+          constant: entry.constant,
+          selective: entry.selective,
+          order: entry.insertionOrder,
+        };
+        return { ...rawObj, enabled: nextEnabled, disable: !nextEnabled };
+      });
+      await api.updateCardBook(chat.cardId, entries, book.name, book.scanDepth, book.tokenBudget, book.recursive);
+      const nextPreview = await api.previewPrompt(chat.id);
+      setPreview(nextPreview);
+      setPromptNotice(`已${nextEnabled ? '启用' : '停用'}世界书条目「${target.comment || `条目 ${target.index + 1}`}」`);
+      await onCardUpdated?.();
+    } catch (reason) {
+      setPromptNotice(`世界书切换失败：${String(reason)}`);
+    }
+  };
+  const fallbackUserChars = messages.filter((m) => m.role === 'user').reduce((sum, m) => sum + m.content.replace(/\s+/g, '').length, 0);
+  const fallbackAssistantChars = messages.filter((m) => m.role !== 'user').reduce((sum, m) => sum + m.content.replace(/\s+/g, '').length, 0);
+  const userChars = preview?.userChars ?? fallbackUserChars;
+  const assistantChars = preview?.assistantChars ?? fallbackAssistantChars;
+  const promptWorldbookEntries: WorldBookPreviewEntry[] = preview?.worldBookEntries ?? (card?.book?.entries.map((entry, index) => {
+    const label = entry.comment.trim() || entry.content.slice(0, 24);
+    const activeSet = new Set(preview?.activatedWorldBook ?? []);
+    return {
+      index,
+      uid: entry.id ?? null,
+      comment: label,
+      keys: entry.keys,
+      enabled: entry.enabled,
+      constant: entry.constant,
+      activated: Boolean(entry.enabled && (activeSet.has(label) || (entry.comment && activeSet.has(entry.comment)))),
+    };
+  }) ?? []);
+  const wbNeedle = wbQuery.trim().toLowerCase();
+  const visibleWorldbookEntries = promptWorldbookEntries.filter((entry) => {
+    if (wbFilter === 'active' && !(entry.enabled && entry.activated)) return false;
+    if (wbFilter === 'inactive' && !(entry.enabled && !entry.activated)) return false;
+    if (wbFilter === 'disabled' && entry.enabled) return false;
+    if (!wbNeedle) return true;
+    return entry.comment.toLowerCase().includes(wbNeedle) || entry.keys.some((k) => k.toLowerCase().includes(wbNeedle));
+  });
+  const usageSummaryStats = usage ? summarizeUsage(usage) : null;
+  const formattedUsageCost = usageSummaryStats ? formatCostUsd(usageSummaryStats.estimatedCostUsd) : '';
 
   return <aside className="inspector" {...uia(UIA_IDS.inspector.root, '检查器')}>
     <div className="inspector-tabs" role="tablist" {...uia(UIA_IDS.inspector.tabs, '检查器标签')}>
@@ -200,11 +264,39 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       <div className="panel-heading"><span>最终提示词</span><span>{preview?.tokens ?? 0} tokens</span></div>
       {!preview && <div className="empty-panel"><FileText size={20} /><p>选择对话后可预览最终发送内容。</p></div>}
       {preview && <>
-        <div className="prompt-meta"><span>消息 {preview.messages.length}</span><span>世界书 {preview.activatedWorldBook.length}</span><button onClick={() => void api.previewPrompt(chat!.id).then(setPreview)}><RefreshCw size={12} />刷新</button></div>
+        <div className="prompt-meta">
+          <span>消息 {preview.messages.length}</span>
+          <span>玩家 {userChars} 字 · 助手 {assistantChars} 字</span>
+          <button onClick={() => void api.previewPrompt(chat!.id).then(setPreview)}><RefreshCw size={12} />刷新</button>
+        </div>
         {preview.activatedWorldBook.length > 0 && <p className="world-hits">命中世界书：{preview.activatedWorldBook.join('、')}</p>}
+        {promptWorldbookEntries.length > 0 && <div className="prompt-worldbook-inspector">
+          <div className="wb-filter-row" role="group" aria-label="世界书筛选">
+            {([
+              ['all', `全部 ${promptWorldbookEntries.length}`],
+              ['active', `已激活 ${promptWorldbookEntries.filter((e) => e.enabled && e.activated).length}`],
+              ['inactive', `未激活 ${promptWorldbookEntries.filter((e) => e.enabled && !e.activated).length}`],
+              ['disabled', `未启用 ${promptWorldbookEntries.filter((e) => !e.enabled).length}`],
+            ] as const).map(([key, label]) => (
+              <button key={key} type="button" className={wbFilter === key ? 'active' : ''} onClick={() => setWbFilter(key)}>{label}</button>
+            ))}
+          </div>
+          <input className="wb-search-input" value={wbQuery} onChange={(event) => setWbQuery(event.target.value)} placeholder="搜索世界书注释或关键词…" />
+          <div className="wb-entry-list">
+            {visibleWorldbookEntries.map((entry) => (
+              <div key={`${entry.index}-${entry.uid ?? 'x'}`} className={`wb-entry-row ${entry.enabled ? (entry.activated ? 'activated' : 'inactive') : 'disabled'}`}>
+                <div className="wb-entry-copy">
+                  <strong>{entry.comment || `条目 ${entry.index + 1}`}</strong>
+                  <small>{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'} · {entry.enabled ? (entry.activated ? '已激活' : '未激活') : '未启用'}</small>
+                </div>
+                <Switch label={`切换 ${entry.comment || `条目 ${entry.index + 1}`}`} checked={entry.enabled} onChange={(next) => void toggleWorldbookEntry(entry, next)} />
+              </div>
+            ))}
+          </div>
+        </div>}
         <div className="prompt-messages">{preview.messages.map((message, index) => <details key={index} open={index === 0}><summary><span>{message.role}</span><small>{message.content.length} 字符</small></summary><pre>{message.content}</pre></details>)}</div>
       </>}
-      {promptNotice && <p className="error-banner">{promptNotice}</p>}
+      {promptNotice && <p className="muted small">{promptNotice}</p>}
     </div>}
     {tab === 'card' && <div className="inspector-content prose-panel">
       <h3>{card?.name ?? '未选择角色'}</h3><p>{card?.description || '未选择角色卡'}</p>
@@ -216,21 +308,48 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       <div className={`run-state ${generation?.phase ?? 'idle'}`}><span className="status-dot" /><div><strong>{generation?.phase === 'running' ? '正在生成' : generation?.phase === 'error' ? '生成失败' : generation?.phase === 'cancelled' ? '已停止' : '等待指令'}</strong><span>{generation?.generationId.slice(0, 8) ?? '无活动任务'}</span></div></div>
       <dl className="run-details"><div><dt>正文字符</dt><dd>{generation?.text.length ?? 0}</dd></div><div><dt>协议</dt><dd>SSE 流式</dd></div><div><dt>提示词历史</dt><dd>完整历史（不随分页裁剪）</dd></div><div><dt>状态处理</dt><dd>MVU + 记录表</dd></div></dl>
       <div className="panel-heading"><span>本轮用量</span><button onClick={() => { if (chat) void api.usageStats(chat.id).then(setUsage).catch(() => setUsage(null)); }}><RefreshCw size={12} />刷新</button></div>
-      {!usage || usage.rounds.length === 0 ? <p className="muted small">暂无用量记录</p> : <>
+      {!usage || usage.rounds.length === 0 || !usageSummaryStats ? <p className="muted small">暂无用量记录</p> : <>
         <dl className="run-details">
           <div><dt>调用次数</dt><dd>{usage.totals.calls}</dd></div>
           <div><dt>输入 tokens</dt><dd>{usage.totals.inputTokens}</dd></div>
-          <div><dt>缓存 tokens</dt><dd>{usage.totals.cachedTokens}</dd></div>
+          <div><dt>缓存 tokens</dt><dd>{usage.totals.cachedTokens}（命中 {usageSummaryStats.cacheHitPct}%）</dd></div>
           <div><dt>输出 tokens</dt><dd>{usage.totals.outputTokens}</dd></div>
           <div><dt>工具调用</dt><dd>{usage.totals.toolCalls}</dd></div>
+          <div><dt>平均首字</dt><dd>{usageSummaryStats.firstTokenMillis}ms</dd></div>
           <div><dt>总耗时</dt><dd>{(usage.totals.millis / 1000).toFixed(1)}s</dd></div>
+          <div><dt>估算费用</dt><dd>{formattedUsageCost || '—'}</dd></div>
         </dl>
+        {usageSummaryStats.stages.length > 0 && (
+          <div className="usage-stages-panel">
+            <div className="usage-stage-bar" role="img" aria-label="阶段耗时占比条">
+              {usageSummaryStats.stages.map((st) => (
+                <span
+                  key={st.stage}
+                  style={{ width: `${Math.max(4, st.sharePct)}%`, background: stageColor(st.stage) }}
+                  title={`${stageLabel(st.stage)} · ${(st.millis / 1000).toFixed(1)}s (${st.sharePct}%)`}
+                />
+              ))}
+            </div>
+            <div className="usage-stage-legend">
+              {usageSummaryStats.stages.map((st) => (
+                <span key={st.stage} className="usage-stage-pill">
+                  <i style={{ background: stageColor(st.stage) }} />
+                  {stageLabel(st.stage)} {st.sharePct}% · {(st.millis / 1000).toFixed(1)}s
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="usage-rounds">
           {usage.rounds.slice(-8).reverse().map((record, index) => (
             <div className="usage-row" key={`${record.at}-${index}`}>
-              <span className="usage-stage">{record.stage}</span>
+              <span className="usage-stage">{stageLabel(record.stage)}</span>
               <span className="usage-model">{record.model || '—'}</span>
-              <span className="usage-tokens">{record.inputTokens} → {record.outputTokens} · {record.millis}ms</span>
+              <span className="usage-tokens">
+                {record.inputTokens} → {record.outputTokens} · {record.millis}ms
+                {record.firstTokenMillis > 0 ? ` · 首字 ${record.firstTokenMillis}ms` : ''}
+                {record.costUsd ? ` · ${formatCostUsd(record.costUsd)}` : ''}
+              </span>
             </div>
           ))}
         </div>

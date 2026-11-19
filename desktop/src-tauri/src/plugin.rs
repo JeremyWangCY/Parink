@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gorp_core::model::{DocumentSummary, PromptMessage, ToolSpec};
 use gorp_core::ModelConfig;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
@@ -451,11 +451,17 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         .ok_or_else(|| "插件清单缺 name".to_owned())?;
     let permissions = strings("permissions").into_iter().collect::<HashSet<_>>();
     let hooks = strings("hooks").into_iter().collect::<HashSet<_>>();
-    if hooks.iter().any(|hook| hook != "prompt" && hook != "reply") {
-        return Err("只支持 prompt 和 reply 两个钩子".into());
+    if hooks
+        .iter()
+        .any(|hook| hook != "prompt" && hook != "reply" && hook != "panel")
+    {
+        return Err("只支持 prompt、reply 和 panel 钩子".into());
     }
     if hooks.contains("prompt") && !permissions.contains("prompt") {
         return Err("prompt 钩子要声明 prompt 权限".into());
+    }
+    if hooks.contains("panel") && !permissions.contains("ui") {
+        return Err("panel 钩子要声明 ui 权限".into());
     }
     let hosts = strings("hosts")
         .into_iter()
@@ -872,6 +878,363 @@ pub fn set_plugin_enabled(
         )
         .map_err(|error| error.to_string())?;
     Ok(listed)
+}
+
+/// 插件UI节点上限/深度上限/文本截断（对齐 Kotlin `Plugins.panel`）。
+const PANEL_MAX_NODES: usize = 200;
+const PANEL_MAX_DEPTH: usize = 6;
+const PANEL_TEXT_LIMIT: usize = 4000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PanelNode {
+    Text {
+        text: String,
+        style: String,
+    },
+    Button {
+        id: String,
+        label: String,
+    },
+    Input {
+        id: String,
+        label: String,
+        value: String,
+        lines: i32,
+    },
+    Toggle {
+        id: String,
+        label: String,
+        value: bool,
+    },
+    Select {
+        id: String,
+        label: String,
+        options: Vec<String>,
+        value: String,
+    },
+    Row {
+        children: Vec<PanelNode>,
+    },
+    Column {
+        children: Vec<PanelNode>,
+    },
+    Divider,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSourcePreview {
+    pub source: String,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub permissions: Vec<String>,
+    pub hooks: Vec<String>,
+    pub hosts: Vec<String>,
+    pub tools: Vec<String>,
+}
+
+/// 将插件 `panel` 钩子返回的 JSON 解析为原生声明式节点树。
+pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
+    fn parse_one(element: &Value, depth: usize, budget: &mut usize) -> Option<PanelNode> {
+        if *budget == 0 || depth > PANEL_MAX_DEPTH {
+            return None;
+        }
+        *budget -= 1;
+        if let Some(text) = element.as_str() {
+            return Some(PanelNode::Text {
+                text: text.chars().take(PANEL_TEXT_LIMIT).collect(),
+                style: "body".into(),
+            });
+        }
+        let obj = element.as_object()?;
+        let s = |key: &str| obj.get(key).and_then(Value::as_str).map(str::to_owned);
+        let parse_children = |budget: &mut usize| -> Vec<PanelNode> {
+            obj.get("children")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|child| parse_one(child, depth + 1, budget))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        match s("type").as_deref() {
+            Some("text") => Some(PanelNode::Text {
+                text: s("text")
+                    .unwrap_or_default()
+                    .chars()
+                    .take(PANEL_TEXT_LIMIT)
+                    .collect(),
+                style: s("style").unwrap_or_else(|| "body".into()),
+            }),
+            Some("button") => {
+                let id = s("id")?;
+                let label = s("label").unwrap_or_else(|| id.clone());
+                Some(PanelNode::Button { id, label })
+            }
+            Some("input") => {
+                let id = s("id")?;
+                let lines = obj
+                    .get("lines")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 8) as i32;
+                Some(PanelNode::Input {
+                    id,
+                    label: s("label").unwrap_or_default(),
+                    value: s("value").unwrap_or_default(),
+                    lines,
+                })
+            }
+            Some("toggle") => {
+                let id = s("id")?;
+                let value = obj.get("value").and_then(Value::as_bool).unwrap_or(false);
+                Some(PanelNode::Toggle {
+                    id,
+                    label: s("label").unwrap_or_default(),
+                    value,
+                })
+            }
+            Some("select") => {
+                let id = s("id")?;
+                let options: Vec<String> = obj
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let value = s("value")
+                    .or_else(|| options.first().cloned())
+                    .unwrap_or_default();
+                Some(PanelNode::Select {
+                    id,
+                    label: s("label").unwrap_or_default(),
+                    options,
+                    value,
+                })
+            }
+            Some("row") => Some(PanelNode::Row {
+                children: parse_children(budget),
+            }),
+            Some("column") => Some(PanelNode::Column {
+                children: parse_children(budget),
+            }),
+            Some("divider") => Some(PanelNode::Divider),
+            _ => None,
+        }
+    }
+
+    let mut budget = PANEL_MAX_NODES;
+    match element {
+        Value::Null => Vec::new(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|item| parse_one(item, 0, &mut budget))
+            .collect(),
+        other => parse_one(other, 0, &mut budget).into_iter().collect(),
+    }
+}
+
+pub fn list_ui_plugins_inner(store: &gorp_core::Store) -> Vec<DocumentSummary> {
+    let docs = store
+        .doc_list(crate::features::PLUGIN_KIND)
+        .unwrap_or_default();
+    let enabled_set: HashSet<String> = enabled_plugins(store)
+        .into_iter()
+        .filter(|(_, source, enabled)| *enabled && parse(source).is_ok_and(|m| m.allows("ui")))
+        .map(|(id, _, _)| id)
+        .collect();
+    docs.into_iter()
+        .filter(|doc| enabled_set.contains(&doc.id))
+        .collect()
+}
+
+#[tauri::command]
+pub fn list_ui_plugins(state: State<'_, AppState>) -> Result<Vec<DocumentSummary>, String> {
+    Ok(list_ui_plugins_inner(&state.store))
+}
+
+/// 打开或交互插件面板：`action` 为空代表首屏，否则是点击了对应按钮。
+#[tauri::command]
+pub async fn run_plugin_panel(
+    id: String,
+    chat_id: Option<String>,
+    action: Option<String>,
+    values: Option<Value>,
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<PanelNode>, String> {
+    let (source, enabled) =
+        plugin_doc(&state.store, &id)?.ok_or_else(|| "插件不存在".to_owned())?;
+    if !enabled {
+        return Err("插件未启用".into());
+    }
+    let manifest = parse(&source)?;
+    if !manifest.allows("ui") {
+        return Err("这个插件没有声明 ui 权限".into());
+    }
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "action".into(),
+        action.map(Value::String).unwrap_or(Value::Null),
+    );
+    payload.insert(
+        "values".into(),
+        values.filter(Value::is_object).unwrap_or_else(|| json!({})),
+    );
+    if manifest.allows("chat") {
+        if let Some(cid) = chat_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            payload.insert("chatId".into(), Value::String(cid.to_owned()));
+            if let Ok(history) = state.store.all_messages(cid) {
+                let messages: Vec<Value> = history
+                    .iter()
+                    .rev()
+                    .take(6)
+                    .rev()
+                    .map(|message| {
+                        json!({
+                            "role": if message.role == "assistant" { "assistant" } else { "user" },
+                            "content": message.content,
+                        })
+                    })
+                    .collect();
+                payload.insert("messages".into(), Value::Array(messages));
+                if let Some(variables) = history.iter().rev().find_map(|m| {
+                    m.variables
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                }) {
+                    payload.insert("variables".into(), variables);
+                }
+            }
+        }
+    }
+    let storage = state
+        .store
+        .setting(&storage_key(&manifest.id))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "{}".into());
+    let pid = profile_id.unwrap_or_default();
+    let done = crate::sandbox::run_plugin(
+        &app,
+        &state,
+        &source,
+        "panel",
+        &Value::Object(payload),
+        &storage,
+        &manifest.policy(),
+        &pid,
+        &manifest.id,
+    )
+    .await?;
+    if manifest.allows("storage") {
+        if let Some(next) = done.get("storage").map(Value::to_string) {
+            if next != storage {
+                let _ = state
+                    .store
+                    .set_setting(&storage_key(&manifest.id), Some(&next));
+            }
+        }
+    }
+    notify_effects(
+        &app,
+        &manifest.name,
+        chat_id.as_deref(),
+        manifest.allows("send"),
+        &done,
+    );
+    if done.get("ok").and_then(Value::as_bool) == Some(false) {
+        let error = done
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("插件面板运行出错");
+        return Err(error.to_owned());
+    }
+    Ok(parse_panel_nodes(
+        done.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+pub fn validate_plugin_url(url: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "网址格式不对".to_owned())?;
+    let host = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let loopback = host == "localhost" || host == "127.0.0.1";
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && loopback) {
+        return Err("只支持 https 网址（本机调试允许 http://localhost 或 127.0.0.1）".into());
+    }
+    Ok(parsed)
+}
+
+pub fn preview_from_source(source: String) -> Result<PluginSourcePreview, String> {
+    let manifest = parse(&source)?;
+    let mut permissions: Vec<String> = manifest.permissions.into_iter().collect();
+    permissions.sort();
+    let mut hooks: Vec<String> = manifest.hooks.into_iter().collect();
+    hooks.sort();
+    let tools = manifest.tools.into_iter().map(|t| t.name).collect();
+    Ok(PluginSourcePreview {
+        source,
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        description: manifest.description,
+        permissions,
+        hooks,
+        hosts: manifest.hosts,
+        tools,
+    })
+}
+
+#[tauri::command]
+pub fn inspect_plugin_file(path: String) -> Result<PluginSourcePreview, String> {
+    let bytes = std::fs::read(&path).map_err(|error| format!("读取插件文件失败：{error}"))?;
+    if bytes.len() > MAX_SOURCE {
+        return Err("插件太大（上限 1MB）".into());
+    }
+    let source = String::from_utf8(bytes).map_err(|_| "插件文件不是 UTF-8 文本".to_owned())?;
+    preview_from_source(source)
+}
+
+#[tauri::command]
+pub async fn inspect_plugin_url(url: String) -> Result<PluginSourcePreview, String> {
+    let parsed = validate_plugin_url(&url)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|error| format!("HTTP 客户端初始化失败：{error}"))?;
+    let response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|error| format!("下载插件失败：{error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {}", status.as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("读取插件响应失败：{error}"))?;
+    if bytes.len() > MAX_SOURCE {
+        return Err("插件太大（上限 1MB）".into());
+    }
+    let source =
+        String::from_utf8(bytes.to_vec()).map_err(|_| "下载的插件不是 UTF-8 文本".to_owned())?;
+    preview_from_source(source)
 }
 
 #[tauri::command]
@@ -1611,5 +1974,78 @@ gorp.on('prompt', () => 'ok')
             .iter()
             .any(|(id, _, manifest)| id == Z_ILLUSTRATION_PLUGIN_ID
                 || manifest.id == Z_ILLUSTRATION_PLUGIN_ID));
+    }
+
+    #[test]
+    fn ui_permission_and_panel_node_parser_match_kotlin_limits() {
+        let src = r#"/*@gorp {"id":"ui-panel","name":"状态卡片","permissions":["ui","chat"],"hooks":["panel"]} */
+gorp.on('panel', function () { return [] })"#;
+        let manifest = parse(src).expect("带 ui 权限和 panel 钩子的清单应合法");
+        assert!(manifest.allows("ui"));
+        assert!(manifest.hooks.contains("panel"));
+
+        let missing_ui =
+            r#"/*@gorp {"id":"bad-panel","name":"无权面板","permissions":[],"hooks":["panel"]} */"#;
+        assert!(parse(missing_ui).is_err());
+
+        let nodes = parse_panel_nodes(&json!([
+            { "type": "text", "text": "a".repeat(5000), "style": "title" },
+            { "type": "row", "children": [
+                { "type": "input", "id": "q", "label": "关键词", "value": "初音", "lines": 20 },
+                { "type": "toggle", "id": "flag", "label": "开关", "value": true },
+                { "type": "select", "id": "mode", "label": "模式", "options": ["A", "B"] },
+                { "type": "button", "id": "go", "label": "执行" }
+            ]},
+            { "type": "divider" },
+            { "type": "unknown-ignored" }
+        ]));
+        assert_eq!(nodes.len(), 3);
+        match &nodes[0] {
+            PanelNode::Text { text, style } => {
+                assert_eq!(text.chars().count(), PANEL_TEXT_LIMIT);
+                assert_eq!(style, "title");
+            }
+            _ => panic!("expected text node"),
+        }
+        match &nodes[1] {
+            PanelNode::Row { children } => {
+                assert_eq!(children.len(), 4);
+                match &children[0] {
+                    PanelNode::Input { lines, .. } => assert_eq!(*lines, 8),
+                    _ => panic!("expected input"),
+                }
+                match &children[2] {
+                    PanelNode::Select { value, .. } => assert_eq!(value, "A"),
+                    _ => panic!("expected select"),
+                }
+            }
+            _ => panic!("expected row node"),
+        }
+        assert_eq!(nodes[2], PanelNode::Divider);
+
+        // 深度上限 6 层：超过应被截断。
+        let mut deep = json!({ "type": "text", "text": "leaf" });
+        for _ in 0..8 {
+            deep = json!({ "type": "column", "children": [deep] });
+        }
+        let parsed_deep = parse_panel_nodes(&deep);
+        assert_eq!(parsed_deep.len(), 1);
+
+        assert!(validate_plugin_url("https://example.com/plugin.js").is_ok());
+        assert!(validate_plugin_url("http://127.0.0.1:8080/plugin.js").is_ok());
+        assert!(validate_plugin_url("http://example.com/plugin.js").is_err());
+
+        let store = temp_store("uipanel-list");
+        store
+            .doc_put(
+                crate::features::PLUGIN_KIND,
+                "ui-panel",
+                "状态卡片",
+                &json!({ "source": src, "enabled": true }).to_string(),
+            )
+            .unwrap();
+        let listed = list_ui_plugins_inner(&store);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "ui-panel");
     }
 }
