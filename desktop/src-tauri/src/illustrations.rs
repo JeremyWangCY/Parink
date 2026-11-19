@@ -56,6 +56,47 @@ fn safe(value: &str) -> bool {
         })
 }
 
+pub(crate) fn copy_for_fork(
+    root: &std::path::Path,
+    source_chat_id: &str,
+    target_chat_id: &str,
+    id_map: &std::collections::BTreeMap<i64, i64>,
+) -> Result<(), String> {
+    if !safe(source_chat_id) || !safe(target_chat_id) {
+        return Err("对话 id 无效".into());
+    }
+    let source_dir = root.join("illustrations").join(source_chat_id);
+    if !source_dir.is_dir() {
+        return Ok(());
+    }
+    let records = read_index(root, source_chat_id)?;
+    let mut copied = Vec::new();
+    for mut record in records {
+        match record.message_id {
+            Some(old_id) => {
+                let Some(&new_id) = id_map.get(&old_id) else {
+                    continue;
+                };
+                record.message_id = Some(new_id);
+                copied.push(record);
+            }
+            None => copied.push(record),
+        }
+    }
+    if copied.is_empty() {
+        return Ok(());
+    }
+    let target_dir = directory(root, target_chat_id)?;
+    for record in &copied {
+        let src_png = source_dir.join(format!("{}.png", record.id));
+        if src_png.is_file() {
+            let dst_png = target_dir.join(format!("{}.png", record.id));
+            fs::copy(&src_png, &dst_png).map_err(|error| format!("插图复制失败：{error}"))?;
+        }
+    }
+    write_index(root, target_chat_id, &copied)
+}
+
 fn directory(root: &std::path::Path, chat_id: &str) -> Result<PathBuf, String> {
     if !safe(chat_id) {
         return Err("对话 id 无效".into());
@@ -824,6 +865,8 @@ async fn call_storyboard_planner(
         } else {
             1400
         },
+        reasoning: None,
+        context_size: profile.context_size,
     };
     gorp_core::llm::stream_model(&config, messages, CancellationToken::new(), |_| {})
         .await
@@ -1417,6 +1460,7 @@ mod tests {
             size: "1024x1024".into(),
             style: String::new(),
             voice: String::new(),
+            ..Default::default()
         };
         store
             .save_profile(&make_profile("prof-img", "ImageStage"))

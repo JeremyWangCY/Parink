@@ -130,7 +130,7 @@ pub struct SwipeVersion {
     pub variables: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProfile {
     pub id: String,
@@ -152,6 +152,10 @@ pub struct ModelProfile {
     pub style: String,
     #[serde(default)]
     pub voice: String,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub context_size: i64,
 }
 
 fn default_image_size() -> String {
@@ -286,7 +290,7 @@ pub struct GenerationEvent {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ModelConfig {
     pub kind: String,
     pub endpoint: String,
@@ -294,4 +298,6 @@ pub struct ModelConfig {
     pub api_key: String,
     pub temperature: f64,
     pub max_tokens: i64,
+    pub reasoning: Option<String>,
+    pub context_size: i64,
 }

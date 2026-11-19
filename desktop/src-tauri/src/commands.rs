@@ -80,6 +80,7 @@ pub async fn test_profile(
         api_key: read_secret(&profile.id)?,
         temperature: 0.0,
         max_tokens: 16,
+        ..Default::default()
     };
     let prompt = vec![PromptMessage::user("只回复 OK 两个字母，不要解释。")];
     let answer = stream_model(&config, &prompt, CancellationToken::new(), |_| {})
@@ -119,6 +120,7 @@ pub async fn list_profile_models(
         api_key: key,
         temperature: 0.0,
         max_tokens: 0,
+        ..Default::default()
     })
     .await
     .map_err(stringify)
@@ -646,6 +648,8 @@ fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
         api_key: read_secret(&profile.id).unwrap_or_default(),
         temperature: profile.temperature,
         max_tokens: profile.max_tokens,
+        reasoning: profile.reasoning.clone(),
+        context_size: profile.context_size,
     }
 }
 
@@ -1270,12 +1274,14 @@ fn due_sheet(
 }
 
 /// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
-fn due_sheets_for_turn(
+/// 调用方若刚修改了 `memory`（如编辑重算清掉旧快照后），应直接传入更新后的 `memory` 避免误命中旧楼快照。
+pub(crate) fn due_sheets_for_turn_with_memory(
     store: &gorp_core::Store,
     card_id: &str,
-    chat_id: &str,
     floor: i32,
     settings: &CardSettings,
+    memory: &ChatMemory,
+    messages: &[Message],
 ) -> Result<Vec<Sheet>, String> {
     if !features::table_enabled(store)? {
         return Ok(Vec::new());
@@ -1284,14 +1290,25 @@ fn due_sheets_for_turn(
     if sheets.is_empty() {
         return Ok(Vec::new());
     }
-    let memory = features::load_memory(store, chat_id)?;
-    let messages = store.all_messages(chat_id).map_err(stringify)?;
     let floor_every = fill_every(store);
     Ok(sheets
         .iter()
-        .filter(|sheet| due_sheet(sheet, &memory, &messages, floor, settings, floor_every))
+        .filter(|sheet| due_sheet(sheet, memory, messages, floor, settings, floor_every))
         .cloned()
         .collect())
+}
+
+/// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
+fn due_sheets_for_turn(
+    store: &gorp_core::Store,
+    card_id: &str,
+    chat_id: &str,
+    floor: i32,
+    settings: &CardSettings,
+) -> Result<Vec<Sheet>, String> {
+    let memory = features::load_memory(store, chat_id)?;
+    let messages = store.all_messages(chat_id).map_err(stringify)?;
+    due_sheets_for_turn_with_memory(store, card_id, floor, settings, &memory, &messages)
 }
 
 /// 生成链阶段顺序（对齐 Kotlin `ChatEngine`：构思 → 正文 → 评审 → 填表 → 插图）。
@@ -2063,6 +2080,8 @@ pub async fn settle_variables(
         api_key: read_secret(&profile.id)?,
         temperature: 0.1,
         max_tokens: 900,
+        reasoning: None,
+        context_size: profile.context_size,
     };
     let prompt = mvu::request(&rules, &stat, &last.content, None);
     let answer = stream_model(&config, &prompt, CancellationToken::new(), |_| {})
@@ -2131,16 +2150,145 @@ pub fn update_variables(
         .map_err(stringify)
 }
 
+fn collect_chat_state(
+    store: &gorp_core::Store,
+    chat_id: &str,
+) -> Result<gorp_core::state_bundle::GorpState, String> {
+    let floor_ids = store
+        .all_messages(chat_id)
+        .map_err(stringify)?
+        .into_iter()
+        .map(|message| message.id)
+        .collect();
+    let memory = features::load_memory(store, chat_id)?;
+    let story = store
+        .doc_get(crate::extras::STORY_KIND, chat_id)
+        .map_err(stringify)?
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<gorp_core::story::StoryState>(text).ok())
+        .unwrap_or_default();
+    let prefix = format!("{chat_id}:");
+    let mut reviews = std::collections::BTreeMap::new();
+    for summary in store
+        .doc_list(crate::extras::REVIEW_KIND)
+        .map_err(stringify)?
+    {
+        let Some(suffix) = summary.id.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Ok(message_id) = suffix.parse::<i64>() else {
+            continue;
+        };
+        if let Some(raw) = store
+            .doc_get(crate::extras::REVIEW_KIND, &summary.id)
+            .map_err(stringify)?
+        {
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                reviews.insert(message_id, value);
+            }
+        }
+    }
+    Ok(gorp_core::state_bundle::GorpState {
+        floor_ids,
+        memory,
+        story,
+        reviews,
+        branches: Vec::new(),
+    })
+}
+
+fn restore_chat_state(
+    store: &gorp_core::Store,
+    target_chat_id: &str,
+    state: &gorp_core::state_bundle::GorpState,
+    id_map: &std::collections::BTreeMap<i64, i64>,
+) -> Result<(), String> {
+    let remapped_memory = gorp_core::state_bundle::remap_memory(&state.memory, id_map);
+    features::save_memory(store, target_chat_id, &remapped_memory)?;
+    if !state.story.threads.is_empty()
+        || !state.story.clues.is_empty()
+        || !state.story.options.is_empty()
+        || state.story.script.is_some()
+    {
+        let encoded_story = serde_json::to_string(&state.story).map_err(stringify)?;
+        store
+            .doc_put(
+                crate::extras::STORY_KIND,
+                target_chat_id,
+                target_chat_id,
+                &encoded_story,
+            )
+            .map_err(stringify)?;
+    }
+    let remapped_reviews =
+        gorp_core::state_bundle::remap_reviews(&state.reviews, id_map, target_chat_id);
+    if !remapped_reviews.is_empty() {
+        let seq_by_id: std::collections::BTreeMap<i64, i32> = store
+            .all_messages(target_chat_id)
+            .map_err(stringify)?
+            .into_iter()
+            .map(|message| (message.id, message.seq))
+            .collect();
+        for (new_id, review) in remapped_reviews {
+            let doc_id = format!("{target_chat_id}:{new_id}");
+            let name = seq_by_id
+                .get(&new_id)
+                .map(|seq| format!("#{seq}"))
+                .unwrap_or_else(|| format!("#{new_id}"));
+            let encoded = serde_json::to_string(&review).map_err(stringify)?;
+            store
+                .doc_put(crate::extras::REVIEW_KIND, &doc_id, &name, &encoded)
+                .map_err(stringify)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn fork_chat_with_state(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    through_seq: Option<i32>,
+) -> Result<ChatSummary, String> {
+    let source_state = collect_chat_state(store, chat_id)?;
+    let (forked, pairs) = store
+        .fork_chat_with_map(chat_id, through_seq)
+        .map_err(stringify)?;
+    let id_map: std::collections::BTreeMap<i64, i64> = pairs.into_iter().collect();
+    restore_chat_state(store, &forked.id, &source_state, &id_map)?;
+    crate::illustrations::copy_for_fork(store.root(), chat_id, &forked.id, &id_map)?;
+    Ok(forked)
+}
+
+pub(crate) fn export_chat_jsonl(store: &gorp_core::Store, chat_id: &str) -> Result<String, String> {
+    let state = collect_chat_state(store, chat_id)?;
+    store
+        .export_jsonl_with_state(chat_id, Some(&state))
+        .map_err(stringify)
+}
+
+pub(crate) fn import_chat_jsonl(
+    store: &gorp_core::Store,
+    card_id: &str,
+    default_title: &str,
+    raw: &str,
+) -> Result<ChatSummary, String> {
+    let (chat, new_ids) = store
+        .import_jsonl(card_id, default_title, raw)
+        .map_err(stringify)?;
+    if let Some(gorp_state) = gorp_core::state_bundle::read_state_from_jsonl(raw) {
+        let id_map = gorp_core::state_bundle::build_id_map(&gorp_state.floor_ids, &new_ids);
+        restore_chat_state(store, &chat.id, &gorp_state, &id_map)?;
+    }
+    Ok(chat)
+}
+
 #[tauri::command]
 pub fn fork_chat(
     chat_id: String,
     through_seq: Option<i32>,
     state: State<'_, AppState>,
 ) -> Result<ChatSummary, String> {
-    state
-        .store
-        .fork_chat(&chat_id, through_seq)
-        .map_err(stringify)
+    fork_chat_with_state(&state.store, &chat_id, through_seq)
 }
 
 #[tauri::command]
@@ -2149,8 +2297,22 @@ pub fn export_chat(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let content = state.store.export_jsonl(&chat_id).map_err(stringify)?;
+    let content = export_chat_jsonl(&state.store, &chat_id)?;
     fs::write(path, content).map_err(stringify)
+}
+
+#[tauri::command]
+pub fn import_chat(
+    card_id: String,
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<ChatSummary, String> {
+    let raw = fs::read_to_string(&path).map_err(stringify)?;
+    let default_title = std::path::Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("导入对话");
+    import_chat_jsonl(&state.store, &card_id, default_title, &raw)
 }
 
 #[tauri::command]
@@ -3067,7 +3229,7 @@ mod tests {
                             .swap(false, std::sync::atomic::Ordering::SeqCst)
                         {
                             (
-                                "500 Internal Server Error",
+                                "400 Bad Request",
                                 "application/json",
                                 r#"{"error":{"message":"boom"}}"#.to_owned(),
                             )
@@ -3111,6 +3273,7 @@ mod tests {
             api_key: String::new(),
             temperature: 0.1,
             max_tokens: 400,
+            ..Default::default()
         };
         let mut settings = gorp_core::CardSettings::default();
 
@@ -3204,7 +3367,7 @@ mod tests {
         // 覆盖测试：给该卡把「纪要表」覆写成每 2 层更新（frequencies["纪要表"]=2）；
         // 在第 5 轮 (seq=10) 前先重设 msg4 为第 4 轮刚填完后的状态，到第 5 轮 seq=10 时距 msg3(seq=6) 过 4 >= 2；
         // 更精准地：在 seq=8 如果有覆盖 2，since = 8 - 6 = 2 >= 2 就会立即到期！
-        // 先测失败不推进状态：把覆盖改为 2 并模拟一次 500 错误，验证 last_filled 仍停在 msg3。
+        // 先测失败不推进状态：把覆盖改为 2 并模拟一次不可重试的 400 错误（5xx 会按 Kotlin Retry 语义自动退避重发），验证 last_filled 仍停在 msg3。
         settings.frequencies.insert("纪要表".into(), 2);
         fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
         store.append_user(&chat.id, "玩家5").unwrap();
@@ -3737,6 +3900,7 @@ fi
                         size: "1024x1024".into(),
                         style: String::new(),
                         voice: String::new(),
+                        ..Default::default()
                     },
                     api_key: Some(text_key),
                 },
@@ -3908,5 +4072,203 @@ fi
         assert!(!prompt.contains("挑镜头"));
         assert!(!prompt.contains("NAI V5 提示词"));
         assert!(!prompt.contains("评审只改硬伤"));
+    }
+
+    #[test]
+    fn fork_export_and_import_jsonl_round_trip_full_chat_state() {
+        let store = temp_store("state-bundle");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "主角", "first_mes": "开场白"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        let u1 = store.append_user(&chat.id, "一").unwrap();
+        let a1 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "回复一",
+                Some(r#"{"stat_data":{"hp":10}}"#),
+                None,
+            )
+            .unwrap();
+        let _u2 = store.append_user(&chat.id, "二").unwrap();
+        let a2 = store.commit_assistant(&chat.id, "回复二", None).unwrap();
+
+        let messages = store.all_messages(&chat.id).unwrap();
+        let opening_id = messages[0].id;
+
+        let mut memory = ChatMemory::default();
+        memory.put_summary(opening_id, a1.id, "前半段纪要".into());
+        memory.put_summary(a1.id, a2.id, "后半段纪要".into());
+        let mut t1 = TableData::new();
+        let mut r1 = std::collections::BTreeMap::new();
+        r1.insert("row_id".into(), "1".into());
+        r1.insert("内容".into(), "在码头".into());
+        t1.insert("actors".into(), vec![r1]);
+        memory.put_tables_with_filled(a1.id, t1.clone(), vec!["角色表".into()]);
+        let mut t2 = t1.clone();
+        t2.get_mut("actors").unwrap()[0].insert("内容".into(), "到酒馆".into());
+        memory.put_tables_with_filled(a2.id, t2, vec!["角色表".into()]);
+        memory.put_options(a2.id, vec!["继续追问".into()]);
+        memory.put_script(a1.id, 120);
+        crate::features::save_memory(&store, &chat.id, &memory).unwrap();
+
+        let story = gorp_core::story::StoryState {
+            threads: vec![gorp_core::story::Thread {
+                id: "t1".into(),
+                title: "追踪线索".into(),
+                status: "进行中".into(),
+                note: "码头夜雨".into(),
+                next: "问话".into(),
+            }],
+            ..Default::default()
+        };
+        store
+            .doc_put(
+                crate::extras::STORY_KIND,
+                &chat.id,
+                &chat.id,
+                &serde_json::to_string(&story).unwrap(),
+            )
+            .unwrap();
+
+        store
+            .doc_put(
+                crate::extras::REVIEW_KIND,
+                &format!("{}:{}", chat.id, a1.id),
+                &format!("#{}", a1.seq),
+                &serde_json::json!({
+                    "messageId": a1.id,
+                    "chatId": chat.id,
+                    "original": "回复一",
+                    "revised": "回复一",
+                    "score": 85,
+                    "issues": [],
+                    "fixes": [],
+                    "applied": 0,
+                    "at": 100,
+                    "model": "m1",
+                })
+                .to_string(),
+            )
+            .unwrap();
+        store
+            .doc_put(
+                crate::extras::REVIEW_KIND,
+                &format!("{}:{}", chat.id, a2.id),
+                &format!("#{}", a2.seq),
+                &serde_json::json!({
+                    "messageId": a2.id,
+                    "chatId": chat.id,
+                    "original": "回复二",
+                    "revised": "回复二",
+                    "score": 92,
+                    "issues": [],
+                    "fixes": [],
+                    "applied": 0,
+                    "at": 200,
+                    "model": "m1",
+                })
+                .to_string(),
+            )
+            .unwrap();
+
+        let src_ill_dir = store.root().join("illustrations").join(&chat.id);
+        std::fs::create_dir_all(&src_ill_dir).unwrap();
+        std::fs::write(src_ill_dir.join("ill-a1.png"), b"PNG-A1").unwrap();
+        std::fs::write(src_ill_dir.join("ill-a2.png"), b"PNG-A2").unwrap();
+        std::fs::write(
+            src_ill_dir.join("index.json"),
+            serde_json::to_vec_pretty(&serde_json::json!([
+                {"id": "ill-a1", "messageId": a1.id, "prompt": "p1"},
+                {"id": "ill-a2", "messageId": a2.id, "prompt": "p2"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // 1. 分支至 a1：丢掉 a2 的纪要/记录表/选项/评审与 ill-a2，保留并重映射 a1 状态和 ill-a1。
+        let forked = super::fork_chat_with_state(&store, &chat.id, Some(a1.seq)).unwrap();
+        let forked_msgs = store.all_messages(&forked.id).unwrap();
+        assert_eq!(forked_msgs.len(), 3);
+        let new_opening_id = forked_msgs[0].id;
+        let new_a1_id = forked_msgs[2].id;
+        assert_eq!(forked_msgs[1].content, u1.content);
+
+        let forked_mem = crate::features::load_memory(&store, &forked.id).unwrap();
+        assert_eq!(forked_mem.summaries.len(), 1);
+        assert_eq!(forked_mem.summaries[0].from, new_opening_id);
+        assert_eq!(forked_mem.summaries[0].to, new_a1_id);
+        assert_eq!(forked_mem.tables.len(), 1);
+        assert_eq!(forked_mem.tables[0].at, new_a1_id);
+        assert!(forked_mem.options.is_none());
+        assert_eq!(forked_mem.script.len(), 1);
+        assert_eq!(forked_mem.script[0].at, new_a1_id);
+
+        let forked_story: gorp_core::story::StoryState = serde_json::from_str(
+            &store
+                .doc_get(crate::extras::STORY_KIND, &forked.id)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(forked_story.threads[0].title, "追踪线索");
+
+        let rev_a1: Value = serde_json::from_str(
+            &store
+                .doc_get(
+                    crate::extras::REVIEW_KIND,
+                    &format!("{}:{}", forked.id, new_a1_id),
+                )
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rev_a1["messageId"], new_a1_id);
+        assert_eq!(rev_a1["chatId"], forked.id);
+
+        let forked_ill_dir = store.root().join("illustrations").join(&forked.id);
+        assert!(forked_ill_dir.join("ill-a1.png").is_file());
+        assert!(!forked_ill_dir.join("ill-a2.png").exists());
+        let forked_ills: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(forked_ill_dir.join("index.json")).unwrap())
+                .unwrap();
+        assert_eq!(forked_ills.len(), 1);
+        assert_eq!(forked_ills[0]["messageId"], new_a1_id);
+
+        // 2. 导出原对话 JSONL + 导入为全新对话：恢复全部记忆/剧情/评审，绝不制造幽灵插图。
+        let jsonl = super::export_chat_jsonl(&store, &chat.id).unwrap();
+        let imported = super::import_chat_jsonl(&store, &card.id, "导入副本", &jsonl).unwrap();
+        let imported_msgs = store.all_messages(&imported.id).unwrap();
+        assert_eq!(imported_msgs.len(), 5);
+        let imp_a1_id = imported_msgs[2].id;
+        let imp_a2_id = imported_msgs[4].id;
+
+        let imported_mem = crate::features::load_memory(&store, &imported.id).unwrap();
+        assert_eq!(imported_mem.summaries.len(), 2);
+        assert_eq!(imported_mem.tables.len(), 2);
+        assert_eq!(imported_mem.tables[1].at, imp_a2_id);
+        assert_eq!(imported_mem.options.as_ref().unwrap().at, imp_a2_id);
+        assert_eq!(imported_mem.script[0].at, imp_a1_id);
+
+        let imported_review: Value = serde_json::from_str(
+            &store
+                .doc_get(
+                    crate::extras::REVIEW_KIND,
+                    &format!("{}:{}", imported.id, imp_a2_id),
+                )
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imported_review["messageId"], imp_a2_id);
+        assert_eq!(imported_review["chatId"], imported.id);
+        assert!(!store
+            .root()
+            .join("illustrations")
+            .join(&imported.id)
+            .exists());
     }
 }

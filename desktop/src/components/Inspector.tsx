@@ -65,7 +65,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       if (alive) { setTableData(data); setTableNotice(''); }
     }).catch((reason) => { if (alive) setTableNotice(String(reason)); });
     return () => { alive = false; };
-  }, [tab, chat?.id, messages.length]);
+  }, [tab, chat?.id, messages]);
   useEffect(() => {
     if (!chat || tab !== 'memory') return;
     let alive = true;
@@ -77,15 +77,15 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       setSummaryFrom(Math.max(1, (loaded.summaries.at(-1)?.to ?? 0) + 1));
     }).catch((reason) => { if (alive) setMemoryNotice(String(reason)); });
     return () => { alive = false; };
-  }, [tab, chat?.id, messages.length]);
+  }, [tab, chat?.id, messages]);
   useEffect(() => {
     if (!chat || tab !== 'prompt') return;
     void api.previewPrompt(chat.id).then(setPreview).catch((reason) => setPromptNotice(String(reason)));
-  }, [tab, chat?.id, messages.length]);
+  }, [tab, chat?.id, messages]);
   useEffect(() => {
     if (!chat || tab !== 'run') return;
     void api.usageStats(chat.id).then(setUsage).catch(() => setUsage(null));
-  }, [tab, chat?.id, messages.length]);
+  }, [tab, chat?.id, messages]);
 
   const settle = async () => {
     if (!chat) return;

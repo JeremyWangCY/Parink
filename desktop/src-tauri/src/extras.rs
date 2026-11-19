@@ -48,6 +48,8 @@ fn model_config(
         api_key: read_secret(&profile.id)?,
         temperature,
         max_tokens,
+        reasoning: None,
+        context_size: profile.context_size,
     })
 }
 
@@ -988,6 +990,215 @@ pub fn export_selected_bundle(
     let db_path = root.join("gorp.db");
     gorp_core::backup::export_selected(&root, &db_path, &selection, Path::new(&path))
         .map_err(|error| error.to_string())
+}
+
+fn optional_stage_config(
+    store: &gorp_core::Store,
+    fallback_id: &str,
+    stage: &str,
+    settings: &gorp_core::cardsetup::CardSettings,
+    temperature: f64,
+    max_tokens: i64,
+) -> Option<ModelConfig> {
+    let profile = resolve_profile(store, fallback_id, stage, settings).ok()?;
+    model_config(store, &profile.id, temperature, max_tokens).ok()
+}
+
+pub(crate) async fn edit_message_and_recompute_with_configs(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    message_id: i64,
+    content: &str,
+    mvu_config: Option<&ModelConfig>,
+    update_config: Option<&ModelConfig>,
+) -> Result<Message, String> {
+    if content.trim().is_empty() {
+        return Err("楼层正文不能为空".into());
+    }
+    let chat = store
+        .get_chat(chat_id)
+        .map_err(text)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let card = store.read_card(&chat.card_id).map_err(text)?;
+    let settings = store.card_settings(&chat.card_id).unwrap_or_default();
+    let messages = store.all_messages(chat_id).map_err(text)?;
+    let mut memory = crate::features::load_memory(store, chat_id)?;
+
+    let alive_ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
+    let plan = gorp_core::memory::edit_recompute_plan(&alive_ids, message_id, &memory);
+    if !plan.allowed {
+        return Err(plan.reason.unwrap_or_else(|| "无法重算状态".into()));
+    }
+    if messages
+        .last()
+        .is_none_or(|message| message.id != message_id || message.role != "assistant")
+    {
+        return Err("只能对角色回复重算状态".into());
+    }
+
+    memory.clear_at(message_id);
+    crate::features::save_memory(store, chat_id, &memory)?;
+
+    let prior = &messages[..messages.len() - 1];
+    let base_variables = prior.iter().rev().find_map(|message| {
+        message
+            .variables
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+    });
+    let base_stat = base_variables
+        .as_ref()
+        .and_then(|value| value.get(gorp_core::mvu::STAT).cloned())
+        .or_else(|| gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes));
+
+    let inline_ops = gorp_core::mvu::inline_operations(content);
+    let extracted_sql = gorp_core::sheets::extract_sql(content);
+    let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(content));
+    let clean_content = if stripped.trim().is_empty() {
+        content.trim().to_owned()
+    } else {
+        stripped
+    };
+
+    let mvu_enabled = store.setting("mvu_enabled").map_err(text)?.as_deref() != Some("false");
+    let encoded_variables = if mvu_enabled {
+        if let Some(stat) = base_stat {
+            let next_stat = if let Some(ops) = inline_ops {
+                let applied = gorp_core::mvu::apply(&stat, &ops);
+                if !applied.failures.is_empty() {
+                    return Err(format!("MVU 拒绝：{}", applied.failures.join("；")));
+                }
+                applied.stat
+            } else {
+                let rules = gorp_core::mvu::rules(card.book.as_ref());
+                if !rules.is_empty() {
+                    if let Some(config) = mvu_config {
+                        let prompt = gorp_core::mvu::request(&rules, &stat, &clean_content, None);
+                        let answer =
+                            stream_model(config, &prompt, CancellationToken::new(), |_| {})
+                                .await
+                                .map_err(text)?;
+                        let ops = gorp_core::mvu::parse_reply(&answer).map_err(text)?;
+                        let applied = gorp_core::mvu::apply(&stat, &ops);
+                        if !applied.failures.is_empty() {
+                            return Err(format!("MVU 拒绝：{}", applied.failures.join("；")));
+                        }
+                        applied.stat
+                    } else {
+                        stat
+                    }
+                } else {
+                    stat
+                }
+            };
+            let mut root = base_variables
+                .as_ref()
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            root.insert(gorp_core::mvu::STAT.into(), next_stat);
+            Some(serde_json::to_string(&Value::Object(root)).map_err(text)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let updated = store
+        .update_message(
+            message_id,
+            Some(&clean_content),
+            encoded_variables.as_deref().map(Some),
+        )
+        .map_err(text)?;
+
+    if crate::features::table_enabled(store)? {
+        let sheets = crate::features::resolve_card_sheets(store, &chat.card_id)?;
+        if !sheets.is_empty() {
+            if let Some(sql) = extracted_sql {
+                let applied = gorp_core::sheets::apply_sql(&sheets, &plan.table_base, &sql);
+                if !applied.failures.is_empty() {
+                    return Err(format!("记录表拒绝：{}", applied.failures.join("；")));
+                }
+                if applied.changed > 0 {
+                    let filled = crate::features::changed_sheet_names(
+                        &sheets,
+                        &plan.table_base,
+                        &applied.data,
+                    );
+                    memory.put_tables_with_filled(message_id, applied.data, filled);
+                    crate::features::save_memory(store, chat_id, &memory)?;
+                }
+            } else {
+                let updated_messages = store.all_messages(chat_id).map_err(text)?;
+                let due = crate::commands::due_sheets_for_turn_with_memory(
+                    store,
+                    &chat.card_id,
+                    updated.seq.max(0),
+                    &settings,
+                    &memory,
+                    &updated_messages,
+                )?;
+                if !due.is_empty() {
+                    if let Some(config) = update_config {
+                        let (sql, applied, _usage) = fill_sheet_sql_with_config(
+                            store,
+                            &chat.card_id,
+                            config,
+                            &due,
+                            &plan.table_base,
+                            &updated,
+                            &updated_messages,
+                            &settings,
+                            None,
+                        )
+                        .await?;
+                        if !applied.failures.is_empty() {
+                            return Err(format!(
+                                "填表失败（{sql}）：{}",
+                                applied.failures.join("；")
+                            ));
+                        }
+                        let due_names: Vec<String> =
+                            due.iter().map(|sheet| sheet.name.clone()).collect();
+                        memory.put_tables_with_filled(message_id, applied.data, due_names);
+                        crate::features::save_memory(store, chat_id, &memory)?;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn edit_message_and_recompute(
+    chat_id: String,
+    message_id: i64,
+    content: String,
+    profile_id: String,
+    state: State<'_, AppState>,
+) -> Result<Message, String> {
+    let chat = state
+        .store
+        .get_chat(&chat_id)
+        .map_err(text)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let mvu_config = optional_stage_config(&state.store, &profile_id, "write", &settings, 0.1, 900);
+    let update_config =
+        optional_stage_config(&state.store, &profile_id, "update", &settings, 0.1, 1200);
+    edit_message_and_recompute_with_configs(
+        &state.store,
+        &chat_id,
+        message_id,
+        &content,
+        mvu_config.as_ref(),
+        update_config.as_ref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -2229,6 +2440,7 @@ mod budget_loop_tests {
             api_key: String::new(),
             temperature: 0.4,
             max_tokens: 200,
+            ..Default::default()
         }
     }
 
@@ -2507,5 +2719,215 @@ mod budget_loop_tests {
         // 25 次联网后，本地工具仍在本轮 offer 里（未被联网消耗）。
         assert!(tool_names(model_requests[1]).contains(&"read_variables".to_owned()));
         assert!(tool_names(model_requests[2]).contains(&"read_variables".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn edit_message_and_recompute_rejects_non_last_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let card = store
+            .import_card(json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾琳", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "一").unwrap();
+        let a1 = store.commit_assistant(&chat.id, "初版一", None).unwrap();
+        store.append_user(&chat.id, "二").unwrap();
+        let _a2 = store.commit_assistant(&chat.id, "初版二", None).unwrap();
+
+        let err = super::edit_message_and_recompute_with_configs(
+            &store, &chat.id, a1.id, "改一", None, None,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("最后一楼"));
+        let msgs = store.all_messages(&chat.id).unwrap();
+        assert_eq!(msgs[2].content, "初版一");
+    }
+
+    #[tokio::test]
+    async fn edit_message_and_recompute_inline_resets_previous_state_without_compounding() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+        store
+            .doc_put(
+                crate::features::SHEET_KIND,
+                "测试表",
+                "测试表",
+                &serde_json::to_string(&vec![sheet]).unwrap(),
+            )
+            .unwrap();
+        store.set_setting("active_sheet", Some("测试表")).unwrap();
+
+        let card = store
+            .import_card(json!({
+                "spec": "chara_card_v2",
+                "data": {
+                    "name": "艾琳",
+                    "first_mes": "开场<initvar>{\"hp\": 100}</initvar>"
+                }
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "回合一").unwrap();
+        let a1 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "一楼正文",
+                Some(r#"{"stat_data":{"hp":100}}"#),
+                None,
+            )
+            .unwrap();
+
+        let mut base_row = std::collections::BTreeMap::new();
+        base_row.insert("row_id".into(), "1".into());
+        base_row.insert("内容".into(), "正常".into());
+        let mut base_tables = TableData::new();
+        base_tables.insert("actors".into(), vec![base_row]);
+
+        store.append_user(&chat.id, "回合二").unwrap();
+        // 先写入一条带旧累加错误状态的第2轮（hp=110，表被改成「旧错表」）
+        let a2 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "二楼旧版",
+                Some(r#"{"stat_data":{"hp":110}}"#),
+                None,
+            )
+            .unwrap();
+
+        let mut stale_row = std::collections::BTreeMap::new();
+        stale_row.insert("row_id".into(), "1".into());
+        stale_row.insert("内容".into(), "旧错状态".into());
+        let mut stale_tables = TableData::new();
+        stale_tables.insert("actors".into(), vec![stale_row]);
+
+        let mut mem = crate::features::load_memory(&store, &chat.id).unwrap();
+        mem.put_tables_with_filled(a1.id, base_tables, vec!["角色表".into()]);
+        mem.put_tables_with_filled(a2.id, stale_tables, vec!["角色表".into()]);
+        crate::features::save_memory(&store, &chat.id, &mem).unwrap();
+
+        let edited = concat!(
+            "二楼修订版。\n",
+            "<UpdateVariable><JSONPatch>[{\"op\":\"delta\",\"path\":\"/hp\",\"value\":-15}]</JSONPatch></UpdateVariable>\n",
+            "<tableEdit>UPDATE actors SET 内容='受伤' WHERE row_id=1;</tableEdit>"
+        );
+        let updated = super::edit_message_and_recompute_with_configs(
+            &store, &chat.id, a2.id, edited, None, None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(updated.content, "二楼修订版。");
+        let vars: Value = serde_json::from_str(updated.variables.as_deref().unwrap()).unwrap();
+        // 必须从上一楼 base_stat (100) 起算 100 + (-15) = 85，而非拿本楼旧的 110 起算！
+        assert_eq!(vars["stat_data"]["hp"], 85);
+
+        let after_mem = crate::features::load_memory(&store, &chat.id).unwrap();
+        assert_eq!(after_mem.latest_tables()["actors"][0]["内容"], "受伤");
+        assert_eq!(after_mem.tables.last().unwrap().at, a2.id);
+    }
+
+    #[tokio::test]
+    async fn edit_message_and_recompute_uses_llm_when_no_inline_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+        store
+            .doc_put(
+                crate::features::SHEET_KIND,
+                "心情表",
+                "心情表",
+                &serde_json::to_string(&vec![sheet]).unwrap(),
+            )
+            .unwrap();
+        store.set_setting("active_sheet", Some("心情表")).unwrap();
+
+        let card = store
+            .import_card(json!({
+                "spec": "chara_card_v2",
+                "data": {
+                    "name": "艾琳",
+                    "first_mes": "开场<initvar>{\"hp\": 50}</initvar>",
+                    "character_book": {
+                        "entries": [{
+                            "id": 1,
+                            "comment": "[mvu_update] 更新规则",
+                            "content": "受伤扣血",
+                            "enabled": true
+                        }]
+                    }
+                }
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        store.append_user(&chat.id, "一").unwrap();
+        let a1 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "一楼",
+                Some(r#"{"stat_data":{"hp":50}}"#),
+                None,
+            )
+            .unwrap();
+        let mut row1 = std::collections::BTreeMap::new();
+        row1.insert("row_id".into(), "1".into());
+        row1.insert("内容".into(), "平静".into());
+        let mut t1 = TableData::new();
+        t1.insert("actors".into(), vec![row1]);
+        let mut mem = crate::features::load_memory(&store, &chat.id).unwrap();
+        mem.put_tables_with_filled(a1.id, t1, vec!["角色表".into()]);
+        crate::features::save_memory(&store, &chat.id, &mem).unwrap();
+
+        store.append_user(&chat.id, "二").unwrap();
+        let a2 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "旧二楼",
+                Some(r#"{"stat_data":{"hp":20}}"#),
+                None,
+            )
+            .unwrap();
+        let mut stale = std::collections::BTreeMap::new();
+        stale.insert("row_id".into(), "1".into());
+        stale.insert("内容".into(), "旧错心情".into());
+        let mut t2 = TableData::new();
+        t2.insert("actors".into(), vec![stale]);
+        mem.put_tables_with_filled(a2.id, t2, vec!["角色表".into()]);
+        crate::features::save_memory(&store, &chat.id, &mem).unwrap();
+
+        let (base, requests) = spawn_server(Arc::new(move |_path, body| {
+            let text = body.to_string();
+            if text.contains("JSONPatch") || text.contains("人物卡变量更新规则") {
+                text_reply(r#"[{"op":"delta","path":"/hp","value":-5}]"#)
+            } else {
+                text_reply("UPDATE actors SET 内容='欣喜' WHERE row_id=1;")
+            }
+        }));
+        let cfg = config(&base);
+        let updated = super::edit_message_and_recompute_with_configs(
+            &store,
+            &chat.id,
+            a2.id,
+            "新二楼：艾琳露出了微笑。",
+            Some(&cfg),
+            Some(&cfg),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(updated.content, "新二楼：艾琳露出了微笑。");
+        let vars: Value = serde_json::from_str(updated.variables.as_deref().unwrap()).unwrap();
+        assert_eq!(vars["stat_data"]["hp"], 45);
+        let after_mem = crate::features::load_memory(&store, &chat.id).unwrap();
+        assert_eq!(after_mem.latest_tables()["actors"][0]["内容"], "欣喜");
+        // 检查送去填表的基线确实是上一楼「平静」，而不是旧错「旧错心情」。
+        let reqs = requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[1].1.to_string().contains("平静"));
+        assert!(!reqs[1].1.to_string().contains("旧错心情"));
     }
 }

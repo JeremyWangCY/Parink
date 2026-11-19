@@ -405,6 +405,37 @@ pub fn sheet_refill_plan(
     Ok(sheet_refill_base(memory, reply_id))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRecomputePlan {
+    pub at: i64,
+    pub allowed: bool,
+    pub reason: Option<String>,
+    pub table_base: TableData,
+}
+
+/// 改完重算计划（对齐 Kotlin `EditRecompute.plan`）：
+/// 只允许对最后一楼做「重算状态」；重填起点取该楼之前最近一次填表快照，
+/// 绝不含这一楼旧快照，避免拿编辑前算错的表当起点累加。
+#[must_use]
+pub fn edit_recompute_plan(alive: &[i64], reply_id: i64, memory: &ChatMemory) -> EditRecomputePlan {
+    let index = alive.iter().position(|id| *id == reply_id);
+    let allowed = index.is_some_and(|pos| pos + 1 == alive.len());
+    let reason = match index {
+        None => Some("这一楼已不存在，无法重算状态。".into()),
+        Some(pos) if pos + 1 < alive.len() => Some(format!(
+            "只能重算最后一楼的状态；这一楼后面还有 {} 楼，改动会连带影响后面各楼的记录表/纪要，请先「从这里删除」回退到这一楼，或改用「仅改文字」。",
+            alive.len() - 1 - pos
+        )),
+        Some(_) => None,
+    };
+    EditRecomputePlan {
+        at: reply_id,
+        allowed,
+        reason,
+        table_base: memory.tables_before(reply_id),
+    }
+}
+
 pub fn memory_document(memory: &ChatMemory) -> Value {
     json!({
         "summaries": memory.summaries,
@@ -635,5 +666,30 @@ mod tests {
         assert_eq!(memory.tables.len(), 1);
         assert!(memory.tables[0].filled.is_empty());
         assert_eq!(memory.tables[0].data["chronicle"][0]["内容"], "旧事");
+    }
+
+    #[test]
+    fn edit_recompute_plan_allows_only_last_floor_and_reads_previous_tables() {
+        let mut memory = ChatMemory::default();
+        memory.put_tables(1, tables(&[("actors", "一楼表")]));
+        memory.put_tables(3, tables(&[("actors", "三楼旧错表")]));
+
+        let ok = super::edit_recompute_plan(&[1, 2, 3], 3, &memory);
+        assert!(ok.allowed);
+        assert!(ok.reason.is_none());
+        assert_eq!(ok.at, 3);
+        assert_eq!(ok.table_base["actors"][0]["内容"], "一楼表");
+
+        let middle = super::edit_recompute_plan(&[1, 2, 3], 2, &memory);
+        assert!(!middle.allowed);
+        assert!(middle.reason.as_deref().unwrap().contains("后面还有 1 楼"));
+
+        let missing = super::edit_recompute_plan(&[1, 2, 3], 99, &memory);
+        assert!(!missing.allowed);
+        assert!(missing.reason.as_deref().unwrap().contains("已不存在"));
+
+        let empty_before = super::edit_recompute_plan(&[1, 2, 3], 1, &memory);
+        assert!(!empty_before.allowed);
+        assert!(empty_before.table_base.is_empty());
     }
 }

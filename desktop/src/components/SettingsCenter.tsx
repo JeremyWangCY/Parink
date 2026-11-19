@@ -65,9 +65,11 @@ const emptyProfile: ModelProfile = {
   id: '', name: '默认模型', kind: 'openai', endpoint: 'https://api.openai.com/v1',
   model: '', temperature: 0.8, maxTokens: 2048, updatedAt: 0,
   serviceId: '', serviceName: '', size: '1024x1024', style: '', voice: '',
+  reasoning: null, contextSize: 0,
 };
 const endpoints: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
+  responses: 'https://api.openai.com/v1',
   claude: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
 };
@@ -373,6 +375,7 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
       <div className="form-grid two"><label>服务名称<input value={profile.serviceName ?? ''} onChange={(event) => update('serviceName', event.target.value)} placeholder="例如：基元律动" /></label><label>模型备注<input value={profile.name} onChange={(event) => update('name', event.target.value)} placeholder="例如：正文 / 填表" /></label></div>
       <div className="form-grid two"><label>协议<Select value={profile.kind} ariaLabel="协议" onChange={(val) => { update('kind', val); update('endpoint', endpoints[val]); }} options={[
         { value: 'openai', label: 'OpenAI 兼容' },
+        { value: 'responses', label: 'OpenAI Responses' },
         { value: 'claude', label: 'Claude' },
         { value: 'gemini', label: 'Gemini' },
       ]} /></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
@@ -388,6 +391,17 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
       </div>
       <datalist id="profile-model-options">{availableModels.map((name) => <option key={name} value={name} />)}</datalist>
       <div className="form-grid two"><label>温度 <output>{profile.temperature.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={profile.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></label><label>最大输出 Token<input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></label></div>
+      <div className="form-grid two">
+        <label>思考强度<Select value={profile.reasoning ?? ''} ariaLabel="思考强度" onChange={(val) => update('reasoning', val || null)} options={[
+          { value: '', label: '自动' },
+          { value: 'minimal', label: '最低 (minimal)' },
+          { value: 'low', label: '低 (low)' },
+          { value: 'medium', label: '中 (medium)' },
+          { value: 'high', label: '高 (high)' },
+          { value: 'max', label: '最高 (max)' },
+        ]} /></label>
+        <label>上下文长度（0 不限）<input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></label>
+      </div>
       <p className="security-note">预设采样参数优先于模型默认参数。</p>
       <div className="diagnostic-card">
         <h4>生图与语音服务</h4>

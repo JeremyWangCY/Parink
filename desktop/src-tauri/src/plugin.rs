@@ -1054,6 +1054,8 @@ pub async fn plugin_requests(
             api_key: crate::commands::read_secret(&profile.id).unwrap_or_default(),
             temperature: profile.temperature,
             max_tokens: profile.max_tokens,
+            reasoning: profile.reasoning,
+            context_size: profile.context_size,
         });
     let (mut fetches, mut asks) = {
         let mut budgets = state

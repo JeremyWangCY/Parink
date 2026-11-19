@@ -1649,6 +1649,8 @@ mod tests {
             size: "1024x1024".into(),
             style: String::new(),
             voice: String::new(),
+            reasoning: None,
+            context_size: 0,
         }
     }
 

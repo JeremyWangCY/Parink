@@ -49,6 +49,7 @@ export interface ModelProfile {
   id: string; name: string; kind: string; endpoint: string; model: string;
   temperature: number; maxTokens: number; updatedAt: number;
   serviceId?: string; serviceName?: string; size?: string; style?: string; voice?: string;
+  reasoning?: string | null; contextSize?: number;
 }
 
 export interface GenerationEvent {

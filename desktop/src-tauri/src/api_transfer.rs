@@ -31,6 +31,7 @@ fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
     let protocol = match profile.kind.to_ascii_lowercase().as_str() {
         "claude" | "anthropic" => "CLAUDE",
         "gemini" => "GEMINI",
+        "responses" => "RESPONSES",
         _ => "OPENAI",
     };
     let model_id = format!("{}-model", profile.id);
@@ -47,6 +48,8 @@ fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
             "kind": "CHAT",
             "temperature": profile.temperature,
             "maxTokens": profile.max_tokens,
+            "reasoning": profile.reasoning,
+            "contextSize": profile.context_size,
         }],
     })
 }
@@ -271,6 +274,7 @@ pub fn import_api_bundle(
         let kind = match protocol.as_str() {
             "claude" | "anthropic" => "claude",
             "gemini" => "gemini",
+            "responses" => "responses",
             _ => "openai",
         };
         let models: Vec<Value> = service
@@ -355,6 +359,16 @@ pub fn import_api_bundle(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
+                reasoning: model
+                    .get("reasoning")
+                    .and_then(Value::as_str)
+                    .map(|value| value.trim().to_ascii_lowercase())
+                    .filter(|value| !value.is_empty()),
+                context_size: model
+                    .get("contextSize")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0),
             };
             state
                 .store
@@ -415,6 +429,7 @@ mod tests {
             size: "1024x1024".into(),
             style: String::new(),
             voice: String::new(),
+            ..Default::default()
         };
         let value = service_json(&profile);
         assert_eq!(value["id"], "p1");

@@ -157,6 +157,17 @@ function AppContent() {
       setCards(await api.listCards()); await selectCard(imported); setNotice(`已导入「${imported.name}」`);
     } catch (error) { setNotice(`导入失败：${String(error)}`); }
   };
+  const importChat = async () => {
+    if (!selectedCard) return;
+    try {
+      const path = await open({ multiple: false, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
+      if (!path) return;
+      const imported = await api.importChat(selectedCard.id, path);
+      await refreshChats(selectedCard.id);
+      await openChat(imported);
+      setNotice(`已导入对话「${imported.title}」`);
+    } catch (error) { setNotice(`导入对话失败：${String(error)}`); }
+  };
   const deleteCard = async (target: CardSummary) => {
     const confirmed = await confirm({
       title: '删除角色卡',
@@ -240,6 +251,21 @@ function AppContent() {
     const updated = await api.updateMessageContent(messageId, content);
     setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
     setNotice('楼层正文已保存');
+  };
+  const editMessageAndRecompute = async (messageId: number, content: string) => {
+    if (!chat) return;
+    try {
+      const updated = await api.editMessageAndRecompute(chat.id, messageId, content, profileId);
+      const nextMessages = await api.listMessages(chat.id);
+      setMessages(nextMessages.length ? nextMessages : (current) => current.map((message) => message.id === updated.id ? updated : message));
+      api.getMemory(chat.id)
+        .then((memory) => setMemoryOptions(memory.options?.items ?? []))
+        .catch(() => {});
+      setNotice('楼层正文与状态已重算');
+    } catch (error) {
+      setNotice(String(error));
+      throw error;
+    }
   };
   const deleteAfter = async (seq: number) => {
     if (!chat) return;
@@ -352,7 +378,7 @@ function AppContent() {
       <div className="app-body">
       <Sidebar cards={cards} covers={covers} chats={chats} selectedCardId={selectedCard?.id ?? null} currentChatId={chat?.id ?? null}
         onSelectCard={(next) => void selectCard(next)} onSelectChat={(next) => void openChat(next)} onImport={importCard}
-        onNewChat={() => void newChat()} onDeleteCard={(target) => void deleteCard(target)}
+        onImportChat={importChat} onNewChat={() => void newChat()} onDeleteCard={(target) => void deleteCard(target)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenWorldbooks={() => setWorldbookOpen(true)}
         onEditCard={(target) => { setSelectedCard(target); setCardStudioId(target.id); void selectCard(target); }}
@@ -364,7 +390,7 @@ function AppContent() {
         onRegenerate={(id) => runGeneration(undefined, id)} onSwipe={swipe} onLoadOlder={loadOlder} onFork={fork} onExport={exportChat} onExportNovel={exportNovel}
         onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
-        onEditMessage={editMessage} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
+        onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />

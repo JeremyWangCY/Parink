@@ -451,7 +451,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let profiles = conn
-            .prepare("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice FROM profiles")?
+            .prepare("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles")?
             .query_map([], |row| {
                 Ok(serde_json::json!({
                     "id": row.get::<_, String>(0)?,
@@ -467,6 +467,8 @@ impl Store {
                     "size": row.get::<_, String>(10)?,
                     "style": row.get::<_, String>(11)?,
                     "voice": row.get::<_, String>(12)?,
+                    "reasoning": row.get::<_, Option<String>>(13)?,
+                    "contextSize": row.get::<_, i64>(14)?,
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -899,6 +901,15 @@ impl Store {
     }
 
     pub fn fork_chat(&self, source_id: &str, through_seq: Option<i32>) -> Result<ChatSummary> {
+        self.fork_chat_with_map(source_id, through_seq)
+            .map(|(chat, _)| chat)
+    }
+
+    pub fn fork_chat_with_map(
+        &self,
+        source_id: &str,
+        through_seq: Option<i32>,
+    ) -> Result<(ChatSummary, Vec<(i64, i64)>)> {
         let id = Uuid::new_v4().to_string();
         let now = now();
         let mut conn = self.conn.lock().unwrap();
@@ -916,40 +927,63 @@ impl Store {
         )?;
         tx.execute("INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)",
             params![id, card_id, format!("{title} · 分支"), opening_id, now, now])?;
+        let mut id_map = Vec::new();
         {
-            let mut statement = tx.prepare("SELECT chatId,seq,role,content,createdAt,variables,swipes,swipeId FROM messages WHERE chatId = ?1 AND (?2 IS NULL OR seq <= ?2) ORDER BY seq")?;
+            let mut statement = tx.prepare("SELECT id,chatId,seq,role,content,createdAt,variables,swipes,swipeId FROM messages WHERE chatId = ?1 AND (?2 IS NULL OR seq <= ?2) ORDER BY seq")?;
             let rows = statement
                 .query_map(params![source_id, through_seq], |row| {
                     Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i32>(1)?,
-                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i32>(2)?,
                         row.get::<_, String>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?,
                         row.get::<_, Option<String>>(6)?,
-                        row.get::<_, i32>(7)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, i32>(8)?,
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (_, seq, role, content, created, variables, swipes, swipe_id) in rows {
+            for (old_id, _, seq, role, content, created, variables, swipes, swipe_id) in rows {
                 tx.execute("INSERT INTO messages (chatId,seq,role,content,createdAt,variables,swipes,swipeId) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                     params![id, seq, role, content, created, variables, swipes, swipe_id])?;
+                id_map.push((old_id, tx.last_insert_rowid()));
             }
         }
         tx.commit()?;
         drop(conn);
-        self.get_chat(&id)?
-            .ok_or_else(|| CoreError::Invalid("分支创建失败".into()))
+        let chat = self
+            .get_chat(&id)?
+            .ok_or_else(|| CoreError::Invalid("分支创建失败".into()))?;
+        Ok((chat, id_map))
     }
 
     pub fn export_jsonl(&self, chat_id: &str) -> Result<String> {
+        self.export_jsonl_with_state(chat_id, None)
+    }
+
+    pub fn export_jsonl_with_state(
+        &self,
+        chat_id: &str,
+        state: Option<&crate::state_bundle::GorpState>,
+    ) -> Result<String> {
         let chat = self
             .get_chat(chat_id)?
             .ok_or_else(|| CoreError::Invalid("对话不存在".into()))?;
         let messages = self.all_messages(chat_id)?;
+        let mut metadata = json!({
+            "gorp": true,
+            "chatId": chat.id,
+            "title": chat.title,
+        });
+        if let Some(state) = state {
+            if let Some(obj) = metadata.as_object_mut() {
+                obj.insert("gorp_state".into(), serde_json::to_value(state)?);
+            }
+        }
         let mut lines = vec![serde_json::to_string(
-            &json!({"chat_metadata":{"gorp":true,"chatId":chat.id,"title":chat.title}}),
+            &json!({ "chat_metadata": metadata }),
         )?];
         for message in messages {
             lines.push(serde_json::to_string(&json!({
@@ -966,10 +1000,181 @@ impl Store {
         Ok(lines.join("\n") + "\n")
     }
 
+    pub fn import_jsonl(
+        &self,
+        card_id: &str,
+        default_title: &str,
+        content: &str,
+    ) -> Result<(ChatSummary, Vec<i64>)> {
+        let card = self.read_card(card_id)?;
+        let non_empty: Vec<&str> = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let meta_title = non_empty
+            .first()
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+            .and_then(|value| {
+                value
+                    .get("chat_metadata")
+                    .and_then(|meta| meta.get("title"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned)
+            });
+        let title = meta_title.unwrap_or_else(|| {
+            let trimmed = default_title.trim();
+            if trimmed.is_empty() {
+                format!("{} · 导入", card.name)
+            } else {
+                trimmed.to_owned()
+            }
+        });
+
+        struct ImportedFloor {
+            role: String,
+            content: String,
+            created_at: i64,
+            variables: Option<String>,
+            swipes: Option<String>,
+            swipe_id: i32,
+        }
+
+        let now = now();
+        let mut seen_user = false;
+        let mut parsed: Vec<ImportedFloor> = Vec::new();
+        for line in non_empty {
+            let Ok(item) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(mes) = item.get("mes").and_then(Value::as_str) else {
+                continue;
+            };
+            if item.get("is_system").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let is_user = item
+                .get("is_user")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let raw_swipe_id = item
+                .get("swipe_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0) as usize;
+            let st_vars = item.get("variables").and_then(Value::as_array);
+            let (swipes, swipe_id) = match item.get("swipes") {
+                Some(Value::String(raw_swipes)) => {
+                    let count = serde_json::from_str::<Vec<SwipeVersion>>(raw_swipes)
+                        .map(|versions| versions.len())
+                        .unwrap_or(0);
+                    if count > 0 {
+                        (Some(raw_swipes.clone()), raw_swipe_id.min(count - 1) as i32)
+                    } else {
+                        (None, 0)
+                    }
+                }
+                Some(Value::Array(arr)) => {
+                    let texts: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
+                    if !is_user && texts.len() >= 2 {
+                        let versions: Vec<SwipeVersion> = texts
+                            .iter()
+                            .enumerate()
+                            .map(|(index, text)| {
+                                let vars = st_vars
+                                    .and_then(|list| list.get(index))
+                                    .and_then(non_empty_json_object);
+                                SwipeVersion {
+                                    content: (*text).to_owned(),
+                                    variables: vars,
+                                }
+                            })
+                            .collect();
+                        let clamped = raw_swipe_id.min(versions.len() - 1) as i32;
+                        (Some(serde_json::to_string(&versions)?), clamped)
+                    } else {
+                        (None, 0)
+                    }
+                }
+                _ => (None, 0),
+            };
+            let variables = match item.get("gorp_variables") {
+                Some(Value::String(raw)) => {
+                    serde_json::from_str::<Value>(raw)?;
+                    Some(raw.clone())
+                }
+                Some(value) => non_empty_json_object(value),
+                None => st_vars
+                    .and_then(|list| list.get(raw_swipe_id).or_else(|| list.first()))
+                    .and_then(non_empty_json_object),
+            };
+            let created_at = item
+                .get("send_date")
+                .and_then(Value::as_i64)
+                .filter(|value| *value > 0)
+                .unwrap_or(now);
+            let role = if is_user {
+                seen_user = true;
+                "user"
+            } else if parsed.is_empty() && !seen_user {
+                "opening"
+            } else {
+                "assistant"
+            };
+            parsed.push(ImportedFloor {
+                role: role.to_owned(),
+                content: mes.to_owned(),
+                created_at,
+                variables,
+                swipes,
+                swipe_id,
+            });
+        }
+
+        if parsed.is_empty() {
+            return Err(CoreError::Invalid(
+                "JSONL 文件里没有可导入的对话楼层".into(),
+            ));
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,'',?4,?5)",
+            params![id, card_id, title, now, now],
+        )?;
+        let mut new_ids = Vec::with_capacity(parsed.len());
+        for (seq, floor) in parsed.into_iter().enumerate() {
+            tx.execute(
+                "INSERT INTO messages (chatId,seq,role,content,createdAt,variables,swipes,swipeId) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    id,
+                    seq as i32,
+                    floor.role,
+                    floor.content,
+                    floor.created_at,
+                    floor.variables,
+                    floor.swipes,
+                    floor.swipe_id
+                ],
+            )?;
+            new_ids.push(tx.last_insert_rowid());
+        }
+        tx.commit()?;
+        drop(conn);
+        let chat = self
+            .get_chat(&id)?
+            .ok_or_else(|| CoreError::Invalid("导入对话读取失败".into()))?;
+        Ok((chat, new_ids))
+    }
+
     pub fn save_profile(&self, profile: &ModelProfile) -> Result<()> {
         self.conn.lock().unwrap().execute(
-            "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,endpoint=excluded.endpoint,model=excluded.model,temperature=excluded.temperature,maxTokens=excluded.maxTokens,updatedAt=excluded.updatedAt,serviceId=excluded.serviceId,serviceName=excluded.serviceName,size=excluded.size,style=excluded.style,voice=excluded.voice",
+            "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,endpoint=excluded.endpoint,model=excluded.model,temperature=excluded.temperature,maxTokens=excluded.maxTokens,updatedAt=excluded.updatedAt,serviceId=excluded.serviceId,serviceName=excluded.serviceName,size=excluded.size,style=excluded.style,voice=excluded.voice,reasoning=excluded.reasoning,contextSize=excluded.contextSize",
             params![
                 profile.id,
                 profile.name,
@@ -983,7 +1188,9 @@ impl Store {
                 profile.service_name,
                 profile.size,
                 profile.style,
-                profile.voice
+                profile.voice,
+                profile.reasoning.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                profile.context_size.max(0)
             ],
         )?;
         Ok(())
@@ -1000,7 +1207,7 @@ impl Store {
 
     pub fn profiles(&self) -> Result<Vec<ModelProfile>> {
         let conn = self.conn.lock().unwrap();
-        let mut statement = conn.prepare("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice FROM profiles ORDER BY updatedAt DESC")?;
+        let mut statement = conn.prepare("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles ORDER BY updatedAt DESC")?;
         let rows = statement
             .query_map([], |row| {
                 Ok(ModelProfile {
@@ -1017,6 +1224,8 @@ impl Store {
                     size: row.get(10)?,
                     style: row.get(11)?,
                     voice: row.get(12)?,
+                    reasoning: row.get(13)?,
+                    context_size: row.get(14)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1024,11 +1233,12 @@ impl Store {
     }
 
     pub fn profile(&self, id: &str) -> Result<Option<ModelProfile>> {
-        self.conn.lock().unwrap().query_row("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice FROM profiles WHERE id = ?1",
+        self.conn.lock().unwrap().query_row("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles WHERE id = ?1",
             params![id], |row| Ok(ModelProfile {
                 id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, endpoint: row.get(3)?, model: row.get(4)?,
                 temperature: row.get(5)?, max_tokens: row.get(6)?, updated_at: row.get(7)?,
                 service_id: row.get(8)?, service_name: row.get(9)?, size: row.get(10)?, style: row.get(11)?, voice: row.get(12)?,
+                reasoning: row.get(13)?, context_size: row.get(14)?,
             })).optional().map_err(Into::into)
     }
 
@@ -1449,8 +1659,8 @@ fn upsert_snapshot_setting(tx: &Transaction<'_>, value: &Value) -> Result<()> {
 fn upsert_snapshot_profile(tx: &Transaction<'_>, value: &Value) -> Result<()> {
     let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
     tx.execute(
-        "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+        "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
          ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              kind = excluded.kind,
@@ -1463,7 +1673,9 @@ fn upsert_snapshot_profile(tx: &Transaction<'_>, value: &Value) -> Result<()> {
              serviceName = excluded.serviceName,
              size = excluded.size,
              style = excluded.style,
-             voice = excluded.voice",
+             voice = excluded.voice,
+             reasoning = excluded.reasoning,
+             contextSize = excluded.contextSize",
         params![
             id,
             value.get("name").and_then(Value::as_str).unwrap_or_default(),
@@ -1497,6 +1709,12 @@ fn upsert_snapshot_profile(tx: &Transaction<'_>, value: &Value) -> Result<()> {
                 .unwrap_or("1024x1024"),
             value.get("style").and_then(Value::as_str).unwrap_or_default(),
             value.get("voice").and_then(Value::as_str).unwrap_or_default(),
+            value.get("reasoning").and_then(Value::as_str),
+            value
+                .get("contextSize")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0),
         ],
     )?;
     Ok(())
@@ -1535,6 +1753,13 @@ fn open_connection(root: &Path) -> Result<Connection> {
     )?;
     ensure_column(&conn, "profiles", "style", "TEXT NOT NULL DEFAULT ''")?;
     ensure_column(&conn, "profiles", "voice", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(&conn, "profiles", "reasoning", "TEXT")?;
+    ensure_column(
+        &conn,
+        "profiles",
+        "contextSize",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
     conn.execute(
         "UPDATE profiles SET serviceId = id WHERE serviceId = ''",
         [],
@@ -1684,6 +1909,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 const CHAT_SUMMARY_SQL: &str = "SELECT c.*, (SELECT content FROM messages m WHERE m.chatId = c.id ORDER BY seq DESC LIMIT 1) preview, (SELECT COUNT(*) FROM messages m WHERE m.chatId = c.id) floors FROM chats c WHERE c.id = ?1 ORDER BY c.updatedAt DESC";
 
+fn non_empty_json_object(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) if !map.is_empty() => serde_json::to_string(value).ok(),
+        _ => None,
+    }
+}
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS cards (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, creator TEXT NOT NULL, tags TEXT NOT NULL,
@@ -1706,7 +1938,8 @@ CREATE TABLE IF NOT EXISTS profiles (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, endpoint TEXT NOT NULL,
     model TEXT NOT NULL, temperature REAL NOT NULL, maxTokens INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
     serviceId TEXT NOT NULL DEFAULT '', serviceName TEXT NOT NULL DEFAULT '',
-    size TEXT NOT NULL DEFAULT '1024x1024', style TEXT NOT NULL DEFAULT '', voice TEXT NOT NULL DEFAULT ''
+    size TEXT NOT NULL DEFAULT '1024x1024', style TEXT NOT NULL DEFAULT '', voice TEXT NOT NULL DEFAULT '',
+    reasoning TEXT, contextSize INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS documents (
     kind TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL,
@@ -1855,6 +2088,7 @@ mod tests {
             size: "1024x1024".into(),
             style: String::new(),
             voice: String::new(),
+            ..Default::default()
         };
         store.save_profile(&profile).unwrap();
         assert_eq!(store.profiles().unwrap().len(), 1);
@@ -2107,5 +2341,109 @@ mod tests {
         assert_eq!(value["novelai"]["endpoint"], "https://nai.example.test");
         assert_eq!(value["comfyui"]["steps"], 30);
         assert_eq!(value["comfyui"]["sampler"], "euler");
+    }
+
+    #[test]
+    fn fork_chat_with_map_returns_exact_old_to_new_ids_and_respects_through_seq() {
+        let (_directory, store, card_id) = fixture();
+        let chat = store.create_chat(&card_id, None).unwrap();
+        let u1 = store.append_user(&chat.id, "一").unwrap();
+        let a1 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "答一",
+                Some(r#"{"stat_data":{"hp":10}}"#),
+                None,
+            )
+            .unwrap();
+        let u2 = store.append_user(&chat.id, "二").unwrap();
+        let _a2 = store.commit_assistant(&chat.id, "答二", None).unwrap();
+
+        let (forked, pairs) = store.fork_chat_with_map(&chat.id, Some(a1.seq)).unwrap();
+        assert_ne!(forked.id, chat.id);
+        let forked_msgs = store.all_messages(&forked.id).unwrap();
+        assert_eq!(forked_msgs.len(), 3);
+        assert_eq!(pairs.len(), 3);
+        assert_eq!(pairs[1], (u1.id, forked_msgs[1].id));
+        assert_eq!(pairs[2], (a1.id, forked_msgs[2].id));
+        assert!(!pairs.iter().any(|(old_id, _)| *old_id == u2.id));
+        assert_eq!(
+            forked_msgs[2].variables.as_deref(),
+            Some(r#"{"stat_data":{"hp":10}}"#)
+        );
+    }
+
+    #[test]
+    fn export_and_import_jsonl_round_trip_preserves_state_and_handles_legacy() {
+        let (_directory, store, card_id) = fixture();
+        let chat = store.create_chat(&card_id, None).unwrap();
+        let _u1 = store.append_user(&chat.id, "你好").unwrap();
+        let a1 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "版本一",
+                Some(r#"{"stat_data":{"gold":5}}"#),
+                None,
+            )
+            .unwrap();
+        let a1_v2 = store
+            .commit_assistant_with_variables(
+                &chat.id,
+                "版本二",
+                Some(r#"{"stat_data":{"gold":9}}"#),
+                Some(a1.id),
+            )
+            .unwrap();
+        let switched = store.select_swipe(a1_v2.id, 0).unwrap();
+        assert_eq!(switched.swipe_id, 0);
+        let latest = store.all_messages(&chat.id).unwrap().pop().unwrap();
+        assert_eq!(latest.swipe_id, 0);
+
+        let all = store.all_messages(&chat.id).unwrap();
+        let mut gorp_state = crate::state_bundle::GorpState {
+            floor_ids: all.iter().map(|m| m.id).collect(),
+            ..Default::default()
+        };
+        gorp_state
+            .memory
+            .put_summary(all[0].id, all[2].id, "初期摘要".into());
+
+        let exported = store
+            .export_jsonl_with_state(&chat.id, Some(&gorp_state))
+            .unwrap();
+        let parsed_state = crate::state_bundle::read_state_from_jsonl(&exported).unwrap();
+        assert_eq!(parsed_state.floor_ids, gorp_state.floor_ids);
+
+        let (imported_chat, new_ids) = store.import_jsonl(&card_id, "备用标题", &exported).unwrap();
+        assert_eq!(new_ids.len(), all.len());
+        let imported_msgs = store.all_messages(&imported_chat.id).unwrap();
+        assert_eq!(imported_msgs[0].role, "opening");
+        assert_eq!(imported_msgs[1].role, "user");
+        assert_eq!(imported_msgs[2].role, "assistant");
+        assert_eq!(imported_msgs[2].swipe_id, 0);
+        assert_eq!(imported_msgs[2].content, "版本一");
+        assert!(imported_msgs[2].swipes.is_some());
+
+        let legacy = concat!(
+            r#"{"user_name":"你","character_name":"主角","create_date":"May 1, 2024"}"#,
+            "\n",
+            r#"{"is_user":false,"is_system":false,"mes":"开场白"}"#,
+            "\n",
+            r#"{"is_user":true,"is_system":true,"mes":"系统注释"}"#,
+            "\n",
+            r#"{"is_user":true,"is_system":false,"mes":"玩家行动"}"#,
+            "\n",
+            r#"{"is_user":false,"is_system":false,"mes":"新版答复","swipes":["旧版答复","新版答复"],"swipe_id":1,"variables":[{"hp":1},{"hp":2}]}"#,
+            "\n",
+        );
+        let (st_chat, st_ids) = store.import_jsonl(&card_id, "ST 导入", legacy).unwrap();
+        assert_eq!(st_chat.title, "ST 导入");
+        assert_eq!(st_ids.len(), 3);
+        let st_msgs = store.all_messages(&st_chat.id).unwrap();
+        assert_eq!(st_msgs[0].role, "opening");
+        assert_eq!(st_msgs[1].content, "玩家行动");
+        assert_eq!(st_msgs[2].swipe_id, 1);
+        assert_eq!(st_msgs[2].variables.as_deref(), Some("{\"hp\":2}"));
+        assert!(st_msgs[2].swipes.is_some());
     }
 }

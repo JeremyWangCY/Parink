@@ -14,6 +14,7 @@ interface Props {
   onSelectCard: (card: CardSummary) => void;
   onSelectChat: (chat: ChatSummary) => void;
   onImport: () => Promise<void>;
+  onImportChat?: () => Promise<void>;
   onNewChat: () => void;
   onDeleteCard: (card: CardSummary) => void;
   onEditCard: (card: CardSummary) => void;
@@ -109,7 +110,23 @@ export function Sidebar(props: Props) {
         {!cards.length && <div className="sidebar-empty"><BookOpen size={22} /><span>导入一张 SillyTavern 角色卡开始</span></div>}
       </div>
       {props.selectedCardId && <>
-        <div className="section-label chats-label"><span>对话</span><span>{chats.length}</span></div>
+        <div className="section-label chats-label">
+          <span>对话</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {props.onImportChat && (
+              <button
+                className="icon-button"
+                style={{ width: 22, height: 22 }}
+                aria-label="导入 JSONL 对话"
+                title="导入 JSONL 对话"
+                onClick={() => void props.onImportChat!()}
+              >
+                <Import size={13} />
+              </button>
+            )}
+            <span>{chats.length}</span>
+          </span>
+        </div>
         {rowError && <p className="error-banner" style={{ margin: '4px 9px' }}>{rowError}<button onClick={() => setRowError('')}>×</button></p>}
         <div className="chat-list" {...uia(UIA_IDS.sidebar.chats, '对话列表')}>{chats.map((chat) => {
           const renaming = renamingId === chat.id;

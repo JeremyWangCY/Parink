@@ -392,6 +392,8 @@ async fn call_model(
         api_key: read_secret(&profile.id)?,
         temperature: 0.35,
         max_tokens,
+        reasoning: None,
+        context_size: profile.context_size,
     };
     let messages = vec![
         PromptMessage::system(system.to_owned()),

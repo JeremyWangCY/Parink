@@ -54,6 +54,7 @@ interface Props {
   onOpenDice: () => void;
   onReview: (messageId: number) => void;
   onEditMessage: (messageId: number, content: string) => Promise<void>;
+  onEditMessageAndRecompute?: (messageId: number, content: string) => Promise<void>;
   onDeleteAfter: (seq: number) => Promise<void>;
   onForkFrom: (seq: number) => Promise<void>;
   onLoadOlderUpTo: (seq: number) => Promise<void>;
@@ -199,6 +200,7 @@ export function ChatView(props: Props) {
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [recomputingId, setRecomputingId] = useState<number | null>(null);
   const [speechError, setSpeechError] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
@@ -266,12 +268,24 @@ export function ChatView(props: Props) {
   const parsedOptions = lastAssistant ? parseReplyTags(lastAssistant.content).options : [];
   const chipOptions = [...new Set([...parsedOptions, ...props.memoryOptions])].filter(Boolean).slice(0, 6);
   const fillDraft = (text: string) => { setDraft(text); composerRef.current?.focus(); };
+  const lastMessageId = props.messages.at(-1)?.id;
   const startEdit = (message: Message) => { setEditingId(message.id); setEditDraft(message.content); };
   const saveEdit = async (message: Message) => {
     const text = editDraft.trim();
     if (!text) return;
     await props.onEditMessage(message.id, text);
     setEditingId(null);
+  };
+  const saveEditAndRecompute = async (message: Message) => {
+    const text = editDraft.trim();
+    if (!text || !props.onEditMessageAndRecompute) return;
+    setRecomputingId(message.id);
+    try {
+      await props.onEditMessageAndRecompute(message.id, text);
+      setEditingId(null);
+    } finally {
+      setRecomputingId(null);
+    }
   };
   const jumpTo = async (message: Message) => {
     let el = document.getElementById(`message-${message.id}`);
@@ -318,8 +332,18 @@ export function ChatView(props: Props) {
             <div className="message-editor">
               <textarea autoFocus rows={6} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} spellCheck={false} />
               <div className="message-editor-actions">
-                <button className="text-button" disabled={!editDraft.trim()} onClick={() => void saveEdit(message)}><Check size={13} />保存</button>
-                <button className="text-button" onClick={() => setEditingId(null)}>取消</button>
+                <button className="text-button" disabled={!editDraft.trim() || recomputingId !== null} onClick={() => void saveEdit(message)}><Check size={13} />保存</button>
+                {props.onEditMessageAndRecompute && message.role === 'assistant' && message.id === lastMessageId && (
+                  <button
+                    className="text-button"
+                    disabled={!editDraft.trim() || recomputingId !== null}
+                    title="重算最后一楼的变量与记录表（先清掉旧快照再算，避免累加）"
+                    onClick={() => void saveEditAndRecompute(message)}
+                  >
+                    {recomputingId === message.id ? '重算中…' : '保存并重算状态'}
+                  </button>
+                )}
+                <button className="text-button" disabled={recomputingId !== null} onClick={() => setEditingId(null)}>取消</button>
               </div>
             </div>
           ) : (
