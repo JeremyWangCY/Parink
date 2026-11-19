@@ -22,7 +22,7 @@
         "fullscreen": false,
         "decorations": false,
         "shadow": true,
-        "theme": "Dark","additionalBrowserArgs": "--remote-debugging-port=9222 --remote-allow-origins=*"
+        "theme": "Dark"
       }
     ],
     "security": {

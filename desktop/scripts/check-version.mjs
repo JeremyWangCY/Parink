@@ -44,7 +44,7 @@ if (version && productName) {
   check('src-tauri/Cargo.toml version', cargoVersion, version);
 
   const workspaceLock = read(`${repo}Cargo.lock`);
-  const lockVersions = [...workspaceLock.matchAll(/name = "(gorp-desktop|gorp-core)"\nversion = "([^"]+)"/g)]
+  const lockVersions = [...workspaceLock.matchAll(/name = "(gorp-desktop|gorp-core)"\r?\nversion = "([^"]+)"/g)]
     .map(([, name, value]) => [name, value]);
   if (lockVersions.length !== 2) problems.push(`Cargo.lock 里没找到 gorp-desktop / gorp-core 的版本（找到 ${lockVersions.length} 个）`);
   for (const [name, value] of lockVersions) check(`Cargo.lock ${name} version`, value, version);
