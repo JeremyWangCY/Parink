@@ -21,6 +21,8 @@ pub const DEFAULT_SUMMARY_EVERY: u32 = 5;
 /// 篇幅默认区间（字符）。
 pub const DEFAULT_WORDS_MIN: u32 = 300;
 pub const DEFAULT_WORDS_MAX: u32 = 900;
+/// 剧本每步推进默认字数（对齐 Kotlin `StoryScripts.DEFAULT_STEP`）。
+pub const DEFAULT_SCRIPT_STEP: u32 = 1500;
 
 /// 分阶段的模型选择（存 profileId，空串/缺省表示沿用全局选中模型）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +46,30 @@ impl StageModels {
             _ => None,
         };
         value.filter(|v| !v.trim().is_empty()).map(|v| v.to_owned())
+    }
+}
+
+/// 分阶段的写作 Skill 覆盖（`None` 跟随全局启用的同阶段 Skill；`Some([])` 表示本阶段不用 Skill）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StageSkills {
+    pub plan: Option<Vec<String>>,
+    pub write: Option<Vec<String>>,
+    pub update: Option<Vec<String>>,
+    pub review: Option<Vec<String>>,
+    pub image: Option<Vec<String>>,
+}
+
+impl StageSkills {
+    pub fn get(&self, stage: &str) -> Option<&[String]> {
+        match stage {
+            "plan" => self.plan.as_deref(),
+            "write" => self.write.as_deref(),
+            "update" => self.update.as_deref(),
+            "review" => self.review.as_deref(),
+            "image" => self.image.as_deref(),
+            _ => None,
+        }
     }
 }
 
@@ -71,6 +97,23 @@ pub struct CardSettings {
     pub auto_illustrate: Option<bool>,
     /// 是否启用工作台/调试器产出的改造配置覆盖原卡（默认开启，对齐 Kotlin Setup.profile）。
     pub profile: Option<bool>,
+    /// 卡级生图服务 id；空走全局默认。
+    pub image_profile: Option<String>,
+    /// 卡级画风名称；空走全局画风。
+    pub image_style: Option<String>,
+    /// 每日自动配图预算（0 不限）。
+    pub image_budget: Option<u32>,
+    /// 按角色固定随机种子，保持同一组人物外貌与画风一致。
+    pub image_seed: Option<bool>,
+    /// 角色外貌库：名字 -> 英文外貌词。
+    #[serde(default)]
+    pub appearances: std::collections::BTreeMap<String, String>,
+    /// 各阶段单独指定的写作 Skill 名单；缺省按全局启用设置。
+    pub stage_skills: StageSkills,
+    /// 绑定的剧本名称；空表示自由游玩。
+    pub script: Option<String>,
+    /// 剧本每次推进字数（默认 1500，范围 500..=6000）。
+    pub script_step: Option<u32>,
     pub stage_models: StageModels,
 }
 
@@ -95,6 +138,24 @@ impl CardSettings {
 
     pub fn use_profile(&self) -> bool {
         self.profile.unwrap_or(true)
+    }
+
+    pub fn image_budget(&self) -> u32 {
+        self.image_budget.unwrap_or(0)
+    }
+
+    pub fn image_seed(&self) -> bool {
+        self.image_seed.unwrap_or(false)
+    }
+
+    pub fn stage_skills(&self, stage: &str) -> Option<&[String]> {
+        self.stage_skills.get(stage)
+    }
+
+    pub fn script_step(&self) -> u32 {
+        self.script_step
+            .unwrap_or(DEFAULT_SCRIPT_STEP)
+            .clamp(500, 6000)
     }
 
     /// 篇幅区间的规范化版本，保证 min <= max。
@@ -189,6 +250,52 @@ fn legacy_setups(root: &Path, card_id: &str) -> Option<CardSettings> {
     let path = root.join("setups").join(format!("{card_id}.json"));
     let text = fs::read_to_string(&path).ok()?;
     let raw: Value = serde_json::from_str(&text).ok()?;
+    let stage_skill_list = |key: &str| -> Option<Vec<String>> {
+        let items: Vec<String> = raw
+            .get(key)
+            .and_then(|s| s.get("skills"))
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        (!items.is_empty()).then_some(items)
+    };
+    let appearances = raw
+        .get("appearances")
+        .and_then(Value::as_object)
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| {
+                    v.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| (k.clone(), s.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut write_skills = stage_skill_list("write");
+    if write_skills.is_none() {
+        write_skills = raw
+            .get("skills")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| {
+                        v.as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty());
+    }
     Some(CardSettings {
         checks: raw.get("checks").and_then(Value::as_bool),
         person: raw
@@ -197,6 +304,32 @@ fn legacy_setups(root: &Path, card_id: &str) -> Option<CardSettings> {
             .and_then(legacy_person),
         auto_illustrate: raw.get("image").and_then(Value::as_bool),
         profile: raw.get("profile").and_then(Value::as_bool),
+        image_profile: raw
+            .get("imageProfile")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        image_style: raw
+            .get("imageStyle")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        image_budget: raw
+            .get("imageBudget")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
+        image_seed: raw.get("imageSeed").and_then(Value::as_bool),
+        appearances,
+        stage_skills: StageSkills {
+            plan: stage_skill_list("plan"),
+            write: write_skills,
+            update: stage_skill_list("update"),
+            review: stage_skill_list("review"),
+            image: None,
+        },
+        script: raw.get("script").and_then(Value::as_str).map(str::to_owned),
+        script_step: raw
+            .get("scriptStep")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32),
         ..Default::default()
     })
 }
@@ -409,5 +542,44 @@ mod tests {
         // legacy setups 文件只读、原样不动。
         let legacy_after = fs::read(setup_path(dir.path(), "c1")).unwrap();
         assert_eq!(before, legacy_after);
+    }
+
+    #[test]
+    fn stage_skills_image_overrides_appearances_and_script_round_trip() {
+        let mut settings = CardSettings {
+            profile: Some(false),
+            image_profile: Some("img-svc-1".into()),
+            image_style: Some("厚涂".into()),
+            image_budget: Some(10),
+            image_seed: Some(true),
+            script: Some("雨夜孤舟".into()),
+            script_step: Some(2000),
+            ..Default::default()
+        };
+        settings
+            .appearances
+            .insert("艾拉".into(), "girl, silver hair, blue eyes".into());
+        settings.stage_skills = StageSkills {
+            plan: Some(vec!["伏笔安排".into()]),
+            write: Some(vec![]),
+            update: None,
+            review: Some(vec!["文风·克制".into()]),
+            image: Some(vec!["挑镜头".into()]),
+        };
+
+        let mut raw = serde_json::json!({ "name": "测试" });
+        settings.apply_to_card_raw(&mut raw);
+        let parsed = CardSettings::from_card_raw(&raw);
+        assert_eq!(parsed, settings);
+        assert!(!parsed.use_profile());
+        assert_eq!(parsed.image_budget(), 10);
+        assert!(parsed.image_seed());
+        assert_eq!(parsed.script_step(), 2000);
+        assert_eq!(
+            parsed.stage_skills("plan"),
+            Some(&["伏笔安排".to_owned()][..])
+        );
+        assert_eq!(parsed.stage_skills("write"), Some(&[][..]));
+        assert_eq!(parsed.stage_skills("update"), None);
     }
 }

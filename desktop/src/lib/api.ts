@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
-  CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
+  AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
   ExportSelection, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, PlotThread, Preset, PresetListEntry, PromptPreview, ReviewRecord,
@@ -35,6 +35,8 @@ export const api = {
   listIllustrations: (chatId: string) => invoke<Illustration[]>('list_illustrations', { chatId }),
   illustrationData: (chatId: string, id: string) => invoke<string>('illustration_data', { chatId, id }),
   generateIllustration: (chatId: string, messageId: number, prompt?: string, profileId?: string) => invoke<Illustration>('generate_illustration', { chatId, messageId, prompt, profileId }),
+  redrawIllustration: (chatId: string, id: string, prompt?: string) => invoke<Illustration>('redraw_illustration', { chatId, id, prompt: prompt || null }),
+  rerollIllustration: (chatId: string, id: string) => invoke<Illustration>('reroll_illustration', { chatId, id }),
   deleteIllustration: (chatId: string, id: string) => invoke<void>('delete_illustration', { chatId, id }),
   selectIllustration: (chatId: string, id: string) => invoke<Illustration>('select_illustration', { chatId, id }),
   deleteImage: (id: string) => invoke<void>('delete_image', { id }),
@@ -71,6 +73,9 @@ export const api = {
   diceCheck: (chatId: string, expression: string, dc: number, mode: string) => invoke<DiceCheck>('dice_check', { chatId, expression, dc, mode }),
   diceOpposed: (chatId: string, left: string, right: string, dc: number, mode: string) => invoke<DiceOpposed>('dice_opposed', { chatId, left, right, dc, mode }),
   diceStats: (chatId: string) => invoke<DiceStat[]>('dice_stats', { chatId }),
+  acuDiceState: (chatId: string) => invoke<AcuDiceState>('acu_dice_state', { chatId }),
+  acuDiceCall: (chatId: string, method: string, args?: Record<string, unknown>) =>
+    invoke<unknown>('acu_dice_call', { chatId, method, args: args ?? {} }),
   getReview: (chatId: string, messageId: number) => invoke<ReviewRecord | null>('get_review', { chatId, messageId }),
   reviewMessage: (chatId: string, messageId: number, profileId: string, applyEdits: boolean) => invoke<ReviewRecord>('review_message', { chatId, messageId, profileId, applyEdits }),
   restoreReview: (chatId: string, messageId: number) => invoke<Message>('restore_review', { chatId, messageId }),

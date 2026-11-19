@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
-import { ChevronDown } from './icons';
-import type { CharacterCard, Message } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Dices, LoaderCircle, RotateCcw, Trash2 } from './icons';
+import type { CharacterCard, Illustration, Message } from '../types';
+import { api } from '../lib/api';
+import { stripImageBlocks, weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText } from '../lib/regex';
 import { parseReplyTags } from '../lib/tags';
 
@@ -12,6 +14,12 @@ interface Props {
   /** 后端 EJS 显示渲染后的正文；没有模板/渲染钩子的楼层不传。 */
   rendered?: string;
   streaming?: boolean;
+  chatId?: string;
+  illustrations?: Illustration[];
+  busy?: boolean;
+  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (id: string) => Promise<void>;
+  onDeleteIllustration?: (id: string) => Promise<void>;
 }
 
 const fullDocument = /(?:<!doctype\s+html|<html\b|<body\b|<head\b|<style\b)/i;
@@ -29,7 +37,20 @@ const allowedStyles = new Set([
   'grid-template-columns', 'gap', 'justify-content', 'align-items', 'opacity',
 ]);
 
-export function MessageContent({ card, message, maxSeq, content, rendered, streaming }: Props) {
+export function MessageContent({
+  card,
+  message,
+  maxSeq,
+  content,
+  rendered,
+  streaming,
+  chatId,
+  illustrations,
+  busy,
+  onRedrawIllustration,
+  onRerollIllustration,
+  onDeleteIllustration,
+}: Props) {
   const depth = Math.max(0, maxSeq - message.seq);
   const tags = useMemo(() => parseReplyTags(content), [content]);
   const [recapOpen, setRecapOpen] = useState(false);
@@ -40,17 +61,114 @@ export function MessageContent({ card, message, maxSeq, content, rendered, strea
 
   return <div className="message-tags">
     {tags.status && <div className="reply-status">{tags.status}</div>}
-    {tags.content.trim() && <BodyBlock card={card} message={message} depth={depth} text={tags.content} rendered={rendered} />}
+    {tags.content.trim() && (
+      <BodyBlock
+        card={card}
+        message={message}
+        depth={depth}
+        text={tags.content}
+        rendered={rendered}
+        chatId={chatId}
+        illustrations={illustrations}
+        busy={busy}
+        onRedrawIllustration={onRedrawIllustration}
+        onRerollIllustration={onRerollIllustration}
+        onDeleteIllustration={onDeleteIllustration}
+      />
+    )}
     {tags.recap && <FoldBlock label="前情提要" open={recapOpen} onToggle={() => setRecapOpen((value) => !value)} text={tags.recap} />}
     {tags.plan && <FoldBlock label="构思" open={planOpen} onToggle={() => setPlanOpen((value) => !value)} text={tags.plan} />}
     {tags.think && <FoldBlock label="思考" open={thinkOpen} onToggle={() => setThinkOpen((value) => !value)} text={tags.think} />}
   </div>;
 }
 
-function BodyBlock({ card, message, depth, text, rendered }: { card: CharacterCard | null; message: Message; depth: number; text: string; rendered?: string }) {
+function InlineIllustrationFigure({
+  chatId,
+  record,
+  busy,
+  onRedraw,
+  onReroll,
+  onDelete,
+}: {
+  chatId: string;
+  record: Illustration;
+  busy?: boolean;
+  onRedraw?: (id: string, prompt: string) => Promise<void>;
+  onReroll?: (id: string) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
+}) {
+  const [src, setSrc] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(record.prompt);
+  useEffect(() => {
+    setDraft(record.prompt);
+  }, [record.id, record.prompt]);
+  useEffect(() => {
+    let alive = true;
+    setSrc('');
+    void api.illustrationData(chatId, record.id).then((data) => {
+      if (alive) setSrc(data);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [chatId, record.id]);
+  return (
+    <figure className="inline-illustration">
+      <div className="illustration-main">
+        {src ? <img src={src} alt={record.prompt.slice(0, 80)} loading="lazy" /> : <span className="illustration-loading"><LoaderCircle size={16} className="spin" /></span>}
+      </div>
+      <div className="illustration-caption">
+        <span>{record.model || '插图'}{record.seed !== null ? ` · seed ${record.seed}` : ''}</span>
+        <div className="illustration-actions">
+          {onReroll && <button type="button" disabled={busy} onClick={() => void onReroll(record.id)}><Dices size={13} />重抽</button>}
+          {onRedraw && <button type="button" disabled={busy} onClick={() => setEditing((v) => !v)}><RotateCcw size={13} />改词</button>}
+          {onDelete && <button type="button" className="danger" disabled={busy} onClick={() => void onDelete(record.id)}><Trash2 size={13} />删除</button>}
+        </div>
+      </div>
+      {editing && onRedraw && (
+        <div className="message-editor" style={{ marginTop: 6 }}>
+          <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} />
+          <div className="message-editor-actions">
+            <button type="button" className="text-button" disabled={busy || !draft.trim()} onClick={() => { setEditing(false); void onRedraw(record.id, draft); }}>重新绘制</button>
+            <button type="button" className="text-button" onClick={() => setEditing(false)}>取消</button>
+          </div>
+        </div>
+      )}
+    </figure>
+  );
+}
+
+function BodyBlock({
+  card,
+  message,
+  depth,
+  text,
+  rendered,
+  chatId,
+  illustrations,
+  busy,
+  onRedrawIllustration,
+  onRerollIllustration,
+  onDeleteIllustration,
+}: {
+  card: CharacterCard | null;
+  message: Message;
+  depth: number;
+  text: string;
+  rendered?: string;
+  chatId?: string;
+  illustrations?: Illustration[];
+  busy?: boolean;
+  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (id: string) => Promise<void>;
+  onDeleteIllustration?: (id: string) => Promise<void>;
+}) {
   const renderedText = useMemo(
     () => displayText(card, rendered ?? text, message.role === 'user' ? 1 : 2, depth),
     [card, text, rendered, depth, message.role],
+  );
+  const selectedInline = useMemo(
+    () => (illustrations ?? []).filter((item) => item.selected && ((item.anchor && item.anchor.trim().length >= 4) || item.block !== null)),
+    [illustrations],
   );
   const [expanded, setExpanded] = useState(false);
   if (fullDocument.test(renderedText)) {
@@ -62,7 +180,34 @@ function BodyBlock({ card, message, depth, text, rendered }: { card: CharacterCa
   if (hasHtml.test(renderedText)) {
     return <div className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderedText) }} />;
   }
-  return <div className="message-content plain">{renderedText}</div>;
+  if (chatId && selectedInline.length > 0) {
+    const { pieces } = weaveAnchoredIllustrations(renderedText, selectedInline);
+    if (pieces.some((piece) => piece.kind === 'image')) {
+      return (
+        <div className="message-content plain woven">
+          {pieces.map((piece, idx) =>
+            piece.kind === 'text' ? (
+              <div key={`t-${idx}`} className="plain-segment">{piece.text}</div>
+            ) : (
+              <InlineIllustrationFigure
+                key={piece.record.id}
+                chatId={chatId}
+                record={piece.record}
+                busy={busy}
+                onRedraw={onRedrawIllustration}
+                onReroll={onRerollIllustration}
+                onDelete={onDeleteIllustration}
+              />
+            ),
+          )}
+        </div>
+      );
+    }
+  }
+  const cleaned = renderedText.includes('<imgthink>') || renderedText.toLowerCase().includes('image###')
+    ? stripImageBlocks(renderedText)
+    : renderedText;
+  return <div className="message-content plain">{cleaned}</div>;
 }
 
 function FoldBlock({ label, text, open, onToggle }: { label: string; text: string; open: boolean; onToggle: () => void }) {

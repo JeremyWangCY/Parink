@@ -7,7 +7,7 @@ import { Select } from './Select';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, WorldEntry, WorldbookBinding, WorldbookSummary } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, StageSkills, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
   open: boolean;
@@ -35,8 +35,19 @@ const emptySettings: CardSettings = {
   summaryEvery: null,
   frequencies: {},
   autoIllustrate: null,
+  profile: null,
+  imageProfile: null,
+  imageStyle: null,
+  imageBudget: null,
+  imageSeed: null,
+  appearances: {},
+  stageSkills: { plan: null, write: null, update: null, review: null, image: null },
+  script: null,
+  scriptStep: null,
   stageModels: { plan: null, write: null, update: null, review: null, image: null },
 };
+
+const builtinStyleNames = ['默认', '厚涂', '水彩', '写实', '像素'];
 
 const stageModelKeys: Array<{ key: keyof StageModels; label: string }> = [
   { key: 'plan', label: '构思' },
@@ -48,6 +59,19 @@ const stageModelKeys: Array<{ key: keyof StageModels; label: string }> = [
 
 function sameValue(a: unknown, b: unknown): boolean {
   return (a ?? null) === (b ?? null);
+}
+
+function sameStringList(a?: string[] | null, b?: string[] | null): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sameStringRecord(a?: Record<string, string> | null, b?: Record<string, string> | null): boolean {
+  const left = a ?? {};
+  const right = b ?? {};
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => (left[key] ?? '') === (right[key] ?? ''));
 }
 
 function normalizeFrequencies(map?: Record<string, number> | null): Record<string, number> {
@@ -65,6 +89,8 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   const labels: Record<string, string> = {
     window: '窗口层数', wordsMin: '篇幅下限', wordsMax: '篇幅上限', person: '人称',
     checks: '检定开关', summaryEvery: '纪要周期', autoIllustrate: '自动配图',
+    profile: '工作台改造版', imageProfile: '插图服务', imageStyle: '插图画风',
+    imageBudget: '配图预算', imageSeed: '固定角色种子',
   };
   const diff: string[] = [];
   for (const key of Object.keys(labels) as Array<keyof CardSettings>) {
@@ -76,8 +102,12 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   if ([...freqKeys].some((key) => savedFreqs[key] !== rereadFreqs[key])) {
     diff.push('逐表频率');
   }
+  if (!sameStringRecord(saved.appearances, reread.appearances)) {
+    diff.push('角色外貌库');
+  }
   for (const stage of stageModelKeys.map((item) => item.key)) {
     if (!sameValue(saved.stageModels?.[stage], reread.stageModels?.[stage])) diff.push(`阶段模型 · ${stage}`);
+    if (!sameStringList(saved.stageSkills?.[stage], reread.stageSkills?.[stage])) diff.push(`阶段 Skill · ${stage}`);
   }
   return diff;
 }
@@ -103,6 +133,11 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   const [settings, setSettings] = useState<CardSettings>(emptySettings);
   const [cardSheets, setCardSheets] = useState<Sheet[]>([]);
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
+  const [writingCatalog, setWritingCatalog] = useState<WritingSkill[]>([]);
+  const [writingEnabled, setWritingEnabled] = useState<string[]>([]);
+  const [styleNames, setStyleNames] = useState<string[]>(builtinStyleNames);
+  const [imageServices, setImageServices] = useState<Array<{ id: string; label: string }>>([]);
+  const [appearanceRows, setAppearanceRows] = useState<Array<{ name: string; look: string }>>([]);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState('');
@@ -132,8 +167,48 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       setRegexJson(JSON.stringify(extensions.regex_scripts ?? [], null, 2));
       setAdvanced(JSON.stringify(extensions, null, 2));
     }).catch((reason) => setError(String(reason)));
-    void api.cardSettingsGet(cardId).then((next) => setSettings({ ...emptySettings, ...next, frequencies: { ...(next.frequencies ?? {}) }, stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) } }))
-      .catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
+    void api.cardSettingsGet(cardId).then((next) => {
+      const normalized: CardSettings = {
+        ...emptySettings,
+        ...next,
+        frequencies: { ...(next.frequencies ?? {}) },
+        appearances: { ...(next.appearances ?? {}) },
+        stageSkills: { ...emptySettings.stageSkills, ...(next.stageSkills ?? {}) },
+        stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) },
+      };
+      setSettings(normalized);
+      setAppearanceRows(
+        Object.entries(normalized.appearances ?? {}).map(([name, look]) => ({ name, look })),
+      );
+    }).catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
+    if (typeof api.listWritingSkills === 'function') {
+      void api.listWritingSkills().then((res) => {
+        setWritingCatalog(res.catalog ?? []);
+        setWritingEnabled(res.enabled ?? []);
+      }).catch(() => { setWritingCatalog([]); setWritingEnabled([]); });
+    }
+    if (typeof api.listImageStyles === 'function') {
+      void api.listImageStyles().then((presets) => {
+        const merged = Array.from(new Set([...builtinStyleNames, ...presets.map((p) => p.name).filter(Boolean)]));
+        setStyleNames(merged);
+      }).catch(() => setStyleNames(builtinStyleNames));
+    }
+    if (typeof api.settingsBundle === 'function') {
+      void api.settingsBundle().then((bundle) => {
+        const raw = bundle?.image_services;
+        if (!raw) { setImageServices([]); return; }
+        try {
+          const list = JSON.parse(raw) as Array<{ id?: string; name?: string; model?: string }>;
+          setImageServices(
+            (Array.isArray(list) ? list : [])
+              .filter((item) => item?.id)
+              .map((item) => ({ id: String(item.id), label: item.name || item.model || String(item.id) })),
+          );
+        } catch {
+          setImageServices([]);
+        }
+      }).catch(() => setImageServices([]));
+    }
     const loadActiveSheets = async (): Promise<Sheet[]> => {
       if (typeof api.listSheets !== 'function' || typeof api.sheetDetail !== 'function') return [];
       const list = await api.listSheets();
@@ -220,6 +295,22 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       stageModels: { ...(current.stageModels ?? {}), [stage]: value === '' ? null : value },
     }));
   };
+  const setStageSkillList = (stage: keyof StageSkills, nextValues: string[] | null) => {
+    setSettings((current) => ({
+      ...current,
+      stageSkills: { ...(current.stageSkills ?? {}), [stage]: nextValues },
+    }));
+  };
+  const syncAppearances = (rows: Array<{ name: string; look: string }>) => {
+    setAppearanceRows(rows);
+    const map: Record<string, string> = {};
+    for (const row of rows) {
+      const k = row.name.trim();
+      const v = row.look.trim();
+      if (k && v) map[k] = v;
+    }
+    setSettings((current) => ({ ...current, appearances: map }));
+  };
   const saveSettings = async () => {
     setSettingsBusy(true); setSettingsMessage('');
     try {
@@ -229,7 +320,18 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       if (diff.length > 0) {
         setSettingsMessage(`回读校验不一致（${diff.join('、')}），请检查后重试。`);
       } else {
-        setSettings({ ...emptySettings, ...reread, frequencies: { ...(reread.frequencies ?? {}) }, stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) } });
+        const normalized: CardSettings = {
+          ...emptySettings,
+          ...reread,
+          frequencies: { ...(reread.frequencies ?? {}) },
+          appearances: { ...(reread.appearances ?? {}) },
+          stageSkills: { ...emptySettings.stageSkills, ...(reread.stageSkills ?? {}) },
+          stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) },
+        };
+        setSettings(normalized);
+        setAppearanceRows(
+          Object.entries(normalized.appearances ?? {}).map(([name, look]) => ({ name, look })),
+        );
         notify('卡级设置已保存，回读校验一致');
       }
     } catch (reason) {
@@ -367,7 +469,95 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               ]}
             /></label>
             <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
+            <label className="switch-row"><span><strong>工作台改造版</strong><small>启用卡级工作台改造后的世界书、正则与表格模板（关闭时退回原卡）</small></span><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
             <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            <h3>插图覆盖设置</h3>
+            <div className="form-grid two">
+              <label>
+                插图服务
+                <Select
+                  ariaLabel="插图服务"
+                  value={settings.imageProfile ?? ''}
+                  onChange={(val) => setSettings({ ...settings, imageProfile: val === '' ? null : val })}
+                  options={[
+                    { value: '', label: '跟随全局默认' },
+                    ...imageServices.map((svc) => ({ value: svc.id, label: svc.label })),
+                  ]}
+                />
+              </label>
+              <label>
+                插图画风
+                <Select
+                  ariaLabel="插图画风"
+                  value={settings.imageStyle ?? ''}
+                  onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
+                  options={[
+                    { value: '', label: '跟随全局画风' },
+                    ...styleNames.map((name) => ({ value: name, label: name })),
+                  ]}
+                />
+              </label>
+              <label>
+                每日自动配图上限
+                <Select
+                  ariaLabel="每日自动配图上限"
+                  value={String(settings.imageBudget ?? 0)}
+                  onChange={(val) => setSettings({ ...settings, imageBudget: Number(val) })}
+                  options={[
+                    { value: '0', label: '不限' },
+                    { value: '5', label: '5 张' },
+                    { value: '10', label: '10 张' },
+                    { value: '20', label: '20 张' },
+                    { value: '50', label: '50 张' },
+                  ]}
+                />
+              </label>
+            </div>
+            <label className="switch-row"><span><strong>固定角色种子</strong><small>同一组人物使用同一随机种子，保持角色外貌与画风一致</small></span><Switch label="固定角色种子" checked={settings.imageSeed === true} onChange={(checked) => setSettings({ ...settings, imageSeed: checked })} /></label>
+            <div className="appearance-editor" style={{ marginTop: 8 }}>
+              <div className="panel-heading">
+                <span>角色外貌库</span>
+                <button type="button" className="secondary" onClick={() => syncAppearances([...appearanceRows, { name: '', look: '' }])}>
+                  <Plus size={13} />添加人物
+                </button>
+              </div>
+              {appearanceRows.length === 0 ? (
+                <p className="muted small">暂无预设外貌；分镜生成时会自动把新角色外貌记入此处。</p>
+              ) : (
+                appearanceRows.map((row, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
+                    <input
+                      placeholder="角色名"
+                      aria-label={`外貌角色名 ${idx + 1}`}
+                      value={row.name}
+                      onChange={(e) => {
+                        const next = appearanceRows.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item));
+                        syncAppearances(next);
+                      }}
+                      style={{ width: 120 }}
+                    />
+                    <input
+                      placeholder="英文外貌提示词"
+                      aria-label={`外貌提示词 ${idx + 1}`}
+                      value={row.look}
+                      onChange={(e) => {
+                        const next = appearanceRows.map((item, i) => (i === idx ? { ...item, look: e.target.value } : item));
+                        syncAppearances(next);
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`删除人物 ${idx + 1}`}
+                      onClick={() => syncAppearances(appearanceRows.filter((_, i) => i !== idx))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
             {(() => {
               const freqNames = Array.from(new Set([
                 ...cardSheets.map((sheet) => sheet.name),
@@ -419,6 +609,43 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 ]}
               /></label>)}
             </div>
+            {writingCatalog.length > 0 && (
+              <>
+                <h3>分阶段写作 Skill</h3>
+                <p className="muted">未单独指定时跟随全局设置；一旦多选覆盖，仅当前卡对应阶段按此处勾选生效。</p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {stageModelKeys.map(({ key, label }) => {
+                    const override = settings.stageSkills?.[key];
+                    const effective = override ?? writingEnabled.filter((name) => {
+                      const found = writingCatalog.find((s) => s.name === name);
+                      return (found?.stage || 'write') === key;
+                    });
+                    return (
+                      <div key={key} style={{ border: '1px solid var(--soft-line)', borderRadius: 8, padding: 10 }}>
+                        <div className="panel-heading" style={{ marginBottom: 6 }}>
+                          <span>{label}阶段 Skill（{override == null ? '跟随全局' : override.length === 0 ? '已关闭' : `已选 ${override.length} 条`}）</span>
+                          {override != null && (
+                            <button type="button" className="text-button" onClick={() => setStageSkillList(key, null)}>恢复跟随全局</button>
+                          )}
+                        </div>
+                        <MultiSelect
+                          variant="compact"
+                          ariaLabel={`${label}阶段写作 Skill`}
+                          values={effective}
+                          options={writingCatalog.map((skill) => ({
+                            value: skill.name,
+                            label: skill.name,
+                            badge: skill.stage || 'write',
+                            description: skill.description,
+                          }))}
+                          onChange={(nextValues) => setStageSkillList(key, nextValues)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             <button className="primary" disabled={settingsBusy} onClick={() => void saveSettings()}><Save size={15} />{settingsBusy ? '保存中…' : '保存卡级设置'}</button>
             {settingsMessage && <p className="error-banner">{settingsMessage}<button onClick={() => setSettingsMessage('')}>×</button></p>}
           </div>

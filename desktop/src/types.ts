@@ -199,6 +199,14 @@ export interface StageModels {
   image?: string | null;
 }
 
+export interface StageSkills {
+  plan?: string[] | null;
+  write?: string[] | null;
+  update?: string[] | null;
+  review?: string[] | null;
+  image?: string[] | null;
+}
+
 export interface CardSettings {
   window?: number | null;
   wordsMin?: number | null;
@@ -211,7 +219,46 @@ export interface CardSettings {
   frequencies?: Record<string, number>;
   autoIllustrate?: boolean | null;
   profile?: boolean | null;
+  imageProfile?: string | null;
+  imageStyle?: string | null;
+  imageBudget?: number | null;
+  imageSeed?: boolean | null;
+  appearances?: Record<string, string>;
+  stageSkills?: StageSkills;
+  script?: string | null;
+  scriptStep?: number | null;
   stageModels?: StageModels;
+}
+
+export interface AcuDiceSuggestion {
+  label: string;
+  command: string;
+  caption: string;
+  fixed: string | null;
+  unknownDifficulty: string | null;
+  error: string | null;
+}
+
+export interface AcuDiceHistoryEntry {
+  historyType: 'roll' | 'check' | 'contest' | 'fixed';
+  timestamp: number;
+  summary: string;
+  [key: string]: unknown;
+}
+
+export interface AcuDiceState {
+  roster: string[];
+  attributesByCharacter: Record<string, Record<string, number>>;
+  sourcesByCharacter: Record<string, Record<string, string>>;
+  tableNames: string[];
+  describe: string;
+  hasTables: boolean;
+  hasMvu: boolean;
+  suggestions: AcuDiceSuggestion[];
+  options: string[];
+  tableChips: string[];
+  history: AcuDiceHistoryEntry[];
+  pendingCount: number;
 }
 
 export interface PlotThread {

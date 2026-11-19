@@ -196,34 +196,78 @@ fn setting_text(store: &gorp_core::Store, key: &str) -> String {
         .to_owned()
 }
 
-/// 插图面板当前正/负向提示词：优先用设置里正在编辑的值（重启后仍在），
-/// 否则回退到已套用的命名风格，再回退到生图服务上的 style / negative。
+fn builtin_style_template(name: &str) -> Option<(&'static str, &'static str)> {
+    match name.trim() {
+        "默认" => Some((
+            "masterpiece, best quality, very aesthetic, absurdres, illustration, {{characters}}, {{action}}, {{setting}}, {{lighting}}, detailed background, cinematic lighting, depth of field, {{camera}}",
+            "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli",
+        )),
+        "厚涂" => Some((
+            "masterpiece, best quality, painterly, thick impasto, semi-realistic, {{characters}}, {{action}}, {{setting}}, {{lighting}}, dramatic lighting, rich colors, textured brushstrokes, {{camera}}",
+            "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli",
+        )),
+        "水彩" => Some((
+            "masterpiece, best quality, watercolor, traditional media, soft edges, pastel colors, {{characters}}, {{action}}, {{setting}}, {{lighting}}, paper texture, {{camera}}",
+            "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry, nsfw, nude, child, loli",
+        )),
+        "写实" => Some((
+            "photorealistic, highly detailed, realistic skin texture, {{characters}}, {{action}}, {{setting}}, {{lighting}}, natural lighting, sharp focus, {{camera}}",
+            "cartoon, anime, illustration, painting, lowres, bad anatomy, bad hands, deformed, text, watermark, signature, blurry, worst quality, low quality, nsfw, nude, child",
+        )),
+        "像素" => Some((
+            "pixel art, 16-bit, retro game style, limited palette, {{characters}}, {{action}}, {{setting}}, {{lighting}}, {{camera}}",
+            "blurry, smooth shading, photorealistic, text, watermark, signature, worst quality, low quality, nsfw, nude, child",
+        )),
+        _ => None,
+    }
+}
+
+/// 插图面板当前正/负向提示词：优先用卡级指定的画风名，再看设置里正在编辑的值，
+/// 否则回退到已套用的命名风格（含内置 5 套），再回退到生图服务上的 style / negative。
 fn resolve_style_prompts(
     store: &gorp_core::Store,
     media: &crate::media::MediaConfig,
     service_negative: &str,
+    preferred_style: Option<&str>,
 ) -> (String, String) {
-    let mut positive = setting_text(store, "illustration_prompt");
-    let mut negative = setting_text(store, "illustration_negative");
-    if positive.is_empty() || negative.is_empty() {
+    let preferred = preferred_style.map(str::trim).filter(|s| !s.is_empty());
+    let mut positive = if preferred.is_some() {
+        String::new()
+    } else {
+        setting_text(store, "illustration_prompt")
+    };
+    let mut negative = if preferred.is_some() {
+        String::new()
+    } else {
+        setting_text(store, "illustration_negative")
+    };
+    let wanted = preferred
+        .map(str::to_owned)
+        .unwrap_or_else(|| setting_text(store, "active_style"));
+    if (positive.is_empty() || negative.is_empty()) && !wanted.is_empty() {
         if let Ok(docs) = store.doc_list(crate::features::STYLE_KIND) {
-            let wanted = setting_text(store, "active_style");
-            if !wanted.is_empty() {
-                if let Some(doc) = docs
-                    .iter()
-                    .find(|item| item.name == wanted || item.id == wanted)
-                {
-                    if let Ok(Some(raw)) = store.doc_get(crate::features::STYLE_KIND, &doc.id) {
-                        if let Ok(value) = serde_json::from_str(&raw) {
-                            let preset = gorp_core::preset::parse_image_preset(&doc.name, &value);
-                            if positive.is_empty() {
-                                positive = preset.positive;
-                            }
-                            if negative.is_empty() {
-                                negative = preset.negative;
-                            }
+            if let Some(doc) = docs
+                .iter()
+                .find(|item| item.name == wanted || item.id == wanted)
+            {
+                if let Ok(Some(raw)) = store.doc_get(crate::features::STYLE_KIND, &doc.id) {
+                    if let Ok(value) = serde_json::from_str(&raw) {
+                        let preset = gorp_core::preset::parse_image_preset(&doc.name, &value);
+                        if positive.is_empty() {
+                            positive = preset.positive;
+                        }
+                        if negative.is_empty() {
+                            negative = preset.negative;
                         }
                     }
+                }
+            }
+        }
+        if positive.is_empty() {
+            if let Some((pos, neg)) = builtin_style_template(&wanted) {
+                positive = pos.to_owned();
+                if negative.is_empty() {
+                    negative = neg.to_owned();
                 }
             }
         }
@@ -400,24 +444,31 @@ pub(crate) struct PreparedIllustration {
     pub style_negative: String,
     pub has_embedded_shots: bool,
     pub hint: Option<String>,
+    pub appearances: std::collections::BTreeMap<String, String>,
+    pub image_seed: bool,
+    pub paragraphs: Vec<String>,
 }
 
 /// 分镜模型规划出的单个镜头（纯数据，不含导演指令）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlannedShot {
     pub after: Option<usize>,
     pub title: String,
     pub scene: String,
     pub characters: Vec<String>,
     pub negative: String,
+    pub figures: Vec<imagegen::Figure>,
 }
 
-/// 把分镜结果套用画风模板与角色卡世界观之后，最终送入生图 API 的参数。
+/// 把分镜结果套用画风模板与角色卡世界观之后，最终送入生图 API 的参数与附带元数据。
 #[derive(Debug, Clone)]
 pub(crate) struct AppliedIllustration {
     pub full_prompt: String,
     pub options: imagegen::ImageOptions,
     pub composed_negative: String,
+    pub learned: std::collections::BTreeMap<String, String>,
+    pub anchor: Option<String>,
+    pub seed: Option<i64>,
 }
 
 pub(crate) fn prepare_illustration(
@@ -454,14 +505,52 @@ pub(crate) fn prepare_illustration(
     let worldbook = gorp_core::prompt::worldbook_for_image(card.book.as_ref(), &recent);
     let card_context = crate::extras::card_context(card);
 
+    let card_settings = gorp_core::CardSettings::from_card_raw(&card.raw);
     let family = api.family();
-    // 插图阶段仅读取已启用的插图 Skill（按后端家族过滤 NAI 条目），不挂载 z-illustration 导演词；
+    // 插图阶段读取卡级或全局启用的插图 Skill（按后端家族过滤 NAI 条目），不挂载 z-illustration 导演词；
     // stage_pack 只发给分镜规划模型，不直接拼入发给生图 API 的 full_prompt。
-    let skills = crate::extras::skills_from_settings(store);
-    let stage_pack = gorp_core::writing::image_stage_pack(&skills, family.as_str());
+    let stage_pack = if card_settings.stage_skills("image").is_some() {
+        let selected = crate::extras::skills_for_card_stage(store, &card_settings, "image");
+        let filtered: Vec<gorp_core::writing::Skill> = selected
+            .into_iter()
+            .filter(|skill| {
+                let declared = skill.family.trim();
+                if !declared.is_empty() {
+                    imagegen::ImageFamily::from_name(declared) == Some(family)
+                } else if skill.name.to_ascii_lowercase().contains("nai") {
+                    family == imagegen::ImageFamily::NovelAi
+                } else {
+                    true
+                }
+            })
+            .collect();
+        if filtered.is_empty() {
+            None
+        } else {
+            let body = filtered
+                .iter()
+                .map(|skill| {
+                    format!(
+                        "## {}\n适用：{}\n{}",
+                        skill.name, skill.description, skill.body
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            Some(format!("【插图 Skills】\n{body}"))
+        }
+    } else {
+        let skills = crate::extras::skills_from_settings(store);
+        gorp_core::writing::image_stage_pack(&skills, family.as_str())
+    };
 
     let mut options = image_options(store, media);
-    let (style_positive, style_negative) = resolve_style_prompts(store, media, &options.negative);
+    let (style_positive, style_negative) = resolve_style_prompts(
+        store,
+        media,
+        &options.negative,
+        card_settings.image_style.as_deref(),
+    );
     let characters = parsed_shots
         .first()
         .map(|item| item.characters.join(", "))
@@ -484,6 +573,8 @@ pub(crate) fn prepare_illustration(
         None,
     );
 
+    let paragraphs = imagegen::paragraphs(&story);
+    let image_seed = card_settings.image_seed();
     PreparedIllustration {
         full_prompt,
         options,
@@ -498,6 +589,9 @@ pub(crate) fn prepare_illustration(
         style_negative,
         has_embedded_shots,
         hint,
+        appearances: card_settings.appearances,
+        image_seed,
+        paragraphs,
     }
 }
 
@@ -560,6 +654,12 @@ pub(crate) fn storyboard_planner_prompt(
     );
     out.push_str("【插图阶段规范】\n");
     out.push_str(stage_pack.trim());
+    if !prepared.appearances.is_empty() {
+        out.push_str("\n\n【角色外貌库（这些人物名字照抄，外貌会自动套用）】\n");
+        for (name, look) in &prepared.appearances {
+            out.push_str(&format!("{name}: {look}\n"));
+        }
+    }
     if let Some(hint) = prepared
         .hint
         .as_deref()
@@ -653,48 +753,109 @@ fn first_nonempty_str(object: &serde_json::Map<String, Value>, keys: &[&str]) ->
         .to_owned()
 }
 
-fn parse_characters_value(value: Option<&Value>) -> Vec<String> {
+fn parse_characters_and_figures(value: Option<&Value>) -> (Vec<String>, Vec<imagegen::Figure>) {
     let Some(value) = value else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
+    let mut strings = Vec::new();
+    let mut figures = Vec::new();
     match value {
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::String(text) => {
-                    let trimmed = text.trim();
-                    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-                }
-                Value::Object(obj) => {
-                    let name = first_nonempty_str(obj, &["name", "id"]);
-                    let prompt = first_nonempty_str(obj, &["prompt", "description", "tags"]);
-                    match (name.is_empty(), prompt.is_empty()) {
-                        (true, true) => None,
-                        (false, true) => Some(name),
-                        (true, false) => Some(prompt),
-                        (false, false) => {
-                            if prompt
-                                .to_ascii_lowercase()
-                                .starts_with(&name.to_ascii_lowercase())
-                            {
-                                Some(prompt)
-                            } else {
-                                Some(format!("{name}, {prompt}"))
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::String(text) => {
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if trimmed.contains('|') {
+                            if let Some(fig) = imagegen::parse_figure_line(trimmed) {
+                                let display = if fig.name.is_empty() || fig.prompt == fig.name {
+                                    fig.prompt.clone()
+                                } else {
+                                    format!("{}, {}", fig.name, fig.prompt)
+                                };
+                                strings.push(display);
+                                figures.push(fig);
+                                continue;
                             }
                         }
+                        strings.push(trimmed.to_owned());
+                        figures.push(imagegen::Figure {
+                            name: String::new(),
+                            prompt: trimmed.to_owned(),
+                            uc: String::new(),
+                            x: None,
+                            y: None,
+                        });
+                    }
+                    Value::Object(obj) => {
+                        let name = first_nonempty_str(obj, &["name", "id"]);
+                        let prompt = first_nonempty_str(obj, &["prompt", "description", "tags"]);
+                        let uc = first_nonempty_str(obj, &["uc", "negative"]);
+                        let x = obj
+                            .get("x")
+                            .and_then(Value::as_f64)
+                            .map(|v| v.clamp(0.0, 1.0));
+                        let y = obj
+                            .get("y")
+                            .and_then(Value::as_f64)
+                            .map(|v| v.clamp(0.0, 1.0));
+                        let joined = match (name.is_empty(), prompt.is_empty()) {
+                            (true, true) => continue,
+                            (false, true) => name.clone(),
+                            (true, false) => prompt.clone(),
+                            (false, false) => {
+                                if prompt
+                                    .to_ascii_lowercase()
+                                    .starts_with(&name.to_ascii_lowercase())
+                                {
+                                    prompt.clone()
+                                } else {
+                                    format!("{name}, {prompt}")
+                                }
+                            }
+                        };
+                        strings.push(joined);
+                        figures.push(imagegen::Figure {
+                            name: name.clone(),
+                            prompt: if prompt.is_empty() { name } else { prompt },
+                            uc,
+                            x,
+                            y,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Value::String(text) => {
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                if line.contains('|') {
+                    if let Some(fig) = imagegen::parse_figure_line(line) {
+                        let display = if fig.name.is_empty() || fig.prompt == fig.name {
+                            fig.prompt.clone()
+                        } else {
+                            format!("{}, {}", fig.name, fig.prompt)
+                        };
+                        strings.push(display);
+                        figures.push(fig);
+                        continue;
                     }
                 }
-                _ => None,
-            })
-            .collect(),
-        Value::String(text) => text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
+                strings.push(line.to_owned());
+                figures.push(imagegen::Figure {
+                    name: String::new(),
+                    prompt: line.to_owned(),
+                    uc: String::new(),
+                    x: None,
+                    y: None,
+                });
+            }
+        }
+        _ => {}
     }
+    (strings, figures)
 }
 
 fn parse_shot_object(object: &serde_json::Map<String, Value>) -> Option<PlannedShot> {
@@ -720,13 +881,14 @@ fn parse_shot_object(object: &serde_json::Map<String, Value>) -> Option<PlannedS
         })
         .filter(|value| *value > 0)
         .map(|value| value as usize);
-    let characters = parse_characters_value(object.get("characters"));
+    let (characters, figures) = parse_characters_and_figures(object.get("characters"));
     Some(PlannedShot {
         after,
         title,
         scene,
         characters,
         negative,
+        figures,
     })
 }
 
@@ -763,12 +925,24 @@ pub(crate) fn parse_storyboard_plan(reply: &str) -> Result<Vec<PlannedShot>, Str
     }
     if shots.is_empty() {
         for parsed in imagegen::parse_shots(reply) {
+            let figures = parsed
+                .characters
+                .iter()
+                .map(|c| imagegen::Figure {
+                    name: String::new(),
+                    prompt: c.clone(),
+                    uc: String::new(),
+                    x: None,
+                    y: None,
+                })
+                .collect();
             shots.push(PlannedShot {
                 after: None,
                 title: parsed.title,
                 scene: parsed.scene,
                 characters: parsed.characters,
                 negative: String::new(),
+                figures,
             });
         }
     }
@@ -785,13 +959,44 @@ pub(crate) fn apply_planned_shot(
     shots: &[PlannedShot],
 ) -> Result<AppliedIllustration, String> {
     let primary = shots.first().ok_or_else(|| "插图分镜结果为空".to_owned())?;
+    let (resolved_figures, learned) =
+        imagegen::apply_appearances(&primary.figures, &prepared.appearances);
+    let characters: Vec<String> = if resolved_figures.is_empty() {
+        primary.characters.clone()
+    } else {
+        resolved_figures
+            .iter()
+            .map(|fig| {
+                if fig.name.trim().is_empty()
+                    || fig
+                        .prompt
+                        .to_ascii_lowercase()
+                        .starts_with(&fig.name.to_ascii_lowercase())
+                {
+                    fig.prompt.clone()
+                } else {
+                    format!("{}, {}", fig.name, fig.prompt)
+                }
+            })
+            .collect()
+    };
+    let char_captions: Vec<imagegen::CharCaption> = resolved_figures
+        .iter()
+        .filter(|fig| !fig.prompt.trim().is_empty())
+        .map(|fig| imagegen::CharCaption {
+            prompt: fig.prompt.clone(),
+            uc: fig.uc.clone(),
+            x: fig.x,
+            y: fig.y,
+        })
+        .collect();
     let image_shot = imagegen::Shot {
         title: primary.title.clone(),
         scene: primary.scene.clone(),
-        characters: primary.characters.clone(),
+        characters: characters.clone(),
     };
     let shot_block = imagegen::shot_text(&image_shot);
-    let characters_joined = primary.characters.join(", ");
+    let characters_joined = characters.join(", ");
     let (composed_scene, composed_negative) = imagegen::compose_style_prompts(
         prepared.family,
         &primary.scene,
@@ -800,9 +1005,24 @@ pub(crate) fn apply_planned_shot(
         &primary.negative,
         &characters_joined,
     );
+    let anchor = primary.after.and_then(|after| {
+        (after >= 1 && after <= prepared.paragraphs.len())
+            .then(|| imagegen::anchor_of(&prepared.paragraphs[after - 1]))
+    });
+    let seed = if prepared.image_seed {
+        let names: Vec<&str> = resolved_figures
+            .iter()
+            .map(|fig| fig.name.as_str())
+            .collect();
+        imagegen::character_seed(&names)
+    } else {
+        None
+    };
     let mut options = prepared.options.clone();
     options.negative = composed_negative.clone();
-    options.characters = primary.characters.clone();
+    options.characters = characters;
+    options.char_captions = char_captions;
+    options.seed = seed;
     let full_prompt = imagegen::compose_image_prompt(
         &composed_scene,
         &prepared.card_name,
@@ -815,6 +1035,9 @@ pub(crate) fn apply_planned_shot(
         full_prompt,
         options,
         composed_negative,
+        learned,
+        anchor,
+        seed,
     })
 }
 
@@ -926,30 +1149,67 @@ where
 
     let prepared = prepare_illustration(store, &card, &history, message, prompt, media, api);
 
-    let (full_prompt, options, composed_negative) = if prepared.has_embedded_shots {
-        // 本楼已自带 image### 出图块（对齐 Kotlin drawBlocks）：直接按出图块生图，不再跑分镜模型。
-        (
-            prepared.full_prompt,
-            prepared.options,
-            prepared.composed_negative,
-        )
-    } else if let Some(stage_pack) = prepared.stage_pack.as_deref() {
-        let messages = storyboard_planner_messages(&prepared, stage_pack);
-        let reply = run_planner(chat.card_id.clone(), messages).await?;
-        let planned = parse_storyboard_plan(&reply)?;
-        let applied = apply_planned_shot(&prepared, &planned)?;
-        (
-            applied.full_prompt,
-            applied.options,
-            applied.composed_negative,
-        )
-    } else {
-        (
-            prepared.full_prompt,
-            prepared.options,
-            prepared.composed_negative,
-        )
-    };
+    let (full_prompt, mut options, composed_negative, learned, anchor, seed, block_idx) =
+        if prepared.has_embedded_shots {
+            // 本楼已自带 image### 出图块（对齐 Kotlin drawBlocks）：直接按出图块生图，不再跑分镜模型。
+            let mut opts = prepared.options;
+            let blocks = imagegen::parse_image_blocks(&message.content);
+            if let Some(first) = blocks.first() {
+                if !first.characters.is_empty() {
+                    opts.char_captions = first.characters.clone();
+                }
+            }
+            (
+                prepared.full_prompt,
+                opts,
+                prepared.composed_negative,
+                std::collections::BTreeMap::new(),
+                None,
+                None,
+                Some(0i32),
+            )
+        } else if let Some(stage_pack) = prepared.stage_pack.as_deref() {
+            let messages = storyboard_planner_messages(&prepared, stage_pack);
+            let reply = run_planner(chat.card_id.clone(), messages).await?;
+            let planned = parse_storyboard_plan(&reply)?;
+            let applied = apply_planned_shot(&prepared, &planned)?;
+            (
+                applied.full_prompt,
+                applied.options,
+                applied.composed_negative,
+                applied.learned,
+                applied.anchor,
+                applied.seed,
+                None,
+            )
+        } else {
+            (
+                prepared.full_prompt,
+                prepared.options,
+                prepared.composed_negative,
+                std::collections::BTreeMap::new(),
+                None,
+                None,
+                None,
+            )
+        };
+
+    if !learned.is_empty() {
+        if let Ok(mut latest_settings) = store.card_settings(&chat.card_id) {
+            let mut changed = false;
+            for (name, look) in learned {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    latest_settings.appearances.entry(name)
+                {
+                    entry.insert(look);
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = store.save_card_settings(&chat.card_id, &latest_settings);
+            }
+        }
+    }
 
     let model = media.model.clone();
     let saved_characters: Vec<Value> = options
@@ -958,6 +1218,9 @@ where
         .cloned()
         .map(Value::String)
         .collect();
+    if options.seed.is_none() {
+        options.seed = seed;
+    }
     let bytes = generate_image(full_prompt.clone(), options).await?;
 
     let root = store.root();
@@ -986,10 +1249,10 @@ where
         floor: Some(message.seq),
         slot: 0,
         created_at: chrono::Utc::now().timestamp_millis(),
-        seed: None,
+        seed,
         characters: saved_characters,
-        block: None,
-        anchor: None,
+        block: block_idx,
+        anchor,
         message_id: Some(message_id),
         slot_id,
         selected: true,
@@ -1002,6 +1265,29 @@ where
     Ok(record)
 }
 
+/// 今日（本地时区）该对话还能自动画几张；budget <= 0 表示不限，返回单楼上限。
+pub(crate) fn daily_budget_left(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    settings: &gorp_core::CardSettings,
+) -> usize {
+    let budget = settings.image_budget();
+    if budget == 0 {
+        return imagegen::MAX_PER_FLOOR;
+    }
+    let created: Vec<i64> = read_index(store.root(), chat_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.created_at)
+        .collect();
+    imagegen::budget_left(
+        &created,
+        budget,
+        chrono::Utc::now().timestamp_millis(),
+        chrono::Local::now().offset().local_minus_utc(),
+    )
+}
+
 /// 自动配图 / 手动配图共用的内部生成函数，不重复实现生成逻辑。
 pub(crate) async fn illustrate_message(
     state: &AppState,
@@ -1010,7 +1296,13 @@ pub(crate) async fn illustrate_message(
     prompt: Option<&str>,
     fallback_profile_id: Option<&str>,
 ) -> Result<Illustration, String> {
-    let media = crate::media::image_config(&state.store)?;
+    let chat = state
+        .store
+        .get_chat(chat_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let media = crate::media::image_config_for(&state.store, settings.image_profile.as_deref())?;
     let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
         gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
     });
@@ -1041,6 +1333,125 @@ pub(crate) async fn illustrate_message(
         },
     )
     .await
+}
+
+async fn regenerate_existing_illustration(
+    state: &AppState,
+    chat_id: &str,
+    id: &str,
+    next_prompt: Option<String>,
+    reroll_seed: bool,
+) -> Result<Illustration, String> {
+    if !safe(id) {
+        return Err("插图 id 无效".into());
+    }
+    let root = state.store.root();
+    let records = read_index(root, chat_id)?;
+    let target = records
+        .iter()
+        .find(|record| record.id == id)
+        .cloned()
+        .ok_or_else(|| "插图不存在".to_owned())?;
+    let chat = state
+        .store
+        .get_chat(chat_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let media = crate::media::image_config_for(&state.store, settings.image_profile.as_deref())?;
+    let api = imagegen::ImageApi::from_name(&media.api)
+        .unwrap_or_else(|| imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor));
+    if api.needs_key() && media.api_key.trim().is_empty() {
+        return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
+    }
+    let size = resolve_illustration_size(&state.store, &media);
+    let image_config = ImageConfig {
+        endpoint: media.endpoint.clone(),
+        model: media.model.clone(),
+        api_key: media.api_key.clone(),
+    };
+    let final_prompt = next_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| target.prompt.clone());
+    let next_seed = if reroll_seed {
+        if settings.image_seed() {
+            Some((uuid::Uuid::new_v4().as_u128() & 0x7fff_ffff) as i64)
+        } else {
+            None
+        }
+    } else if settings.image_seed() {
+        target.seed
+    } else {
+        None
+    };
+    let mut options = image_options(&state.store, &media);
+    options.negative = target.negative.clone();
+    options.characters = target
+        .characters
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    options.seed = next_seed;
+
+    let bytes = imagegen::generate_ex(&image_config, &final_prompt, &size, &options)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let mut updated: Vec<Illustration> = records
+        .into_iter()
+        .map(|mut rec| {
+            if rec.slot_id == target.slot_id && rec.message_id == target.message_id {
+                rec.selected = false;
+            }
+            rec
+        })
+        .collect();
+    let next_record = Illustration {
+        id: new_id.clone(),
+        prompt: final_prompt,
+        negative: target.negative,
+        model: media.model,
+        floor: target.floor,
+        slot: target.slot,
+        created_at: chrono::Utc::now().timestamp_millis(),
+        seed: next_seed,
+        characters: target.characters,
+        block: target.block,
+        anchor: target.anchor,
+        message_id: target.message_id,
+        slot_id: target.slot_id,
+        selected: true,
+    };
+    let path = directory(root, chat_id)?.join(format!("{new_id}.png"));
+    fs::write(path, bytes).map_err(|error| format!("插图写入失败：{error}"))?;
+    updated.push(next_record.clone());
+    write_index(root, chat_id, &updated)?;
+    Ok(next_record)
+}
+
+/// 按原图槽位改词重画（保留种子与锚点，新增选中版本，不覆盖旧图）。
+#[tauri::command]
+pub async fn redraw_illustration(
+    chat_id: String,
+    id: String,
+    prompt: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Illustration, String> {
+    regenerate_existing_illustration(&state, &chat_id, &id, prompt, false).await
+}
+
+/// 按原图槽位重新抽卡（沿用提示词与角色，更换新种子并新增选中版本）。
+#[tauri::command]
+pub async fn reroll_illustration(
+    chat_id: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Illustration, String> {
+    regenerate_existing_illustration(&state, &chat_id, &id, None, true).await
 }
 
 #[cfg(test)]
@@ -1501,5 +1912,90 @@ mod tests {
         let card_stage =
             resolve_planner_profile(&store, &summary.id, Some("prof-fallback")).unwrap();
         assert_eq!(card_stage.id, "prof-img");
+    }
+
+    #[tokio::test]
+    async fn illustrate_message_with_learns_appearances_sets_seed_anchor_and_enforces_daily_budget()
+    {
+        let (store, summary, chat_id, message_id) = setup_sample_chat(
+            "app-seed-budget",
+            "艾拉撑伞走过石板长街，灯火昏黄闪烁。\n\n林澈站在廊柱旁等她，衣角被雨打湿。",
+        );
+        let mut settings = gorp_core::CardSettings {
+            image_seed: Some(true),
+            image_budget: Some(1),
+            ..Default::default()
+        };
+        settings
+            .appearances
+            .insert("艾拉".into(), "girl, white hair, crimson eyes".into());
+        store.save_card_settings(&summary.id, &settings).unwrap();
+        assert_eq!(daily_budget_left(&store, &chat_id, &settings), 1);
+
+        let media = crate::media::MediaConfig {
+            model: "nai-diffusion-4-5-full".into(),
+            ..Default::default()
+        };
+        let captured_planner_prompt = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let captured_image_options =
+            std::sync::Arc::new(std::sync::Mutex::new(None::<imagegen::ImageOptions>));
+        let planner_slot = captured_planner_prompt.clone();
+        let options_slot = captured_image_options.clone();
+
+        let record = illustrate_message_with(
+            &store,
+            &chat_id,
+            message_id,
+            None,
+            &media,
+            imagegen::ImageApi::NovelAi,
+            move |_card_id, messages| {
+                let text = messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                *planner_slot.lock().unwrap() = Some(text);
+                async {
+                    Ok(r#"{"shots":[{"after":1,"title":"长街同行","scene":"1girl, 1boy, rainy stone street, lanterns","characters":["艾拉|ignored prompt||0.3,0.5","林澈|boy, black hair, trench coat||0.7,0.5"],"negative":"daylight"}]}"#.to_owned())
+                }
+            },
+            move |_prompt, options| {
+                *options_slot.lock().unwrap() = Some(options);
+                async { Ok(vec![0x89, b'P', b'N', b'G', 1, 2, 3]) }
+            },
+        )
+        .await
+        .expect("编排生图应成功");
+
+        let planner_prompt = captured_planner_prompt.lock().unwrap().clone().unwrap();
+        assert!(planner_prompt.contains("艾拉: girl, white hair, crimson eyes"));
+
+        let opts = captured_image_options.lock().unwrap().clone().unwrap();
+        assert_eq!(opts.char_captions.len(), 2);
+        assert_eq!(
+            opts.char_captions[0].prompt,
+            "girl, white hair, crimson eyes"
+        );
+        assert_eq!(opts.char_captions[1].prompt, "boy, black hair, trench coat");
+
+        let updated_settings = store.card_settings(&summary.id).unwrap();
+        assert_eq!(
+            updated_settings.appearances.get("艾拉").map(String::as_str),
+            Some("girl, white hair, crimson eyes")
+        );
+        assert_eq!(
+            updated_settings.appearances.get("林澈").map(String::as_str),
+            Some("boy, black hair, trench coat")
+        );
+
+        let expected_seed = imagegen::character_seed(&["艾拉", "林澈"]);
+        assert_eq!(record.seed, expected_seed);
+        assert_eq!(opts.seed, expected_seed);
+        assert_eq!(
+            record.anchor.as_deref(),
+            Some("艾拉撑伞走过石板长街，灯火昏黄闪烁。")
+        );
+        assert_eq!(daily_budget_left(&store, &chat_id, &updated_settings), 0);
     }
 }

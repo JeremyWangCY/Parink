@@ -27,6 +27,7 @@ pub struct AppState {
     pub cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
     pub sandbox: sandbox::SandboxState,
     pub plugin_budget: Arc<Mutex<HashMap<String, (usize, usize)>>>,
+    pub dice: Arc<gorp_core::acu_dice::DiceService>,
 }
 
 fn main() {
@@ -49,6 +50,7 @@ fn main() {
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
                 sandbox: sandbox::SandboxState::default(),
                 plugin_budget: Arc::new(Mutex::new(HashMap::new())),
+                dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
             });
             if let Err(error) = sandbox::create(app.handle()) {
                 eprintln!("template sandbox unavailable: {error}");
@@ -218,6 +220,8 @@ fn main() {
             extras::dice_check,
             extras::dice_opposed,
             extras::dice_stats,
+            extras::acu_dice_state,
+            extras::acu_dice_call,
             extras::import_android_backup,
             extras::android_backup_probe,
             extras::set_card_cover,
@@ -247,6 +251,8 @@ fn main() {
             illustrations::list_all_illustrations,
             illustrations::illustration_data,
             illustrations::generate_illustration,
+            illustrations::redraw_illustration,
+            illustrations::reroll_illustration,
             illustrations::delete_illustration,
             illustrations::select_illustration,
         ])

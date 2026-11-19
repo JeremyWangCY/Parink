@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
+import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
 import type { CharacterCard, ChatSummary, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
+import { weaveAnchoredIllustrations } from '../lib/illustrator';
+import { displayText } from '../lib/regex';
 import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
@@ -62,6 +64,8 @@ interface Props {
   memoryOptions: string[];
   illustrations: Illustration[];
   onIllustrate: (messageId: number) => Promise<void>;
+  onRedrawIllustration?: (messageId: number, id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (messageId: number, id: string) => Promise<void>;
   onDeleteIllustration: (messageId: number, id: string) => Promise<void>;
   onSelectIllustration: (messageId: number, id: string) => Promise<void>;
   pluginDraft: { id: number; text: string } | null;
@@ -76,9 +80,11 @@ interface Props {
   onSearchClose: () => void;
 }
 
-function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSelect }: {
+function IllustrationStrip({ chatId, records, busy, onRegenerate, onRedraw, onReroll, onDelete, onSelect }: {
   chatId: string; records: Illustration[]; busy: boolean;
   onRegenerate: () => Promise<void>;
+  onRedraw?: (id: string, prompt: string) => Promise<void>;
+  onReroll?: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onSelect: (id: string) => Promise<void>;
 }) {
@@ -89,11 +95,17 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSe
   const [src, setSrc] = useState('');
   const [params, setParams] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [redrawDraft, setRedrawDraft] = useState('');
+  const [redrawOpen, setRedrawOpen] = useState(false);
   useEffect(() => {
     const chosen = ordered.findIndex((record) => record.selected);
     setIndex(chosen >= 0 ? chosen : Math.max(0, ordered.length - 1));
   }, [signature]);
   const current = ordered[index];
+  useEffect(() => {
+    setRedrawDraft(current?.prompt ?? '');
+    setRedrawOpen(false);
+  }, [current?.id]);
   useEffect(() => {
     let active = true;
     setSrc('');
@@ -136,12 +148,23 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onDelete, onSe
     <div className="illustration-caption">
       <span>插图 {index + 1} / {ordered.length}{current.selected ? ' · 当前' : ''}</span>
       <div className="illustration-actions">
+        {onReroll && <button disabled={busy} onClick={() => void onReroll(current.id)}><Dices size={13} />换种子重抽</button>}
+        {onRedraw && <button disabled={busy} onClick={() => setRedrawOpen((v) => !v)}><Pencil size={13} />改词重画</button>}
         <button disabled={busy} onClick={() => void onRegenerate()}><RotateCcw size={13} />重新生成</button>
         <button disabled={!src} onClick={download}><Download size={13} />下载</button>
         <button onClick={() => setParams((value) => !value)}><Info size={13} />参数</button>
         <button className="danger" disabled={deleting} onClick={() => void remove()}><Trash2 size={13} />删除</button>
       </div>
     </div>
+    {redrawOpen && onRedraw && (
+      <div className="message-editor" style={{ marginTop: 6 }}>
+        <textarea rows={3} value={redrawDraft} onChange={(e) => setRedrawDraft(e.target.value)} spellCheck={false} />
+        <div className="message-editor-actions">
+          <button className="text-button" disabled={busy || !redrawDraft.trim()} onClick={() => { setRedrawOpen(false); void onRedraw(current.id, redrawDraft); }}>按新词重画</button>
+          <button className="text-button" onClick={() => setRedrawOpen(false)}>取消</button>
+        </div>
+      </div>
+    )}
     {params && <dl className="illustration-params">
       <dt>提示词</dt><dd>{current.prompt || '（无）'}</dd>
       <dt>负面</dt><dd>{current.negative || '（无）'}</dd>
@@ -327,6 +350,25 @@ export function ChatView(props: Props) {
         const versions = swipeCount(message.swipes);
         const replaced = props.regeneratingId === message.id && props.generation?.text;
         const content = replaced ? props.generation!.text : message.content;
+        const floorIllustrations = message.role === 'assistant'
+          ? props.illustrations.filter((record) => record.messageId === message.id)
+          : [];
+        const inlineCandidates = floorIllustrations.filter(
+          (record) => record.selected && ((record.anchor && record.anchor.trim().length >= 4) || record.block !== null),
+        );
+        const inlineIds = new Set<string>();
+        if (inlineCandidates.length > 0 && !replaced) {
+          const depth = Math.max(0, (props.messages.at(-1)?.seq ?? message.seq) - message.seq);
+          const bodySource = displayText(props.card, renderedFloors[String(message.id)] ?? parseReplyTags(content).content, 2, depth);
+          if (!/(?:<!doctype\s+html|<html\b|<body\b|<head\b|<style\b)/i.test(bodySource) &&
+              !/<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i.test(bodySource)) {
+            const { pieces } = weaveAnchoredIllustrations(bodySource, inlineCandidates);
+            for (const p of pieces) {
+              if (p.kind === 'image') inlineIds.add(p.record.id);
+            }
+          }
+        }
+        const stripRecords = floorIllustrations.filter((record) => !inlineIds.has(record.id));
         return <article id={`message-${message.id}`} key={message.id} className={`message ${message.role}`}>
           <div className="message-meta"><span className={`role-dot ${message.role}`} /><strong>{message.role === 'user' ? '你' : message.role === 'opening' ? '开场' : props.card!.name}</strong><span>#{message.seq}</span><time>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
           {editingId === message.id ? (
@@ -348,10 +390,34 @@ export function ChatView(props: Props) {
               </div>
             </div>
           ) : (
-            <div className="message-content-wrap"><MessageContent card={props.card} message={message} maxSeq={props.messages.at(-1)?.seq ?? message.seq} content={content} rendered={renderedFloors[String(message.id)]} /></div>
+            <div className="message-content-wrap">
+              <MessageContent
+                card={props.card}
+                message={message}
+                maxSeq={props.messages.at(-1)?.seq ?? message.seq}
+                content={content}
+                rendered={renderedFloors[String(message.id)]}
+                chatId={props.chat!.id}
+                illustrations={inlineCandidates}
+                busy={props.busy}
+                onRedrawIllustration={props.onRedrawIllustration ? (id, promptText) => props.onRedrawIllustration!(message.id, id, promptText) : undefined}
+                onRerollIllustration={props.onRerollIllustration ? (id) => props.onRerollIllustration!(message.id, id) : undefined}
+                onDeleteIllustration={(id) => props.onDeleteIllustration(message.id, id)}
+              />
+            </div>
           )}
-          {message.role === 'assistant' && <IllustrationStrip chatId={props.chat!.id} records={props.illustrations.filter((record) => record.messageId === message.id)} busy={props.busy}
-            onRegenerate={() => props.onIllustrate(message.id)} onDelete={(id) => props.onDeleteIllustration(message.id, id)} onSelect={(id) => props.onSelectIllustration(message.id, id)} />}
+          {message.role === 'assistant' && stripRecords.length > 0 && (
+            <IllustrationStrip
+              chatId={props.chat!.id}
+              records={stripRecords}
+              busy={props.busy}
+              onRegenerate={() => props.onIllustrate(message.id)}
+              onRedraw={props.onRedrawIllustration ? (id, promptText) => props.onRedrawIllustration!(message.id, id, promptText) : undefined}
+              onReroll={props.onRerollIllustration ? (id) => props.onRerollIllustration!(message.id, id) : undefined}
+              onDelete={(id) => props.onDeleteIllustration(message.id, id)}
+              onSelect={(id) => props.onSelectIllustration(message.id, id)}
+            />
+          )}
           <div className="message-actions">
             {versions > 1 && <div className="swipe-control"><button disabled={message.swipeId <= 0 || props.busy} onClick={() => void props.onSwipe(message.id, message.swipeId - 1)}><ChevronLeft size={14} /></button><span>{message.swipeId + 1} / {versions}</span><button disabled={message.swipeId >= versions - 1 || props.busy} onClick={() => void props.onSwipe(message.id, message.swipeId + 1)}><ChevronRight size={14} /></button></div>}
             {message.role === 'assistant' && message.id === lastAssistantId && <button className="text-button" disabled={props.busy} onClick={() => void props.onRegenerate(message.id)}><RotateCcw size={13} />重新生成</button>}

@@ -1789,7 +1789,17 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&threads_note);
     }
-    if let Some(skills) = write_stage_skills_prompt(&feature.skills) {
+    if let Some(dice_note) = dice_prompt_note(&store, &state.dice, &request.chat_id) {
+        note.push_str("\n\n");
+        note.push_str(&dice_note);
+    }
+    let write_skills_note = if settings.stage_skills("write").is_some() {
+        let write_skills = crate::extras::skills_for_card_stage(&store, &settings, "write");
+        writing::prompt(&write_skills, false)
+    } else {
+        write_stage_skills_prompt(&feature.skills)
+    };
+    if let Some(skills) = write_skills_note {
         note.push_str("\n\n");
         note.push_str(&skills);
     }
@@ -1939,7 +1949,8 @@ pub async fn generate(
                 let mut review_config = config_for_profile(&review_profile);
                 review_config.temperature = 0.2;
                 review_config.max_tokens = 1800;
-                let review_skills = writing::for_stage(&feature.skills, "review");
+                let review_skills =
+                    crate::extras::skills_for_card_stage(&store, &settings, "review");
                 match auto_review(
                     &card,
                     &text,
@@ -2068,8 +2079,12 @@ pub async fn generate(
                 &request.profile_id,
             )
             .await;
+            state.dice.consume(&request.chat_id);
             // 卡级 autoIllustrate 为真时自动配图。
-            if settings.auto_illustrate() && setting_on(&store, "illustration_enabled") {
+            if settings.auto_illustrate()
+                && setting_on(&store, "illustration_enabled")
+                && crate::illustrations::daily_budget_left(&store, &chat.id, &settings) > 0
+            {
                 let image_started = Instant::now();
                 match crate::illustrations::illustrate_message(
                     &state,
@@ -2796,6 +2811,17 @@ pub(crate) fn write_stage_skills_prompt(skills: &[writing::Skill]) -> Option<Str
     writing::prompt(&write_skills, false)
 }
 
+pub(crate) fn dice_prompt_note(
+    store: &gorp_core::Store,
+    dice: &gorp_core::acu_dice::DiceService,
+    chat_id: &str,
+) -> Option<String> {
+    if store.setting("plugin_dice").ok().flatten().as_deref() == Some("false") {
+        return None;
+    }
+    dice.prompt_note(chat_id)
+}
+
 fn stringify(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -3166,6 +3192,7 @@ mod tests {
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             sandbox: crate::sandbox::SandboxState::default(),
             plugin_budget: Arc::new(Mutex::new(HashMap::new())),
+            dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
         }
     }
 
@@ -4713,5 +4740,74 @@ fi
         assert!(names.contains(&"read_table"));
         assert!(names.contains(&"thread_open"));
         assert!(names.contains(&"thread_close"));
+    }
+
+    #[test]
+    fn acu_dice_prompt_note_injects_once_and_card_stage_skills_override_global() {
+        let store = temp_store("acudice-skills");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾拉", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+
+        // 1. AcuDice prompt note + consume + plugin_dice == "false" guard
+        let state = test_state(store);
+        assert!(super::dice_prompt_note(&state.store, &state.dice, &chat.id).is_none());
+        let world = crate::extras::build_dice_world(&state.store, &chat.id).unwrap();
+        let rolled = gorp_core::acu_dice::call_method(
+            &state.dice,
+            &chat.id,
+            "AcuDice.roll",
+            serde_json::json!({ "formula": "1d100" })
+                .as_object()
+                .unwrap(),
+            &world,
+        )
+        .unwrap();
+        assert!(rolled["total"].as_i64().is_some());
+
+        let dice_state =
+            crate::extras::acu_dice_state_value(&state.store, &state.dice, &chat.id).unwrap();
+        assert_eq!(dice_state["pendingCount"], serde_json::json!(1));
+
+        let note = super::dice_prompt_note(&state.store, &state.dice, &chat.id)
+            .expect("有 pending 骰子应注入提示词");
+        assert!(note.contains("【本轮掷骰】"));
+
+        state
+            .store
+            .set_setting("plugin_dice", Some("false"))
+            .unwrap();
+        assert!(super::dice_prompt_note(&state.store, &state.dice, &chat.id).is_none());
+        state.store.set_setting("plugin_dice", None).unwrap();
+
+        state.dice.consume(&chat.id);
+        assert!(super::dice_prompt_note(&state.store, &state.dice, &chat.id).is_none());
+
+        // 2. 卡级 StageSkills 覆盖全局同阶段 Skill（None 跟随全局 / Some([]) 显式清空 / Some(["收尾留钩"]) 覆盖）
+        state
+            .store
+            .set_setting(
+                "writing_skills_enabled",
+                Some(r#"["文风·克制","动作描写"]"#),
+            )
+            .unwrap();
+        let mut card_settings = gorp_core::CardSettings::default();
+        let inherited = crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
+        assert!(inherited.iter().any(|s| s.name == "文风·克制"));
+        assert!(!inherited.iter().any(|s| s.name == "收尾留钩"));
+
+        card_settings.stage_skills.write = Some(vec!["收尾留钩".into()]);
+        let overridden =
+            crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
+        assert_eq!(overridden.len(), 1);
+        assert_eq!(overridden[0].name, "收尾留钩");
+
+        card_settings.stage_skills.write = Some(Vec::new());
+        let cleared = crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
+        assert!(cleared.is_empty());
     }
 }

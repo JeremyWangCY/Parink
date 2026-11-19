@@ -139,25 +139,36 @@ fn image_secret(api: ImageApi, service_id: &str) -> Result<String, String> {
     Ok(String::new())
 }
 
-/// 生图配置：优先用插图页按后端保存的槽位，再合并模型页登记的服务，最后退回旧版全局 image_*。
-pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
+/// 生图配置：优先用卡级指定服务（`preferred_service_id`），否则用插图页按后端保存的槽位，再合并模型页登记的服务，最后退回旧版全局 image_*。
+pub fn image_config_for(
+    store: &Store,
+    preferred_service_id: Option<&str>,
+) -> Result<MediaConfig, String> {
     let list = services(store, "image_services");
-    let selected_id = setting(store, "image_service_id");
     let slots = setting(store, "image_backend_settings")
         .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let selected_service = selected_id
-        .as_deref()
-        .and_then(|id| find_service(&list, id).cloned())
+    let preferred_service = preferred_service_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| find_service(&list, id).cloned());
+    let selected_id = setting(store, "image_service_id");
+    let selected_service = preferred_service
+        .clone()
+        .or_else(|| {
+            selected_id
+                .as_deref()
+                .and_then(|id| find_service(&list, id).cloned())
+        })
         .or_else(|| list.first().cloned());
-    let api = setting(store, "image_backend")
-        .and_then(|value| ImageApi::from_name(&value))
+    let api = preferred_service
+        .as_ref()
+        .map(service_api)
+        .or_else(|| setting(store, "image_backend").and_then(|value| ImageApi::from_name(&value)))
         .or_else(|| selected_service.as_ref().map(service_api))
         .unwrap_or(ImageApi::OpenAi);
     let slot = slots.as_ref().and_then(|value| value.get(api.as_str()));
-    let matching = list
-        .iter()
-        .find(|item| service_api(item) == api)
-        .cloned()
+    let matching = preferred_service
+        .or_else(|| list.iter().find(|item| service_api(item) == api).cloned())
         .or(selected_service.clone());
     let endpoint = slot_or_service_text(slot, matching.as_ref(), "endpoint").if_empty(
         setting(store, "image_endpoint")
@@ -207,6 +218,10 @@ pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
         cfg,
         sampler,
     })
+}
+
+pub fn image_config(store: &Store) -> Result<MediaConfig, String> {
+    image_config_for(store, None)
 }
 
 /// 语音配置：与生图一样，服务在模型页登记，Key 只存一份。

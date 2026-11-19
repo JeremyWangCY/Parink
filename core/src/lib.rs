@@ -1,3 +1,4 @@
+pub mod acu_dice;
 pub mod backup;
 pub mod book_edits;
 pub mod booktools;
@@ -30,7 +31,7 @@ pub mod worldbook;
 pub mod worldbooks;
 pub mod writing;
 
-pub use cardsetup::{CardSettings, StageModels};
+pub use cardsetup::{CardSettings, StageModels, StageSkills};
 pub use model::*;
 pub use store::Store;
 pub use usage::{Usage, UsageRecord, UsageSummary, UsageTotals};

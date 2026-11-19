@@ -97,9 +97,16 @@ function AppContent() {
   useEffect(() => {
     if (!chat) { setMemoryOptions([]); return; }
     let active = true;
-    api.getMemory(chat.id)
-      .then((memory) => { if (active) setMemoryOptions(memory.options?.items ?? []); })
-      .catch(() => { if (active) setMemoryOptions([]); });
+    Promise.all([
+      api.getMemory(chat.id).catch(() => null),
+      typeof api.acuDiceState === 'function' ? api.acuDiceState(chat.id).catch(() => null) : Promise.resolve(null),
+    ]).then(([memory, acu]) => {
+      if (!active) return;
+      const base = memory?.options?.items ?? [];
+      const chips = acu?.tableChips ?? [];
+      const merged = Array.from(new Set([...base, ...chips])).filter(Boolean);
+      setMemoryOptions(merged);
+    });
     return () => { active = false; };
   }, [chat?.id, messages.length]);
 
@@ -350,6 +357,28 @@ function AppContent() {
     await api.selectIllustration(chat.id, id);
     setIllustrations(await api.listIllustrations(chat.id));
   };
+  const redrawIllustration = async (_messageId: number, id: string, prompt: string) => {
+    if (!chat) return;
+    try {
+      setNotice('正在按新提示词重画…');
+      await api.redrawIllustration(chat.id, id, prompt);
+      setIllustrations(await api.listIllustrations(chat.id));
+      setNotice('插图已重画并新增版本');
+    } catch (error) {
+      setNotice(`重画失败：${String(error)}`);
+    }
+  };
+  const rerollIllustration = async (_messageId: number, id: string) => {
+    if (!chat) return;
+    try {
+      setNotice('正在换种子重抽插图…');
+      await api.rerollIllustration(chat.id, id);
+      setIllustrations(await api.listIllustrations(chat.id));
+      setNotice('已换种子重抽并新增版本');
+    } catch (error) {
+      setNotice(`重抽失败：${String(error)}`);
+    }
+  };
   const reviewMessage = async (messageId: number) => {
     if (!chat) return;
     if (!profileId) { setSettingsOpen(true); return; }
@@ -393,7 +422,7 @@ function AppContent() {
         onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
         onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-        onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+        onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
       </div>
@@ -401,7 +430,17 @@ function AppContent() {
     <WindowGrips />
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />
-    <DicePanel open={diceOpen} chatId={chat?.id ?? null} onClose={() => setDiceOpen(false)} notify={setNotice} />
+    <DicePanel
+      open={diceOpen}
+      chatId={chat?.id ?? null}
+      onClose={() => setDiceOpen(false)}
+      notify={setNotice}
+      onFillDraft={(text) => {
+        setPluginDraft({ id: Date.now(), text });
+        setDiceOpen(false);
+        setNotice(`已把「${text}」填进输入框`);
+      }}
+    />
     <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
     <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); }} notify={setNotice} onProfilesChanged={() => {
       void api.listProfiles().then((next) => { setProfiles(next); setProfileId((current) => next.some((item) => item.id === current) ? current : next[0]?.id ?? ''); }).catch((error) => setNotice(String(error)));

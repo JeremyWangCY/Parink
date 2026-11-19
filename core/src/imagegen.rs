@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{CoreError, Result};
@@ -162,6 +164,15 @@ pub fn family_of(endpoint: &str, model: &str, vendor: &str) -> ImageFamily {
     image_api_of(endpoint, model, vendor).family()
 }
 
+/// NovelAI V4/V5 单角色栏目及画面中心坐标（对齐 Kotlin `ImageFormats.Caption`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CharCaption {
+    pub prompt: String,
+    pub uc: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+}
+
 /// 标签系后端附带的采样参数；自然语言系不用这些键。
 #[derive(Debug, Clone)]
 pub struct ImageOptions {
@@ -178,6 +189,10 @@ pub struct ImageOptions {
     pub workflow: String,
     /// 分镜规划产出的分角色提示词（NovelAI V4/V5 写入 `v4_prompt.caption.char_captions`）。
     pub characters: Vec<String>,
+    /// 显式随机种子（固定人物种子或重绘保持原种子时使用）。
+    pub seed: Option<i64>,
+    /// 带独立负向词和中心坐标的角色栏列表；非空时优先于纯字符串 `characters`。
+    pub char_captions: Vec<CharCaption>,
 }
 
 impl Default for ImageOptions {
@@ -192,8 +207,18 @@ impl Default for ImageOptions {
             style: String::new(),
             workflow: String::new(),
             characters: Vec::new(),
+            seed: None,
+            char_captions: Vec::new(),
         }
     }
+}
+
+fn default_seed() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
+        .unwrap_or(0)
+        % 4_294_967_296
 }
 
 fn image_http_client() -> Result<&'static reqwest::Client> {
@@ -315,11 +340,7 @@ async fn generate_sd(
     options: &ImageOptions,
 ) -> Result<Vec<u8>> {
     let (width, height) = parse_size(size);
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_secs() as i64)
-        .unwrap_or(0)
-        % 4_294_967_296;
+    let seed = options.seed.unwrap_or_else(default_seed);
     let body = sd_body(
         &config.model,
         prompt,
@@ -457,11 +478,7 @@ async fn generate_nai(
         return Err(CoreError::Invalid("先填写 NovelAI API Key".into()));
     }
     let (width, height) = parse_size(size);
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_secs() as i64)
-        .unwrap_or(0)
-        % 4_294_967_296;
+    let seed = options.seed.unwrap_or_else(default_seed);
     let body = nai_body_with_options(config, prompt, width, height, seed, options);
     let client = image_http_client()?;
     let urls = nai_candidate_urls(&config.endpoint);
@@ -603,30 +620,60 @@ fn nai_body_with_options(
         parameters["params_version"] = json!(3);
     }
     if v4 {
-        let char_captions: Vec<Value> = options
-            .characters
-            .iter()
-            .map(|text| text.trim())
-            .filter(|text| !text.is_empty())
-            .map(|text| {
-                json!({
-                    "char_caption": text,
-                    "centers": [{ "x": 0.5, "y": 0.5 }]
+        let (char_captions, neg_char_captions, use_coords) = if !options.char_captions.is_empty() {
+            let valid: Vec<&CharCaption> = options
+                .char_captions
+                .iter()
+                .filter(|c| !c.prompt.trim().is_empty())
+                .collect();
+            let has_coords = valid.iter().any(|c| c.x.is_some() && c.y.is_some());
+            let pos: Vec<Value> = valid
+                .iter()
+                .map(|c| {
+                    json!({
+                        "char_caption": c.prompt.trim(),
+                        "centers": [{ "x": c.x.unwrap_or(0.5), "y": c.y.unwrap_or(0.5) }]
+                    })
                 })
-            })
-            .collect();
-        let neg_char_captions: Vec<Value> = char_captions
-            .iter()
-            .map(|_| {
-                json!({
-                    "char_caption": "",
-                    "centers": [{ "x": 0.5, "y": 0.5 }]
+                .collect();
+            let neg: Vec<Value> = valid
+                .iter()
+                .map(|c| {
+                    json!({
+                        "char_caption": c.uc.trim(),
+                        "centers": [{ "x": c.x.unwrap_or(0.5), "y": c.y.unwrap_or(0.5) }]
+                    })
                 })
-            })
-            .collect();
+                .collect();
+            (pos, neg, has_coords)
+        } else {
+            let pos: Vec<Value> = options
+                .characters
+                .iter()
+                .map(|text| text.trim())
+                .filter(|text| !text.is_empty())
+                .map(|text| {
+                    json!({
+                        "char_caption": text,
+                        "centers": [{ "x": 0.5, "y": 0.5 }]
+                    })
+                })
+                .collect();
+            let neg: Vec<Value> = pos
+                .iter()
+                .map(|_| {
+                    json!({
+                        "char_caption": "",
+                        "centers": [{ "x": 0.5, "y": 0.5 }]
+                    })
+                })
+                .collect();
+            (pos, neg, false)
+        };
+        parameters["use_coords"] = json!(use_coords);
         parameters["v4_prompt"] = json!({
             "caption": { "base_caption": prompt, "char_captions": char_captions },
-            "use_coords": false,
+            "use_coords": use_coords,
             "use_order": true
         });
         parameters["v4_negative_prompt"] = json!({
@@ -1113,11 +1160,7 @@ async fn generate_comfy(
     options: &ImageOptions,
 ) -> Result<Vec<u8>> {
     let (width, height) = parse_size_raw(size);
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_secs() as i64)
-        .unwrap_or(0)
-        % 4_294_967_296;
+    let seed = options.seed.unwrap_or_else(default_seed);
     let sampling = Some((options.steps, options.cfg, options.sampler.as_str()));
     let graph = apply_comfy_workflow(
         &options.workflow,
@@ -1287,6 +1330,238 @@ fn normalize_endpoint(endpoint: &str) -> String {
     } else {
         format!("{trimmed}/v1/images/generations")
     }
+}
+
+// ---------------------------------------------------------------------------
+// Illustrator & ImageBlocks 纯函数（对齐 Kotlin `Illustrator.kt` / `ImageBlocks.kt`）
+// ---------------------------------------------------------------------------
+
+pub const MAX_PER_FLOOR: usize = 2;
+pub const ANCHOR_CHARS: usize = 24;
+const MS_PER_DAY: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Figure {
+    pub name: String,
+    pub prompt: String,
+    pub uc: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+}
+
+/// 今日（本地时区 `offset_secs`）剩余自动配图额度；`budget == 0` 表示不限，返回 [`MAX_PER_FLOOR`]。
+pub fn budget_left(created_at_ms: &[i64], budget: u32, now_ms: i64, offset_secs: i32) -> usize {
+    if budget == 0 {
+        return MAX_PER_FLOOR;
+    }
+    let offset_ms = i64::from(offset_secs) * 1000;
+    let today = (now_ms + offset_ms).div_euclid(MS_PER_DAY);
+    let used = created_at_ms
+        .iter()
+        .filter(|&&ts| (ts + offset_ms).div_euclid(MS_PER_DAY) == today)
+        .count();
+    (budget as usize).saturating_sub(used)
+}
+
+/// 同一组人物（名字排序去空后以 `|` 拼接）生成确定性正种子（对齐 Kotlin `Illustrator.seed`）。
+pub fn character_seed(names: &[&str]) -> Option<i64> {
+    let mut cleaned: Vec<&str> = names
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    cleaned.sort();
+    let joined = cleaned.join("|");
+    Some(i64::from(crate::book_edits::java_string_hash(&joined)) & 0x7fff_ffff)
+}
+
+pub fn paragraphs(story: &str) -> Vec<String> {
+    story
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn anchor_of(paragraph: &str) -> String {
+    let trimmed = paragraph.trim();
+    let count = trimmed.chars().count();
+    trimmed
+        .chars()
+        .skip(count.saturating_sub(ANCHOR_CHARS))
+        .collect()
+}
+
+/// 解析 `名字|提示词|负面词|x,y` 行（后两项可空）。
+pub fn parse_figure_line(line: &str) -> Option<Figure> {
+    let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    let name = parts.first().copied().unwrap_or("");
+    let raw_prompt = parts.get(1).copied().unwrap_or("");
+    if name.is_empty() && raw_prompt.is_empty() {
+        return None;
+    }
+    let prompt = if raw_prompt.is_empty() {
+        name.to_owned()
+    } else {
+        raw_prompt.to_owned()
+    };
+    let uc = parts.get(2).copied().unwrap_or("").to_owned();
+    let center: Vec<f64> = parts
+        .get(3)
+        .copied()
+        .unwrap_or("")
+        .split([',', '，'])
+        .filter_map(|item| item.trim().parse::<f64>().ok().map(|v| v.clamp(0.0, 1.0)))
+        .collect();
+    Some(Figure {
+        name: name.to_owned(),
+        prompt,
+        uc,
+        x: center.first().copied(),
+        y: center.get(1).copied(),
+    })
+}
+
+/// 应用角色外貌库：库里已有的人物替换为固定外貌词；未入库且 `prompt != name` 的新人物记入 `learned` 交由上层存卡设置。
+pub fn apply_appearances(
+    figures: &[Figure],
+    library: &BTreeMap<String, String>,
+) -> (Vec<Figure>, BTreeMap<String, String>) {
+    let mut learned = BTreeMap::new();
+    let mut out = Vec::with_capacity(figures.len());
+    for fig in figures {
+        let mut next = fig.clone();
+        if let Some(known) = library.get(&fig.name).filter(|s| !s.trim().is_empty()) {
+            next.prompt = known.clone();
+        } else if !fig.name.trim().is_empty()
+            && !fig.prompt.trim().is_empty()
+            && fig.prompt.trim() != fig.name.trim()
+        {
+            learned.insert(fig.name.clone(), fig.prompt.clone());
+        }
+        out.push(next);
+    }
+    (out, learned)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageBlockPayload {
+    pub title: String,
+    pub scene: String,
+    pub scene_uc: String,
+    pub characters: Vec<CharCaption>,
+}
+
+/// 完整解析 `image### … ###` 出图块（含 `Scene UC`、`Character N UC`、`|centers:x,y` 与 `1girl/1boy` 规范化）。
+pub fn parse_image_blocks(text: &str) -> Vec<ImageBlockPayload> {
+    let think = Regex::new(r"(?is)<imgthink>[\s\S]*?(?:</imgthink>|$)").unwrap();
+    let source = think.replace_all(text, "");
+    let block =
+        Regex::new(r"(?is)(?:【([^】\n]{1,40})】[ \t]*\n\s*)?image###([\s\S]*?)(?:###|$)").unwrap();
+    let field = Regex::new(
+        r"(?i)^\s*(Scene Composition|Scene UC|Character\s*(\d+)\s*(Prompt|UC))\s*[:：]\s*(.*)$",
+    )
+    .unwrap();
+    let center_re =
+        Regex::new(r"(?i)\|\s*centers?\s*[:：]\s*\[?\s*([\d.]+)\s*,\s*([\d.]+)").unwrap();
+    let count_word_re = Regex::new(r"(?i)\b1(girl|boy)\b").unwrap();
+
+    let mut out = Vec::new();
+    for capture in block.captures_iter(&source) {
+        let matched = &capture[0];
+        if !matched.ends_with("###") || matched.len() <= "image######".len() {
+            continue;
+        }
+        let body = capture.get(2).map(|m| m.as_str()).unwrap_or("");
+        let title = capture
+            .get(1)
+            .map(|m| m.as_str().trim().to_owned())
+            .unwrap_or_default();
+        let mut fields: BTreeMap<String, String> = BTreeMap::new();
+        let mut active_key: Option<String> = None;
+        for line in body.lines() {
+            if let Some(m) = field.captures(line) {
+                let kind = m.get(1).map(|v| v.as_str()).unwrap_or("");
+                let key = match (m.get(2), m.get(3)) {
+                    (Some(num), Some(suffix)) => {
+                        format!("c{}.{}", num.as_str(), suffix.as_str().to_ascii_lowercase())
+                    }
+                    _ => kind.to_ascii_lowercase(),
+                };
+                let val = m.get(4).map(|v| v.as_str()).unwrap_or("");
+                fields.entry(key.clone()).or_default().push_str(val);
+                active_key = Some(key);
+            } else if !line.trim().is_empty() {
+                if let Some(ref key) = active_key {
+                    let entry = fields.entry(key.clone()).or_default();
+                    entry.push('\n');
+                    entry.push_str(line.trim());
+                }
+            }
+        }
+        let clean = |key: &str| -> String {
+            fields
+                .get(key)
+                .map(|s| s.trim().trim_end_matches(';').trim().to_owned())
+                .unwrap_or_default()
+        };
+        let scene = clean("scene composition");
+        if scene.is_empty() {
+            continue;
+        }
+        let scene_uc = clean("scene uc");
+        let mut char_ids: Vec<i32> = fields
+            .keys()
+            .filter_map(|k| {
+                k.strip_prefix('c')
+                    .and_then(|rest| rest.strip_suffix(".prompt"))
+                    .and_then(|num| num.parse::<i32>().ok())
+            })
+            .collect();
+        char_ids.sort();
+        char_ids.dedup();
+        let mut characters = Vec::new();
+        for id in char_ids {
+            let prompt_raw = clean(&format!("c{id}.prompt"));
+            if prompt_raw.is_empty() {
+                continue;
+            }
+            let uc_raw = clean(&format!("c{id}.uc"));
+            let center_caps = center_re.captures(&prompt_raw);
+            let before_pipe = prompt_raw.split('|').next().unwrap_or("").trim();
+            let normalized = count_word_re
+                .replace_all(before_pipe, "$1")
+                .trim()
+                .to_owned();
+            if normalized.is_empty() {
+                continue;
+            }
+            let coord = |idx: usize| -> Option<f64> {
+                center_caps
+                    .as_ref()
+                    .and_then(|c| c.get(idx))
+                    .and_then(|m| m.as_str().parse::<f64>().ok())
+                    .map(|v| v.clamp(0.0, 1.0))
+            };
+            characters.push(CharCaption {
+                prompt: normalized,
+                uc: uc_raw,
+                x: coord(1),
+                y: coord(2),
+            });
+        }
+        out.push(ImageBlockPayload {
+            title,
+            scene,
+            scene_uc,
+            characters,
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1983,5 +2258,78 @@ mod tests {
         assert_eq!(bytes, png);
         let paths = server.await.unwrap();
         assert_eq!(paths, vec!["/ai/generate-image", "/"]);
+    }
+
+    #[test]
+    fn illustrator_appearances_seed_budget_anchor_and_image_blocks() {
+        // 1. budget_left
+        let day_ms = 20_000 * MS_PER_DAY;
+        let created = vec![day_ms + 1000, day_ms + 2000, day_ms - MS_PER_DAY];
+        assert_eq!(budget_left(&created, 5, day_ms + 5000, 0), 3);
+        assert_eq!(budget_left(&created, 2, day_ms + 5000, 0), 0);
+        assert_eq!(budget_left(&created, 0, day_ms + 5000, 0), MAX_PER_FLOOR);
+
+        // 2. deterministic character_seed independent of input order
+        assert_eq!(
+            character_seed(&["艾拉", "林澈"]),
+            character_seed(&["林澈", " 艾拉 "])
+        );
+        assert!(character_seed(&["   "]).is_none());
+
+        // 3. paragraphs & anchor
+        let paras = paragraphs("第一段。\n\n  第二段雨夜长长的结尾在这里出现  ");
+        assert_eq!(paras.len(), 2);
+        let anc = anchor_of(&paras[1]);
+        assert!(anc.ends_with("在这里出现"));
+        assert!(anc.chars().count() <= ANCHOR_CHARS);
+
+        // 4. parse_figure_line & apply_appearances
+        let fig1 = parse_figure_line("艾拉|silver hair, blue eyes|lowres|0.3,0.6").unwrap();
+        let fig2 = parse_figure_line("林澈|black hair, trench coat||0.7,0.5").unwrap();
+        let mut library = BTreeMap::new();
+        library.insert("艾拉".into(), "white hair, red eyes".into());
+        let (resolved, learned) = apply_appearances(&[fig1, fig2], &library);
+        assert_eq!(resolved[0].prompt, "white hair, red eyes");
+        assert_eq!(resolved[1].prompt, "black hair, trench coat");
+        assert_eq!(learned.len(), 1);
+        assert_eq!(
+            learned.get("林澈").map(String::as_str),
+            Some("black hair, trench coat")
+        );
+
+        // 5. parse_image_blocks + NAI char_captions use_coords
+        let blocks = parse_image_blocks(
+            "<imgthink>思考</imgthink>\n【巷口相遇】\nimage###\nScene Composition: 1girl, 1boy, rainy alley;\nScene UC: blurry;\nCharacter 1 Prompt: 1girl, white hair|centers:0.3,0.5;\nCharacter 1 UC: hat;\n###",
+        );
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].title, "巷口相遇");
+        assert_eq!(blocks[0].scene_uc, "blurry");
+        assert_eq!(blocks[0].characters[0].prompt, "girl, white hair");
+        assert_eq!(blocks[0].characters[0].uc, "hat");
+        assert_eq!(blocks[0].characters[0].x, Some(0.3));
+        assert_eq!(blocks[0].characters[0].y, Some(0.5));
+
+        let body = nai_body_with_options(
+            &config("https://image.novelai.net", "nai-diffusion-4-5-full"),
+            &blocks[0].scene,
+            832,
+            1216,
+            123,
+            &ImageOptions {
+                seed: Some(123),
+                char_captions: blocks[0].characters.clone(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(body["parameters"]["use_coords"], true);
+        assert_eq!(body["parameters"]["v4_prompt"]["use_coords"], true);
+        assert_eq!(
+            body["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["centers"][0]["x"],
+            0.3
+        );
+        assert_eq!(
+            body["parameters"]["v4_negative_prompt"]["caption"]["char_captions"][0]["char_caption"],
+            "hat"
+        );
     }
 }

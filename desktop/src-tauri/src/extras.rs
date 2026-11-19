@@ -279,21 +279,24 @@ fn fill_prompt(
     )
 }
 
-pub(crate) fn skills_from_settings(store: &gorp_core::Store) -> Vec<gorp_core::writing::Skill> {
+pub(crate) fn writing_catalog(store: &gorp_core::Store) -> Vec<gorp_core::writing::Skill> {
     let raw = store
         .setting("writing_skills")
         .ok()
         .flatten()
         .unwrap_or_default();
     let custom = serde_json::from_str::<Vec<gorp_core::writing::Skill>>(&raw).unwrap_or_default();
+    gorp_core::writing::catalog(&custom)
+}
+
+pub(crate) fn skills_from_settings(store: &gorp_core::Store) -> Vec<gorp_core::writing::Skill> {
     let enabled = store
         .setting("writing_skills_enabled")
         .ok()
         .flatten()
         .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
         .unwrap_or_else(|| vec!["文风·克制".into(), "收尾留钩".into()]);
-    let catalog = gorp_core::writing::catalog(&custom);
-    catalog
+    writing_catalog(store)
         .into_iter()
         .filter(|skill| enabled.iter().any(|name| name == &skill.name))
         .collect()
@@ -304,6 +307,21 @@ pub(crate) fn skills_for_stage(
     stage: &str,
 ) -> Vec<gorp_core::writing::Skill> {
     gorp_core::writing::for_stage(&skills_from_settings(store), stage)
+}
+
+/// 按卡级 `stage_skills` 覆盖取指定阶段启用的写作 Skill；未覆盖时回退全局同阶段启用列表。
+pub(crate) fn skills_for_card_stage(
+    store: &gorp_core::Store,
+    settings: &CardSettings,
+    stage: &str,
+) -> Vec<gorp_core::writing::Skill> {
+    if let Some(selected) = settings.stage_skills(stage) {
+        return writing_catalog(store)
+            .into_iter()
+            .filter(|skill| selected.iter().any(|name| name == &skill.name))
+            .collect();
+    }
+    skills_for_stage(store, stage)
 }
 
 #[tauri::command]
@@ -493,10 +511,15 @@ pub(crate) async fn plan_turn_inner(
         story_parts.push(note);
     }
     let story_prompt = story_parts.join("\n\n");
-    let system = format!(
+    let plan_skills = skills_for_card_stage(&state.store, settings, "plan");
+    let mut system = format!(
         "你是长篇互动小说的剧情策划，只做构思，不写正文。\n根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。\n人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。\n\n【本卡的构思要求】\n{}",
         if plan_guidance.trim().is_empty() { "（未设置）" } else { plan_guidance.trim() }
     );
+    if let Some(skills_note) = gorp_core::writing::prompt(&plan_skills, false) {
+        system.push_str("\n\n");
+        system.push_str(&skills_note);
+    }
     let user = format!(
         "{}\n\n{}{}\n\n【最近的正文】\n{}\n\n【任务：构思下一段正文】\n玩家本轮输入：\n{}\n\n先从前情、表格和世界书里找出和本轮相关的内容，再规划本轮走向。不写正文。按格式输出：\n<plan>\n相关前情：\n- （人物、地点、物品、伏笔、未完成事件，各一行）\n本轮走向：\n- （3-6 条要点：发生什么、谁有什么反应、在哪里收住）\n注意：\n- （需要避免的重复、矛盾或越权）\n</plan>",
         card_context(&card),
@@ -627,7 +650,8 @@ pub async fn review_message(
         .collect::<Vec<_>>()
         .join("\n\n");
     let config = model_config(&state.store, &profile_id, 0.2, 1800)?;
-    let review_skills = skills_for_stage(&state.store, "review");
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let review_skills = skills_for_card_stage(&state.store, &settings, "review");
     let prompt_text = review::task(
         &card_context(&card),
         &previous,
@@ -715,7 +739,7 @@ async fn fill_sheet_sql_with_config(
     } else {
         target_index.and_then(|index| recap_span(messages, index, settings.window()))
     };
-    let request = fill_prompt(
+    let mut request = fill_prompt(
         &profile.guidance.update,
         sheets,
         data,
@@ -724,6 +748,11 @@ async fn fill_sheet_sql_with_config(
         span.as_deref(),
         refill_guidance,
     );
+    let update_skills = skills_for_card_stage(store, settings, "update");
+    if let Some(skills_note) = gorp_core::writing::prompt(&update_skills, false) {
+        request.push_str("\n\n");
+        request.push_str(&skills_note);
+    }
     let request = vec![PromptMessage::user(request)];
     let reply = stream_model(config, &request, CancellationToken::new(), |_| {})
         .await
@@ -1383,6 +1412,137 @@ pub fn dice_stats(
         })
         .collect::<Vec<_>>();
     Ok(gorp_core::dice::stats(&values))
+}
+
+pub(crate) fn build_dice_world(
+    store: &gorp_core::Store,
+    chat_id: &str,
+) -> Result<gorp_core::acu_dice::DiceWorld, String> {
+    let chat = store
+        .get_chat(chat_id)
+        .map_err(text)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let raw_card = store.read_card(&chat.card_id).map_err(text)?;
+    let card = workbench::apply_profile_to_card(store, &chat.card_id, raw_card);
+    let history = store.all_messages(chat_id).map_err(text)?;
+    let stat = history
+        .iter()
+        .rev()
+        .find_map(|message| {
+            message
+                .variables
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|value| value.get(gorp_core::mvu::STAT).cloned())
+        })
+        .or_else(|| gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes));
+    let (sheets, tables) = if features::table_enabled(store).unwrap_or(true) {
+        let sheets = features::resolve_card_sheets(store, &chat.card_id)?;
+        let memory = features::load_memory(store, chat_id)?;
+        (sheets, memory.latest_tables())
+    } else {
+        (Vec::new(), TableData::new())
+    };
+    Ok(gorp_core::acu_dice::DiceWorld::of(
+        &sheets,
+        &tables,
+        stat.as_ref(),
+    ))
+}
+
+pub(crate) fn acu_dice_state_value(
+    store: &gorp_core::Store,
+    dice: &gorp_core::acu_dice::DiceService,
+    chat_id: &str,
+) -> Result<Value, String> {
+    let world = build_dice_world(store, chat_id)?;
+    let roster = world.book.roster();
+    let mut attributes_by_char = serde_json::Map::new();
+    let mut sources_by_char = serde_json::Map::new();
+    for name in &roster {
+        let attrs = world.book.attributes(name);
+        let mut attr_map = serde_json::Map::new();
+        let mut src_map = serde_json::Map::new();
+        for (attr, val) in attrs {
+            let source = world.book.source(name, &attr);
+            attr_map.insert(attr.clone(), json!(val));
+            src_map.insert(attr, json!(source));
+        }
+        attributes_by_char.insert(name.clone(), Value::Object(attr_map));
+        sources_by_char.insert(name.clone(), Value::Object(src_map));
+    }
+    let suggestions: Vec<Value> = world
+        .suggestions
+        .iter()
+        .map(
+            |item| match gorp_core::acu_dice::parse_command(&item.command) {
+                Ok(parsed) => {
+                    let unknown_diff = match &parsed {
+                        gorp_core::acu_dice::DiceCommand::Check {
+                            difficulty: Some(diff),
+                            ..
+                        } if !gorp_core::acu_dice::knows_difficulty(Some(diff)) => {
+                            Some(diff.clone())
+                        }
+                        _ => None,
+                    };
+                    json!({
+                        "label": item.label(),
+                        "command": item.command,
+                        "caption": item.caption(),
+                        "fixed": item.fixed(),
+                        "unknownDifficulty": unknown_diff,
+                        "error": Value::Null,
+                    })
+                }
+                Err(error) => json!({
+                    "label": item.label(),
+                    "command": item.command,
+                    "caption": item.caption(),
+                    "fixed": item.fixed(),
+                    "unknownDifficulty": Value::Null,
+                    "error": error.to_string(),
+                }),
+            },
+        )
+        .collect();
+    let history = dice.history(chat_id, gorp_core::acu_dice::DEFAULT_LIMIT, None);
+    let pending_count = dice.pending(chat_id).len();
+    Ok(json!({
+        "roster": roster,
+        "attributesByCharacter": Value::Object(attributes_by_char),
+        "sourcesByCharacter": Value::Object(sources_by_char),
+        "tableNames": world.table_names,
+        "describe": world.book.describe(),
+        "hasTables": world.has_tables(),
+        "hasMvu": world.book.has_mvu(),
+        "suggestions": suggestions,
+        "options": world.options,
+        "tableChips": world.table_chips,
+        "history": gorp_core::acu_dice::wire_entries(&history),
+        "pendingCount": pending_count,
+    }))
+}
+
+#[tauri::command]
+pub fn acu_dice_state(chat_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    acu_dice_state_value(&state.store, &state.dice, &chat_id)
+}
+
+#[tauri::command]
+pub fn acu_dice_call(
+    chat_id: String,
+    method: String,
+    args: Option<Value>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let world = build_dice_world(&state.store, &chat_id)?;
+    let arg_map = args
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    gorp_core::acu_dice::call_method(&state.dice, &chat_id, &method, &arg_map, &world).map_err(text)
 }
 
 /// Import a GoRP Android backup without overwriting the current desktop data.
