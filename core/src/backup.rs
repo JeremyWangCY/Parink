@@ -144,11 +144,11 @@ pub struct ExportReport {
 }
 
 /// 配置类文档 kind：随 `settings` 分类导出。
-const SETTINGS_DOC_KINDS: [&str; 4] = ["preset", "sheet", "style", "plugin"];
+pub(crate) const SETTINGS_DOC_KINDS: [&str; 4] = ["preset", "sheet", "style", "plugin"];
 /// 文本类文档 kind：随 `texts` 分类导出。
-const TEXT_DOC_KINDS: [&str; 4] = ["memory", "story", "review", "dice"];
+pub(crate) const TEXT_DOC_KINDS: [&str; 4] = ["memory", "story", "review", "dice"];
 /// 图库索引文档 kind：随 `illustrations` 分类导出。
-const GALLERY_DOC_KIND: &str = "gallery";
+pub(crate) const GALLERY_DOC_KIND: &str = "gallery";
 
 /// 设置表键名命中这些敏感词时整条跳过，不进导出包。
 fn sensitive_setting(key: &str) -> bool {
@@ -328,7 +328,13 @@ pub fn export_selected(
 
     zip.start_file(MARKER, options)
         .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
-    zip.write_all(format!(r#"{{"version":1,"at":{now},"selective":true}}"#).as_bytes())?;
+    let marker = json!({
+        "version": 1,
+        "at": now,
+        "selective": true,
+        "selection": selection,
+    });
+    zip.write_all(&serde_json::to_vec(&marker)?)?;
     entries += 1;
 
     let snapshot_data = serde_json::to_vec(&filtered)?;
@@ -455,7 +461,8 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
     let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
-    let has_android = zip.by_name(MARKER).is_ok() && zip.by_name(DB_ENTRY).is_ok();
+    let has_marker = zip.by_name(MARKER).is_ok();
+    let has_android = has_marker && zip.by_name(DB_ENTRY).is_ok();
     if !has_snapshot && !has_android {
         return Err(CoreError::Invalid(
             "备份里既没有桌面快照，也没有 Android 原版 gorp-backup.json + databases/gorp.db".into(),
@@ -464,7 +471,12 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
 
     let work = std::env::temp_dir().join(format!("gorp-restore-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&work)?;
-    let staged = (|| -> Result<Value> {
+    let staged = (|| -> Result<(Value, Option<Value>)> {
+        let marker = if has_marker {
+            Some(read_entry(&mut zip, MARKER)?)
+        } else {
+            None
+        };
         extract_files(&mut zip, &work)?;
         let snapshot = if has_snapshot {
             read_entry(&mut zip, SNAPSHOT)?
@@ -481,16 +493,30 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
         if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
             return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
         }
-        Ok(snapshot)
+        Ok((snapshot, marker))
     })();
 
-    let snapshot = match staged {
+    let (snapshot, marker) = match staged {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_dir_all(&work);
             return Err(error);
         }
     };
+
+    let is_selective = marker
+        .as_ref()
+        .and_then(|value| value.get("selective"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if is_selective {
+        let selection = marker
+            .as_ref()
+            .and_then(|value| value.get("selection"))
+            .and_then(|value| serde_json::from_value::<ExportSelection>(value.clone()).ok())
+            .unwrap_or_else(|| infer_selection(&snapshot, &work));
+        return restore_selective(store, &work, &snapshot, &selection, has_snapshot);
+    }
 
     // ── 阶段二：建立 rollback 目录，把线上 cards/ 与库文件整体挪过去 ──────
     let timestamp = SystemTime::now()
@@ -520,6 +546,115 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
     let _ = fs::remove_dir_all(&work);
     // 成功后保留 rollback 目录（原 cards/ 与库文件都在里面）。
     Ok(rollback)
+}
+
+/// 选择性导入：识别 `gorp-backup.json` 中的 `selective: true`，仅合入勾选分类，
+/// 不清空目标库中未勾选分类的已有数据，同时保留完整的 rollback 兜底。
+fn restore_selective(
+    store: &Store,
+    work: &Path,
+    snapshot: &Value,
+    selection: &ExportSelection,
+    has_snapshot: bool,
+) -> Result<PathBuf> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    let rollback = store.root().join("rollback").join(format!("{timestamp}"));
+    fs::create_dir_all(&rollback)?;
+
+    let mut touched_dirs = Vec::new();
+    if selection.cards {
+        touched_dirs.push("cards");
+        touched_dirs.push("setups");
+    }
+    if selection.illustrations {
+        touched_dirs.push("illustrations");
+        touched_dirs.push("images");
+    }
+
+    if let Err(error) = store.copy_live_to_rollback(&rollback, &touched_dirs) {
+        let _ = store.reopen_connection();
+        let _ = fs::remove_dir_all(&rollback);
+        let _ = fs::remove_dir_all(work);
+        return Err(error);
+    }
+
+    let install = (|| -> Result<()> {
+        store.reopen_connection()?;
+        store.restore_selective_json(snapshot, selection)?;
+        if selection.cards {
+            normalize_android_cards(work)?;
+            copy_files(&work.join("cards"), &store.root().join("cards"))?;
+            copy_files(&work.join("setups"), &store.root().join("setups"))?;
+        }
+        if selection.illustrations {
+            copy_files(
+                &work.join("illustrations"),
+                &store.root().join("illustrations"),
+            )?;
+            copy_files(&work.join("images"), &store.root().join("images"))?;
+        }
+        if !has_snapshot {
+            import_android_documents_filtered(store, work, selection)?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = install {
+        let _ = store.restore_selective_from_rollback(&rollback, &touched_dirs);
+        let _ = fs::remove_dir_all(&rollback);
+        let _ = fs::remove_dir_all(work);
+        return Err(error);
+    }
+
+    let _ = fs::remove_dir_all(work);
+    Ok(rollback)
+}
+
+/// 兼容旧版未在 `gorp-backup.json` 中显式写出 `selection` 字段的选择性包：
+/// 根据快照数组和解压目录反推出勾选了哪些分类。
+fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
+    let has_items = |key: &str| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| !items.is_empty())
+            .unwrap_or(false)
+    };
+    let has_doc_kind = |kinds: &[&str]| {
+        snapshot
+            .get("documents")
+            .and_then(Value::as_array)
+            .map(|docs| {
+                docs.iter().any(|doc| {
+                    doc.get("kind")
+                        .and_then(Value::as_str)
+                        .map(|kind| kinds.contains(&kind))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    };
+    ExportSelection {
+        settings: has_items("settings")
+            || has_doc_kind(&SETTINGS_DOC_KINDS)
+            || ["presets", "sheets", "styles", "plugins", "skills"]
+                .iter()
+                .any(|dir| work.join(dir).is_dir()),
+        texts: has_items("chats")
+            || has_items("messages")
+            || has_doc_kind(&TEXT_DOC_KINDS)
+            || work.join("memory").is_dir(),
+        illustrations: has_doc_kind(&[GALLERY_DOC_KIND])
+            || work.join("illustrations").is_dir()
+            || work.join("images").is_dir(),
+        api: has_items("profiles"),
+        cards: has_items("cards")
+            || work.join("cards").is_dir()
+            || work.join("setups").is_dir(),
+    }
 }
 
 fn merge_extras(path: &Path, snapshot: &mut Value) -> Result<()> {
@@ -845,12 +980,34 @@ fn copy_files(source: &Path, destination: &Path) -> Result<()> {
 /// Desktop keeps the same payloads in SQLite documents. This maps the Android side
 /// after a restore so the desktop UI can actually see them.
 fn import_android_documents(store: &Store, work: &Path) -> Result<()> {
-    import_json_documents(store, work, "presets", "preset")?;
-    import_json_documents(store, work, "sheets", "sheet")?;
-    import_json_documents(store, work, "memory", "memory")?;
+    import_android_documents_filtered(
+        store,
+        work,
+        &ExportSelection {
+            settings: true,
+            texts: true,
+            illustrations: true,
+            api: true,
+            cards: true,
+        },
+    )
+}
+
+fn import_android_documents_filtered(
+    store: &Store,
+    work: &Path,
+    selection: &ExportSelection,
+) -> Result<()> {
+    if selection.settings {
+        import_json_documents(store, work, "presets", "preset")?;
+        import_json_documents(store, work, "sheets", "sheet")?;
+    }
+    if selection.texts {
+        import_json_documents(store, work, "memory", "memory")?;
+    }
 
     let skills = work.join("skills");
-    if skills.is_dir() {
+    if selection.settings && skills.is_dir() {
         let mut custom: Vec<Value> = store
             .setting("writing_skills")?
             .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
@@ -913,7 +1070,7 @@ fn import_android_documents(store: &Store, work: &Path) -> Result<()> {
     }
 
     let plugins = work.join("plugins");
-    if plugins.is_dir() {
+    if selection.settings && plugins.is_dir() {
         for entry in fs::read_dir(&plugins)? {
             let entry = entry?;
             let path = entry.path();
@@ -1708,5 +1865,354 @@ mod tests {
         // 行为选定：什么都不勾直接报错，不产出空包。
         assert!(result.is_err());
         assert!(!archive.exists());
+    }
+
+    #[test]
+    fn restore_selective_texts_only_into_empty_store_succeeds() {
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        let (_card, chat) = seed_selective_data(&src_store, source.path());
+        src_store
+            .doc_put("story", &chat.id, "剧情", r#"{"chapters":[]}"#)
+            .unwrap();
+
+        let archive = source.path().join("texts-only.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                texts: true,
+                ..Default::default()
+            },
+            &archive,
+        )
+        .unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+
+        assert!(dst_store.list_cards().unwrap().is_empty());
+        assert!(!target.path().join("cards").exists());
+        let chats = dst_store.recent_chats().unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].id, chat.id);
+        assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 3);
+        assert!(dst_store.doc_get("memory", &chat.id).unwrap().is_some());
+        assert!(dst_store.doc_get("story", &chat.id).unwrap().is_some());
+        assert!(dst_store.doc_list("preset").unwrap().is_empty());
+        assert!(dst_store.profiles().unwrap().is_empty());
+
+        // 导入后的仅文本对话可继续追加消息，且外键约束在导入后已恢复开启。
+        dst_store.append_user(&chat.id, "继续推进").unwrap();
+        dst_store.commit_assistant(&chat.id, "后续回复", None).unwrap();
+        assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn restore_selective_settings_only_preserves_unselected_live_data() {
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        src_store.set_setting("theme", Some("light")).unwrap();
+        src_store
+            .doc_put("preset", "导入预设", "导入预设", r#"{"prompts":[]}"#)
+            .unwrap();
+        src_store
+            .doc_put("style", "导入文风", "导入文风", r#"{"tone":"warm"}"#)
+            .unwrap();
+        src_store
+            .doc_put("plugin", "导入插件", "导入插件", r#"{"source":"0;"}"#)
+            .unwrap();
+
+        let archive = source.path().join("settings-only.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                settings: true,
+                ..Default::default()
+            },
+            &archive,
+        )
+        .unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        let (live_card, live_chat) = seed_selective_data(&dst_store, target.path());
+        dst_store.set_setting("existing_key", Some("keep-me")).unwrap();
+        dst_store.set_setting("api_key", Some("sk-local-keep")).unwrap();
+        dst_store
+            .doc_put("gallery", "gal-1", "图库", r#"{"items":[]}"#)
+            .unwrap();
+
+        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+
+        assert_eq!(dst_store.setting("theme").unwrap().as_deref(), Some("light"));
+        assert!(dst_store.doc_get("preset", "导入预设").unwrap().is_some());
+        assert!(dst_store.doc_get("style", "导入文风").unwrap().is_some());
+        assert!(dst_store.doc_get("plugin", "导入插件").unwrap().is_some());
+
+        // 目标库原有角色卡、对话、插图、API、敏感设置及原有配置均未被清空。
+        assert_eq!(dst_store.list_cards().unwrap().len(), 1);
+        assert_eq!(dst_store.list_cards().unwrap()[0].id, live_card.id);
+        assert_eq!(dst_store.all_messages(&live_chat.id).unwrap().len(), 3);
+        assert!(dst_store.doc_get("memory", &live_chat.id).unwrap().is_some());
+        assert!(dst_store.doc_get("preset", "预设一").unwrap().is_some());
+        assert!(dst_store.doc_get("gallery", "gal-1").unwrap().is_some());
+        assert_eq!(dst_store.profiles().unwrap().len(), 1);
+        assert_eq!(
+            dst_store.setting("existing_key").unwrap().as_deref(),
+            Some("keep-me")
+        );
+        assert_eq!(
+            dst_store.setting("api_key").unwrap().as_deref(),
+            Some("sk-local-keep")
+        );
+        assert!(target
+            .path()
+            .join("cards")
+            .join(&live_card.id)
+            .join("card.json")
+            .is_file());
+        assert!(target
+            .path()
+            .join("illustrations")
+            .join(&live_chat.id)
+            .join("index.json")
+            .is_file());
+        assert!(target.path().join("images").join("img1.png").is_file());
+    }
+
+    #[test]
+    fn restore_selective_illustrations_api_and_cards_merge_without_wiping_live_data() {
+        // 源库准备三份单项包：仅插图、仅 API、仅角色卡。
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        let (src_card, src_chat) = seed_selective_data(&src_store, source.path());
+        src_store
+            .doc_put("gallery", "src-gal", "源图库", r#"{"items":["img1.png"]}"#)
+            .unwrap();
+        fs::write(source.path().join("images").join("src-img.png"), b"\x89PNG src").unwrap();
+        let src_illus = source.path().join("illustrations").join(&src_chat.id);
+        fs::create_dir_all(&src_illus).unwrap();
+        fs::write(src_illus.join("scene.json"), r#"{"scene":1}"#).unwrap();
+
+        let illus_zip = source.path().join("illus.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                illustrations: true,
+                ..Default::default()
+            },
+            &illus_zip,
+        )
+        .unwrap();
+
+        let api_zip = source.path().join("api.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                api: true,
+                ..Default::default()
+            },
+            &api_zip,
+        )
+        .unwrap();
+
+        let cards_zip = source.path().join("cards.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                cards: true,
+                ..Default::default()
+            },
+            &cards_zip,
+        )
+        .unwrap();
+
+        // 目标库先有自己的角色卡、对话、设置、另一个 API 配置与本地图片。
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        let dst_card = dst_store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"本地卡","first_mes":"本地开场"}}))
+            .unwrap();
+        let dst_chat = dst_store.create_chat(&dst_card.id, None).unwrap();
+        dst_store.append_user(&dst_chat.id, "本地发言").unwrap();
+        dst_store.set_setting("local_opt", Some("1")).unwrap();
+        let mut local_profile = sample_profile();
+        local_profile.id = "prof-local".into();
+        local_profile.name = "本地模型".into();
+        local_profile.service_id = "prof-local".into();
+        dst_store.save_profile(&local_profile).unwrap();
+        fs::create_dir_all(target.path().join("images")).unwrap();
+        fs::write(target.path().join("images").join("local.png"), b"\x89PNG local").unwrap();
+
+        // 1) 仅插图导入：新增图库与图片，保留本地图片与其他分类。
+        restore_backup(&dst_store, illus_zip.to_str().unwrap()).unwrap();
+        assert!(dst_store.doc_get("gallery", "src-gal").unwrap().is_some());
+        assert!(target.path().join("images").join("src-img.png").is_file());
+        assert!(target.path().join("images").join("local.png").is_file());
+        assert_eq!(dst_store.list_cards().unwrap().len(), 1);
+        assert_eq!(dst_store.all_messages(&dst_chat.id).unwrap().len(), 2);
+
+        // 2) 仅 API 导入：合入 prof-1，保留 prof-local 与本地数据。
+        restore_backup(&dst_store, api_zip.to_str().unwrap()).unwrap();
+        let profiles = dst_store.profiles().unwrap();
+        assert_eq!(profiles.len(), 2);
+        assert!(profiles.iter().any(|p| p.id == "prof-1"));
+        assert!(profiles.iter().any(|p| p.id == "prof-local"));
+        assert_eq!(dst_store.setting("local_opt").unwrap().as_deref(), Some("1"));
+
+        // 3) 仅角色卡导入：新增 src_card，保留 dst_card 及其对话；再次导入同一卡片也不级联删对话。
+        restore_backup(&dst_store, cards_zip.to_str().unwrap()).unwrap();
+        let cards = dst_store.list_cards().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert!(cards.iter().any(|c| c.id == src_card.id));
+        assert!(cards.iter().any(|c| c.id == dst_card.id));
+        assert_eq!(dst_store.all_messages(&dst_chat.id).unwrap().len(), 2);
+        assert!(target
+            .path()
+            .join("cards")
+            .join(&src_card.id)
+            .join("card.json")
+            .is_file());
+
+        // 对同一张卡建一条对话后再次导入仅角色卡包，验证 ON CONFLICT DO UPDATE 不会级联清掉已有对话。
+        let attached_chat = dst_store.create_chat(&src_card.id, None).unwrap();
+        dst_store.append_user(&attached_chat.id, "卡上新对话").unwrap();
+        restore_backup(&dst_store, cards_zip.to_str().unwrap()).unwrap();
+        assert_eq!(dst_store.all_messages(&attached_chat.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn restore_selective_without_explicit_selection_marker_infers_categories() {
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        src_store.set_setting("inferred_theme", Some("ok")).unwrap();
+
+        let archive = source.path().join("legacy-selective.zip");
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                settings: true,
+                ..Default::default()
+            },
+            &archive,
+        )
+        .unwrap();
+
+        // 重写 marker 为仅含 `"selective":true`（无 `"selection"` 字段）的兼容包。
+        let legacy = source.path().join("legacy-no-selection-field.zip");
+        {
+            let in_file = File::open(&archive).unwrap();
+            let mut reader = ZipArchive::new(in_file).unwrap();
+            let out_file = File::create(&legacy).unwrap();
+            let mut writer = ZipWriter::new(out_file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            for idx in 0..reader.len() {
+                let mut entry = reader.by_index(idx).unwrap();
+                let name = entry.name().to_owned();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                writer.start_file(&name, options).unwrap();
+                if name == MARKER {
+                    writer.write_all(br#"{"version":1,"at":1,"selective":true}"#).unwrap();
+                } else {
+                    writer.write_all(&buf).unwrap();
+                }
+            }
+            writer.finish().unwrap();
+        }
+
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        let (card, _) = seed_selective_data(&dst_store, target.path());
+
+        restore_backup(&dst_store, legacy.to_str().unwrap()).unwrap();
+        assert_eq!(
+            dst_store.setting("inferred_theme").unwrap().as_deref(),
+            Some("ok")
+        );
+        assert_eq!(dst_store.list_cards().unwrap().len(), 1);
+        assert_eq!(dst_store.list_cards().unwrap()[0].id, card.id);
+    }
+
+    #[test]
+    fn restore_selective_failure_rolls_back_without_wiping_unselected_data() {
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        let (card, chat) = seed_selective_data(&dst_store, target.path());
+
+        let broken = target.path().join("broken-selective.zip");
+        let file = File::create(&broken).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file(MARKER, options).unwrap();
+        writer
+            .write_all(br#"{"version":1,"at":1,"selective":true,"selection":{"settings":false,"texts":false,"illustrations":false,"api":false,"cards":true}}"#)
+            .unwrap();
+        writer.start_file(SNAPSHOT, options).unwrap();
+        writer
+            .write_all(
+                json!({
+                    "format": "gorp-backup/1",
+                    "exportedAt": 1,
+                    "cards": [{ "summary": { "id": "../bad-card" }, "raw": {} }],
+                    "chats": [],
+                    "messages": [],
+                    "documents": [],
+                    "settings": [],
+                    "profiles": []
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        assert!(restore_backup(&dst_store, broken.to_str().unwrap()).is_err());
+        assert_eq!(dst_store.list_cards().unwrap().len(), 1);
+        assert_eq!(dst_store.list_cards().unwrap()[0].id, card.id);
+        assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 3);
+        assert!(target
+            .path()
+            .join("illustrations")
+            .join(&chat.id)
+            .join("index.json")
+            .is_file());
+    }
+
+    #[test]
+    fn restore_full_backup_still_replaces_existing_store() {
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        let (src_card, _) = seed_selective_data(&src_store, source.path());
+        src_store.set_setting("from_full", Some("yes")).unwrap();
+        let archive = source.path().join("full.zip");
+        export_backup(&src_store, archive.to_str().unwrap()).unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        let extra_card = dst_store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"将被全量替换掉的卡"}}))
+            .unwrap();
+        dst_store.set_setting("extra_only", Some("gone")).unwrap();
+
+        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+        let cards = dst_store.list_cards().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, src_card.id);
+        assert_ne!(cards[0].id, extra_card.id);
+        assert_eq!(
+            dst_store.setting("from_full").unwrap().as_deref(),
+            Some("yes")
+        );
+        assert!(dst_store.setting("extra_only").unwrap().is_none());
     }
 }

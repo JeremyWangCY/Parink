@@ -1,11 +1,16 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+use crate::backup::{
+    ExportSelection, GALLERY_DOC_KIND, SETTINGS_DOC_KINDS, TEXT_DOC_KINDS,
+};
 
 use crate::card::parse_card;
 use crate::card_file::decode_card_bytes;
@@ -484,19 +489,12 @@ impl Store {
         if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
             return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
         }
-        let array = |key: &str| {
-            snapshot
-                .get(key)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let cards = array("cards");
-        let chats = array("chats");
-        let messages = array("messages");
-        let documents = array("documents");
-        let settings = array("settings");
-        let profiles = array("profiles");
+        let cards = snapshot_array(snapshot, "cards");
+        let chats = snapshot_array(snapshot, "chats");
+        let messages = snapshot_array(snapshot, "messages");
+        let documents = snapshot_array(snapshot, "documents");
+        let settings = snapshot_array(snapshot, "settings");
+        let profiles = snapshot_array(snapshot, "profiles");
         let root = self.root.join("cards");
         // 目录由备份恢复流程先整体挪入 rollback（见 backup.rs），这里只确保存在，
         // 不再在落库前先删目录，避免中途失败留下空卡片库。
@@ -509,143 +507,121 @@ impl Store {
         tx.execute("DELETE FROM documents", [])?;
         tx.execute("DELETE FROM settings", [])?;
         tx.execute("DELETE FROM profiles", [])?;
-        for value in cards {
-            let id = value
-                .get("summary")
-                .and_then(|summary| summary.get("id"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| CoreError::Invalid("角色卡备份缺 id".into()))?;
-            if !safe_id(id) {
-                return Err(CoreError::Invalid("备份里的角色卡 id 不安全".into()));
-            }
-            let summary = value.get("summary").cloned().unwrap_or_default();
-            let raw = value.get("raw").cloned().unwrap_or(Value::Null);
-            let dir = root.join(id);
-            fs::create_dir_all(&dir)?;
-            write_atomic(&dir.join("card.json"), &serde_json::to_vec_pretty(&raw)?)?;
-            if let Some(cover) = value.get("cover").and_then(Value::as_str) {
-                if let Ok(bytes) = BASE64.decode(cover) {
-                    write_atomic(&dir.join("cover.png"), &bytes)?;
-                }
-            }
-            tx.execute(
-                "INSERT INTO cards (id,name,creator,tags,hasCover,sourceSha256,cardSha256,importedAt,updatedAt)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![
-                    id,
-                    summary.get("name").and_then(Value::as_str).unwrap_or_default(),
-                    summary.get("creator").and_then(Value::as_str).unwrap_or_default(),
-                    summary.get("tags").map(|value| value.to_string()).unwrap_or_else(|| "[]".into()),
-                    value.get("cover").and_then(Value::as_str).is_some() as i64,
-                    summary.get("sourceSha256").and_then(Value::as_str).unwrap_or_default(),
-                    summary.get("cardSha256").and_then(Value::as_str).unwrap_or_default(),
-                    summary.get("importedAt").and_then(Value::as_i64).unwrap_or_else(now),
-                    summary.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
-                ],
-            )?;
+        for value in &cards {
+            upsert_snapshot_card(&tx, &root, value)?;
         }
-        for value in chats {
-            let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-            let card_id = value
-                .get("cardId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !safe_id(id) || !safe_id(card_id) {
-                return Err(CoreError::Invalid("备份里的对话 id 不安全".into()));
-            }
-            tx.execute(
-                "INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![
-                    id,
-                    card_id,
-                    value.get("title").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("openingId").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("createdAt").and_then(Value::as_i64).unwrap_or_else(now),
-                    value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
-                ],
-            )?;
+        for value in &chats {
+            upsert_snapshot_chat(&tx, value)?;
         }
-        for value in messages {
-            let chat_id = value
-                .get("chatId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !safe_id(chat_id) {
-                return Err(CoreError::Invalid("备份里的消息对话 id 不安全".into()));
-            }
-            tx.execute(
-                "INSERT INTO messages (chatId,seq,role,content,createdAt,variables,swipes,swipeId)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![
-                    chat_id,
-                    value.get("seq").and_then(Value::as_i64).unwrap_or(0) as i32,
-                    value
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .unwrap_or("assistant"),
-                    value
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    value
-                        .get("createdAt")
-                        .and_then(Value::as_i64)
-                        .unwrap_or_else(now),
-                    value.get("variables").and_then(Value::as_str),
-                    value.get("swipes").and_then(Value::as_str),
-                    value.get("swipeId").and_then(Value::as_i64).unwrap_or(0) as i32,
-                ],
-            )?;
+        for value in &messages {
+            insert_snapshot_message(&tx, value)?;
         }
-        for value in documents {
-            tx.execute(
-                "INSERT INTO documents (kind,id,name,data,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![
-                    value.get("kind").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("id").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("name").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("data").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("createdAt").and_then(Value::as_i64).unwrap_or_else(now),
-                    value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
-                ],
-            )?;
+        for value in &documents {
+            upsert_snapshot_document(&tx, value)?;
         }
-        for value in settings {
-            tx.execute(
-                "INSERT INTO settings (key,value,updatedAt) VALUES (?1,?2,?3)",
-                params![
-                    value.get("key").and_then(Value::as_str).unwrap_or_default(),
-                    value
-                        .get("value")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    now(),
-                ],
-            )?;
+        for value in &settings {
+            upsert_snapshot_setting(&tx, value)?;
         }
-        for value in profiles {
-            let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-            tx.execute(
-                "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-                params![
-                    id,
-                    value.get("name").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("kind").and_then(Value::as_str).unwrap_or("openai"),
-                    value.get("endpoint").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("model").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("temperature").and_then(Value::as_f64).unwrap_or(0.8),
-                    value.get("maxTokens").and_then(Value::as_i64).unwrap_or(2048),
-                    value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
-                    value.get("serviceId").and_then(Value::as_str).filter(|value| !value.is_empty()).unwrap_or(id),
-                    value.get("serviceName").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("size").and_then(Value::as_str).unwrap_or("1024x1024"),
-                    value.get("style").and_then(Value::as_str).unwrap_or_default(),
-                    value.get("voice").and_then(Value::as_str).unwrap_or_default(),
-                ],
-            )?;
+        for value in &profiles {
+            upsert_snapshot_profile(&tx, value)?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// 按勾选分类把选择性备份快照合并进当前库，不清空未勾选分类的现有数据。
+    pub fn restore_selective_json(
+        &self,
+        snapshot: &Value,
+        selection: &ExportSelection,
+    ) -> Result<()> {
+        if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
+            return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
+        }
+        let cards = snapshot_array(snapshot, "cards");
+        let chats = snapshot_array(snapshot, "chats");
+        let messages = snapshot_array(snapshot, "messages");
+        let documents = snapshot_array(snapshot, "documents");
+        let settings = snapshot_array(snapshot, "settings");
+        let profiles = snapshot_array(snapshot, "profiles");
+
+        let root = self.root.join("cards");
+        if selection.cards {
+            fs::create_dir_all(&root)?;
+        }
+
+        let mut conn = self.conn.lock().unwrap();
+        // 仅导入文本/对话时目标库可能还没有对应角色卡：事务期间关闭外键检查，
+        // 避免 chats(cardId) 触发 FOREIGN KEY constraint failed；守卫保证退出必恢复。
+        if selection.texts {
+            conn.pragma_update(None, "foreign_keys", "OFF")?;
+        }
+        struct ForeignKeysGuard<'a> {
+            conn: &'a mut Connection,
+            restore: bool,
+        }
+        impl Drop for ForeignKeysGuard<'_> {
+            fn drop(&mut self) {
+                if self.restore {
+                    let _ = self.conn.pragma_update(None, "foreign_keys", "ON");
+                }
+            }
+        }
+        let fk_guard = ForeignKeysGuard {
+            conn: &mut conn,
+            restore: selection.texts,
+        };
+
+        let tx = fk_guard.conn.transaction()?;
+        if selection.cards {
+            for value in &cards {
+                upsert_snapshot_card(&tx, &root, value)?;
+            }
+        }
+        if selection.texts {
+            let mut imported_chat_ids = BTreeSet::new();
+            for value in &chats {
+                let id = upsert_snapshot_chat(&tx, value)?;
+                imported_chat_ids.insert(id);
+            }
+            for value in &messages {
+                let chat_id = value
+                    .get("chatId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !safe_id(chat_id) {
+                    return Err(CoreError::Invalid("备份里的消息对话 id 不安全".into()));
+                }
+                imported_chat_ids.insert(chat_id.to_owned());
+            }
+            for chat_id in &imported_chat_ids {
+                tx.execute("DELETE FROM messages WHERE chatId = ?1", params![chat_id])?;
+            }
+            for value in &messages {
+                insert_snapshot_message(&tx, value)?;
+            }
+        }
+        for value in &documents {
+            let kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let selected = (selection.settings && SETTINGS_DOC_KINDS.contains(&kind))
+                || (selection.texts && TEXT_DOC_KINDS.contains(&kind))
+                || (selection.illustrations && kind == GALLERY_DOC_KIND);
+            if selected {
+                upsert_snapshot_document(&tx, value)?;
+            }
+        }
+        if selection.settings {
+            for value in &settings {
+                upsert_snapshot_setting(&tx, value)?;
+            }
+        }
+        if selection.api {
+            for value in &profiles {
+                upsert_snapshot_profile(&tx, value)?;
+            }
+        }
+        tx.commit()?;
+        drop(fk_guard);
         Ok(())
     }
 
@@ -1237,6 +1213,292 @@ impl Store {
         self.reopen_connection()?;
         Ok(())
     }
+
+    /// 选择性恢复前备份现网库文件与本次涉及写入的目录到 `rollback/`，不清空原件。
+    pub fn copy_live_to_rollback(&self, rollback: &Path, dirs: &[&str]) -> Result<()> {
+        self.close_connection()?;
+        let saved_db = rollback.join("databases");
+        fs::create_dir_all(&saved_db)?;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let db = self.root.join(format!("gorp.db{suffix}"));
+            if db.exists() {
+                fs::copy(&db, saved_db.join(db.file_name().unwrap()))?;
+            }
+        }
+        for dir_name in dirs {
+            let live_dir = self.root.join(dir_name);
+            if live_dir.is_dir() {
+                copy_dir_recursive(&live_dir, &rollback.join(dir_name))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 选择性恢复失败补偿：仅还原数据库与本次曾涉及写入的目录，不碰未选目录。
+    pub fn restore_selective_from_rollback(&self, rollback: &Path, dirs: &[&str]) -> Result<()> {
+        self.close_connection()?;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let db = self.root.join(format!("gorp.db{suffix}"));
+            if db.exists() {
+                fs::remove_file(&db)?;
+            }
+        }
+        let saved_db = rollback.join("databases");
+        if saved_db.is_dir() {
+            for entry in fs::read_dir(&saved_db)? {
+                let entry = entry?;
+                fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+            }
+        }
+        for dir_name in dirs {
+            let live_dir = self.root.join(dir_name);
+            if live_dir.exists() {
+                fs::remove_dir_all(&live_dir)?;
+            }
+            let saved_dir = rollback.join(dir_name);
+            if saved_dir.exists() {
+                fs::rename(&saved_dir, &live_dir)?;
+            }
+        }
+        self.reopen_connection()?;
+        Ok(())
+    }
+}
+
+fn snapshot_array(snapshot: &Value, key: &str) -> Vec<Value> {
+    snapshot
+        .get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn upsert_snapshot_card(tx: &Transaction<'_>, cards_root: &Path, value: &Value) -> Result<()> {
+    let id = value
+        .get("summary")
+        .and_then(|summary| summary.get("id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::Invalid("角色卡备份缺 id".into()))?;
+    if !safe_id(id) {
+        return Err(CoreError::Invalid("备份里的角色卡 id 不安全".into()));
+    }
+    let summary = value.get("summary").cloned().unwrap_or_default();
+    let raw = value.get("raw").cloned().unwrap_or(Value::Null);
+    let dir = cards_root.join(id);
+    fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join("card.json"), &serde_json::to_vec_pretty(&raw)?)?;
+    if let Some(cover) = value.get("cover").and_then(Value::as_str) {
+        if let Ok(bytes) = BASE64.decode(cover) {
+            write_atomic(&dir.join("cover.png"), &bytes)?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO cards (id,name,creator,tags,hasCover,sourceSha256,cardSha256,importedAt,updatedAt)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+         ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             creator = excluded.creator,
+             tags = excluded.tags,
+             hasCover = excluded.hasCover,
+             sourceSha256 = excluded.sourceSha256,
+             cardSha256 = excluded.cardSha256,
+             importedAt = excluded.importedAt,
+             updatedAt = excluded.updatedAt",
+        params![
+            id,
+            summary.get("name").and_then(Value::as_str).unwrap_or_default(),
+            summary.get("creator").and_then(Value::as_str).unwrap_or_default(),
+            summary
+                .get("tags")
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "[]".into()),
+            value.get("cover").and_then(Value::as_str).is_some() as i64,
+            summary
+                .get("sourceSha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            summary
+                .get("cardSha256")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            summary.get("importedAt").and_then(Value::as_i64).unwrap_or_else(now),
+            summary.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_snapshot_chat(tx: &Transaction<'_>, value: &Value) -> Result<String> {
+    let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    let card_id = value
+        .get("cardId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !safe_id(id) || !safe_id(card_id) {
+        return Err(CoreError::Invalid("备份里的对话 id 不安全".into()));
+    }
+    tx.execute(
+        "INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(id) DO UPDATE SET
+             cardId = excluded.cardId,
+             title = excluded.title,
+             openingId = excluded.openingId,
+             createdAt = excluded.createdAt,
+             updatedAt = excluded.updatedAt",
+        params![
+            id,
+            card_id,
+            value.get("title").and_then(Value::as_str).unwrap_or_default(),
+            value
+                .get("openingId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value.get("createdAt").and_then(Value::as_i64).unwrap_or_else(now),
+            value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
+        ],
+    )?;
+    Ok(id.to_owned())
+}
+
+fn insert_snapshot_message(tx: &Transaction<'_>, value: &Value) -> Result<()> {
+    let chat_id = value
+        .get("chatId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !safe_id(chat_id) {
+        return Err(CoreError::Invalid("备份里的消息对话 id 不安全".into()));
+    }
+    tx.execute(
+        "INSERT INTO messages (chatId,seq,role,content,createdAt,variables,swipes,swipeId)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            chat_id,
+            value.get("seq").and_then(Value::as_i64).unwrap_or(0) as i32,
+            value
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("assistant"),
+            value
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value
+                .get("createdAt")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(now),
+            value.get("variables").and_then(Value::as_str),
+            value.get("swipes").and_then(Value::as_str),
+            value.get("swipeId").and_then(Value::as_i64).unwrap_or(0) as i32,
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_snapshot_document(tx: &Transaction<'_>, value: &Value) -> Result<()> {
+    tx.execute(
+        "INSERT INTO documents (kind,id,name,data,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(kind,id) DO UPDATE SET
+             name = excluded.name,
+             data = excluded.data,
+             createdAt = excluded.createdAt,
+             updatedAt = excluded.updatedAt",
+        params![
+            value.get("kind").and_then(Value::as_str).unwrap_or_default(),
+            value.get("id").and_then(Value::as_str).unwrap_or_default(),
+            value.get("name").and_then(Value::as_str).unwrap_or_default(),
+            value.get("data").and_then(Value::as_str).unwrap_or_default(),
+            value.get("createdAt").and_then(Value::as_i64).unwrap_or_else(now),
+            value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_snapshot_setting(tx: &Transaction<'_>, value: &Value) -> Result<()> {
+    tx.execute(
+        "INSERT INTO settings (key,value,updatedAt) VALUES (?1,?2,?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![
+            value.get("key").and_then(Value::as_str).unwrap_or_default(),
+            value
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            now(),
+        ],
+    )?;
+    Ok(())
+}
+
+fn upsert_snapshot_profile(tx: &Transaction<'_>, value: &Value) -> Result<()> {
+    let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    tx.execute(
+        "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+         ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             kind = excluded.kind,
+             endpoint = excluded.endpoint,
+             model = excluded.model,
+             temperature = excluded.temperature,
+             maxTokens = excluded.maxTokens,
+             updatedAt = excluded.updatedAt,
+             serviceId = excluded.serviceId,
+             serviceName = excluded.serviceName,
+             size = excluded.size,
+             style = excluded.style,
+             voice = excluded.voice",
+        params![
+            id,
+            value.get("name").and_then(Value::as_str).unwrap_or_default(),
+            value.get("kind").and_then(Value::as_str).unwrap_or("openai"),
+            value
+                .get("endpoint")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value.get("model").and_then(Value::as_str).unwrap_or_default(),
+            value
+                .get("temperature")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.8),
+            value
+                .get("maxTokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(2048),
+            value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
+            value
+                .get("serviceId")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(id),
+            value
+                .get("serviceName")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            value
+                .get("size")
+                .and_then(Value::as_str)
+                .unwrap_or("1024x1024"),
+            value.get("style").and_then(Value::as_str).unwrap_or_default(),
+            value.get("voice").and_then(Value::as_str).unwrap_or_default(),
+        ],
+    )?;
+    Ok(())
+}
+
+fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else if path.is_file() {
+            fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 fn open_connection(root: &Path) -> Result<Connection> {
