@@ -7,7 +7,7 @@ import { Select } from './Select';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, StageSkills, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, StageSkills, StoryScriptSummary, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
   open: boolean;
@@ -91,6 +91,7 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
     checks: '检定开关', summaryEvery: '纪要周期', autoIllustrate: '自动配图',
     profile: '工作台改造版', imageProfile: '插图服务', imageStyle: '插图画风',
     imageBudget: '配图预算', imageSeed: '固定角色种子',
+    script: '绑定剧本', scriptStep: '剧本步长',
   };
   const diff: string[] = [];
   for (const key of Object.keys(labels) as Array<keyof CardSettings>) {
@@ -137,6 +138,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   const [writingEnabled, setWritingEnabled] = useState<string[]>([]);
   const [styleNames, setStyleNames] = useState<string[]>(builtinStyleNames);
   const [imageServices, setImageServices] = useState<Array<{ id: string; label: string }>>([]);
+  const [storyScripts, setStoryScripts] = useState<StoryScriptSummary[]>([]);
   const [appearanceRows, setAppearanceRows] = useState<Array<{ name: string; look: string }>>([]);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -192,6 +194,9 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         const merged = Array.from(new Set([...builtinStyleNames, ...presets.map((p) => p.name).filter(Boolean)]));
         setStyleNames(merged);
       }).catch(() => setStyleNames(builtinStyleNames));
+    }
+    if (typeof api.listStoryScripts === 'function') {
+      void api.listStoryScripts().then(setStoryScripts).catch(() => setStoryScripts([]));
     }
     if (typeof api.settingsBundle === 'function') {
       void api.settingsBundle().then((bundle) => {
@@ -471,6 +476,80 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
             <label className="switch-row"><span><strong>工作台改造版</strong><small>启用卡级工作台改造后的世界书、正则与表格模板（关闭时退回原卡）</small></span><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
             <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            <h3>剧本绑定</h3>
+            <div className="form-grid two">
+              <label>
+                绑定剧本
+                <Select
+                  ariaLabel="绑定剧本"
+                  value={settings.script ?? ''}
+                  onChange={(val) => {
+                    const nextScript = val === '' ? null : val;
+                    setSettings({
+                      ...settings,
+                      script: nextScript,
+                      scriptStep: nextScript ? (settings.scriptStep ?? 1500) : null,
+                    });
+                  }}
+                  options={[
+                    { value: '', label: '自由游玩（不绑剧本）' },
+                    ...Array.from(
+                      new Set([
+                        ...storyScripts.map((s) => s.name),
+                        ...(settings.script ? [settings.script] : []),
+                      ]),
+                    ).map((name) => {
+                      const info = storyScripts.find((s) => s.name === name);
+                      return { value: name, label: info ? `${name}（${info.chars} 字）` : name };
+                    }),
+                  ]}
+                />
+              </label>
+              {settings.script && (
+                <label>
+                  每步推进（字）
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={(settings.scriptStep ?? 1500) <= 500}
+                      onClick={() => setSettings({
+                        ...settings,
+                        scriptStep: Math.max(500, (settings.scriptStep ?? 1500) - 500),
+                      })}
+                    >
+                      -500
+                    </button>
+                    <input
+                      type="number"
+                      aria-label="每步推进"
+                      min="500"
+                      max="6000"
+                      step="500"
+                      value={settings.scriptStep ?? 1500}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (Number.isFinite(raw)) {
+                          setSettings({ ...settings, scriptStep: Math.min(6000, Math.max(500, Math.trunc(raw))) });
+                        }
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={(settings.scriptStep ?? 1500) >= 6000}
+                      onClick={() => setSettings({
+                        ...settings,
+                        scriptStep: Math.min(6000, (settings.scriptStep ?? 1500) + 500),
+                      })}
+                    >
+                      +500
+                    </button>
+                  </div>
+                </label>
+              )}
+            </div>
             <h3>插图覆盖设置</h3>
             <div className="form-grid two">
               <label>

@@ -669,7 +669,7 @@ pub struct GenerationRequest {
     pub plan: Option<String>,
 }
 
-fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
+pub(crate) fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
     ModelConfig {
         kind: profile.kind.clone(),
         endpoint: profile.endpoint.clone(),
@@ -702,7 +702,7 @@ pub(crate) fn resolve_stage_profile(
 /// [`ToolFlags::book`]，本地资料（变量、历史）挂 [`ToolFlags::local`]，由 [`ToolBudget`] 分层计数。
 /// 构思与正文共用这套工具表，但各持独立预算实例。
 /// 布尔设置：仅显式 `"true"`/`"1"` 视为开；键缺失或其他值一律视为关（对齐 UI 默认关闭）。
-fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
+pub(crate) fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
     matches!(
         store.setting(key).ok().flatten().as_deref(),
         Some("true") | Some("1")
@@ -1785,6 +1785,11 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&story);
     }
+    if let Some(script_note) = crate::extras::script_prompt_note(&store, &settings, &feature.memory)
+    {
+        note.push_str("\n\n");
+        note.push_str(&script_note);
+    }
     if let Some(threads_note) = load_threads(&store, &request.chat_id)?.note() {
         note.push_str("\n\n");
         note.push_str(&threads_note);
@@ -2080,6 +2085,7 @@ pub async fn generate(
             )
             .await;
             state.dice.consume(&request.chat_id);
+            crate::extras::advance_story_script(&store, &chat.id, &settings, message.id);
             // 卡级 autoIllustrate 为真时自动配图。
             if settings.auto_illustrate()
                 && setting_on(&store, "illustration_enabled")
@@ -2827,25 +2833,25 @@ fn stringify(error: impl std::fmt::Display) -> String {
 }
 
 #[derive(Debug, Clone)]
-struct FeatureContext {
-    user_name: String,
-    persona: String,
-    preset: Option<gorp_core::preset::Preset>,
-    memory: ChatMemory,
-    cleared_replaced_snapshot: bool,
-    stat: Option<Value>,
-    variables: Option<Value>,
-    sheets: Vec<Sheet>,
-    tables: TableData,
-    table_context: Option<String>,
-    table_rules: Option<String>,
-    mvu_rules: Option<String>,
-    profile: crate::workbench::CardProfile,
-    story: StoryState,
-    skills: Vec<writing::Skill>,
+pub(crate) struct FeatureContext {
+    pub(crate) user_name: String,
+    pub(crate) persona: String,
+    pub(crate) preset: Option<gorp_core::preset::Preset>,
+    pub(crate) memory: ChatMemory,
+    pub(crate) cleared_replaced_snapshot: bool,
+    pub(crate) stat: Option<Value>,
+    pub(crate) variables: Option<Value>,
+    pub(crate) sheets: Vec<Sheet>,
+    pub(crate) tables: TableData,
+    pub(crate) table_context: Option<String>,
+    pub(crate) table_rules: Option<String>,
+    pub(crate) mvu_rules: Option<String>,
+    pub(crate) profile: crate::workbench::CardProfile,
+    pub(crate) story: StoryState,
+    pub(crate) skills: Vec<writing::Skill>,
 }
 
-fn load_generation_features(
+pub(crate) fn load_generation_features(
     store: &gorp_core::Store,
     card: &CharacterCard,
     card_id: &str,
@@ -2945,7 +2951,7 @@ fn load_generation_features(
     })
 }
 
-fn apply_sampling(config: &mut ModelConfig, sampling: &Sampling) {
+pub(crate) fn apply_sampling(config: &mut ModelConfig, sampling: &Sampling) {
     if let Some(temperature) = sampling.temperature {
         config.temperature = temperature;
     }

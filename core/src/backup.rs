@@ -391,6 +391,12 @@ pub fn export_selected(
         0
     };
 
+    let texts_script_entries = if selection.texts {
+        add_files_filtered(root, root, &mut zip, options, &mut written, &["scripts"])?
+    } else {
+        0
+    };
+
     let (settings_doc_entries, texts_doc_entries) = add_android_documents_filtered(
         &store,
         &mut zip,
@@ -406,8 +412,11 @@ pub fn export_selected(
         .map(|items| items.len())
         .unwrap_or(0);
 
-    let file_entries =
-        cards_entries + illustrations_entries + settings_doc_entries + texts_doc_entries;
+    let file_entries = cards_entries
+        + illustrations_entries
+        + texts_script_entries
+        + settings_doc_entries
+        + texts_doc_entries;
     entries += file_entries;
 
     zip.finish()
@@ -423,7 +432,7 @@ pub fn export_selected(
         },
         texts: ExportSectionReport {
             selected: selection.texts,
-            entries: texts_doc_entries,
+            entries: texts_doc_entries + texts_script_entries,
             bytes: 0,
         },
         illustrations: ExportSectionReport {
@@ -569,6 +578,9 @@ fn restore_selective(
         touched_dirs.push("cards");
         touched_dirs.push("setups");
     }
+    if selection.texts {
+        touched_dirs.push("scripts");
+    }
     if selection.illustrations {
         touched_dirs.push("illustrations");
         touched_dirs.push("images");
@@ -588,6 +600,9 @@ fn restore_selective(
             normalize_android_cards(work)?;
             copy_files(&work.join("cards"), &store.root().join("cards"))?;
             copy_files(&work.join("setups"), &store.root().join("setups"))?;
+        }
+        if selection.texts {
+            copy_files(&work.join("scripts"), &store.root().join("scripts"))?;
         }
         if selection.illustrations {
             copy_files(
@@ -646,7 +661,8 @@ fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
         texts: has_items("chats")
             || has_items("messages")
             || has_doc_kind(&TEXT_DOC_KINDS)
-            || work.join("memory").is_dir(),
+            || work.join("memory").is_dir()
+            || work.join("scripts").is_dir(),
         illustrations: has_doc_kind(&[GALLERY_DOC_KIND])
             || work.join("illustrations").is_dir()
             || work.join("images").is_dir(),
@@ -2243,5 +2259,42 @@ mod tests {
             Some("yes")
         );
         assert!(dst_store.setting("extra_only").unwrap().is_none());
+    }
+
+    #[test]
+    fn selective_texts_backup_and_restore_preserves_scripts() {
+        let source = tempfile::tempdir().unwrap();
+        let src_store = Store::open(source.path()).unwrap();
+        seed_selective_data(&src_store, source.path());
+        let saved = src_store
+            .story_scripts()
+            .import("雨夜站台.txt", "站台灯光昏黄。")
+            .unwrap();
+        assert_eq!(saved, "雨夜站台");
+
+        let archive = source.path().join("texts-scripts.zip");
+        let report = export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &ExportSelection {
+                texts: true,
+                ..Default::default()
+            },
+            &archive,
+        )
+        .unwrap();
+        assert!(report.texts.entries >= 1);
+
+        let target = tempfile::tempdir().unwrap();
+        let dst_store = Store::open(target.path()).unwrap();
+        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+        assert_eq!(
+            dst_store
+                .story_scripts()
+                .text("雨夜站台")
+                .unwrap()
+                .as_deref(),
+            Some("站台灯光昏黄。")
+        );
     }
 }

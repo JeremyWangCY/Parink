@@ -15,11 +15,12 @@ import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
 import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
+import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
-import type { CardSummary, CharacterCard, ChatSummary, Illustration, Message, ModelProfile, ReviewRecord } from './types';
+import type { CardSummary, CharacterCard, ChatSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
 
 export default function App() {
   return (
@@ -47,6 +48,8 @@ function AppContent() {
   const [cardStudioId, setCardStudioId] = useState<string | null>(null);
   const [worldbookOpen, setWorldbookOpen] = useState(false);
   const [openingPicker, setOpeningPicker] = useState(false);
+  const [previewOpeningIndex, setPreviewOpeningIndex] = useState<number | null>(null);
+  const [frameContext, setFrameContext] = useState<FrameContext | null>(null);
   const [notice, setNotice] = useState('');
   const [workbenchId, setWorkbenchId] = useState<string | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
@@ -88,11 +91,20 @@ function AppContent() {
     setCard(nextCard); setMessages(nextMessages); setIllustrations(nextIllustrations);
   }, []);
   const selectCard = useCallback(async (next: CardSummary) => {
-    setSelectedCard(next); setChat(null); setMessages([]); setGeneration(null); setIllustrations([]);
+    setSelectedCard(next); setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); setFrameContext(null);
     const [nextCard, nextChats] = await Promise.all([api.readCard(next.id), api.listChats(next.id)]);
     setCard(nextCard); setChats(nextChats);
   }, []);
   const reloadMessages = useCallback(async () => { if (chat) setMessages(await api.listMessages(chat.id)); }, [chat]);
+  const refreshFrameContext = useCallback(async (targetChatId?: string) => {
+    const id = targetChatId ?? chat?.id;
+    if (!id || typeof api.frameContext !== 'function') { setFrameContext(null); return; }
+    try { setFrameContext(await api.frameContext(id)); } catch { setFrameContext(null); }
+  }, [chat?.id]);
+
+  useEffect(() => {
+    void refreshFrameContext(chat?.id);
+  }, [chat?.id, messages.length, card, refreshFrameContext]);
 
   useEffect(() => {
     if (!chat) { setMemoryOptions([]); return; }
@@ -193,15 +205,15 @@ function AppContent() {
     if (!selectedCard) return;
     try {
       const created = await api.createChat(selectedCard.id, openingId);
-      setOpeningPicker(false); await refreshChats(selectedCard.id); await openChat(created);
+      setOpeningPicker(false); setPreviewOpeningIndex(null); await refreshChats(selectedCard.id); await openChat(created);
     } catch (error) { setNotice(String(error)); }
   };
   const newChat = async () => {
     if (!selectedCard) return;
     const openings = card ? [{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()) : [];
-    if (openings.length > 1) setOpeningPicker(true); else await createChat(openings[0]?.id);
+    if (openings.length > 1) { setPreviewOpeningIndex(null); setOpeningPicker(true); } else await createChat(openings[0]?.id);
   };
-  const runGeneration = async (input?: string, replaceMessageId?: number) => {
+  const runGeneration = async (input?: string, replaceMessageId?: number, note?: string) => {
     if (!chat) return;
     if (!profileId) { setSettingsOpen(true); return; }
     setBusy(true); setGeneration(null); setRegeneratingId(replaceMessageId ?? null);
@@ -209,11 +221,12 @@ function AppContent() {
       const optimistic: Message = { id: -Date.now(), chatId: chat.id, seq: (messages.at(-1)?.seq ?? -1) + 1, role: 'user', content: input, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 };
       setMessages((current) => [...current, optimistic]);
     }
-    try { await api.generate(chat.id, profileId, input, replaceMessageId); }
+    try { await api.generate(chat.id, profileId, input, replaceMessageId, note); }
     catch (error) { setNotice(String(error)); }
     finally {
       setBusy(false); setRegeneratingId(null);
       const [, refreshedChats] = await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
+      void refreshFrameContext(chat.id);
       setGeneration((current) => current ? { ...current, text: '' } : null);
       const current = refreshedChats.find((item) => item.id === chat.id);
       if (current) setChat(current);
@@ -381,9 +394,31 @@ function AppContent() {
   };
   const reviewMessage = async (messageId: number) => {
     if (!chat) return;
+    if (typeof api.getReview === 'function') {
+      const existing = await api.getReview(chat.id, messageId).catch(() => null);
+      if (existing) { setReviewRecord(existing); return; }
+    }
     if (!profileId) { setSettingsOpen(true); return; }
     try { setNotice('正在评审正文…'); const record = await api.reviewMessage(chat.id, messageId, profileId, false); setReviewRecord(record); setNotice(''); }
     catch (error) { setNotice("评审失败：" + String(error)); }
+  };
+  const rerunReview = async () => {
+    if (!reviewRecord) return;
+    if (!profileId) { setSettingsOpen(true); return; }
+    try {
+      setNotice('正在重新评审正文…');
+      const record = await api.reviewMessage(reviewRecord.chatId, reviewRecord.messageId, profileId, false);
+      setReviewRecord(record);
+      setNotice('');
+    } catch (error) {
+      setNotice('重新评审失败：' + String(error));
+    }
+  };
+  const rewriteReview = async (feedback: string) => {
+    if (!reviewRecord) return;
+    const targetId = reviewRecord.messageId;
+    setReviewRecord(null);
+    await runGeneration(undefined, targetId, `【上轮评审问题，请本次重写一并解决】\n${feedback}`);
   };
   const applyReview = async (text: string) => {
     if (!reviewRecord) return;
@@ -423,7 +458,30 @@ function AppContent() {
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
         onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
-        galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
+        galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
+        frameContext={frameContext}
+        scriptOverlayVisible={!settingsOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
+        onFrameSend={(text, trigger) => {
+          if (trigger) {
+            if (!busy) void runGeneration(text);
+          } else {
+            setPluginDraft({ id: Date.now(), text });
+          }
+        }}
+        onFrameInput={(text) => setPluginDraft({ id: Date.now(), text })}
+        onFrameTrigger={() => {
+          const last = [...messages].reverse().find((m) => m.role === 'assistant');
+          if (!busy && last) void runGeneration(undefined, last.id);
+        }}
+        onFrameSetMessage={(index, textValue, swipeIdx) => {
+          if (!chat || typeof api.frameSetMessage !== 'function') return;
+          void api.frameSetMessage(chat.id, index, textValue, swipeIdx)
+            .then(() => Promise.all([reloadMessages(), refreshFrameContext(chat.id)]))
+            .catch((reason) => setNotice(String(reason)));
+        }}
+        onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
+        notify={setNotice}
+      />
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
       </div>
     </div>
@@ -452,10 +510,63 @@ function AppContent() {
       onChanged={(summary) => setCards((current) => current.map((item) => item.id === summary.id ? summary : item))}
       onReload={async () => { if (cardStudioId) setCard(await api.readCard(cardStudioId)); }} />
     <WorldbookLibrary open={worldbookOpen} onClose={() => setWorldbookOpen(false)} notify={setNotice} />
-    {openingPicker && card && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpeningPicker(false); }}><section className="opening-dialog"><header><div><h2>选择开场白</h2></div><button className="icon-button" onClick={() => setOpeningPicker(false)}><X size={18} /></button></header><div className="opening-list">
-      {[{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()).map((opening, index) => <button key={opening.id} onClick={() => void createChat(opening.id)}><span>{index === 0 ? '主开场' : `备选 ${index}`}</span><p>{opening.text.slice(0, 240)}</p></button>)}
-    </div></section></div>}
-    <ReviewDialog open={Boolean(reviewRecord)} record={reviewRecord} onClose={() => setReviewRecord(null)} onApply={applyReview} onRestore={restoreReview} />
+    {openingPicker && card && (() => {
+      const openings = [{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim());
+      const previewing = previewOpeningIndex !== null ? openings[previewOpeningIndex] : null;
+      return (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setPreviewOpeningIndex(null); setOpeningPicker(false); } }}>
+          <section className="opening-dialog">
+            <header>
+              <div>
+                <h2>{previewing ? `开场白 ${previewOpeningIndex! + 1} / 共 ${openings.length}` : '选择开场白'}</h2>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {previewing && (
+                  <>
+                    <button type="button" className="secondary" onClick={() => setPreviewOpeningIndex(null)}>返回列表</button>
+                    <button type="button" className="primary" onClick={() => void createChat(previewing.id)}>用这张开局</button>
+                  </>
+                )}
+                <button className="icon-button" onClick={() => { setPreviewOpeningIndex(null); setOpeningPicker(false); }}><X size={18} /></button>
+              </div>
+            </header>
+            {previewing ? (
+              <div className="opening-preview-body">
+                <MessageContent
+                  readOnly
+                  card={card}
+                  message={{ id: 0, chatId: '', seq: 0, role: 'opening', content: previewing.text, createdAt: 0, variables: null, swipes: null, swipeId: 0 }}
+                  maxSeq={0}
+                  content={previewing.text}
+                />
+              </div>
+            ) : (
+              <div className="opening-list">
+                {openings.map((opening, index) => (
+                  <div key={opening.id} className="opening-card-row">
+                    <button type="button" className="opening-pick-btn" onClick={() => void createChat(opening.id)}>
+                      <span>{index === 0 ? '主开场' : `备选 ${index}`}</span>
+                      <p>{opening.text.slice(0, 240)}</p>
+                    </button>
+                    <button type="button" className="secondary" onClick={() => setPreviewOpeningIndex(index)}>预览全文</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      );
+    })()}
+    <ReviewDialog
+      open={Boolean(reviewRecord)}
+      record={reviewRecord}
+      isLastFloor={Boolean(reviewRecord && messages.at(-1)?.id === reviewRecord.messageId)}
+      onClose={() => setReviewRecord(null)}
+      onApply={applyReview}
+      onRestore={restoreReview}
+      onRewrite={rewriteReview}
+      onRerun={rerunReview}
+    />
     {notice && <div className="toast"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15} /></button></div>}
   </>;
 }

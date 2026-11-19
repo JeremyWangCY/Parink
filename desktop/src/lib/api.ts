@@ -1,11 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
-  AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
+  AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatScriptState, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
-  ExportSelection, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
+  ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, PlotThread, Preset, PresetListEntry, PromptPreview, ReviewRecord,
-  Sampling, Sheet, SheetExport, SheetListEntry, StoryState, TableData, UsageSummary,
+  Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
 } from '../types';
@@ -49,8 +49,8 @@ export const api = {
   deleteChat: (id: string) => invoke<void>('delete_chat', { id }),
   listMessages: (chatId: string, before?: number, limit = 80) => invoke<Message[]>('list_messages', { chatId, before, limit }),
   searchMessages: (chatId: string, query: string) => invoke<Message[]>('search_messages', { chatId, query }),
-  generate: (chatId: string, profileId: string, input?: string, replaceMessageId?: number) =>
-    invoke<Message>('generate', { request: { chatId, profileId, input, replaceMessageId } }),
+  generate: (chatId: string, profileId: string, input?: string, replaceMessageId?: number, note?: string) =>
+    invoke<Message>('generate', { request: { chatId, profileId, input, replaceMessageId, note } }),
   stopGeneration: (chatId: string) => invoke<boolean>('stop_generation', { chatId }),
   selectSwipe: (messageId: number, index: number) => invoke<Message>('select_swipe', { messageId, index }),
   updateVariables: (messageId: number, variables: string | null) => invoke<void>('update_variables', { messageId, variables }),
@@ -185,6 +185,20 @@ export const api = {
     invoke<unknown>('update_tables', { chatId, profileId, messageId: messageId ?? null }),
   refillSheet: (chatId: string, sheet: string, profileId: string, messageId?: number | null, guidance?: string | null) =>
     invoke<SheetRefillResult>('refill_sheet', { chatId, sheet, profileId, messageId: messageId ?? null, guidance: guidance || null }),
+
+  // ---- CardFrames / TavernHelper / 剧本库 ----
+  frameRuntime: () => invoke<FrameRuntime>('frame_runtime'),
+  frameContext: (chatId: string) => invoke<FrameContext>('frame_context', { chatId }),
+  frameCall: (chatId: string, profileId: string, method: string, args?: Record<string, unknown>) =>
+    invoke<unknown>('frame_call', { chatId, profileId, method, args: args ?? {} }),
+  frameSetMessage: (chatId: string, index: number, content?: string, swipe?: number) =>
+    invoke<Message | null>('frame_set_message', { chatId, index, content: content ?? null, swipe: swipe ?? null }),
+  listStoryScripts: () => invoke<StoryScriptSummary[]>('list_story_scripts'),
+  importStoryScriptFile: (path: string) => invoke<StoryScriptSummary>('import_story_script_file', { path }),
+  importStoryScriptText: (name: string, textBody: string) => invoke<StoryScriptSummary>('import_story_script_text', { name, textBody }),
+  deleteStoryScript: (name: string) => invoke<boolean>('delete_story_script', { name }),
+  chatScriptState: (chatId: string) => invoke<ChatScriptState | null>('chat_script_state', { chatId }),
+  seekChatScript: (chatId: string, offset: number) => invoke<ChatScriptState | null>('seek_chat_script', { chatId, offset }),
 };
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {

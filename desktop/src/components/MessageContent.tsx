@@ -3,8 +3,9 @@ import { ChevronDown, Dices, LoaderCircle, RotateCcw, Trash2 } from './icons';
 import type { CharacterCard, Illustration, Message } from '../types';
 import { api } from '../lib/api';
 import { stripImageBlocks, weaveAnchoredIllustrations } from '../lib/illustrator';
-import { displayText } from '../lib/regex';
+import { displayText, splitDisplaySegments } from '../lib/regex';
 import { parseReplyTags } from '../lib/tags';
+import { CardFrame } from './CardFrame';
 
 interface Props {
   card: CharacterCard | null;
@@ -15,6 +16,16 @@ interface Props {
   rendered?: string;
   streaming?: boolean;
   chatId?: string;
+  profileId?: string;
+  frameData?: Record<string, unknown> | null;
+  messageIndex?: number;
+  readOnly?: boolean;
+  onFrameSend?: (text: string, trigger: boolean) => void;
+  onFrameInput?: (text: string) => void;
+  onFrameTrigger?: () => void;
+  onFrameSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onFrameMutated?: () => void;
+  notify?: (message: string) => void;
   illustrations?: Illustration[];
   busy?: boolean;
   onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
@@ -22,7 +33,6 @@ interface Props {
   onDeleteIllustration?: (id: string) => Promise<void>;
 }
 
-const fullDocument = /(?:<!doctype\s+html|<html\b|<body\b|<head\b|<style\b)/i;
 const hasHtml = /<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i;
 const allowedTags = new Set([
   'div', 'span', 'p', 'br', 'hr', 'details', 'summary', 'section', 'article',
@@ -45,6 +55,16 @@ export function MessageContent({
   rendered,
   streaming,
   chatId,
+  profileId,
+  frameData,
+  messageIndex,
+  readOnly,
+  onFrameSend,
+  onFrameInput,
+  onFrameTrigger,
+  onFrameSetMessage,
+  onFrameMutated,
+  notify,
   illustrations,
   busy,
   onRedrawIllustration,
@@ -69,6 +89,16 @@ export function MessageContent({
         text={tags.content}
         rendered={rendered}
         chatId={chatId}
+        profileId={profileId}
+        frameData={frameData}
+        messageIndex={messageIndex}
+        readOnly={readOnly}
+        onFrameSend={onFrameSend}
+        onFrameInput={onFrameInput}
+        onFrameTrigger={onFrameTrigger}
+        onFrameSetMessage={onFrameSetMessage}
+        onFrameMutated={onFrameMutated}
+        notify={notify}
         illustrations={illustrations}
         busy={busy}
         onRedrawIllustration={onRedrawIllustration}
@@ -137,51 +167,25 @@ function InlineIllustrationFigure({
   );
 }
 
-function BodyBlock({
-  card,
-  message,
-  depth,
+function PlainTextBlock({
   text,
-  rendered,
   chatId,
-  illustrations,
+  selectedInline,
   busy,
   onRedrawIllustration,
   onRerollIllustration,
   onDeleteIllustration,
 }: {
-  card: CharacterCard | null;
-  message: Message;
-  depth: number;
   text: string;
-  rendered?: string;
   chatId?: string;
-  illustrations?: Illustration[];
+  selectedInline: Illustration[];
   busy?: boolean;
   onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
   onRerollIllustration?: (id: string) => Promise<void>;
   onDeleteIllustration?: (id: string) => Promise<void>;
 }) {
-  const renderedText = useMemo(
-    () => displayText(card, rendered ?? text, message.role === 'user' ? 1 : 2, depth),
-    [card, text, rendered, depth, message.role],
-  );
-  const selectedInline = useMemo(
-    () => (illustrations ?? []).filter((item) => item.selected && ((item.anchor && item.anchor.trim().length >= 4) || item.block !== null)),
-    [illustrations],
-  );
-  const [expanded, setExpanded] = useState(false);
-  if (fullDocument.test(renderedText)) {
-    return <div className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
-      <iframe title={`第 ${message.seq} 楼 HTML 面板`} sandbox="" srcDoc={renderedText} referrerPolicy="no-referrer" />
-      <button className="panel-expand" onClick={() => setExpanded((value) => !value)}>{expanded ? '收起面板' : '展开面板'}</button>
-    </div>;
-  }
-  if (hasHtml.test(renderedText)) {
-    return <div className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderedText) }} />;
-  }
   if (chatId && selectedInline.length > 0) {
-    const { pieces } = weaveAnchoredIllustrations(renderedText, selectedInline);
+    const { pieces } = weaveAnchoredIllustrations(text, selectedInline);
     if (pieces.some((piece) => piece.kind === 'image')) {
       return (
         <div className="message-content plain woven">
@@ -204,10 +208,127 @@ function BodyBlock({
       );
     }
   }
-  const cleaned = renderedText.includes('<imgthink>') || renderedText.toLowerCase().includes('image###')
-    ? stripImageBlocks(renderedText)
-    : renderedText;
+  const cleaned = text.includes('<imgthink>') || text.toLowerCase().includes('image###')
+    ? stripImageBlocks(text)
+    : text;
   return <div className="message-content plain">{cleaned}</div>;
+}
+
+function BodyBlock({
+  card,
+  message,
+  depth,
+  text,
+  rendered,
+  chatId,
+  profileId,
+  frameData,
+  messageIndex,
+  readOnly,
+  onFrameSend,
+  onFrameInput,
+  onFrameTrigger,
+  onFrameSetMessage,
+  onFrameMutated,
+  notify,
+  illustrations,
+  busy,
+  onRedrawIllustration,
+  onRerollIllustration,
+  onDeleteIllustration,
+}: {
+  card: CharacterCard | null;
+  message: Message;
+  depth: number;
+  text: string;
+  rendered?: string;
+  chatId?: string;
+  profileId?: string;
+  frameData?: Record<string, unknown> | null;
+  messageIndex?: number;
+  readOnly?: boolean;
+  onFrameSend?: (text: string, trigger: boolean) => void;
+  onFrameInput?: (text: string) => void;
+  onFrameTrigger?: () => void;
+  onFrameSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onFrameMutated?: () => void;
+  notify?: (message: string) => void;
+  illustrations?: Illustration[];
+  busy?: boolean;
+  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (id: string) => Promise<void>;
+  onDeleteIllustration?: (id: string) => Promise<void>;
+}) {
+  const renderedText = useMemo(
+    () => displayText(card, rendered ?? text, message.role === 'user' ? 1 : 2, depth),
+    [card, text, rendered, depth, message.role],
+  );
+  const selectedInline = useMemo(
+    () => (illustrations ?? []).filter((item) => item.selected && ((item.anchor && item.anchor.trim().length >= 4) || item.block !== null)),
+    [illustrations],
+  );
+  const segments = useMemo(() => splitDisplaySegments(renderedText), [renderedText]);
+  const [expanded, setExpanded] = useState(false);
+
+  if (segments.some((seg) => seg.kind === 'html')) {
+    return (
+      <div className="message-segments">
+        {segments.map((seg, idx) =>
+          seg.kind === 'html' ? (
+            <div key={`h-${idx}`} className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
+              <CardFrame
+                html={seg.html}
+                title={`第 ${message.seq} 楼 HTML 面板`}
+                chatId={chatId}
+                profileId={profileId}
+                data={frameData}
+                messageIndex={messageIndex ?? message.seq}
+                readOnly={readOnly}
+                expanded={expanded}
+                onSend={onFrameSend}
+                onInput={onFrameInput}
+                onTrigger={onFrameTrigger}
+                onSetMessage={onFrameSetMessage}
+                onMutated={onFrameMutated}
+                notify={notify}
+              />
+              <button className="panel-expand" onClick={() => setExpanded((value) => !value)}>
+                {expanded ? '收起面板' : '展开面板'}
+              </button>
+            </div>
+          ) : hasHtml.test(seg.text) ? (
+            <div key={`hi-${idx}`} className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(seg.text) }} />
+          ) : (
+            <PlainTextBlock
+              key={`p-${idx}`}
+              text={seg.text}
+              chatId={chatId}
+              selectedInline={selectedInline}
+              busy={busy}
+              onRedrawIllustration={onRedrawIllustration}
+              onRerollIllustration={onRerollIllustration}
+              onDeleteIllustration={onDeleteIllustration}
+            />
+          ),
+        )}
+      </div>
+    );
+  }
+
+  if (hasHtml.test(renderedText)) {
+    return <div className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderedText) }} />;
+  }
+  return (
+    <PlainTextBlock
+      text={renderedText}
+      chatId={chatId}
+      selectedInline={selectedInline}
+      busy={busy}
+      onRedrawIllustration={onRedrawIllustration}
+      onRerollIllustration={onRerollIllustration}
+      onDeleteIllustration={onDeleteIllustration}
+    />
+  );
 }
 
 function FoldBlock({ label, text, open, onToggle }: { label: string; text: string; open: boolean; onToggle: () => void }) {

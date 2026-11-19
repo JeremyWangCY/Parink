@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Check, RotateCcw, X } from './icons';
+import { Check, RefreshCw, RotateCcw, X } from './icons';
 import { api } from '../lib/api';
 import type { DiffLine, ReviewRecord } from '../types';
 
 interface Props {
   open: boolean;
   record: ReviewRecord | null;
+  isLastFloor?: boolean;
   onClose: () => void;
   onApply: (text: string) => Promise<void>;
   onRestore: () => Promise<void>;
+  onRewrite?: (feedback: string) => Promise<void>;
+  onRerun?: () => Promise<void>;
 }
 
 type DiffKind = 'added' | 'deleted' | 'changed';
@@ -20,7 +23,7 @@ function diffKind(line: DiffLine): DiffKind {
   return 'changed';
 }
 
-export function ReviewDialog({ open, record, onClose, onApply, onRestore }: Props) {
+export function ReviewDialog({ open, record, isLastFloor, onClose, onApply, onRestore, onRewrite, onRerun }: Props) {
   const [diff, setDiff] = useState<DiffLine[]>([]);
   const [diffError, setDiffError] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
@@ -56,7 +59,14 @@ export function ReviewDialog({ open, record, onClose, onApply, onRestore }: Prop
             </article>;
           })}
       </div>
-      <footer><button onClick={() => void onRestore()}><RotateCcw size={14} />恢复原文</button><button className="primary" onClick={() => void onApply(record.revised)}><Check size={15} />应用修订</button></footer>
+      <footer>
+        <button onClick={() => void onRestore()}><RotateCcw size={14} />恢复原文</button>
+        {onRerun && <button type="button" onClick={() => void onRerun()}><RefreshCw size={14} />重新评审</button>}
+        {isLastFloor && record.issues.length > 0 && onRewrite && (
+          <button type="button" onClick={() => void onRewrite(record.issues.join('；'))}>按问题重写</button>
+        )}
+        <button className="primary" onClick={() => void onApply(record.revised)}><Check size={15} />应用修订</button>
+      </footer>
     </section>
   </div>;
 }

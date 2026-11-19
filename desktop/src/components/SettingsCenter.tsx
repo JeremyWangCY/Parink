@@ -10,7 +10,7 @@ import { APP_VERSION } from '../lib/version';
 import { watchTheme } from '../lib/theme';
 import type {
   DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, Preset, PresetListEntry, Sheet,
-  SheetExport, SheetListEntry, Sampling, TableData, UsageSummary, WritingSkill,
+  SheetExport, SheetListEntry, Sampling, StoryScriptSummary, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
@@ -830,8 +830,10 @@ const stageLabels: Record<string, string> = { write: '正文', review: '评审',
 const stageOrder = ['write', 'review', 'plan', 'update', 'image'];
 
 function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; profileId: string }) {
+  const confirm = useConfirm();
   const [catalog, setCatalog] = useState<WritingSkill[]>([]);
   const [enabled, setEnabled] = useState<string[]>([]);
+  const [scripts, setScripts] = useState<StoryScriptSummary[]>([]);
   const [stage, setStage] = useState('write');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -841,6 +843,7 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
   const [distillRequest, setDistillRequest] = useState('');
   const [distilling, setDistilling] = useState(false);
   const [distillError, setDistillError] = useState('');
+  const [importingScript, setImportingScript] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const load = useCallback(async () => {
@@ -849,8 +852,52 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
       setCatalog(value.catalog);
       setEnabled(value.enabled);
     } catch (reason) { setMessage(`读取 Skill 失败：${String(reason)}`); }
+    if (typeof api.listStoryScripts === 'function') {
+      try {
+        setScripts(await api.listStoryScripts());
+      } catch {
+        setScripts([]);
+      }
+    }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const importScript = async () => {
+    if (typeof api.importStoryScriptFile !== 'function') return;
+    try {
+      const selected = await pickFile({
+        multiple: false,
+        filters: [{ name: '剧本 / 小说文本', extensions: ['txt', 'md', 'markdown', 'epub'] }],
+      });
+      const path = Array.isArray(selected) ? selected[0] : selected;
+      if (!path) return;
+      setImportingScript(true);
+      setMessage('');
+      const created = await api.importStoryScriptFile(path);
+      setScripts(await api.listStoryScripts());
+      setMessage(`已导入剧本「${created.name}」（${created.chars} 字）`);
+    } catch (reason) {
+      setMessage(`导入剧本失败：${String(reason)}`);
+    } finally {
+      setImportingScript(false);
+    }
+  };
+  const removeScript = async (scriptName: string) => {
+    if (typeof api.deleteStoryScript !== 'function') return;
+    const confirmed = await confirm({
+      title: '删除剧本',
+      message: `删除剧本「${scriptName}」？绑定它的卡会变回自由游玩。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteStoryScript(scriptName);
+      setScripts(await api.listStoryScripts());
+      setMessage(`已删除剧本「${scriptName}」`);
+    } catch (reason) {
+      setMessage(`删除剧本失败：${String(reason)}`);
+    }
+  };
   const save = async (nextCustom: WritingSkill[], nextEnabled: string[]) => {
     setBusy(true); setMessage('');
     try {
@@ -932,6 +979,26 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
         <label>每轮楼层上限<input type="number" min="1" max="20" value={settings.writing_floor_limit ?? '4'} onChange={(event) => void saveSetting('writing_floor_limit', event.target.value)} /></label>
         <label className="switch-row"><span><strong>启用审稿</strong><small>生成后复核</small></span><Switch label="启用审稿" checked={settings.writing_review === 'true'} onChange={(checked) => void saveSetting('writing_review', checked ? 'true' : 'false')} /></label>
       </div>
+      <div className="toolbar-row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
+        <h3>剧本库</h3>
+        <button type="button" className="secondary" disabled={importingScript} onClick={() => void importScript()}>
+          <Plus size={14} />{importingScript ? '导入中…' : '导入剧本（TXT / Markdown / EPUB）'}
+        </button>
+      </div>
+      {scripts.length === 0 ? (
+        <p className="muted">暂无独立剧本。可在卡片设置里为任意角色卡绑定剧本并按楼推进。</p>
+      ) : (
+        <div className="script-library-list">
+          {scripts.map((item) => (
+            <div key={item.name} className="script-library-row">
+              <span><strong>{item.name}</strong><small>{item.chars} 字</small></span>
+              <button type="button" className="icon-button danger" aria-label={`删除剧本 ${item.name}`} onClick={() => void removeScript(item.name)}>
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   </section>;
 }

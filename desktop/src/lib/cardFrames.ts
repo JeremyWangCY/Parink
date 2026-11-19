@@ -1,0 +1,139 @@
+import { api } from './api';
+import type { FrameRuntime, ScriptLayerScript } from '../types';
+
+const FONT_AWESOME = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css';
+
+export interface HitRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+let cachedRuntime: Promise<FrameRuntime> | null = null;
+
+/** 拉取（并缓存）卡片 HTML / 脚本层所需的宿主运行脚本与骨架。 */
+export function loadFrameRuntime(): Promise<FrameRuntime> {
+  if (!cachedRuntime) {
+    if (typeof api.frameRuntime === 'function') {
+      cachedRuntime = api.frameRuntime().catch(() => ({ scripts: [], layer: '' }));
+    } else {
+      cachedRuntime = Promise.resolve({ scripts: [], layer: '' });
+    }
+  }
+  return cachedRuntime;
+}
+
+/** 单元测试可重置缓存，避免跨用例污染。 */
+export function resetFrameRuntimeCacheForTest(): void {
+  cachedRuntime = null;
+}
+
+/** 内联脚本安全转义：`</script` -> `<\/script`（大小写不敏感）。 */
+export function scriptSafe(code: string): string {
+  return code.replace(/<\/script/gi, '<\\/script');
+}
+
+function usesZod(code: string): boolean {
+  return /\bz\.(?:object|string|number|boolean|array|enum|union|literal|record|coerce|preprocess)\b|registerMvuSchema/.test(code);
+}
+
+/**
+ * 注入到沙箱 iframe 最前方的桥接脚本：
+ * iframe 在 `sandbox="allow-scripts"` 下拥有不透明 null origin，所有动作通过 `window.parent.postMessage`
+ * 与宿主通信；宿主回推也通过严格的 `frameId` 标签与消息监听器校验。
+ */
+export function hostBridgeShim(frameId: string): string {
+  const idLit = JSON.stringify(frameId);
+  return `(function(){
+  var FID=${idLit};
+  window.GoRPHost={
+    postMessage:function(raw){
+      try{ window.parent.postMessage({__gorpFrame:FID,raw:String(raw)},'*'); }catch(e){}
+    }
+  };
+  window.addEventListener('message',function(ev){
+    if(ev.source!==window.parent)return;
+    var msg=ev.data;
+    if(!msg||msg.__gorpHost!==FID)return;
+    if(msg.kind==='update'&&typeof window.__gorpUpdate==='function'){window.__gorpUpdate(msg.payload);}
+    else if(msg.kind==='reply'&&typeof window.__gorpReply==='function'){window.__gorpReply(msg.id,msg.ok,msg.value);}
+    else if(msg.kind==='button'&&typeof window.__gorpButton==='function'){window.__gorpButton(msg.script,msg.name);}
+    else if(msg.kind==='event'&&typeof window.__gorpScriptEvent==='function'){window.__gorpScriptEvent.apply(null,[msg.name].concat(msg.args||[]));}
+  });
+})();`;
+}
+
+export interface BuildFrameDocOptions {
+  html: string;
+  data: Record<string, unknown>;
+  scripts: string[];
+  frameId: string;
+  helpers?: ScriptLayerScript[];
+  layer?: string;
+}
+
+/**
+ * 拼装可放进 `<iframe sandbox="allow-scripts" srcDoc={...}>` 的完整页面（对齐 Kotlin `CardFrames.document`）。
+ */
+export function buildFrameDocument({
+  html,
+  data,
+  scripts,
+  frameId,
+  helpers = [],
+  layer = '',
+}: BuildFrameDocOptions): string {
+  const headParts = [
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+    `<link rel="stylesheet" href="${FONT_AWESOME}" media="print" onload="this.media='all'">`,
+    '<style>html,body{margin:0;background:transparent}</style>',
+    `<script>window.__gorp=${scriptSafe(JSON.stringify(data))};</script>`,
+    `<script>${scriptSafe(hostBridgeShim(frameId))}</script>`,
+    ...scripts.map((src) => `<script>${scriptSafe(src)}</script>`),
+  ];
+  const head = headParts.join('');
+
+  if (layer) {
+    const bodyParts: string[] = [`<script>${scriptSafe(layer)}</script>`];
+    if (helpers.some((item) => usesZod(item.code))) {
+      bodyParts.push('<script>__gorpZod()</script>');
+    }
+    for (const script of helpers) {
+      const nameJson = scriptSafe(JSON.stringify(script.name));
+      const buttonsJson = scriptSafe(JSON.stringify(script.buttons ?? []));
+      bodyParts.push(`<script>window.__gorpScriptBegin&&__gorpScriptBegin(${nameJson},${buttonsJson});</script>`);
+      bodyParts.push(`<script>${scriptSafe(script.code)}</script>`);
+    }
+    return `<!doctype html><html><head>${head}</head><body>${bodyParts.join('')}</body></html>`;
+  }
+
+  const headTag = /<head(?:\s[^>]*)?>/i.exec(html);
+  if (headTag) {
+    const at = headTag.index + headTag[0].length;
+    return `${html.slice(0, at)}${head}${html.slice(at)}`;
+  }
+  const htmlTag = /<html(?:\s[^>]*)?>/i.exec(html);
+  if (htmlTag) {
+    const at = htmlTag.index + htmlTag[0].length;
+    return `${html.slice(0, at)}<head>${head}</head>${html.slice(at)}`;
+  }
+  return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
+}
+
+/** 将脚本层上报的可点矩形列表转为 CSS `clip-path: path(...)`，其余区域自动穿透到底下聊天界面。 */
+export function hitRectsToClipPath(rects: HitRect[]): string | undefined {
+  const segments: string[] = [];
+  for (const r of rects) {
+    if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.w) || !Number.isFinite(r.h)) continue;
+    if (r.w <= 0 || r.h <= 0) continue;
+    const x1 = Math.max(0, Math.floor(r.x));
+    const y1 = Math.max(0, Math.floor(r.y));
+    const x2 = Math.max(x1, Math.ceil(r.x + r.w));
+    const y2 = Math.max(y1, Math.ceil(r.y + r.h));
+    if (x2 <= x1 || y2 <= y1) continue;
+    segments.push(`M${x1} ${y1}H${x2}V${y2}H${x1}Z`);
+  }
+  if (segments.length === 0) return undefined;
+  return `path("${segments.join(' ')}")`;
+}

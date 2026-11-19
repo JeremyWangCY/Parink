@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
-import type { CharacterCard, ChatSummary, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
+import type { CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
 import { weaveAnchoredIllustrations } from '../lib/illustrator';
-import { displayText } from '../lib/regex';
+import { displayText, splitDisplaySegments } from '../lib/regex';
+import { snippetAround } from '../lib/search';
 import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
+import { ScriptOverlay, type ScriptButtonItem, type ScriptOverlayHandle } from './ScriptOverlay';
 import { useConfirm } from './ConfirmDialog';
 import { uia, UIA_IDS } from '../lib/uia';
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   const q = query.trim();
-  const slice = text.slice(0, 180);
+  const slice = snippetAround(text, q, 140);
   if (!q) return <>{slice}</>;
   const lower = slice.toLowerCase();
   const needle = q.toLowerCase();
@@ -78,6 +80,14 @@ interface Props {
   onGalleryClose: () => void;
   searchOpen: boolean;
   onSearchClose: () => void;
+  frameContext?: FrameContext | null;
+  scriptOverlayVisible?: boolean;
+  onFrameSend?: (text: string, trigger: boolean) => void;
+  onFrameInput?: (text: string) => void;
+  onFrameTrigger?: () => void;
+  onFrameSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onFrameMutated?: () => void;
+  notify?: (message: string) => void;
 }
 
 function IllustrationStrip({ chatId, records, busy, onRegenerate, onRedraw, onReroll, onDelete, onSelect }: {
@@ -230,10 +240,31 @@ export function ChatView(props: Props) {
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
   // 楼层显示渲染：后端用同一套 EJS（runType=render，最近 20 楼）算出要覆盖的正文。
   const [renderedFloors, setRenderedFloors] = useState<Record<string, string>>({});
+  const [scriptButtons, setScriptButtons] = useState<ScriptButtonItem[]>([]);
+  const scriptOverlayRef = useRef<ScriptOverlayHandle | null>(null);
+  const wasBusyRef = useRef(false);
   const speechAudio = useRef<HTMLAudioElement | null>(null);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  useEffect(() => {
+    setScriptButtons([]);
+  }, [props.chat?.id]);
+  useEffect(() => {
+    if (!props.frameContext?.scripts.length) {
+      wasBusyRef.current = props.busy;
+      return;
+    }
+    if (props.busy && !wasBusyRef.current) {
+      scriptOverlayRef.current?.emitEvent('generation_started');
+    } else if (!props.busy && wasBusyRef.current) {
+      const lastIndex = Math.max(0, props.messages.length - 1);
+      scriptOverlayRef.current?.emitEvent('message_received', lastIndex);
+      scriptOverlayRef.current?.emitEvent('character_message_rendered', lastIndex);
+      scriptOverlayRef.current?.emitEvent('generation_ended', lastIndex);
+    }
+    wasBusyRef.current = props.busy;
+  }, [props.busy, props.messages.length, props.frameContext?.scripts.length]);
   useEffect(() => {
     if (stick.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: props.generation?.phase === 'running' ? 'instant' : 'smooth' });
   }, [props.messages.length, props.generation?.text, props.generation?.phase]);
@@ -360,7 +391,8 @@ export function ChatView(props: Props) {
         if (inlineCandidates.length > 0 && !replaced) {
           const depth = Math.max(0, (props.messages.at(-1)?.seq ?? message.seq) - message.seq);
           const bodySource = displayText(props.card, renderedFloors[String(message.id)] ?? parseReplyTags(content).content, 2, depth);
-          if (!/(?:<!doctype\s+html|<html\b|<body\b|<head\b|<style\b)/i.test(bodySource) &&
+          const segments = splitDisplaySegments(bodySource);
+          if (!segments.some((s) => s.kind === 'html') &&
               !/<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i.test(bodySource)) {
             const { pieces } = weaveAnchoredIllustrations(bodySource, inlineCandidates);
             for (const p of pieces) {
@@ -368,6 +400,7 @@ export function ChatView(props: Props) {
             }
           }
         }
+        const messageIndex = props.messages.findIndex((item) => item.id === message.id);
         const stripRecords = floorIllustrations.filter((record) => !inlineIds.has(record.id));
         return <article id={`message-${message.id}`} key={message.id} className={`message ${message.role}`}>
           <div className="message-meta"><span className={`role-dot ${message.role}`} /><strong>{message.role === 'user' ? '你' : message.role === 'opening' ? '开场' : props.card!.name}</strong><span>#{message.seq}</span><time>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
@@ -398,6 +431,15 @@ export function ChatView(props: Props) {
                 content={content}
                 rendered={renderedFloors[String(message.id)]}
                 chatId={props.chat!.id}
+                profileId={props.profileId}
+                frameData={props.frameContext?.data ?? null}
+                messageIndex={messageIndex >= 0 ? messageIndex : message.seq}
+                onFrameSend={props.onFrameSend}
+                onFrameInput={props.onFrameInput ?? ((text) => fillDraft(text))}
+                onFrameTrigger={props.onFrameTrigger}
+                onFrameSetMessage={props.onFrameSetMessage}
+                onFrameMutated={props.onFrameMutated}
+                notify={props.notify}
                 illustrations={inlineCandidates}
                 busy={props.busy}
                 onRedrawIllustration={props.onRedrawIllustration ? (id, promptText) => props.onRedrawIllustration!(message.id, id, promptText) : undefined}
@@ -454,11 +496,44 @@ export function ChatView(props: Props) {
           {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => fillDraft(option)}>{option}</button>)}
         </div>
       )}
+      {scriptButtons.length > 0 && !props.busy && (
+        <div className="option-chips script-buttons">
+          <span className="option-chips-label">脚本功能</span>
+          {scriptButtons.map((btn, index) => (
+            <button
+              key={`${btn.script}:${btn.name}:${index}`}
+              type="button"
+              className="option-chip"
+              onClick={() => scriptOverlayRef.current?.clickButton(btn.script, btn.name)}
+            >
+              {btn.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="composer">
         <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? '输入你的行动或对白…  Ctrl + Enter 发送' : '请先在右上角选择或配置模型'} disabled={props.busy} rows={3} />
         <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{draft.length} 字 · Enter 换行 · Ctrl + Enter 发送</span>{props.busy ? <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
       </div>
     </div>
+    {props.frameContext && props.frameContext.scripts.length > 0 && (
+      <ScriptOverlay
+        ref={scriptOverlayRef}
+        chatId={props.chat.id}
+        profileId={props.profileId}
+        data={props.frameContext.data}
+        messageIndex={Math.max(0, props.messages.length - 1)}
+        scripts={props.frameContext.scripts}
+        visible={props.scriptOverlayVisible ?? true}
+        onButtonsChange={setScriptButtons}
+        onSend={props.onFrameSend}
+        onInput={props.onFrameInput ?? ((text) => fillDraft(text))}
+        onTrigger={props.onFrameTrigger}
+        onSetMessage={props.onFrameSetMessage}
+        onMutated={props.onFrameMutated}
+        notify={props.notify}
+      />
+    )}
     <IllustrationDrawer open={props.galleryOpen} chatId={props.chat.id} records={props.illustrations} onClose={props.onGalleryClose} />
   </main>;
 }

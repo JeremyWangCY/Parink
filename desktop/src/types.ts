@@ -320,3 +320,40 @@ export interface WebSearchConfigPayload {
   timeoutSecs?: number;
   apiKey?: string;
 }
+
+// ---- 独立剧本库（core story_scripts.rs）----
+export interface StoryScriptSummary {
+  name: string;
+  chars: number;
+}
+export interface ScriptChunk {
+  index: number;
+  start: number;
+  end: number;
+  preview: string;
+  text: string;
+}
+export interface ChatScriptState {
+  name: string;
+  text: string;
+  offset: number;
+  step: number;
+  percent: number;
+  currentChunk: number;
+  chunks: ScriptChunk[];
+}
+
+// ---- CardFrames / TavernHelper 脚本层（core card_frames.rs）----
+export interface ScriptLayerScript {
+  name: string;
+  code: string;
+  buttons: string[];
+}
+export interface FrameRuntime {
+  scripts: string[];
+  layer: string;
+}
+export interface FrameContext {
+  data: Record<string, unknown>;
+  scripts: ScriptLayerScript[];
+}

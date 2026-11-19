@@ -359,6 +359,352 @@ pub fn encoded_file_name(name: &str) -> String {
     format!("{}.json", encode_name(name))
 }
 
+/// 角色卡格式条目与 TavernHelper `WorldbookEntry` 互转（对照 Kotlin `HelperEntries`）。
+/// 写回时以同 uid 的旧条目为底，未映射的酒馆字段原样保留。
+pub mod helper_entries {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde_json::{json, Map, Value};
+
+    const POSITIONS: [&str; 7] = [
+        "before_character_definition",
+        "after_character_definition",
+        "before_author_note",
+        "after_author_note",
+        "at_depth",
+        "before_example_messages",
+        "after_example_messages",
+    ];
+    const LOGICS: [&str; 4] = ["and_any", "not_all", "not_any", "and_all"];
+    const ROLES: [&str; 3] = ["system", "user", "assistant"];
+
+    fn str_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+        obj.get(key).and_then(Value::as_str)
+    }
+
+    fn int_field(obj: &Map<String, Value>, key: &str) -> Option<i64> {
+        obj.get(key).and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_f64().map(|f| f as i64))
+                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+        })
+    }
+
+    fn bool_field(obj: &Map<String, Value>, key: &str) -> Option<bool> {
+        obj.get(key).and_then(Value::as_bool)
+    }
+
+    pub fn to_helper(entries: &[Value]) -> Vec<Value> {
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| item.as_object().map(|obj| to_helper_obj(obj, index)))
+            .collect()
+    }
+
+    pub fn to_helper_entry(entry: &Value, index: usize) -> Option<Value> {
+        entry.as_object().map(|obj| to_helper_obj(obj, index))
+    }
+
+    fn to_helper_obj(entry: &Map<String, Value>, index: usize) -> Value {
+        let empty = Map::new();
+        let ext = entry
+            .get("extensions")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let position = int_field(ext, "position").unwrap_or_else(|| {
+            if str_field(entry, "position") == Some("after_char") {
+                1
+            } else {
+                0
+            }
+        });
+        let pos_idx = usize::try_from(position)
+            .ok()
+            .filter(|&i| i < POSITIONS.len())
+            .unwrap_or(0);
+        let logic_idx = int_field(ext, "selectiveLogic")
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&i| i < LOGICS.len())
+            .unwrap_or(0);
+        let role_idx = int_field(ext, "role")
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|&i| i < ROLES.len())
+            .unwrap_or(0);
+        let strategy_type = if bool_field(entry, "constant") == Some(true) {
+            "constant"
+        } else if bool_field(ext, "vectorized") == Some(true) {
+            "vectorized"
+        } else {
+            "selective"
+        };
+        let keys = entry
+            .get("keys")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let secondary_keys = entry
+            .get("secondary_keys")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let scan_depth = int_field(ext, "scan_depth")
+            .map(Value::from)
+            .unwrap_or_else(|| Value::String("same_as_global".into()));
+        let probability = if bool_field(ext, "useProbability") == Some(false) {
+            100
+        } else {
+            int_field(ext, "probability").unwrap_or(100)
+        };
+        let delay_until = match ext.get("delay_until_recursion") {
+            Some(v) if v.as_i64().is_some() => json!(v.as_i64().unwrap()),
+            Some(v) if v.as_bool() == Some(true) => json!(1),
+            _ => Value::Null,
+        };
+        let eff = |k: &str| -> Value {
+            int_field(ext, k)
+                .filter(|&v| v > 0)
+                .map(Value::from)
+                .unwrap_or(Value::Null)
+        };
+        json!({
+            "uid": int_field(entry, "id").unwrap_or(index as i64),
+            "name": str_field(entry, "comment").or_else(|| str_field(entry, "name")).unwrap_or_default(),
+            "enabled": bool_field(entry, "enabled").unwrap_or(true),
+            "strategy": {
+                "type": strategy_type,
+                "keys": keys,
+                "keys_secondary": {
+                    "logic": LOGICS[logic_idx],
+                    "keys": secondary_keys,
+                },
+                "scan_depth": scan_depth,
+            },
+            "position": {
+                "type": POSITIONS[pos_idx],
+                "role": ROLES[role_idx],
+                "depth": int_field(ext, "depth").unwrap_or(4),
+                "order": int_field(entry, "insertion_order").unwrap_or(100),
+            },
+            "content": str_field(entry, "content").unwrap_or_default(),
+            "probability": probability,
+            "recursion": {
+                "prevent_incoming": bool_field(ext, "exclude_recursion").unwrap_or(false),
+                "prevent_outgoing": bool_field(ext, "prevent_recursion").unwrap_or(false),
+                "delay_until": delay_until,
+            },
+            "effect": {
+                "sticky": eff("sticky"),
+                "cooldown": eff("cooldown"),
+                "delay": eff("delay"),
+            },
+            "extra": entry.get("extra").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({})),
+        })
+    }
+
+    pub fn from_helper(entries: &[Value], previous: &[Value]) -> Vec<Value> {
+        let mut old: BTreeMap<i64, &Map<String, Value>> = BTreeMap::new();
+        for (index, item) in previous.iter().enumerate() {
+            if let Some(obj) = item.as_object() {
+                let uid = int_field(obj, "id").unwrap_or(index as i64);
+                old.insert(uid, obj);
+            }
+        }
+        let mut next = old
+            .keys()
+            .next_back()
+            .copied()
+            .map(|m| m + 1)
+            .unwrap_or(0)
+            .max(0);
+        let mut used: BTreeSet<i64> = BTreeSet::new();
+        entries
+            .iter()
+            .filter_map(|item| {
+                let obj = item.as_object()?;
+                let candidate = int_field(obj, "uid").filter(|&u| u >= 0 && !used.contains(&u));
+                let uid = match candidate {
+                    Some(u) => u,
+                    None => {
+                        let mut probe = next;
+                        while used.contains(&probe) || old.contains_key(&probe) {
+                            probe += 1;
+                        }
+                        probe
+                    }
+                };
+                used.insert(uid);
+                next = next.max(uid + 1);
+                Some(from_helper_obj(obj, uid, old.get(&uid).copied()))
+            })
+            .collect()
+    }
+
+    fn string_keys(value: Option<&Value>) -> Option<Vec<Value>> {
+        value.and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| Value::String(s.to_owned())))
+                .collect()
+        })
+    }
+
+    fn from_helper_obj(
+        entry: &Map<String, Value>,
+        uid: i64,
+        previous: Option<&Map<String, Value>>,
+    ) -> Value {
+        let empty = Map::new();
+        let base = previous.unwrap_or(&empty);
+        let base_ext = base
+            .get("extensions")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let strategy = entry
+            .get("strategy")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let secondary = strategy
+            .get("keys_secondary")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let position = entry
+            .get("position")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let recursion = entry
+            .get("recursion")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let effect = entry
+            .get("effect")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+
+        let kind = str_field(strategy, "type").unwrap_or_else(|| {
+            if bool_field(base, "constant") == Some(true) {
+                "constant"
+            } else if bool_field(base_ext, "vectorized") == Some(true) {
+                "vectorized"
+            } else {
+                "selective"
+            }
+        });
+        let position_index = str_field(position, "type")
+            .and_then(|name| POSITIONS.iter().position(|&p| p == name))
+            .map(|i| i as i64)
+            .or_else(|| int_field(base_ext, "position"))
+            .unwrap_or(0);
+        let role_index = str_field(position, "role")
+            .and_then(|name| ROLES.iter().position(|&r| r == name))
+            .map(|i| i as i64)
+            .or_else(|| int_field(base_ext, "role"))
+            .unwrap_or(0);
+        let logic_index = str_field(secondary, "logic")
+            .and_then(|name| LOGICS.iter().position(|&l| l == name))
+            .map(|i| i as i64)
+            .or_else(|| int_field(base_ext, "selectiveLogic"))
+            .unwrap_or(0);
+        let probability = entry
+            .get("probability")
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+            .or_else(|| int_field(base_ext, "probability"))
+            .unwrap_or(100);
+
+        let mut ext = base_ext.clone();
+        ext.insert("position".into(), json!(position_index));
+        ext.insert(
+            "depth".into(),
+            json!(int_field(position, "depth")
+                .or_else(|| int_field(base_ext, "depth"))
+                .unwrap_or(4)),
+        );
+        ext.insert("role".into(), json!(role_index));
+        ext.insert("selectiveLogic".into(), json!(logic_index));
+        ext.insert("vectorized".into(), json!(kind == "vectorized"));
+        ext.insert("probability".into(), json!(probability));
+        ext.insert("useProbability".into(), json!(probability < 100));
+        ext.insert(
+            "exclude_recursion".into(),
+            json!(bool_field(recursion, "prevent_incoming")
+                .or_else(|| bool_field(base_ext, "exclude_recursion"))
+                .unwrap_or(false)),
+        );
+        ext.insert(
+            "prevent_recursion".into(),
+            json!(bool_field(recursion, "prevent_outgoing")
+                .or_else(|| bool_field(base_ext, "prevent_recursion"))
+                .unwrap_or(false)),
+        );
+        if recursion.contains_key("delay_until") {
+            ext.insert(
+                "delay_until_recursion".into(),
+                json!(int_field(recursion, "delay_until").unwrap_or(0)),
+            );
+        }
+        if let Some(depth) = strategy.get("scan_depth") {
+            let mapped = depth.as_i64().map(Value::from).unwrap_or(Value::Null);
+            ext.insert("scan_depth".into(), mapped);
+        }
+        for key in ["sticky", "cooldown", "delay"] {
+            if effect.contains_key(key) {
+                ext.insert(key.into(), json!(int_field(effect, key).unwrap_or(0)));
+            }
+        }
+
+        let mut out = base.clone();
+        out.insert("id".into(), json!(uid));
+        out.insert(
+            "comment".into(),
+            json!(str_field(entry, "name")
+                .or_else(|| str_field(base, "comment"))
+                .unwrap_or_default()),
+        );
+        out.insert(
+            "content".into(),
+            json!(str_field(entry, "content")
+                .or_else(|| str_field(base, "content"))
+                .unwrap_or_default()),
+        );
+        out.insert(
+            "enabled".into(),
+            json!(bool_field(entry, "enabled")
+                .or_else(|| bool_field(base, "enabled"))
+                .unwrap_or(true)),
+        );
+        out.insert("constant".into(), json!(kind == "constant"));
+        out.insert("selective".into(), json!(true));
+        let keys = string_keys(strategy.get("keys"))
+            .map(Value::Array)
+            .or_else(|| base.get("keys").cloned())
+            .unwrap_or_else(|| json!([]));
+        let secondary_keys = string_keys(secondary.get("keys"))
+            .map(Value::Array)
+            .or_else(|| base.get("secondary_keys").cloned())
+            .unwrap_or_else(|| json!([]));
+        out.insert("keys".into(), keys);
+        out.insert("secondary_keys".into(), secondary_keys);
+        out.insert(
+            "insertion_order".into(),
+            json!(int_field(position, "order")
+                .or_else(|| int_field(base, "insertion_order"))
+                .unwrap_or(100)),
+        );
+        out.insert(
+            "position".into(),
+            Value::String(if position_index == 1 {
+                "after_char".into()
+            } else {
+                "before_char".into()
+            }),
+        );
+        out.insert("extensions".into(), Value::Object(ext));
+        if let Some(extra) = entry.get("extra").and_then(Value::as_object) {
+            out.insert("extra".into(), Value::Object(extra.clone()));
+        }
+        Value::Object(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{encoded_file_name, entry_to_raw, Binding, Worldbooks};
@@ -630,5 +976,59 @@ mod tests {
         assert!(books.read("不存在").unwrap().is_none());
         assert_eq!(books.binding("missing").unwrap(), Binding::default());
         assert!(!books.delete("不存在").unwrap());
+    }
+
+    #[test]
+    fn helper_entries_round_trip_preserves_unmapped_fields_and_uids() {
+        let previous = vec![json!({
+            "id": 4,
+            "comment": "旧条目",
+            "keys": ["王城"],
+            "secondary_keys": ["守卫"],
+            "content": "旧内容",
+            "enabled": true,
+            "constant": false,
+            "insertion_order": 80,
+            "position": "after_char",
+            "custom_keep": "preserved",
+            "extensions": {
+                "position": 1,
+                "depth": 3,
+                "role": 2,
+                "selectiveLogic": 3,
+                "probability": 60,
+                "useProbability": true,
+                "custom_ext": 42
+            }
+        })];
+        let helper = super::helper_entries::to_helper(&previous);
+        assert_eq!(helper.len(), 1);
+        assert_eq!(helper[0]["uid"], 4);
+        assert_eq!(helper[0]["name"], "旧条目");
+        assert_eq!(helper[0]["position"]["type"], "after_character_definition");
+        assert_eq!(helper[0]["position"]["role"], "assistant");
+        assert_eq!(helper[0]["strategy"]["keys_secondary"]["logic"], "and_all");
+
+        let mut modified = helper[0].clone();
+        modified["name"] = json!("新条目");
+        modified["content"] = json!("新内容");
+        let extra_new = json!({
+            "name": "追加条目",
+            "content": "新加的内容",
+            "strategy": { "type": "constant", "keys": ["新钥匙"] },
+            "position": { "type": "at_depth", "role": "user", "depth": 2, "order": 150 }
+        });
+        let rebuilt = super::helper_entries::from_helper(&[modified, extra_new], &previous);
+        assert_eq!(rebuilt.len(), 2);
+        assert_eq!(rebuilt[0]["id"], 4);
+        assert_eq!(rebuilt[0]["comment"], "新条目");
+        assert_eq!(rebuilt[0]["custom_keep"], "preserved");
+        assert_eq!(rebuilt[0]["extensions"]["custom_ext"], 42);
+        assert_eq!(rebuilt[0]["position"], "after_char");
+        assert_eq!(rebuilt[1]["id"], 5);
+        assert_eq!(rebuilt[1]["constant"], true);
+        assert_eq!(rebuilt[1]["extensions"]["position"], 4);
+        assert_eq!(rebuilt[1]["extensions"]["role"], 1);
+        assert_eq!(rebuilt[1]["extensions"]["depth"], 2);
     }
 }

@@ -1,0 +1,8 @@
+assets/frame 下的第三方代码
+
+jquery.min.js
+  jQuery 3.7.1，MIT License，Copyright OpenJS Foundation and other contributors，https://jquery.org/license
+
+helper.js
+  GoRP 自写。接口形状对照 JS-Slash-Runner（TavernHelper）与 MagVarUpdate 的 Mvu 对象，行为对照 dsh-tavern 的 tavern-helper 实现。
+  页面同时加载 assets/template/lodash.min.js（MIT）。

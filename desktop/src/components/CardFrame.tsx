@@ -1,0 +1,248 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../lib/api';
+import { buildFrameDocument, loadFrameRuntime, type HitRect } from '../lib/cardFrames';
+import type { FrameRuntime } from '../types';
+
+const MIN_HEIGHT = 24;
+const MAX_HEIGHT = 4000;
+const MUTATING_METHODS = new Set([
+  'replaceVariables',
+  'replaceWorldbook',
+  'createWorldbook',
+  'deleteWorldbook',
+  'rebindCharWorldbooks',
+]);
+
+let seqCounter = 1;
+const toastMemory = { text: '', at: 0 };
+
+export interface FrameBridgeHandlers {
+  chatId?: string;
+  profileId?: string;
+  readOnly?: boolean;
+  onResize?: (height: number) => void;
+  onSend?: (text: string, trigger: boolean) => void;
+  onInput?: (text: string) => void;
+  onTrigger?: () => void;
+  onSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onHit?: (rects: HitRect[]) => void;
+  onButtons?: (buttons: Array<{ script: string; name: string }>) => void;
+  onMutated?: () => void;
+  notify?: (message: string) => void;
+}
+
+/** 处理来自 `<iframe sandbox="allow-scripts">` 的协议消息（严格校验证件源与 frameId）。 */
+export function handleFrameProtocolMessage(
+  iframe: HTMLIFrameElement | null,
+  frameId: string,
+  ev: MessageEvent,
+  handlers: FrameBridgeHandlers,
+): void {
+  if (!iframe || ev.source !== iframe.contentWindow) return;
+  const envelope = ev.data as { __gorpFrame?: unknown; raw?: unknown } | null;
+  if (!envelope || envelope.__gorpFrame !== frameId || typeof envelope.raw !== 'string') return;
+  let msg: Record<string, unknown>;
+  try {
+    msg = JSON.parse(envelope.raw) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const kind = typeof msg.type === 'string' ? msg.type : '';
+  if (kind === 'resize') {
+    const rawH = typeof msg.height === 'number' ? msg.height : Number(msg.height);
+    if (Number.isFinite(rawH)) {
+      handlers.onResize?.(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(rawH))));
+    }
+    return;
+  }
+  if (handlers.readOnly) return;
+
+  switch (kind) {
+    case 'send':
+      handlers.onSend?.(typeof msg.text === 'string' ? msg.text : '', Boolean(msg.trigger));
+      break;
+    case 'input':
+      handlers.onInput?.(typeof msg.text === 'string' ? msg.text : '');
+      break;
+    case 'trigger':
+      handlers.onTrigger?.();
+      break;
+    case 'setMessage':
+      if (typeof msg.id === 'number') {
+        handlers.onSetMessage?.(
+          msg.id,
+          typeof msg.text === 'string' ? msg.text : undefined,
+          typeof msg.swipe === 'number' ? msg.swipe : undefined,
+        );
+      }
+      break;
+    case 'hit':
+      if (Array.isArray(msg.rects)) {
+        handlers.onHit?.(
+          msg.rects.map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              x: Number(obj.x) || 0,
+              y: Number(obj.y) || 0,
+              w: Number(obj.w) || 0,
+              h: Number(obj.h) || 0,
+            };
+          }),
+        );
+      }
+      break;
+    case 'buttons':
+      if (Array.isArray(msg.list)) {
+        const list = msg.list
+          .map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            const script = typeof obj.script === 'string' ? obj.script : '';
+            const name = typeof obj.name === 'string' ? obj.name : '';
+            return script && name ? { script, name } : null;
+          })
+          .filter((item): item is { script: string; name: string } => item !== null);
+        handlers.onButtons?.(list);
+      }
+      break;
+    case 'toast': {
+      const rawText = typeof msg.text === 'string' ? msg.text.slice(0, 200) : '';
+      const now = Date.now();
+      if (rawText && (rawText !== toastMemory.text || now - toastMemory.at > 2000)) {
+        toastMemory.text = rawText;
+        toastMemory.at = now;
+        handlers.notify?.(rawText);
+      }
+      break;
+    }
+    case 'call': {
+      const callId = typeof msg.id === 'number' ? msg.id : null;
+      const method = typeof msg.method === 'string' ? msg.method : '';
+      const args = (msg.args && typeof msg.args === 'object' ? msg.args : {}) as Record<string, unknown>;
+      if (callId === null || !method) return;
+      const replyToFrame = (ok: boolean, value: unknown) => {
+        iframe.contentWindow?.postMessage(
+          { __gorpHost: frameId, kind: 'reply', id: callId, ok, value },
+          '*',
+        );
+      };
+      if (!handlers.chatId || typeof api.frameCall !== 'function') {
+        replyToFrame(false, '宿主不可用');
+        return;
+      }
+      void api
+        .frameCall(handlers.chatId, handlers.profileId ?? '', method, args)
+        .then((res) => {
+          replyToFrame(true, res);
+          if (MUTATING_METHODS.has(method)) handlers.onMutated?.();
+        })
+        .catch((err) => {
+          replyToFrame(false, err instanceof Error ? err.message : String(err));
+        });
+      break;
+    }
+  }
+}
+
+interface Props {
+  html: string;
+  title?: string;
+  chatId?: string;
+  profileId?: string;
+  data?: Record<string, unknown> | null;
+  messageIndex?: number;
+  readOnly?: boolean;
+  expanded?: boolean;
+  onSend?: (text: string, trigger: boolean) => void;
+  onInput?: (text: string) => void;
+  onTrigger?: () => void;
+  onSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onMutated?: () => void;
+  notify?: (message: string) => void;
+}
+
+export function CardFrame({
+  html,
+  title = '卡片 HTML 面板',
+  chatId,
+  profileId,
+  data,
+  messageIndex = 0,
+  readOnly = false,
+  expanded = false,
+  onSend,
+  onInput,
+  onTrigger,
+  onSetMessage,
+  onMutated,
+  notify,
+}: Props) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const frameId = useMemo(() => `cf-${seqCounter++}`, []);
+  const [runtime, setRuntime] = useState<FrameRuntime | null>(null);
+  const [height, setHeight] = useState<number>(120);
+  const initialDataRef = useRef<Record<string, unknown>>({ ...(data ?? {}), messageId: messageIndex });
+  const lastSnapshotRef = useRef<string>('');
+  const handlersRef = useRef<FrameBridgeHandlers>({});
+  handlersRef.current = {
+    chatId,
+    profileId,
+    readOnly,
+    onResize: setHeight,
+    onSend,
+    onInput,
+    onTrigger,
+    onSetMessage,
+    onMutated,
+    notify,
+  };
+
+  useEffect(() => {
+    let alive = true;
+    void loadFrameRuntime().then((loaded) => {
+      if (alive) setRuntime(loaded);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const srcDoc = useMemo(() => {
+    if (!runtime) return '';
+    return buildFrameDocument({
+      html,
+      data: initialDataRef.current,
+      scripts: runtime.scripts,
+      frameId,
+    });
+  }, [html, runtime, frameId]);
+
+  useEffect(() => {
+    const payload = { ...(data ?? {}), messageId: messageIndex };
+    const serialized = JSON.stringify(payload);
+    if (serialized === lastSnapshotRef.current) return;
+    lastSnapshotRef.current = serialized;
+    iframeRef.current?.contentWindow?.postMessage(
+      { __gorpHost: frameId, kind: 'update', payload },
+      '*',
+    );
+  }, [data, messageIndex, frameId]);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      handleFrameProtocolMessage(iframeRef.current, frameId, ev, handlersRef.current);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [frameId]);
+
+  const effectiveHeight = expanded ? Math.max(height, 420) : Math.min(height, 560);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title={title}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      srcDoc={srcDoc || '<!doctype html><html><body></body></html>'}
+      style={{ height: `${effectiveHeight}px` }}
+    />
+  );
+}

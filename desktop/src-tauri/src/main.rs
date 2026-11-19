@@ -7,6 +7,7 @@ mod debugger;
 mod ejs;
 mod extras;
 mod features;
+mod frames;
 mod illustrations;
 mod media;
 mod plugin;
@@ -222,6 +223,16 @@ fn main() {
             extras::dice_stats,
             extras::acu_dice_state,
             extras::acu_dice_call,
+            extras::list_story_scripts,
+            extras::import_story_script_file,
+            extras::import_story_script_text,
+            extras::delete_story_script,
+            extras::chat_script_state,
+            extras::seek_chat_script,
+            frames::frame_runtime,
+            frames::frame_context,
+            frames::frame_call,
+            frames::frame_set_message,
             extras::import_android_backup,
             extras::android_backup_probe,
             extras::set_card_cover,
