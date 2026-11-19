@@ -112,9 +112,12 @@ impl CardSettings {
         self.stage_models.get(stage)
     }
 
-    /// 卡级逐表频率覆盖；该表没列出时返回 `None`，回退表定义自身频率（对齐 Kotlin `TableSchedule.frequency`）。
+    /// 卡级逐表频率覆盖；该表没列出（或为 0）时返回 `None`，回退表定义自身频率（对齐 Kotlin `TableSchedule.frequency`）。
     pub fn frequency_override(&self, sheet_name: &str) -> Option<u32> {
-        self.frequencies.get(sheet_name).copied()
+        self.frequencies
+            .get(sheet_name)
+            .copied()
+            .filter(|&value| value > 0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -260,6 +263,21 @@ mod tests {
         let parsed = CardSettings::from_card_raw(&raw);
         assert_eq!(parsed.frequencies, settings.frequencies);
         assert_eq!(parsed.frequency_override("纪要表"), Some(3));
+
+        // 0 视作未设置覆盖，不误把周期表压成每层填。
+        let mut zero_override = CardSettings::default();
+        zero_override.frequencies.insert("纪要表".into(), 0);
+        assert_eq!(zero_override.frequency_override("纪要表"), None);
+
+        // 旧卡缺少 frequencies / summaryEvery 字段时兼容反序列化并回落默认值。
+        let legacy_raw = serde_json::json!({
+            "name": "旧卡",
+            "extensions": { "gorpSettings": { "window": 16, "checks": false } }
+        });
+        let legacy = CardSettings::from_card_raw(&legacy_raw);
+        assert!(legacy.frequencies.is_empty());
+        assert_eq!(legacy.summary_every(), DEFAULT_SUMMARY_EVERY);
+        assert_eq!(legacy.frequency_override("纪要表"), None);
     }
 
     #[test]

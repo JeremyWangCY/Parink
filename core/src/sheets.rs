@@ -320,6 +320,7 @@ pub fn resolved_frequency(
     floor: u32,
 ) -> u32 {
     let own = override_frequency
+        .filter(|&value| value > 0)
         .or(if sheet.frequency > 0 {
             Some(sheet.frequency as u32)
         } else {
@@ -359,7 +360,7 @@ pub fn due_sheets<'a>(
     sheets
         .iter()
         .filter(|sheet| {
-            let override_frequency = overrides.get(&sheet.name).copied();
+            let override_frequency = overrides.get(&sheet.name).copied().filter(|&v| v > 0);
             due(
                 sheet,
                 last(sheet),
@@ -369,6 +370,22 @@ pub fn due_sheets<'a>(
             )
         })
         .collect()
+}
+
+fn json_i64(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(num) => num.as_i64(),
+        Value::String(text) => text.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn json_bool(value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        Value::String(text) => text.trim().eq_ignore_ascii_case("true"),
+        _ => false,
+    }
 }
 
 pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
@@ -408,21 +425,17 @@ pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
         let sheet_export = export.and_then(SheetExport::from_config);
         let frequency = update
             .and_then(|value| value.get("updateFrequency"))
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<i64>().ok())
+            .and_then(json_i64)
             .unwrap_or(-1);
         let keyed = export
             .and_then(|value| value.get("enabled"))
-            .and_then(Value::as_str)
-            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            .is_some_and(json_bool)
             && export
                 .and_then(|value| value.get("splitByRow"))
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+                .is_some_and(json_bool);
         let index = if export
             .and_then(|value| value.get("extraIndexEnabled"))
-            .and_then(Value::as_str)
-            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            .is_some_and(json_bool)
         {
             export
                 .and_then(|value| value.get("extraIndexColumns"))
@@ -441,8 +454,7 @@ pub fn import_template(text: &str) -> Result<Vec<Sheet>> {
         sheets.push((
             sheet
                 .get("orderNo")
-                .and_then(Value::as_str)
-                .and_then(|value| value.parse::<i64>().ok())
+                .and_then(json_i64)
                 .unwrap_or(i64::MAX),
             Sheet {
                 name: sheet
@@ -1648,5 +1660,81 @@ mod tests {
         // 第 5 层：两张表都到期。
         let due_at_5 = due_sheets(&sheets, &overrides, 5, 1, |_| 5);
         assert_eq!(due_at_5.len(), 2);
+    }
+
+    #[test]
+    fn bundled_template_marks_chronicle_periodic_every_five_and_orders_sheets() {
+        let sheets = bundled_default_sheets().unwrap();
+        assert_eq!(sheets.first().unwrap().name, "全局数据表");
+        assert_eq!(sheets.last().unwrap().name, "检定建议表");
+        let chronicle = sheets.iter().find(|sheet| sheet.name == "纪要表").unwrap();
+        assert!(chronicle.periodic, "纪要表必须是定期表");
+        assert_eq!(chronicle.frequency, 5, "纪要表应每 5 层更新一次");
+        assert!(chronicle.keyed, "纪要表按行触发");
+        assert_eq!(chronicle.index, vec!["编码索引", "概览"]);
+        assert_eq!(resolved_frequency(chronicle, None, 5, 1), 5);
+        assert!(!due(chronicle, 4, None, 5, 1));
+        assert!(due(chronicle, 5, None, 5, 1));
+
+        let actors = sheets
+            .iter()
+            .find(|sheet| sheet.name == "重要角色表")
+            .unwrap();
+        assert!(!actors.periodic);
+        assert_eq!(resolved_frequency(actors, None, 5, 1), 1);
+        assert!(due(actors, 1, None, 5, 1));
+    }
+
+    #[test]
+    fn import_template_handles_string_and_numeric_frequencies() {
+        let text = json!({
+            "sheet_num": {
+                "name": "数字频率表",
+                "orderNo": 2,
+                "sourceData": { "ddl": "CREATE TABLE num_recap (row_id INTEGER PRIMARY KEY, 内容 TEXT)" },
+                "updateConfig": { "updateFrequency": 3 },
+                "exportConfig": { "enabled": true, "splitByRow": true, "extraIndexEnabled": true, "extraIndexColumns": ["内容"] }
+            },
+            "sheet_str": {
+                "name": "字符串频率表",
+                "orderNo": "1",
+                "sourceData": { "ddl": "CREATE TABLE str_recap (row_id INTEGER PRIMARY KEY, 内容 TEXT)" },
+                "updateConfig": { "updateFrequency": "4" },
+                "exportConfig": { "enabled": "true", "splitByRow": "false" }
+            }
+        })
+        .to_string();
+        let sheets = import_template(&text).unwrap();
+        assert_eq!(sheets[0].name, "字符串频率表");
+        assert!(sheets[0].periodic);
+        assert_eq!(sheets[0].frequency, 4);
+        assert!(!sheets[0].keyed);
+
+        assert_eq!(sheets[1].name, "数字频率表");
+        assert!(sheets[1].periodic);
+        assert_eq!(sheets[1].frequency, 3);
+        assert!(sheets[1].keyed);
+        assert_eq!(sheets[1].index, vec!["内容"]);
+    }
+
+    #[test]
+    fn legacy_sheet_json_without_frequency_or_export_defaults_cleanly() {
+        let legacy = json!({
+            "name": "剧情笔记",
+            "ddl": "CREATE TABLE story_notes -- 剧情笔记\n(row_id INTEGER PRIMARY KEY, 内容 TEXT)",
+            "periodic": true,
+            "keyed": false,
+            "index": []
+        })
+        .to_string();
+        let sheet: super::Sheet = serde_json::from_str(&legacy).unwrap();
+        assert!(sheet.periodic);
+        assert_eq!(sheet.frequency, 0);
+        assert!(sheet.export.is_none());
+        // 旧周期表未存 frequency 时，按卡级 summary_every（如 6 层）调度，同时允许 0 覆盖忽略。
+        assert_eq!(resolved_frequency(&sheet, None, 6, 1), 6);
+        assert_eq!(resolved_frequency(&sheet, Some(0), 6, 1), 6);
+        assert!(!due(&sheet, 5, None, 6, 1));
+        assert!(due(&sheet, 6, None, 6, 1));
     }
 }

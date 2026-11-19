@@ -628,10 +628,10 @@ pub fn restore_review(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn fill_sheet_sql(
-    state: &AppState,
+async fn fill_sheet_sql_with_config(
+    store: &gorp_core::Store,
     card_id: &str,
-    profile_id: &str,
+    config: &ModelConfig,
     sheets: &[Sheet],
     data: &TableData,
     target: &Message,
@@ -639,8 +639,8 @@ async fn fill_sheet_sql(
     settings: &CardSettings,
     refill_guidance: Option<&str>,
 ) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
-    let profile = workbench::load_profile(&state.store, card_id)?;
-    let floor_every = crate::commands::fill_every(&state.store);
+    let profile = workbench::load_profile(store, card_id)?;
+    let floor_every = crate::commands::fill_every(store);
     let recap = recap_sheets(sheets, settings, settings.summary_every(), floor_every);
     let target_index = messages.iter().position(|message| message.id == target.id);
     // 对齐 ChatEngine.kt:1202：只有存在定期表时才计算剧情跨度。
@@ -658,15 +658,41 @@ async fn fill_sheet_sql(
         span.as_deref(),
         refill_guidance,
     );
-    let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
     let request = vec![PromptMessage::user(request)];
-    let reply = stream_model(&config, &request, CancellationToken::new(), |_| {})
+    let reply = stream_model(config, &request, CancellationToken::new(), |_| {})
         .await
         .map_err(text)?;
     let sql = gorp_core::sheets::extract_sql(&reply).unwrap_or_default();
     let applied = gorp_core::sheets::apply_sql(sheets, data, &sql);
     Ok((sql, applied, Usage::default()))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fill_sheet_sql(
+    state: &AppState,
+    card_id: &str,
+    profile_id: &str,
+    sheets: &[Sheet],
+    data: &TableData,
+    target: &Message,
+    messages: &[Message],
+    settings: &CardSettings,
+    refill_guidance: Option<&str>,
+) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
+    let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
+    fill_sheet_sql_with_config(
+        &state.store,
+        card_id,
+        &config,
+        sheets,
+        data,
+        target,
+        messages,
+        settings,
+        refill_guidance,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -687,30 +713,20 @@ pub async fn update_tables(
     Ok(payload)
 }
 
-/// 填表内部函数：`sheets_filter` 为 Some 时只填指定表（到期判定后调用），None 填全部启用表。
-/// 返回前端 payload 与本轮 usage（旧流路径拿不到真实 usage 时返回全 0）。
-pub(crate) async fn update_tables_inner(
-    state: &AppState,
+/// 填表执行核心：使用已解析好的 `config` 和 `sheets` 执行单次填表（含到期定期表 recap）并落库。
+pub(crate) async fn update_tables_with_config(
+    store: &gorp_core::Store,
     chat_id: &str,
-    profile_id: &str,
+    card_id: &str,
+    config: &ModelConfig,
     message_id: Option<i64>,
-    sheets_filter: Option<&[Sheet]>,
+    sheets: &[Sheet],
     settings: &CardSettings,
 ) -> Result<(Value, Usage), String> {
-    let chat = state
-        .store
-        .get_chat(chat_id)
-        .map_err(text)?
-        .ok_or_else(|| "对话不存在".to_owned())?;
-    let all_sheets = features::active_sheets(&state.store)?;
-    let sheets: Vec<Sheet> = match sheets_filter {
-        Some(filter) => filter.to_vec(),
-        None => all_sheets,
-    };
     if sheets.is_empty() {
         return Err("这张卡没有可用记录表。原版在未导入模板时不会自动填表。".into());
     }
-    let messages = state.store.all_messages(chat_id).map_err(text)?;
+    let messages = store.all_messages(chat_id).map_err(text)?;
     let target = message_id
         .and_then(|id| messages.iter().find(|message| message.id == id))
         .or_else(|| {
@@ -720,13 +736,13 @@ pub(crate) async fn update_tables_inner(
                 .find(|message| message.role == "assistant")
         })
         .ok_or_else(|| "还没有可填表的正文".to_owned())?;
-    let memory = features::load_memory(&state.store, chat_id)?;
+    let memory = features::load_memory(store, chat_id)?;
     let data = memory.latest_tables();
-    let (sql, applied, usage) = fill_sheet_sql(
-        state,
-        &chat.card_id,
-        profile_id,
-        &sheets,
+    let (sql, applied, usage) = fill_sheet_sql_with_config(
+        store,
+        card_id,
+        config,
+        sheets,
         &data,
         target,
         &messages,
@@ -747,7 +763,7 @@ pub(crate) async fn update_tables_inner(
     let mut memory = memory;
     let filled: Vec<String> = sheets.iter().map(|sheet| sheet.name.clone()).collect();
     memory.put_tables_with_filled(target.id, applied.data.clone(), filled);
-    features::save_memory(&state.store, chat_id, &memory)?;
+    features::save_memory(store, chat_id, &memory)?;
     Ok((
         json!({
             "changed": applied.changed,
@@ -757,6 +773,42 @@ pub(crate) async fn update_tables_inner(
         }),
         usage,
     ))
+}
+
+/// 填表内部函数：`sheets_filter` 为 Some 时只填指定表（到期判定后调用），None 填全部启用表。
+/// 返回前端 payload 与本轮 usage（旧流路径拿不到真实 usage 时返回全 0）。
+pub(crate) async fn update_tables_inner(
+    state: &AppState,
+    chat_id: &str,
+    profile_id: &str,
+    message_id: Option<i64>,
+    sheets_filter: Option<&[Sheet]>,
+    settings: &CardSettings,
+) -> Result<(Value, Usage), String> {
+    let chat = state
+        .store
+        .get_chat(chat_id)
+        .map_err(text)?
+        .ok_or_else(|| "对话不存在".to_owned())?;
+    let sheets: Vec<Sheet> = match sheets_filter {
+        Some(filter) => filter.to_vec(),
+        None => features::resolve_card_sheets(&state.store, &chat.card_id)?,
+    };
+    if sheets.is_empty() {
+        return Err("这张卡没有可用记录表。原版在未导入模板时不会自动填表。".into());
+    }
+    let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
+    update_tables_with_config(
+        &state.store,
+        chat_id,
+        &chat.card_id,
+        &config,
+        message_id,
+        &sheets,
+        settings,
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -842,7 +894,7 @@ pub async fn refill_sheet(
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
-    let target_sheet = features::active_sheets(&state.store)?
+    let target_sheet = features::resolve_card_sheets(&state.store, &chat.card_id)?
         .into_iter()
         .find(|item| item.name == sheet)
         .ok_or_else(|| format!("当前模板没有表「{sheet}」"))?;
@@ -1862,6 +1914,23 @@ mod round_d_tests {
         );
         assert!(!prompt.contains("【定期更新的表】"));
         assert!(!prompt.contains("【这一段剧情"));
+    }
+
+    #[test]
+    fn recap_sheets_honors_card_frequency_overrides() {
+        let mut recap = empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        let actors = empty_sheet("actors", "角色表");
+        let sheets = [recap, actors];
+
+        let mut settings = CardSettings::default();
+        // 卡级覆写把纪要表改成每层(1)，把角色表改成每 3 层(3)。
+        settings.frequencies.insert("纪要表".into(), 1);
+        settings.frequencies.insert("角色表".into(), 3);
+        let list = recap_sheets(&sheets, &settings, settings.summary_every(), 1);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "角色表");
     }
 }
 

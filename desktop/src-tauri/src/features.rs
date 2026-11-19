@@ -686,6 +686,49 @@ pub fn delete_memory_summary(
     Ok(memory)
 }
 
+pub(crate) fn table_enabled(store: &Store) -> Result<bool, String> {
+    Ok(store
+        .setting("table_enabled")
+        .map_err(error_text)?
+        .as_deref()
+        != Some("false"))
+}
+
+pub(crate) fn resolve_card_sheets(store: &Store, card_id: &str) -> Result<Vec<Sheet>, String> {
+    let profile = crate::workbench::load_profile(store, card_id)?;
+    match profile.sheets.filter(|sheets| !sheets.is_empty()) {
+        Some(sheets) => Ok(sheets),
+        None => active_sheets(store),
+    }
+}
+
+fn chat_sheets(store: &Store, chat_id: &str) -> Result<Vec<Sheet>, String> {
+    if let Some(chat) = store.get_chat(chat_id).map_err(error_text)? {
+        resolve_card_sheets(store, &chat.card_id)
+    } else {
+        active_sheets(store)
+    }
+}
+
+/// 找出本次相对于 `before` 实际发生变化的表名清单，避免把未动过的定期表也算作本轮已填。
+pub(crate) fn changed_sheet_names(
+    sheets: &[Sheet],
+    before: &TableData,
+    after: &TableData,
+) -> Vec<String> {
+    sheets
+        .iter()
+        .filter(|sheet| {
+            let table = sheet
+                .schema()
+                .map(|schema| schema.table)
+                .unwrap_or_else(|_| sheet.name.clone());
+            before.get(&table) != after.get(&table)
+        })
+        .map(|sheet| sheet.name.clone())
+        .collect()
+}
+
 #[tauri::command]
 pub fn get_table_data(chat_id: String, state: State<'_, AppState>) -> Result<TableData, String> {
     Ok(load_memory(&state.store, &chat_id)?.latest_tables())
@@ -697,12 +740,14 @@ pub fn save_table_data(
     data: TableData,
     state: State<'_, AppState>,
 ) -> Result<ChatMemory, String> {
-    let sheets = active_sheets(&state.store)?;
+    let sheets = chat_sheets(&state.store, &chat_id)?;
     let failures = sheets::validate_data(&sheets, &data);
     if !failures.is_empty() {
         return Err(failures.join("\n"));
     }
     let mut memory = load_memory(&state.store, &chat_id)?;
+    let before = memory.latest_tables();
+    let changed = changed_sheet_names(&sheets, &before, &data);
     let at = state
         .store
         .all_messages(&chat_id)
@@ -710,8 +755,10 @@ pub fn save_table_data(
         .last()
         .map(|message: &Message| message.id)
         .unwrap_or(0);
-    memory.put_tables(at, data);
-    save_memory(&state.store, &chat_id, &memory)?;
+    if !changed.is_empty() || memory.tables.is_empty() {
+        memory.put_tables_with_filled(at, data, changed);
+        save_memory(&state.store, &chat_id, &memory)?;
+    }
     Ok(memory)
 }
 
@@ -729,7 +776,7 @@ pub fn run_table_sql(
     sql: String,
     state: State<'_, AppState>,
 ) -> Result<TableSqlResult, String> {
-    let sheets = active_sheets(&state.store)?;
+    let sheets = chat_sheets(&state.store, &chat_id)?;
     if sheets.is_empty() {
         return Err("请先在设置 → 表格里选择模板".into());
     }
@@ -743,8 +790,9 @@ pub fn run_table_sql(
         .last()
         .map(|message| message.id)
         .unwrap_or(0);
-    if applied.failures.is_empty() {
-        memory.put_tables(at, applied.data.clone());
+    if applied.failures.is_empty() && applied.changed > 0 {
+        let filled = changed_sheet_names(&sheets, &base, &applied.data);
+        memory.put_tables_with_filled(at, applied.data.clone(), filled);
         save_memory(&state.store, &chat_id, &memory)?;
     }
     Ok(TableSqlResult {

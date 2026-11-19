@@ -841,7 +841,7 @@ pub(crate) fn agent_dispatch_context(
     chat_id: &str,
     history: &[Message],
 ) -> Result<(ChatMemory, Option<Value>, String), String> {
-    let feature = load_generation_features(store, card, card_id, chat_id, history)?;
+    let feature = load_generation_features(store, card, card_id, chat_id, history, None)?;
     Ok((feature.memory, feature.stat, feature.user_name))
 }
 
@@ -1212,18 +1212,23 @@ pub(crate) fn fill_every(store: &gorp_core::Store) -> u32 {
 }
 
 /// 上次填表覆盖到第几层（对齐 Kotlin `TableSchedule.lastFilled`）：优先读这一轮记录的
-/// `filled` 表名清单；旧快照清单为空时退回按 `data` 里是否存在该 `schema.table` 判断。
+/// `filled` 表名清单；旧快照清单为空时退回对比相邻快照里该表数据是否变化（首张快照看非空）。
 fn last_filled_floor(memory: &ChatMemory, messages: &[Message], sheet: &Sheet) -> i32 {
     let table = sheet
         .schema()
         .map(|schema| schema.table)
         .unwrap_or_else(|_| sheet.name.clone());
-    let name = sheet.name.clone();
-    for snapshot in memory.tables.iter().rev() {
+    let name = &sheet.name;
+    for (index, snapshot) in memory.tables.iter().enumerate().rev() {
         let covered = if !snapshot.filled.is_empty() {
-            snapshot.filled.contains(&name)
+            snapshot.filled.iter().any(|item| item == name)
+        } else if index > 0 {
+            memory.tables[index - 1].data.get(&table) != snapshot.data.get(&table)
         } else {
-            snapshot.data.contains_key(&table)
+            snapshot
+                .data
+                .get(&table)
+                .is_some_and(|rows| !rows.is_empty())
         };
         if covered {
             return messages
@@ -1259,11 +1264,62 @@ fn due_sheet(
     )
 }
 
+/// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
+fn due_sheets_for_turn(
+    store: &gorp_core::Store,
+    card_id: &str,
+    chat_id: &str,
+    floor: i32,
+    settings: &CardSettings,
+) -> Result<Vec<Sheet>, String> {
+    if !features::table_enabled(store)? {
+        return Ok(Vec::new());
+    }
+    let sheets = features::resolve_card_sheets(store, card_id)?;
+    if sheets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let memory = features::load_memory(store, chat_id)?;
+    let messages = store.all_messages(chat_id).map_err(stringify)?;
+    let floor_every = fill_every(store);
+    Ok(sheets
+        .iter()
+        .filter(|sheet| due_sheet(sheet, &memory, &messages, floor, settings, floor_every))
+        .cloned()
+        .collect())
+}
+
 /// 生成链阶段顺序（对齐 Kotlin `ChatEngine`：构思 → 正文 → 评审 → 填表 → 插图）。
 /// 纪要表是填表阶段的到期目标之一；生成链内不存在独立的总结 / 纪要阶段。
 // 理由：该清单只被测试模块用来核对阶段顺序，生产链路按阶段函数直接编排，不读这个常量；保留作 Kotlin 对照文档。
 #[allow(dead_code)]
 pub(crate) const GENERATION_STAGES: [&str; 5] = ["plan", "write", "review", "update", "image"];
+
+/// 填表执行核心（可由生产链路与测试共用）：只对到期表发一次模型请求并在成功后落库。
+async fn run_due_fill_with_config(
+    store: &gorp_core::Store,
+    chat: &ChatSummary,
+    message: &Message,
+    settings: &CardSettings,
+    config: &ModelConfig,
+) -> Result<Option<(Value, Usage)>, String> {
+    let floor = message.seq.max(0);
+    let due = due_sheets_for_turn(store, &chat.card_id, &chat.id, floor, settings)?;
+    if due.is_empty() {
+        return Ok(None);
+    }
+    let result = crate::extras::update_tables_with_config(
+        store,
+        &chat.id,
+        &chat.card_id,
+        config,
+        Some(message.id),
+        &due,
+        settings,
+    )
+    .await?;
+    Ok(Some(result))
+}
 
 /// 填表阶段：只跑到期记录表（含按各自频率到期的纪要表），与 Kotlin `TableSchedule`/`Stages.update`
 /// 对齐；纪要随填表同一次请求写出，没有独立的自动总结阶段。
@@ -1276,71 +1332,51 @@ async fn run_due_fill(
     fallback_profile_id: &str,
 ) {
     let store = &state.store;
-    let sheets = match features::active_sheets(store) {
-        Ok(sheets) => sheets,
+    let floor = message.seq.max(0);
+    let due = match due_sheets_for_turn(store, &chat.card_id, &chat.id, floor, settings) {
+        Ok(due) => due,
         Err(error) => {
-            eprintln!("active sheets: {error}");
+            eprintln!("due sheets: {error}");
             return;
         }
     };
-    if sheets.is_empty() {
+    if due.is_empty() {
         return;
     }
-    let memory = match features::load_memory(store, &chat.id) {
-        Ok(memory) => memory,
-        Err(error) => {
-            eprintln!("load memory: {error}");
-            return;
-        }
-    };
-    let messages = match store.all_messages(&chat.id) {
-        Ok(messages) => messages,
-        Err(_) => return,
-    };
-    let floor = message.seq.max(0);
-    let floor_every = fill_every(store);
     let update_id = settings
         .stage_model("update")
         .unwrap_or_else(|| fallback_profile_id.to_owned());
-
-    let due: Vec<Sheet> = sheets
-        .iter()
-        .filter(|sheet| due_sheet(sheet, &memory, &messages, floor, settings, floor_every))
-        .cloned()
-        .collect();
-    if !due.is_empty() {
-        let started = std::time::Instant::now();
-        match crate::extras::update_tables_inner(
-            state,
+    let started = std::time::Instant::now();
+    match crate::extras::update_tables_inner(
+        state,
+        &chat.id,
+        &update_id,
+        Some(message.id),
+        Some(&due),
+        settings,
+    )
+    .await
+    {
+        Ok((_payload, usage)) => record_stage_usage(
+            store,
             &chat.id,
+            "update",
             &update_id,
-            Some(message.id),
-            Some(&due),
-            settings,
-        )
-        .await
-        {
-            Ok((_payload, usage)) => record_stage_usage(
-                store,
+            &usage,
+            started.elapsed().as_millis() as u64,
+            0,
+            0,
+        ),
+        Err(error) => {
+            eprintln!("update tables failed: {error}");
+            emit(
+                app,
                 &chat.id,
-                "update",
-                &update_id,
-                &usage,
-                started.elapsed().as_millis() as u64,
-                0,
-                0,
-            ),
-            Err(error) => {
-                eprintln!("update tables failed: {error}");
-                emit(
-                    app,
-                    &chat.id,
-                    &message.id.to_string(),
-                    "error",
-                    "",
-                    Some(format!("填表失败：{error}")),
-                );
-            }
+                &message.id.to_string(),
+                "error",
+                "",
+                Some(format!("填表失败：{error}")),
+            );
         }
     }
 }
@@ -1435,7 +1471,14 @@ pub async fn generate(
         }
     };
 
-    let feature = load_generation_features(&store, &card, &chat.card_id, &chat.id, &history_full)?;
+    let feature = load_generation_features(
+        &store,
+        &card,
+        &chat.card_id,
+        &chat.id,
+        &history_full,
+        request.replace_message_id,
+    )?;
     // 历史截断：卡级窗口 + 字符预算（W1 trim_history）。
     let history = trim_history(&history_full, settings.window(), DEFAULT_CHAR_BUDGET);
 
@@ -2046,7 +2089,8 @@ pub async fn settle_variables(
     if last.role != "assistant" {
         return Err("最后一条不是角色回复".into());
     }
-    let feature = load_generation_features(&state.store, &card, &chat.card_id, &chat_id, &history)?;
+    let feature =
+        load_generation_features(&state.store, &card, &chat.card_id, &chat_id, &history, None)?;
     let stat = feature
         .stat
         .clone()
@@ -2306,6 +2350,7 @@ struct FeatureContext {
     persona: String,
     preset: Option<gorp_core::preset::Preset>,
     memory: ChatMemory,
+    cleared_replaced_snapshot: bool,
     stat: Option<Value>,
     variables: Option<Value>,
     sheets: Vec<Sheet>,
@@ -2324,6 +2369,7 @@ fn load_generation_features(
     card_id: &str,
     chat_id: &str,
     history: &[Message],
+    clear_snapshot_at: Option<i64>,
 ) -> Result<FeatureContext, String> {
     let user_name = store
         .setting("user_name")
@@ -2335,7 +2381,14 @@ fn load_generation_features(
         .map_err(stringify)?
         .unwrap_or_default();
     let preset = crate::features::active_preset(store)?;
-    let memory = crate::features::load_memory(store, chat_id)?;
+    let mut memory = crate::features::load_memory(store, chat_id)?;
+    let cleared_replaced_snapshot = clear_snapshot_at.is_some_and(|id| {
+        let had = memory.tables.iter().any(|snapshot| snapshot.at == id);
+        if had {
+            memory.clear_at(id);
+        }
+        had
+    });
     let variables = history.iter().rev().find_map(|message| {
         message
             .variables
@@ -2347,20 +2400,10 @@ fn load_generation_features(
         .and_then(|value| value.get(mvu::STAT).cloned())
         .or_else(|| mvu::initial(card.book.as_ref(), &card.first_mes));
     let profile = crate::workbench::load_profile(store, card_id)?;
-    let sheets = {
-        let enabled = store
-            .setting("table_enabled")
-            .map_err(stringify)?
-            .as_deref()
-            != Some("false");
-        if !enabled {
-            Vec::new()
-        } else {
-            match profile.sheets.clone().filter(|sheets| !sheets.is_empty()) {
-                Some(sheets) => sheets,
-                None => crate::features::active_sheets(store)?,
-            }
-        }
+    let sheets = if crate::features::table_enabled(store)? {
+        crate::features::resolve_card_sheets(store, card_id)?
+    } else {
+        Vec::new()
     };
     let tables = memory.latest_tables();
     let recent = history
@@ -2406,6 +2449,7 @@ fn load_generation_features(
         persona,
         preset,
         memory,
+        cleared_replaced_snapshot,
         stat,
         variables,
         sheets,
@@ -2489,9 +2533,15 @@ fn finish_turn(
         .commit_assistant_with_variables(chat_id, &content, encoded.as_deref(), replace)
         .map_err(stringify)?;
     if feature.sheets.is_empty() {
+        if feature.cleared_replaced_snapshot {
+            features::save_memory(store, chat_id, &feature.memory)?;
+        }
         return Ok(message);
     }
     let Some(sql) = extracted_sql else {
+        if feature.cleared_replaced_snapshot {
+            features::save_memory(store, chat_id, &feature.memory)?;
+        }
         return Ok(message);
     };
     let base = if feature.tables.is_empty() {
@@ -2502,19 +2552,21 @@ fn finish_turn(
     let applied = sheets::apply_sql(&feature.sheets, &base, &sql);
     if !applied.failures.is_empty() {
         eprintln!("table update rejected: {:?}", applied.failures);
+        if feature.cleared_replaced_snapshot {
+            features::save_memory(store, chat_id, &feature.memory)?;
+        }
+        return Ok(message);
+    }
+    if applied.changed == 0 {
+        if feature.cleared_replaced_snapshot {
+            features::save_memory(store, chat_id, &feature.memory)?;
+        }
         return Ok(message);
     }
     let mut memory = feature.memory.clone();
-    memory.put_tables(message.id, applied.data);
-    let data = gorp_core::memory::memory_document(&memory);
-    store
-        .doc_put(
-            crate::features::MEMORY_KIND,
-            chat_id,
-            chat_id,
-            &serde_json::to_string(&data).map_err(stringify)?,
-        )
-        .map_err(stringify)?;
+    let filled = features::changed_sheet_names(&feature.sheets, &base, &applied.data);
+    memory.put_tables_with_filled(message.id, applied.data, filled);
+    features::save_memory(store, chat_id, &memory)?;
     Ok(message)
 }
 
@@ -2572,7 +2624,8 @@ pub async fn preview_prompt(
         .ok_or_else(|| "对话不存在".to_owned())?;
     let card = state.store.read_card(&chat.card_id).map_err(stringify)?;
     let history = state.store.all_messages(&chat_id).map_err(stringify)?;
-    let feature = load_generation_features(&state.store, &card, &chat.card_id, &chat_id, &history)?;
+    let feature =
+        load_generation_features(&state.store, &card, &chat.card_id, &chat_id, &history, None)?;
     let options = BuildOptions {
         user_name: feature.user_name,
         persona: feature.persona,
@@ -2719,30 +2772,499 @@ mod tests {
         assert!(sheets::due(&free, 2, None, 5, 2));
     }
 
-    /// `filled` 清单优先：命中清单即取该快照楼层；清单为空（旧数据）才退回 data 键兜底。
+    /// `filled` 清单优先：命中清单即取该快照楼层；清单为空（旧数据）退回相邻快照对比，
+    /// 未变化而沿用的旧表不会把 `last_filled_floor` 误推进到后面楼层。
     #[test]
     fn last_filled_floor_prefers_filled_list_then_data_fallback() {
         let messages = vec![test_message(100, 7), test_message(200, 9)];
-        let recap = empty_sheet("纪要表", "纪要");
-        let actor = empty_sheet("角色表", "角色");
+        let recap = empty_sheet("chronicle", "纪要");
+        let actor = empty_sheet("actors", "角色");
+        let mut recap_row = std::collections::BTreeMap::new();
+        recap_row.insert("row_id".to_owned(), "1".to_owned());
+        recap_row.insert("内容".to_owned(), "第7楼纪要".to_owned());
+        let mut actor_row = std::collections::BTreeMap::new();
+        actor_row.insert("row_id".to_owned(), "1".to_owned());
+        actor_row.insert("内容".to_owned(), "新角色".to_owned());
+
         let mut memory = ChatMemory::default();
-        // 第一轮：清单记了纪要表（Kotlin `Tables.filled` 存的是表名）；data 里只有角色表键。
+        // 第一轮：清单记了纪要表（Kotlin `Tables.filled` 存的是表名）；data 里有纪要表行，无角色表。
         let mut first_data = TableData::new();
-        first_data.insert(actor.schema().unwrap().table.clone(), Vec::new());
+        first_data.insert("chronicle".to_owned(), vec![recap_row.clone()]);
         memory.put_tables_with_filled(100, first_data, vec![recap.name.clone()]);
 
-        // 清单命中：即使 data 无该键，也取到第 7 层。
+        // 清单命中：取到第 7 层。
         assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 7);
 
-        // 第二轮：旧形态空清单，data 里仍只有角色表键。
+        // 第二轮：旧形态空清单，沿用第 7 层的纪要表行、新增了角色表行。
         let mut second_data = TableData::new();
-        second_data.insert(actor.schema().unwrap().table.clone(), Vec::new());
+        second_data.insert("chronicle".to_owned(), vec![recap_row]);
+        second_data.insert("actors".to_owned(), vec![actor_row]);
         memory.put_tables_with_filled(200, second_data, Vec::new());
 
-        // 纪要表：第二轮清单空、data 无键，回扫到第一轮的清单命中 → 7。
+        // 纪要表：第二轮清单空且内容与第一轮一致，不得误判成第 9 层，回扫到第一轮清单命中 → 7。
         assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 7);
-        // 角色表：第二轮兜底按 data 键命中 → 9。
+        // 角色表：第二轮兜底对比相邻快照发现新增行 → 9。
         assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 9);
+    }
+
+    #[test]
+    fn legacy_empty_filled_snapshots_do_not_advance_unchanged_periodic_sheet() {
+        let messages = vec![
+            test_message(50, 5),
+            test_message(60, 6),
+            test_message(70, 7),
+            test_message(80, 8),
+            test_message(100, 10),
+        ];
+        let mut recap = empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        let actor = empty_sheet("actors", "角色表");
+
+        let row = |text: &str| {
+            let mut m = std::collections::BTreeMap::new();
+            m.insert("row_id".to_owned(), "1".to_owned());
+            m.insert("内容".to_owned(), text.to_owned());
+            vec![m]
+        };
+
+        // 模拟旧数据：全部快照均缺 `filled` 字段（反序列化为 []）。
+        // 第 5 层写入纪要表；第 6-8 层仅更新角色表，但快照照例携带第 5 层的纪要表行。
+        let legacy_json = serde_json::json!({
+            "summaries": [{"from": 1, "to": 4, "text": "已有长期记忆"}],
+            "tables": [
+                { "at": 50, "data": { "actors": row("A5"), "chronicle": row("R5") } },
+                { "at": 60, "data": { "actors": row("A6"), "chronicle": row("R5") } },
+                { "at": 70, "data": { "actors": row("A7"), "chronicle": row("R5") } },
+                { "at": 80, "data": { "actors": row("A8"), "chronicle": row("R5") } }
+            ],
+            "options": null,
+            "script": []
+        })
+        .to_string();
+        let memory = ChatMemory::from_json_str(&legacy_json).unwrap();
+        assert_eq!(memory.summaries[0].code, "S0001");
+        assert!(memory.tables.iter().all(|s| s.filled.is_empty()));
+
+        assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 5);
+        assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 8);
+
+        let settings = gorp_core::CardSettings::default();
+        // 第 8 层：距第 5 层只过 3 层，纪要表未到期；角色表（每层）到期。
+        assert!(!super::due_sheet(&recap, &memory, &messages, 8, &settings, 1));
+        assert!(super::due_sheet(&actor, &memory, &messages, 8, &settings, 1));
+        // 第 10 层：距第 5 层已过 5 层，纪要表必须到期！
+        assert!(super::due_sheet(&recap, &memory, &messages, 10, &settings, 1));
+    }
+
+    #[test]
+    fn finish_turn_inline_table_edit_only_marks_changed_sheets_and_preserves_summaries() {
+        let store = temp_store("finish-turn-inline");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾琳", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+
+        let actor = empty_sheet("actors", "角色表");
+        let mut recap = empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        store
+            .doc_put(
+                crate::features::SHEET_KIND,
+                "测试表",
+                "测试表",
+                &serde_json::to_string(&vec![actor.clone(), recap.clone()]).unwrap(),
+            )
+            .unwrap();
+        store.set_setting("active_sheet", Some("测试表")).unwrap();
+
+        // 预先落库长期记忆 summary 与第 1 轮两张表内容。
+        let m1 = store.append_user(&chat.id, "一").unwrap();
+        let a1 = store.commit_assistant(&chat.id, "第一楼", None).unwrap();
+        let _ = m1;
+        let mut row1 = std::collections::BTreeMap::new();
+        row1.insert("row_id".to_owned(), "1".to_owned());
+        row1.insert("内容".to_owned(), "旧纪要".to_owned());
+        let mut init_data = TableData::new();
+        init_data.insert("chronicle".to_owned(), vec![row1]);
+        let mut memory = ChatMemory::default();
+        memory.put_summary(1, 2, "手动长期摘要".into());
+        memory.put_tables_with_filled(a1.id, init_data, vec!["纪要表".into()]);
+        crate::features::save_memory(&store, &chat.id, &memory).unwrap();
+
+        // 第 2 轮：正文行内 <tableEdit> 只改了角色表，未动纪要表。
+        let _m2 = store.append_user(&chat.id, "二").unwrap();
+        let history = store.all_messages(&chat.id).unwrap();
+        let card_loaded = store.read_card(&card.id).unwrap();
+        let feature = super::load_generation_features(
+            &store,
+            &card_loaded,
+            &card.id,
+            &chat.id,
+            &history,
+            None,
+        )
+        .unwrap();
+        let reply = "<content>正文。</content><tableEdit>INSERT INTO actors (row_id, 内容) VALUES (1, '艾琳在场');</tableEdit>".to_owned();
+        let a2 = super::finish_turn(&store, &chat.id, reply, None, &feature, None).unwrap();
+
+        let after = crate::features::load_memory(&store, &chat.id).unwrap();
+        let messages = store.all_messages(&chat.id).unwrap();
+        // 行内改表只记录实际变化的「角色表」，不把「纪要表」误记为这一轮已填。
+        assert_eq!(after.tables.last().unwrap().at, a2.id);
+        assert_eq!(after.tables.last().unwrap().filled, vec!["角色表"]);
+        assert_eq!(super::last_filled_floor(&after, &messages, &recap), a1.seq);
+        assert_eq!(super::last_filled_floor(&after, &messages, &actor), a2.seq);
+        // 既有纪要表内容与长期记忆 summaries 均完整保留。
+        assert_eq!(after.latest_tables()["chronicle"][0]["内容"], "旧纪要");
+        assert_eq!(after.summaries.len(), 1);
+        assert_eq!(after.summaries[0].text, "手动长期摘要");
+
+        // 第 3 轮：空 <tableEdit></tableEdit> 不写多余快照。
+        let _m3 = store.append_user(&chat.id, "三").unwrap();
+        let history3 = store.all_messages(&chat.id).unwrap();
+        let feature3 = super::load_generation_features(
+            &store,
+            &card_loaded,
+            &card.id,
+            &chat.id,
+            &history3,
+            None,
+        )
+        .unwrap();
+        let snapshots_before = feature3.memory.tables.len();
+        super::finish_turn(
+            &store,
+            &chat.id,
+            "<content>纯正文</content><tableEdit></tableEdit>".into(),
+            None,
+            &feature3,
+            None,
+        )
+        .unwrap();
+        let after3 = crate::features::load_memory(&store, &chat.id).unwrap();
+        assert_eq!(after3.tables.len(), snapshots_before);
+    }
+
+    #[test]
+    fn regenerate_clears_replaced_floor_snapshot_so_due_fill_runs_again() {
+        let store = temp_store("regen-clear");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾琳", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        let mut recap = empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        store
+            .doc_put(
+                crate::features::SHEET_KIND,
+                "测试表",
+                "测试表",
+                &serde_json::to_string(&vec![recap.clone()]).unwrap(),
+            )
+            .unwrap();
+        store.set_setting("active_sheet", Some("测试表")).unwrap();
+
+        for idx in 1..=3 {
+            store.append_user(&chat.id, &format!("u{idx}")).unwrap();
+            store.commit_assistant(&chat.id, &format!("a{idx}"), None).unwrap();
+        }
+        let messages = store.all_messages(&chat.id).unwrap();
+        let target = messages.last().unwrap().clone(); // seq = 6
+        let mut row = std::collections::BTreeMap::new();
+        row.insert("row_id".to_owned(), "1".to_owned());
+        row.insert("内容".to_owned(), "旧swipe纪要".to_owned());
+        let mut data = TableData::new();
+        data.insert("chronicle".to_owned(), vec![row]);
+        let mut memory = ChatMemory::default();
+        memory.put_tables_with_filled(target.id, data, vec!["纪要表".into()]);
+        crate::features::save_memory(&store, &chat.id, &memory).unwrap();
+
+        // 重生成最后一楼（replace_message_id = Some(target.id)）：
+        // 生成上下文先看不到旧 swipe 的快照，finish_turn 后快照被清掉，run_due_fill 重新判定到期。
+        let history_without_target: Vec<Message> = messages
+            .iter()
+            .filter(|m| m.id != target.id)
+            .cloned()
+            .collect();
+        let card_loaded = store.read_card(&card.id).unwrap();
+        let feature = super::load_generation_features(
+            &store,
+            &card_loaded,
+            &card.id,
+            &chat.id,
+            &history_without_target,
+            Some(target.id),
+        )
+        .unwrap();
+        assert!(feature.cleared_replaced_snapshot);
+        assert!(feature.tables.is_empty());
+
+        super::finish_turn(
+            &store,
+            &chat.id,
+            "重生成的新正文".into(),
+            Some(target.id),
+            &feature,
+            None,
+        )
+        .unwrap();
+        let settings = gorp_core::CardSettings::default();
+        let due = super::due_sheets_for_turn(&store, &card.id, &chat.id, target.seq, &settings)
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].name, "纪要表");
+    }
+
+    /// 端到端异步测试（本地假 OpenAI HTTP）：验证自动填表调度、同一请求写出定期表纪要、
+    /// 非到期表不被提前更新、卡级频率覆盖、卡级工作台表优先、失败不推进状态、既有纪要/摘要不丢失。
+    #[tokio::test]
+    async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_overrides() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let store = temp_store("due-fill-e2e");
+        let card = store
+            .import_card(serde_json::json!({
+                "spec": "chara_card_v2",
+                "data": {"name": "艾琳", "first_mes": "开场"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+
+        // 两张表写入卡级工作台（验证 run_due_fill 也会优先读卡级 profile.sheets，而不是只读全局 active_sheet）：
+        // 1. 角色表（非周期，每层填）
+        // 2. 纪要表（周期 5 层）
+        let actor = empty_sheet("actors", "角色表");
+        let mut recap = empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        let mut profile = crate::workbench::load_profile(&store, &card.id).unwrap();
+        profile.sheets = Some(vec![actor.clone(), recap.clone()]);
+        store
+            .doc_put(
+                crate::workbench::PROFILE_KIND,
+                &card.id,
+                &card.id,
+                &serde_json::to_string(&profile).unwrap(),
+            )
+            .unwrap();
+
+        // 长期记忆 summaries 另有一条手动摘要，验证填表过程绝不混用或删改它。
+        let mut init_mem = ChatMemory::default();
+        init_mem.put_summary(1, 2, "手动长期摘要不能丢".into());
+        crate::features::save_memory(&store, &chat.id, &init_mem).unwrap();
+
+        // 假 HTTP 模型服务：记录收到的每个请求，按请求里是否含「纪要表」返回对应 SQL（或模拟失败）。
+        let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let recorded = requests.clone();
+        let fail_flag = fail_next.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let mut turn = 0usize;
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                        let len = head
+                            .lines()
+                            .find_map(|line| {
+                                let (k, v) = line.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < end + 4 + len {
+                            let n = socket.read(&mut chunk).await.unwrap_or(0);
+                            if n == 0 {
+                                break;
+                            }
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        let body_start = end + 4;
+                        let body_end = (body_start + len).min(buf.len());
+                        let body: Value =
+                            serde_json::from_slice(&buf[body_start..body_end]).unwrap_or(Value::Null);
+                        let user_prompt = body["messages"][0]["content"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        recorded.lock().unwrap().push(user_prompt.clone());
+                        turn += 1;
+
+                        let (status, content_type, resp) =
+                            if fail_flag.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                (
+                                    "500 Internal Server Error",
+                                    "application/json",
+                                    r#"{"error":{"message":"boom"}}"#.to_owned(),
+                                )
+                            } else {
+                                let sql = if user_prompt.contains("【定期更新的表】纪要表") {
+                                    format!(
+                                        "<tableEdit>INSERT OR REPLACE INTO actors (row_id, 内容) VALUES (1, '角色第{turn}轮'); INSERT INTO chronicle (row_id, 内容) VALUES ({turn}, '纪要第{turn}轮');</tableEdit>"
+                                    )
+                                } else {
+                                    format!(
+                                        "<tableEdit>INSERT OR REPLACE INTO actors (row_id, 内容) VALUES (1, '角色第{turn}轮');</tableEdit>"
+                                    )
+                                };
+                                let sse = format!(
+                                    "data: {}\n\ndata: [DONE]\n\n",
+                                    serde_json::json!({"choices":[{"delta":{"content":sql}}]})
+                                );
+                                ("200 OK", "text/event-stream", sse)
+                            };
+                        let http = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            resp.len(),
+                            resp
+                        );
+                        let _ = socket.write_all(http.as_bytes()).await;
+                        break;
+                    }
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+            }
+        });
+
+        let config = gorp_core::model::ModelConfig {
+            kind: "openai".into(),
+            endpoint: format!("http://{addr}/v1"),
+            model: "fake-fill".into(),
+            api_key: String::new(),
+            temperature: 0.1,
+            max_tokens: 400,
+        };
+        let mut settings = gorp_core::CardSettings::default();
+
+        // 第 1 轮 (seq=2) & 第 2 轮 (seq=4)：纪要表(5层)未到期，每次仅发 1 个填表请求（仅角色表）。
+        for turn_idx in 1..=2 {
+            store.append_user(&chat.id, &format!("玩家{turn_idx}")).unwrap();
+            let msg = store
+                .commit_assistant(&chat.id, &format!("正文{turn_idx}"), None)
+                .unwrap();
+            let res = super::run_due_fill_with_config(&store, &chat, &msg, &settings, &config)
+                .await
+                .unwrap();
+            assert!(res.is_some());
+            let mem = crate::features::load_memory(&store, &chat.id).unwrap();
+            let all = store.all_messages(&chat.id).unwrap();
+            assert_eq!(mem.tables.last().unwrap().filled, vec!["角色表"]);
+            assert_eq!(super::last_filled_floor(&mem, &all, &recap), 0, "未到期的纪要表不得提前记 last_filled");
+            assert!(!mem.latest_tables().contains_key("chronicle"));
+        }
+        {
+            let reqs = requests.lock().unwrap();
+            assert_eq!(reqs.len(), 2);
+            for prompt in reqs.iter() {
+                assert!(prompt.contains("角色表"));
+                assert!(!prompt.contains("【定期更新的表】"));
+                assert!(!prompt.contains("【这一段剧情"));
+            }
+        }
+
+        // 第 3 轮 (seq=6)：距 0 已过 6 >= 5，纪要表与角色表在「同一次」请求里一起填！
+        store.append_user(&chat.id, "玩家3").unwrap();
+        let msg3 = store.commit_assistant(&chat.id, "正文3", None).unwrap();
+        super::run_due_fill_with_config(&store, &chat, &msg3, &settings, &config)
+            .await
+            .unwrap()
+            .expect("第3轮应触发一次合并填表");
+        {
+            let reqs = requests.lock().unwrap();
+            assert_eq!(reqs.len(), 3, "只应发 1 次请求（总共第 3 次），不能另发总结请求");
+            let prompt3 = &reqs[2];
+            assert!(prompt3.contains("角色表"));
+            assert!(prompt3.contains("纪要表"));
+            assert!(prompt3.contains("【定期更新的表】纪要表"));
+            assert!(prompt3.contains("【这一段剧情（定期更新的表依据它写）】"));
+            assert!(prompt3.contains("玩家1"));
+        }
+        let mem3 = crate::features::load_memory(&store, &chat.id).unwrap();
+        let all3 = store.all_messages(&chat.id).unwrap();
+        assert_eq!(mem3.tables.last().unwrap().filled, vec!["角色表", "纪要表"]);
+        assert_eq!(super::last_filled_floor(&mem3, &all3, &recap), msg3.seq);
+        assert_eq!(mem3.latest_tables()["chronicle"].len(), 1);
+        assert_eq!(mem3.latest_tables()["chronicle"][0]["内容"], "纪要第3轮");
+        assert_eq!(mem3.summaries.len(), 1);
+        assert_eq!(mem3.summaries[0].text, "手动长期摘要不能丢");
+
+        // 第 4 轮 (seq=8)：默认频率 5 下，距 seq=6 仅 2 层 → 纪要表不到期，只填角色表，且既有纪要不丢失！
+        store.append_user(&chat.id, "玩家4").unwrap();
+        let msg4 = store.commit_assistant(&chat.id, "正文4", None).unwrap();
+        super::run_due_fill_with_config(&store, &chat, &msg4, &settings, &config)
+            .await
+            .unwrap();
+        {
+            let reqs = requests.lock().unwrap();
+            assert_eq!(reqs.len(), 4);
+            assert!(!reqs[3].contains("【定期更新的表】"));
+        }
+        let mem4 = crate::features::load_memory(&store, &chat.id).unwrap();
+        let all4 = store.all_messages(&chat.id).unwrap();
+        assert_eq!(mem4.tables.last().unwrap().filled, vec!["角色表"]);
+        assert_eq!(super::last_filled_floor(&mem4, &all4, &recap), msg3.seq, "未触发的纪要表 last_filled 保持在 msg3");
+        assert_eq!(mem4.latest_tables()["chronicle"][0]["内容"], "纪要第3轮", "后续非周期填表不能丢掉已有纪要");
+
+        // 覆盖测试：给该卡把「纪要表」覆写成每 2 层更新（frequencies["纪要表"]=2）；
+        // 在第 5 轮 (seq=10) 前先重设 msg4 为第 4 轮刚填完后的状态，到第 5 轮 seq=10 时距 msg3(seq=6) 过 4 >= 2；
+        // 更精准地：在 seq=8 如果有覆盖 2，since = 8 - 6 = 2 >= 2 就会立即到期！
+        // 先测失败不推进状态：把覆盖改为 2 并模拟一次 500 错误，验证 last_filled 仍停在 msg3。
+        settings.frequencies.insert("纪要表".into(), 2);
+        fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+        store.append_user(&chat.id, "玩家5").unwrap();
+        let msg5 = store.commit_assistant(&chat.id, "正文5", None).unwrap();
+        let err = super::run_due_fill_with_config(&store, &chat, &msg5, &settings, &config)
+            .await
+            .unwrap_err();
+        assert!(!err.is_empty());
+        let mem5_err = crate::features::load_memory(&store, &chat.id).unwrap();
+        let all5 = store.all_messages(&chat.id).unwrap();
+        assert_eq!(super::last_filled_floor(&mem5_err, &all5, &recap), msg3.seq, "失败不得推进 last_filled");
+        assert_eq!(mem5_err.latest_tables()["chronicle"].len(), 1);
+
+        // 重试成功：覆盖 2 生效，同一请求写出第 2 条纪要；旧纪要与长期摘要都还在。
+        super::run_due_fill_with_config(&store, &chat, &msg5, &settings, &config)
+            .await
+            .unwrap();
+        let mem5_ok = crate::features::load_memory(&store, &chat.id).unwrap();
+        assert_eq!(mem5_ok.tables.last().unwrap().filled, vec!["角色表", "纪要表"]);
+        assert_eq!(super::last_filled_floor(&mem5_ok, &all5, &recap), msg5.seq);
+        assert_eq!(mem5_ok.latest_tables()["chronicle"].len(), 2);
+        assert_eq!(mem5_ok.summaries.len(), 1);
+
+        // 无任何表到期时（fill_every=10）：0 次 HTTP 请求。
+        let before_count = requests.lock().unwrap().len();
+        store.set_setting("fill_every", Some("10")).unwrap();
+        store.append_user(&chat.id, "玩家6").unwrap();
+        let msg6 = store.commit_assistant(&chat.id, "正文6", None).unwrap();
+        let skipped = super::run_due_fill_with_config(&store, &chat, &msg6, &settings, &config)
+            .await
+            .unwrap();
+        assert!(skipped.is_none());
+        assert_eq!(requests.lock().unwrap().len(), before_count);
     }
 
     /// 联网插件禁用时：工具表里不出现 web_search / fetch_url。

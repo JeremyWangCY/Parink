@@ -162,7 +162,21 @@ impl ChatMemory {
     }
 
     /// 落表快照并记录本轮覆盖到的表名清单（对齐 Kotlin `Tables.filled`）。
-    pub fn put_tables_with_filled(&mut self, at: i64, data: TableData, filled: Vec<String>) {
+    /// 若同一楼层已有非空 `filled` 且本次 `filled` 也非空，则合并两批已填表名以免覆盖同楼先落盘的清单。
+    pub fn put_tables_with_filled(&mut self, at: i64, data: TableData, mut filled: Vec<String>) {
+        if !filled.is_empty() {
+            if let Some(existing) = self.tables.iter().find(|snapshot| snapshot.at == at) {
+                if !existing.filled.is_empty() {
+                    let mut merged = existing.filled.clone();
+                    for name in filled {
+                        if !merged.iter().any(|item| item == &name) {
+                            merged.push(name);
+                        }
+                    }
+                    filled = merged;
+                }
+            }
+        }
         self.tables.retain(|snapshot| snapshot.at < at);
         self.tables.push(TableSnapshot { at, data, filled });
         trim(&mut self.tables, 200, |value| value.at);
@@ -585,5 +599,41 @@ mod tests {
         assert_eq!(base["actors"][0]["内容"], "填错角色");
         assert_eq!(base["items"][0]["内容"], "新物品");
         assert!(super::sheet_refill_plan(&[100, 200], 100, &memory).is_err());
+    }
+
+    #[test]
+    fn put_tables_with_filled_merges_same_floor_filled_and_preserves_summaries() {
+        let mut memory = ChatMemory::default();
+        memory.put_summary(1, 4, "长期记忆摘要".into());
+        memory.put_tables_with_filled(
+            200,
+            tables(&[("actors", "行内改的角色")]),
+            vec!["角色表".into()],
+        );
+        memory.put_tables_with_filled(
+            200,
+            tables(&[("actors", "行内改的角色"), ("chronicle", "本轮纪要")]),
+            vec!["纪要表".into()],
+        );
+        assert_eq!(memory.tables.len(), 1);
+        assert_eq!(memory.tables[0].filled, vec!["角色表", "纪要表"]);
+        assert_eq!(memory.summaries.len(), 1);
+        assert_eq!(memory.summaries[0].text, "长期记忆摘要");
+    }
+
+    #[test]
+    fn legacy_table_snapshot_without_filled_deserializes_cleanly() {
+        let legacy = r#"{
+            "summaries":[{"from":1,"to":5,"text":"旧纪要"}],
+            "tables":[{"at":50,"data":{"chronicle":[{"row_id":"1","内容":"旧事"}]}}],
+            "options":null,
+            "script":[]
+        }"#;
+        let memory = ChatMemory::from_json_str(legacy).unwrap();
+        assert_eq!(memory.summaries.len(), 1);
+        assert_eq!(memory.summaries[0].code, "S0001");
+        assert_eq!(memory.tables.len(), 1);
+        assert!(memory.tables[0].filled.is_empty());
+        assert_eq!(memory.tables[0].data["chronicle"][0]["内容"], "旧事");
     }
 }
