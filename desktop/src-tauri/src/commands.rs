@@ -2886,4 +2886,490 @@ mod tests {
         assert!(!offered.contains(&"recall_history"));
         assert!(budget.local_blocked(ToolFlags::local()));
     }
+
+    #[cfg(target_os = "linux")]
+    mod isolated_keyring_ab {
+        use super::super::{
+            media_key_present, profile_key_present, read_secret, save_image_service_key,
+            save_profile, save_tts_service_key, SaveProfileRequest,
+        };
+        use super::test_state;
+        use gorp_core::model::ModelProfile;
+        use std::collections::HashMap;
+        use std::fs;
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::{Path, PathBuf};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        use tauri::Manager;
+
+        const TEST_FILTER_NAME: &str =
+            "commands::tests::isolated_keyring_ab::model_settings_persist_across_isolated_dbus_sessions";
+
+        const SESSION_SCRIPT: &str = r#"
+set -euo pipefail
+eval "$(gnome-keyring-daemon --daemonize --login --components=secrets)"
+gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1 || true
+gkd_pid="$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.secrets | awk '{print $2}')"
+dbus_run_pid="$(ps -o ppid= -p $$ | tr -d ' ')"
+dbus_daemon_pid="$(pgrep -P "$dbus_run_pid" dbus-daemon | head -n1)"
+locked="$(busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked | awk '{print $2}')"
+cleanup() {
+  if [ -n "${gkd_pid:-}" ] && kill -0 "$gkd_pid" 2>/dev/null; then
+    kill -TERM "$gkd_pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+      kill -0 "$gkd_pid" 2>/dev/null || break
+      sleep 0.05
+    done
+  fi
+}
+trap cleanup EXIT
+if [ "$locked" != "false" ]; then
+  echo "expected unlocked default collection, got Locked=$locked" >&2
+  exit 1
+fi
+{
+  echo "bus=$DBUS_SESSION_BUS_ADDRESS"
+  echo "dbus_run_pid=$dbus_run_pid"
+  echo "dbus_daemon_pid=$dbus_daemon_pid"
+  echo "gkd_pid=$gkd_pid"
+  echo "shell_pid=$$"
+  echo "locked=$locked"
+} > "$GORP_ISOL_META_FILE"
+"$GORP_ISOL_TEST_BIN" "$GORP_ISOL_TEST_FILTER" --exact --ignored --nocapture
+"#;
+
+        struct SessionMeta {
+            bus: String,
+            dbus_run_pid: u32,
+            dbus_daemon_pid: u32,
+            gkd_pid: u32,
+            shell_pid: u32,
+            locked: String,
+        }
+
+        fn isolated_dirs(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+            (
+                root.join("home"),
+                root.join("config"),
+                root.join("data"),
+                root.join("cache"),
+                root.join("runtime"),
+                root.join("store"),
+                root.join("meta"),
+            )
+        }
+
+        fn validate_isolated_root(root: &Path) {
+            let text = root.to_str().expect("isolated root path must be valid UTF-8");
+            assert!(
+                text.starts_with("/tmp/"),
+                "isolated root must reside under /tmp/: {text}"
+            );
+            for forbidden in [
+                "/tmp/agy-gorp-15-persist-isol",
+                "/tmp/agy-gorp-rust-isolated",
+                "/tmp/gorp-wt13-verify-target",
+            ] {
+                assert!(
+                    !text.starts_with(forbidden),
+                    "isolated root must not reuse forbidden path {forbidden}"
+                );
+            }
+        }
+
+        fn prepare_isolated_root() -> (PathBuf, bool) {
+            if let Ok(explicit) = std::env::var("GORP_ISOL_ROOT") {
+                let path = PathBuf::from(explicit);
+                validate_isolated_root(&path);
+                let _ = fs::remove_dir_all(&path);
+                create_isolated_subdirs(&path);
+                (path, true)
+            } else {
+                let path = PathBuf::from(format!(
+                    "/tmp/agy-gorp-15-prodtcmd-isol-{}",
+                    std::process::id()
+                ));
+                validate_isolated_root(&path);
+                let _ = fs::remove_dir_all(&path);
+                create_isolated_subdirs(&path);
+                (path, std::env::var_os("GORP_ISOL_KEEP").is_some())
+            }
+        }
+
+        fn create_isolated_subdirs(root: &Path) {
+            let (home, config, data, cache, runtime, store, meta) = isolated_dirs(root);
+            for dir in [&home, &config, &data, &cache, &runtime, &store, &meta] {
+                fs::create_dir_all(dir).expect("create isolated subdir");
+            }
+            fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+                .expect("chmod 700 isolated XDG_RUNTIME_DIR");
+        }
+
+        fn run_isolated_dbus_session(
+            phase: &str,
+            root: &Path,
+            run_id: &str,
+            secret_seed: &str,
+            unlock_pw: &str,
+            test_bin: &Path,
+        ) -> SessionMeta {
+            let (home, config, data, cache, runtime, _store, meta) = isolated_dirs(root);
+            let meta_file = meta.join(format!("{phase}.meta"));
+            let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+
+            let mut child = Command::new("dbus-run-session")
+                .args(["--", "bash", "-c", SESSION_SCRIPT])
+                .env_clear()
+                .env("PATH", path_env)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", &config)
+                .env("XDG_DATA_HOME", &data)
+                .env("XDG_CACHE_HOME", &cache)
+                .env("XDG_RUNTIME_DIR", &runtime)
+                .env("GORP_ISOL_PHASE", phase)
+                .env("GORP_ISOL_ROOT", root)
+                .env("GORP_ISOL_RUN_ID", run_id)
+                .env("GORP_ISOL_SECRET_SEED", secret_seed)
+                .env("GORP_ISOL_TEST_BIN", test_bin)
+                .env("GORP_ISOL_TEST_FILTER", TEST_FILTER_NAME)
+                .env("GORP_ISOL_META_FILE", &meta_file)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("spawn isolated dbus-run-session");
+
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(unlock_pw.as_bytes())
+                    .expect("write ephemeral unlock token to stdin");
+            }
+
+            let status = child.wait().expect("wait on dbus-run-session");
+            assert!(
+                status.success(),
+                "{phase} dbus-run-session failed with status {status}"
+            );
+            parse_session_meta(&meta_file)
+        }
+
+        fn parse_session_meta(path: &Path) -> SessionMeta {
+            let raw = fs::read_to_string(path).expect("read session meta file");
+            let mut map = HashMap::new();
+            for line in raw.lines() {
+                if let Some((key, value)) = line.split_once('=') {
+                    map.insert(key.trim().to_owned(), value.trim().to_owned());
+                }
+            }
+            let parse_pid = |key: &str| -> u32 {
+                map.get(key)
+                    .unwrap_or_else(|| panic!("missing {key} in session meta"))
+                    .parse::<u32>()
+                    .unwrap_or_else(|err| panic!("invalid {key} pid: {err}"))
+            };
+            SessionMeta {
+                bus: map.get("bus").cloned().expect("missing bus in session meta"),
+                dbus_run_pid: parse_pid("dbus_run_pid"),
+                dbus_daemon_pid: parse_pid("dbus_daemon_pid"),
+                gkd_pid: parse_pid("gkd_pid"),
+                shell_pid: parse_pid("shell_pid"),
+                locked: map
+                    .get("locked")
+                    .cloned()
+                    .expect("missing locked in session meta"),
+            }
+        }
+
+        fn pid_alive(pid: u32) -> bool {
+            let proc_path = format!("/proc/{pid}");
+            if !Path::new(&proc_path).exists() {
+                return false;
+            }
+            if let Ok(stat) = fs::read_to_string(format!("{proc_path}/stat")) {
+                if let Some((_, rest)) = stat.rsplit_once(") ") {
+                    if rest.starts_with('Z') {
+                        return false;
+                    }
+                }
+            }
+            Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        }
+
+        fn assert_session_processes_exited(label: &str, meta: &SessionMeta) {
+            let pids = [
+                ("dbus_run_pid", meta.dbus_run_pid),
+                ("dbus_daemon_pid", meta.dbus_daemon_pid),
+                ("gkd_pid", meta.gkd_pid),
+                ("shell_pid", meta.shell_pid),
+            ];
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let alive: Vec<&str> = pids
+                    .iter()
+                    .filter(|(_, pid)| pid_alive(*pid))
+                    .map(|(name, _)| *name)
+                    .collect();
+                if alive.is_empty() {
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    panic!("{label} processes still alive after exit: {alive:?}");
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        fn assert_isolated_child_env() -> (PathBuf, String, String) {
+            assert!(
+                std::env::var_os("DISPLAY").is_none(),
+                "DISPLAY must be unset in isolated session"
+            );
+            assert!(
+                std::env::var_os("WAYLAND_DISPLAY").is_none(),
+                "WAYLAND_DISPLAY must be unset in isolated session"
+            );
+            let home = std::env::var("HOME").expect("HOME must be set");
+            let xdg_data = std::env::var("XDG_DATA_HOME").expect("XDG_DATA_HOME must be set");
+            assert!(home.starts_with("/tmp/"), "HOME must be isolated under /tmp/");
+            assert!(
+                xdg_data.starts_with("/tmp/"),
+                "XDG_DATA_HOME must be isolated under /tmp/"
+            );
+            let root = PathBuf::from(std::env::var("GORP_ISOL_ROOT").expect("GORP_ISOL_ROOT"));
+            let run_id = std::env::var("GORP_ISOL_RUN_ID").expect("GORP_ISOL_RUN_ID");
+            let seed = std::env::var("GORP_ISOL_SECRET_SEED").expect("GORP_ISOL_SECRET_SEED");
+            (root, run_id, seed)
+        }
+
+        fn entry_ids(run_id: &str) -> (String, String, String, String) {
+            (
+                format!("prodtcmd-text-prof-{run_id}"),
+                format!("prodtcmd-text-svc-{run_id}"),
+                format!("prodtcmd-img-svc-{run_id}"),
+                format!("prodtcmd-tts-svc-{run_id}"),
+            )
+        }
+
+        fn placeholder_keys(seed: &str) -> (String, String, String) {
+            (
+                format!("placeholder-text-{seed}"),
+                format!("placeholder-img-{seed}"),
+                format!("placeholder-tts-{seed}"),
+            )
+        }
+
+        fn run_session_a() {
+            let (root, run_id, seed) = assert_isolated_child_env();
+            let (text_prof_id, text_svc_id, img_svc_id, tts_svc_id) = entry_ids(&run_id);
+            let (text_key, img_key, tts_key) = placeholder_keys(&seed);
+
+            let store_dir = root.join("store");
+            let store = gorp_core::Store::open(&store_dir).expect("open session_a store");
+            let img_services = serde_json::json!([{
+                "id": img_svc_id,
+                "name": "Isolated Image Service",
+                "api": "openai",
+                "endpoint": "https://example.invalid/v1",
+                "model": "gpt-image-1"
+            }]);
+            let tts_services = serde_json::json!([{
+                "id": tts_svc_id,
+                "name": "Isolated TTS Service",
+                "vendor": "openai",
+                "endpoint": "https://example.invalid/v1",
+                "model": "gpt-4o-mini-tts",
+                "voice": "alloy"
+            }]);
+            store
+                .set_setting("image_services", Some(&img_services.to_string()))
+                .expect("save image_services setting");
+            store
+                .set_setting("image_service_id", Some(&img_svc_id))
+                .expect("save image_service_id setting");
+            store
+                .set_setting("tts_services", Some(&tts_services.to_string()))
+                .expect("save tts_services setting");
+            store
+                .set_setting("tts_service_id", Some(&tts_svc_id))
+                .expect("save tts_service_id setting");
+
+            let app = tauri::test::mock_app();
+            app.manage(test_state(store));
+
+            let saved_profile = save_profile(
+                SaveProfileRequest {
+                    profile: ModelProfile {
+                        id: text_prof_id.clone(),
+                        name: "Isolated Text Profile".into(),
+                        kind: "openai".into(),
+                        endpoint: "https://example.invalid/v1".into(),
+                        model: "gpt-4o-mini".into(),
+                        temperature: 0.7,
+                        max_tokens: 1024,
+                        updated_at: 0,
+                        service_id: text_svc_id.clone(),
+                        service_name: "Isolated Text Service".into(),
+                        size: "1024x1024".into(),
+                        style: String::new(),
+                        voice: String::new(),
+                    },
+                    api_key: Some(text_key),
+                },
+                app.state::<super::super::AppState>(),
+            )
+            .expect("save_profile failed");
+            assert_eq!(saved_profile.id, text_prof_id);
+
+            save_image_service_key(img_svc_id.clone(), img_key)
+                .expect("save_image_service_key failed");
+            save_tts_service_key(tts_svc_id.clone(), tts_key)
+                .expect("save_tts_service_key failed");
+
+            println!(
+                "[session_a] text_saved=true image_saved=true tts_saved=true text_profile_id={text_prof_id} text_service_id={text_svc_id} img_service_id={img_svc_id} tts_service_id={tts_svc_id}"
+            );
+        }
+
+        fn run_session_b() {
+            let (root, run_id, seed) = assert_isolated_child_env();
+            let (text_prof_id, _text_svc_id, img_svc_id, tts_svc_id) = entry_ids(&run_id);
+            let (expected_text_key, expected_img_key, expected_tts_key) = placeholder_keys(&seed);
+
+            let store_dir = root.join("store");
+            let store = gorp_core::Store::open(&store_dir).expect("reopen session_b store");
+            let app = tauri::test::mock_app();
+            app.manage(test_state(store));
+            let state = app.state::<super::super::AppState>();
+
+            let text_key_present =
+                profile_key_present(text_prof_id.clone(), state.clone())
+                    .expect("profile_key_present failed");
+            let missing_profile_present =
+                profile_key_present(format!("prodtcmd-missing-prof-{run_id}"), state.clone())
+                    .expect("missing profile_key_present failed");
+            let image_key_present = media_key_present("image".into(), img_svc_id.clone())
+                .expect("media_key_present image failed");
+            let tts_key_present = media_key_present("tts".into(), tts_svc_id.clone())
+                .expect("media_key_present tts failed");
+            let missing_media_present =
+                media_key_present("image".into(), format!("prodtcmd-missing-img-{run_id}"))
+                    .expect("missing media_key_present failed");
+
+            let text_key_match =
+                read_secret(&text_prof_id).expect("read_secret failed") == expected_text_key;
+            let image_key_match = crate::media::image_config(&state.store)
+                .expect("image_config failed")
+                .api_key
+                == expected_img_key;
+            let tts_key_match = crate::media::tts_config(&state.store)
+                .expect("tts_config failed")
+                .api_key
+                == expected_tts_key;
+
+            println!(
+                "[session_b] text_key_present={text_key_present} text_key_match={text_key_match} image_key_present={image_key_present} image_key_match={image_key_match} tts_key_present={tts_key_present} tts_key_match={tts_key_match} missing_profile_present={missing_profile_present} missing_media_present={missing_media_present}"
+            );
+
+            assert!(text_key_present, "profile_key_present returned false");
+            assert!(!missing_profile_present, "missing profile unexpectedly present");
+            assert!(image_key_present, "media_key_present(image) returned false");
+            assert!(tts_key_present, "media_key_present(tts) returned false");
+            assert!(!missing_media_present, "missing media service unexpectedly present");
+            assert!(text_key_match, "text secret mismatch (redacted)");
+            assert!(image_key_match, "image secret mismatch (redacted)");
+            assert!(tts_key_match, "tts secret mismatch (redacted)");
+        }
+
+        /// Issue #15 跨 D-Bus 会话凭据持久化回归（opt-in，隔离 HOME/XDG + 磁盘 login.keyring）。
+        #[test]
+        #[ignore = "requires isolated dbus-run-session + gnome-keyring-daemon; run explicitly with --ignored"]
+        fn model_settings_persist_across_isolated_dbus_sessions() {
+            match std::env::var("GORP_ISOL_PHASE").as_deref() {
+                Ok("session_a") => {
+                    run_session_a();
+                    return;
+                }
+                Ok("session_b") => {
+                    run_session_b();
+                    return;
+                }
+                Ok(other) => panic!("unknown GORP_ISOL_PHASE: {other}"),
+                Err(_) => {}
+            }
+
+            let (root, keep_root) = prepare_isolated_root();
+            let run_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
+            let secret_seed = uuid::Uuid::new_v4().simple().to_string();
+            let unlock_pw = format!("isol-pass-{}", uuid::Uuid::new_v4().simple());
+            let test_bin = std::env::current_exe().expect("resolve current test executable");
+
+            let meta_a = run_isolated_dbus_session(
+                "session_a",
+                &root,
+                &run_id,
+                &secret_seed,
+                &unlock_pw,
+                &test_bin,
+            );
+            assert_eq!(meta_a.locked, "false");
+            assert_session_processes_exited("session_a", &meta_a);
+
+            let keyring_file = root.join("data").join("keyrings").join("login.keyring");
+            let keyring_meta = fs::metadata(&keyring_file).unwrap_or_else(|err| {
+                panic!(
+                    "expected disk-backed login.keyring at {}: {err}",
+                    keyring_file.display()
+                )
+            });
+            assert!(
+                keyring_meta.len() > 0,
+                "login.keyring should be non-empty on disk"
+            );
+
+            let meta_b = run_isolated_dbus_session(
+                "session_b",
+                &root,
+                &run_id,
+                &secret_seed,
+                &unlock_pw,
+                &test_bin,
+            );
+            assert_eq!(meta_b.locked, "false");
+            assert_session_processes_exited("session_b", &meta_b);
+
+            assert_ne!(meta_a.bus, meta_b.bus, "D-Bus address must differ across sessions");
+            assert_ne!(
+                meta_a.dbus_run_pid, meta_b.dbus_run_pid,
+                "dbus-run-session PID must differ across sessions"
+            );
+            assert_ne!(
+                meta_a.dbus_daemon_pid, meta_b.dbus_daemon_pid,
+                "dbus-daemon PID must differ across sessions"
+            );
+            assert_ne!(
+                meta_a.gkd_pid, meta_b.gkd_pid,
+                "gnome-keyring-daemon PID must differ across sessions"
+            );
+
+            println!(
+                "[orchestrator] isolated_root={} login_keyring={} login_keyring_bytes={} session_a_dbus_daemon_pid={} session_a_gkd_pid={} session_a_exited=true session_b_dbus_daemon_pid={} session_b_gkd_pid={} session_b_exited=true distinct_sessions=true",
+                root.display(),
+                keyring_file.display(),
+                keyring_meta.len(),
+                meta_a.dbus_daemon_pid,
+                meta_a.gkd_pid,
+                meta_b.dbus_daemon_pid,
+                meta_b.gkd_pid,
+            );
+
+            if !keep_root {
+                let _ = fs::remove_dir_all(&root);
+            }
+        }
+    }
 }
