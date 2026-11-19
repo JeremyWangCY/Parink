@@ -432,32 +432,33 @@ fn parse_json_array(reply: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-fn guidance_from_value(value: &Value) -> Guidance {
+fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidance {
     Guidance {
         plan: value
             .get("plan")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+            .map(str::trim)
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.plan.clone()),
         write: value
             .get("write")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+            .map(str::trim)
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.write.clone()),
         update: value
             .get("update")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+            .map(str::trim)
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.update.clone()),
         summary: value
             .get("summary")
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| existing.summary.clone()),
     }
 }
 
@@ -512,7 +513,7 @@ pub fn fixed_accept_items() -> Vec<AcceptItem> {
         AcceptItem {
             id: "f_stage_complete".into(),
             title: "阶段要求齐全".into(),
-            check: "构思、正文、填表、总结四段阶段要求都非空".into(),
+            check: "构思、正文、填表三段阶段要求都非空".into(),
             required: true,
         },
         AcceptItem {
@@ -557,7 +558,6 @@ pub fn evaluate_fixed(profile: &CardProfile) -> Vec<ReviewItem> {
         ("构思", g.plan.as_str()),
         ("正文", g.write.as_str()),
         ("填表", g.update.as_str()),
-        ("总结", g.summary.as_str()),
     ]
     .iter()
     .filter(|(_, value)| value.trim().is_empty())
@@ -984,7 +984,7 @@ async fn step_sheets_guide(
         draft.sheets = Some(sheets);
     }
     if let Some(guidance) = value.get("guidance") {
-        draft.guidance = guidance_from_value(guidance);
+        draft.guidance = guidance_from_value(guidance, &draft.guidance);
     }
     *profile = draft;
     Ok(reply)
@@ -1201,7 +1201,7 @@ async fn step_review_fix(
         if let Ok(reply) = call_model(state, profile_id, BENCH, &fix_prompt, 2000).await {
             let patch = parse_json_reply(&reply);
             if let Some(guidance) = patch.get("guidance") {
-                draft.guidance = guidance_from_value(guidance);
+                draft.guidance = guidance_from_value(guidance, &draft.guidance);
             }
             if let Some(openings) = patch.get("openings").and_then(Value::as_object) {
                 for (key, item) in openings {
@@ -1384,7 +1384,6 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 ("构思", profile.guidance.plan.as_str()),
                 ("正文", profile.guidance.write.as_str()),
                 ("填表", profile.guidance.update.as_str()),
-                ("总结", profile.guidance.summary.as_str()),
             ]
             .iter()
             .filter(|(_, value)| value.trim().is_empty())
@@ -1786,6 +1785,25 @@ mod tests {
     }
 
     #[test]
+    fn save_profile_preserves_existing_summary_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let mut profile = CardProfile::default();
+        filled_guidance(&mut profile);
+        profile.guidance.summary = "保留会忘的前情".into();
+        save_profile(&store, "card-summary", &profile).unwrap();
+
+        let loaded = load_profile(&store, "card-summary").unwrap();
+        assert_eq!(loaded.guidance.summary, "保留会忘的前情");
+        assert!(validate_step(STEP_SHEETS_GUIDE, &loaded).is_ok());
+        let stage = evaluate_fixed(&loaded)
+            .into_iter()
+            .find(|item| item.id == "f_stage_complete")
+            .unwrap();
+        assert!(stage.pass);
+    }
+
+    #[test]
     fn vague_and_out_of_scope_items_rejected_with_reason() {
         let verdict = classify_accept_items(&[
             "写得更好一点".to_owned(),
@@ -1864,6 +1882,7 @@ mod tests {
             .find(|item| item.id == "f_stage_complete")
             .unwrap();
         assert!(!stage.pass);
+        assert_eq!(stage.note, "缺：构思、正文、填表");
         let content = review
             .iter()
             .find(|item| item.id == "f_content_tag")
@@ -1878,7 +1897,6 @@ mod tests {
         profile.guidance.plan = "关注主线伏笔".into();
         profile.guidance.write = "正文包在 <content>…</content> 里，视角第三人称".into();
         profile.guidance.update = "记录好感度变化".into();
-        profile.guidance.summary = "保留会忘的前情".into();
         let review = evaluate_fixed(&profile);
         let stage = review
             .iter()
@@ -1898,7 +1916,34 @@ mod tests {
         profile.guidance.plan = "关注主线伏笔".into();
         profile.guidance.write = "正文包在 <content>…</content> 里".into();
         profile.guidance.update = "记录好感度变化".into();
-        profile.guidance.summary = "保留会忘的前情".into();
+    }
+
+    #[test]
+    fn guidance_from_value_preserves_existing_summary_when_omitted_or_empty() {
+        let existing = Guidance {
+            plan: "旧构思".into(),
+            write: "旧正文".into(),
+            update: "旧填表".into(),
+            summary: "保留会忘的前情".into(),
+        };
+        let omitted = guidance_from_value(
+            &json!({ "plan": "新构思", "write": "新正文", "update": "新填表" }),
+            &existing,
+        );
+        assert_eq!(omitted.summary, "保留会忘的前情");
+        assert_eq!(omitted.plan, "新构思");
+
+        let emptied = guidance_from_value(
+            &json!({ "plan": "新构思", "write": "新正文", "update": "新填表", "summary": "   " }),
+            &existing,
+        );
+        assert_eq!(emptied.summary, "保留会忘的前情");
+
+        let fresh = guidance_from_value(
+            &json!({ "plan": "新构思", "write": "新正文", "update": "新填表" }),
+            &Guidance::default(),
+        );
+        assert_eq!(fresh.summary, "");
     }
 
     #[test]
@@ -1915,7 +1960,8 @@ mod tests {
     #[test]
     fn sheets_guide_validator_catches_missing_stage_and_bad_ddl() {
         let mut profile = CardProfile::default();
-        assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_err());
+        let err = validate_step(STEP_SHEETS_GUIDE, &profile).unwrap_err();
+        assert_eq!(err, "阶段要求缺：构思、正文、填表");
         filled_guidance(&mut profile);
         assert!(validate_step(STEP_SHEETS_GUIDE, &profile).is_ok());
         // 建表语句解析不了就当失败，进入重试/降级。
@@ -2016,7 +2062,7 @@ mod tests {
             STEP_SHEETS_GUIDE,
             "记录表+阶段",
             "degraded",
-            Some("阶段要求缺：总结".into()),
+            Some("阶段要求缺：填表".into()),
             2,
         );
         let done: Vec<String> = profile

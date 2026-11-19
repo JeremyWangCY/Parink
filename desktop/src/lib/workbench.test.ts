@@ -161,7 +161,7 @@ describe('pendingSteps（断点续跑）', () => {
     const statuses: StepStatus[] = [
       { id: 'inventory', label: '盘点', state: 'success', reason: null, attempts: 0 },
       { id: 'read_analyze', label: '读卡分析', state: 'success', reason: null, attempts: 2 },
-      { id: 'sheets_guide', label: '记录表+阶段', state: 'degraded', reason: '阶段要求缺：总结', attempts: 2 },
+      { id: 'sheets_guide', label: '记录表+阶段', state: 'degraded', reason: '阶段要求缺：填表', attempts: 2 },
     ];
     const pending = pendingSteps(statuses);
     expect(pending).toEqual(['sheets_guide', 'book', 'regex_opening', 'review_fix']);
