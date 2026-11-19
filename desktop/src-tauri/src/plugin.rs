@@ -250,6 +250,18 @@ pub fn builtin_plugin_enabled(store: &gorp_core::Store) -> bool {
     plugin_enabled(store, Z_ILLUSTRATION_PLUGIN_ID)
 }
 
+/// 插图阶段读取 `z-illustration` 分镜世界书 / 导演资料：仅当插件启用时返回，
+/// 与正文生成路径解耦（正文模型不再收到导演词）。
+pub fn illustration_stage_director(store: &gorp_core::Store) -> Option<String> {
+    if !builtin_plugin_enabled(store) {
+        return None;
+    }
+    director_prompt()
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
 /// 联网检索内置插件当前是否启用：文档不存在、被删或被禁用都返回 false。
 pub fn web_search_plugin_enabled(store: &gorp_core::Store) -> bool {
     plugin_enabled(store, WEB_SEARCH_PLUGIN_ID)
@@ -1108,7 +1120,26 @@ pub async fn plugin_requests(
     Ok(out)
 }
 
-/// 生成正文前：所有启用的外部插件，prompt 钩子返回的备注。
+/// 筛选正文生成前需要运行 `prompt` 钩子的插件：排除内置 `z-illustration`，
+/// 避免把分镜/出图指令耦合进正文写作提示词（其他 prompt 插件如 `web-search` 照常运行）。
+pub(crate) fn write_prompt_plugins(store: &gorp_core::Store) -> Vec<(String, String, Manifest)> {
+    enabled_plugins(store)
+        .into_iter()
+        .filter(|(_, _, enabled)| *enabled)
+        .filter_map(|(id, source, _)| {
+            let manifest = parse(&source).ok()?;
+            if !manifest.hooks.contains("prompt")
+                || id == Z_ILLUSTRATION_PLUGIN_ID
+                || manifest.id == Z_ILLUSTRATION_PLUGIN_ID
+            {
+                return None;
+            }
+            Some((id, source, manifest))
+        })
+        .collect()
+}
+
+/// 生成正文前：所有启用的外部插件（不含 `z-illustration`），prompt 钩子返回的备注。
 pub async fn prompt_notes(
     app: &AppHandle,
     state: &AppState,
@@ -1117,16 +1148,7 @@ pub async fn prompt_notes(
     profile_id: &str,
 ) -> Option<String> {
     let mut notes = Vec::new();
-    for (id, source, enabled) in enabled_plugins(&state.store) {
-        if !enabled {
-            continue;
-        }
-        let Ok(manifest) = parse(&source) else {
-            continue;
-        };
-        if !manifest.hooks.contains("prompt") {
-            continue;
-        }
+    for (id, source, manifest) in write_prompt_plugins(&state.store) {
         // chat 权限门控：未声明 chat 就不把最近楼层塞进载荷。
         let messages: Vec<Value> = if manifest.allows("chat") {
             history
@@ -1576,5 +1598,41 @@ gorp.on('prompt', () => 'ok')
         assert_eq!(loaded.region, saved.region);
         assert_eq!(loaded.timeout_secs, saved.timeout_secs);
         assert!(!loaded.enabled);
+    }
+
+    #[test]
+    fn write_prompt_plugins_excludes_z_illustration_while_keeping_other_prompt_plugins() {
+        let store = temp_store("writeprompt");
+        seed_builtin_plugin(&store).expect("播种失败");
+        assert!(builtin_plugin_enabled(&store));
+        // z-illustration 默认启用且带 prompt 钩子，但不得进入正文生成阶段。
+        let initial = write_prompt_plugins(&store);
+        assert!(!initial
+            .iter()
+            .any(|(id, _, manifest)| id == Z_ILLUSTRATION_PLUGIN_ID
+                || manifest.id == Z_ILLUSTRATION_PLUGIN_ID));
+
+        // 启用联网搜索（同样是 prompt 钩子），正文阶段仍能拿到它。
+        set_plugin_enabled(&store, WEB_SEARCH_PLUGIN_ID, true).expect("启用联网搜索失败");
+        let after_web = write_prompt_plugins(&store);
+        assert!(after_web
+            .iter()
+            .any(|(id, _, _)| id == WEB_SEARCH_PLUGIN_ID));
+        assert!(!after_web
+            .iter()
+            .any(|(id, _, manifest)| id == Z_ILLUSTRATION_PLUGIN_ID
+                || manifest.id == Z_ILLUSTRATION_PLUGIN_ID));
+    }
+
+    #[test]
+    fn illustration_stage_director_follows_plugin_enabled_state() {
+        let store = temp_store("imgdir");
+        seed_builtin_plugin(&store).expect("播种失败");
+        let director = illustration_stage_director(&store).expect("启用时应返回分镜世界书");
+        assert!(director.contains("每轮必出图"));
+        assert!(director.contains("image###"));
+
+        set_plugin_enabled(&store, Z_ILLUSTRATION_PLUGIN_ID, false).expect("禁用失败");
+        assert!(illustration_stage_director(&store).is_none());
     }
 }
