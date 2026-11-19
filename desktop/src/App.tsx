@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { X } from './components/icons';
@@ -64,16 +64,22 @@ function AppContent() {
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
     void api.settingSet('reading_line_height', String(next.lineHeight)).catch(() => undefined);
   }, []);
+  const applyReadingFromSettings = useCallback((settings: Record<string, string>) => {
+    const size = Number(settings.reading_font_size ?? 16);
+    const line = Number(settings.reading_line_height ?? 1.75);
+    setReading({ fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16, lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75 });
+  }, []);
   const loadReading = useCallback(async () => {
     try {
-      const settings = await api.settingsBundle();
-      const size = Number(settings.reading_font_size ?? 16);
-      const line = Number(settings.reading_line_height ?? 1.75);
-      setReading({ fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16, lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75 });
+      applyReadingFromSettings(await api.settingsBundle());
     } catch { /* 读取失败沿用默认阅读参数 */ }
-  }, []);
+  }, [applyReadingFromSettings]);
 
-  const refreshChats = useCallback(async (cardId: string) => setChats(await api.listChats(cardId)), []);
+  const refreshChats = useCallback(async (cardId: string) => {
+    const next = await api.listChats(cardId);
+    setChats(next);
+    return next;
+  }, []);
   const openChat = useCallback(async (next: ChatSummary) => {
     setChat(next); setGeneration(null); setRegeneratingId(null); setIllustrations([]);
     const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id), api.listIllustrations(next.id)]);
@@ -95,20 +101,19 @@ function AppContent() {
     return () => { active = false; };
   }, [chat?.id, messages.length]);
 
-  useEffect(() => { void loadReading(); }, [loadReading]);
   useEffect(() => {
-    let dispose = () => undefined as void;
-    void api.settingsBundle().then((settings) => { dispose = watchTheme((settings.theme as 'dark' | 'light' | 'system') ?? 'dark'); }).catch(() => undefined);
-    return () => dispose();
-  }, []);
-
-  useEffect(() => {
+    let active = true;
+    let disposeTheme = () => undefined as void;
     void Promise.all([api.listCards(), api.listProfiles(), api.settingsBundle()]).then(([nextCards, nextProfiles, settings]) => {
+      if (!active) return;
       setCards(nextCards); setProfiles(nextProfiles);
       const saved = settings.default_profile_id ?? '';
       setProfileId(nextProfiles.some((item) => item.id === saved) ? saved : nextProfiles[0]?.id ?? '');
+      applyReadingFromSettings(settings);
+      disposeTheme = watchTheme((settings.theme as 'dark' | 'light' | 'system') ?? 'dark');
     }).catch((error) => setNotice(String(error)));
-  }, []);
+    return () => { active = false; disposeTheme(); };
+  }, [applyReadingFromSettings]);
 
   const chooseProfile = useCallback((id: string) => {
     setProfileId(id);
@@ -131,16 +136,18 @@ function AppContent() {
     return () => { void unlisten.then((dispose) => dispose()); };
   }, [chat?.id]);
 
+  const keyStateRef = useRef({ chat, busy, immersed, fork: () => undefined as void });
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
+      const state = keyStateRef.current;
       if (event.ctrlKey && event.key === ',') { event.preventDefault(); setSettingsOpen(true); }
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b' && chat && !busy) { event.preventDefault(); void fork(); }
-      if (event.key === 'Escape' && immersed) { event.preventDefault(); setImmersed(false); return; }
-      if (event.key === 'Escape' && busy && chat) void api.stopGeneration(chat.id);
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b' && state.chat && !state.busy) { event.preventDefault(); state.fork(); }
+      if (event.key === 'Escape' && state.immersed) { event.preventDefault(); setImmersed(false); return; }
+      if (event.key === 'Escape' && state.busy && state.chat) void api.stopGeneration(state.chat.id);
     };
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
-  });
+  }, []);
 
   const importCard = async () => {
     try {
@@ -186,9 +193,10 @@ function AppContent() {
     catch (error) { setNotice(String(error)); }
     finally {
       setBusy(false); setRegeneratingId(null);
-      await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
+      const [, refreshedChats] = await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
       setGeneration((current) => current ? { ...current, text: '' } : null);
-      const refreshed = await api.recentChats(); const current = refreshed.find((item) => item.id === chat.id); if (current) setChat(current);
+      const current = refreshedChats.find((item) => item.id === chat.id);
+      if (current) setChat(current);
     }
   };
   useEffect(() => {
@@ -227,6 +235,7 @@ function AppContent() {
     try { const created = await api.forkChat(chat.id); await refreshChats(chat.cardId); await openChat(created); setNotice('分支已创建，完整历史已复制'); }
     catch (error) { setNotice(String(error)); }
   };
+  keyStateRef.current = { chat, busy, immersed, fork: () => void fork() };
   const editMessage = async (messageId: number, content: string) => {
     const updated = await api.updateMessageContent(messageId, content);
     setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
@@ -295,7 +304,7 @@ function AppContent() {
     if (!chat) return;
     try {
       setNotice('正在生成楼层插图…');
-      const record = await api.generateIllustration(chat.id, messageId);
+      const record = await api.generateIllustration(chat.id, messageId, undefined, profileId || undefined);
       setIllustrations((current) => [...current.map((item) => item.messageId === messageId ? { ...item, selected: false } : item), record]);
       setNotice('插图已生成，随正文保存在本地');
     } catch (error) {
@@ -358,7 +367,7 @@ function AppContent() {
         onEditMessage={editMessage} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
         onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)} />
-      <Inspector chat={chat} card={card} messages={messages} generation={generation} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
+      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} />
       </div>
     </div>
     <WindowGrips />

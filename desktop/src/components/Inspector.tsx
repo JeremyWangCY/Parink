@@ -16,6 +16,7 @@ interface Props {
   card: CharacterCard | null;
   messages: Message[];
   generation: GenerationEvent | null;
+  profileId?: string;
   onSaveVariables: (messageId: number, variables: string | null) => Promise<void>;
   onOpenCardStudio: () => void;
   onOpenWorldbooks: () => void;
@@ -23,7 +24,7 @@ interface Props {
 
 type Tab = 'state' | 'table' | 'memory' | 'prompt' | 'card' | 'run';
 
-export function Inspector({ chat, card, messages, generation, onSaveVariables, onOpenCardStudio, onOpenWorldbooks }: Props) {
+export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks }: Props) {
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
   const [variables, setVariables] = useState('');
@@ -49,25 +50,34 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
   useEffect(() => {
     if (!chat) { setTables([]); setSheetTemplate(''); setTableData({}); setMemory(null); setPreview(null); return; }
     if (tab !== 'table') return;
+    let alive = true;
     void Promise.all([api.listSheets(), api.getTableData(chat.id)]).then(async ([list, data]) => {
+      if (!alive) return;
       const active = list.find((item) => item.active);
       if (active) {
         setSheetTemplate(active.name);
-        setTables(await api.sheetDetail(active.name));
+        const detail = await api.sheetDetail(active.name);
+        if (alive) setTables(detail);
       } else {
         setSheetTemplate('');
         setTables([]);
       }
-      setTableData(data); setTableNotice('');
-    }).catch((reason) => setTableNotice(String(reason)));
-  }, [tab, chat?.id]);
+      if (alive) { setTableData(data); setTableNotice(''); }
+    }).catch((reason) => { if (alive) setTableNotice(String(reason)); });
+    return () => { alive = false; };
+  }, [tab, chat?.id, messages.length]);
   useEffect(() => {
     if (!chat || tab !== 'memory') return;
-    void api.getMemory(chat.id).then(setMemory).catch((reason) => setMemoryNotice(String(reason)));
+    let alive = true;
     const lastSeq = messages.at(-1)?.seq ?? 1;
     setSummaryTo(lastSeq);
-    setSummaryFrom(Math.max(1, (memory?.summaries.at(-1)?.to ?? 0) + 1));
-  }, [tab, chat?.id]);
+    void api.getMemory(chat.id).then((loaded) => {
+      if (!alive) return;
+      setMemory(loaded);
+      setSummaryFrom(Math.max(1, (loaded.summaries.at(-1)?.to ?? 0) + 1));
+    }).catch((reason) => { if (alive) setMemoryNotice(String(reason)); });
+    return () => { alive = false; };
+  }, [tab, chat?.id, messages.length]);
   useEffect(() => {
     if (!chat || tab !== 'prompt') return;
     void api.previewPrompt(chat.id).then(setPreview).catch((reason) => setPromptNotice(String(reason)));
@@ -81,10 +91,13 @@ export function Inspector({ chat, card, messages, generation, onSaveVariables, o
     if (!chat) return;
     setSettling(true); setNotice('模型正在按 MVU 规则结算…');
     try {
-      const profiles = await api.listProfiles();
-      const profile = profiles[0];
-      if (!profile) throw new Error('请先在设置中心添加模型配置');
-      const result = await api.settleVariables(chat.id, profile.id);
+      let chosenId = profileId?.trim() ?? '';
+      if (!chosenId) {
+        const profiles = await api.listProfiles();
+        chosenId = profiles[0]?.id ?? '';
+      }
+      if (!chosenId) throw new Error('请先在设置中心添加模型配置');
+      const result = await api.settleVariables(chat.id, chosenId);
       setVariables(JSON.stringify({ stat: result.stat }, null, 2));
       setNotice(result.changes ? `结算完成：${result.changes}` : '结算完成，变量无变化');
     } catch (reason) { setNotice(String(reason)); }

@@ -1154,7 +1154,7 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
     <div className="settings-form">
       <div className="about-hero"><h2>GoRP</h2><p className="about-version">版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
       <div className="diagnostic-card"><h4>更新检查</h4><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/GoRP/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
-      <div className="diagnostic-card"><h4>全量备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
+      <div className="diagnostic-card"><h4>备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复（全量/分项）</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
       <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
     <ExportPanel notify={notify} />
@@ -1162,6 +1162,7 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
 }
 
 function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void }) {
+  const confirm = useConfirm();
   const [items, setItems] = useState<DocumentSummary[]>([]);
   const [groups, setGroups] = useState<GalleryGroup[]>([]);
   const [prompt, setPrompt] = useState('');
@@ -1195,11 +1196,31 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
     } catch (reason) { notify(`打开插图失败：${String(reason)}`); }
   };
   const deleteIllustration = async (chatId: string, id: string) => {
+    const confirmed = await confirm({
+      title: '删除对话插图',
+      message: '删除这张插图？删除后无法从本地恢复。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await api.deleteIllustration(chatId, id);
       if (lightbox?.id === id) setLightbox(null);
       await reloadGroups();
     } catch (reason) { notify(`删除插图失败：${String(reason)}`); }
+  };
+  const deleteIndependent = async (item: DocumentSummary) => {
+    const confirmed = await confirm({
+      title: '删除生成图',
+      message: `删除「${item.name}」？删除后无法从本地恢复。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteImage(item.id);
+      await reloadIndependent();
+    } catch (reason) { notify(`删除图片失败：${String(reason)}`); }
   };
 
   const totalGrouped = groups.reduce((sum, group) => sum + group.illustrations.length, 0);
@@ -1213,7 +1234,7 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
       <div className="gallery-composer"><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面主体、场景、构图与光线。" /><button className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>{busy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{busy ? '生成中…' : '生成并入库'}</button></div>
     </div>
     <h3 style={{ margin: '18px 0 0' }}>独立生成图（{items.length}）</h3>
-    {items.length === 0 ? <p className="muted">暂无独立生成图</p> : <div className="gallery-grid">{items.map((item) => <GalleryCard key={item.id} item={item} onDelete={async () => { await api.deleteImage(item.id); await reloadIndependent(); }} />)}</div>}
+    {items.length === 0 ? <p className="muted">暂无独立生成图</p> : <div className="gallery-grid">{items.map((item) => <GalleryCard key={item.id} item={item} onDelete={() => deleteIndependent(item)} />)}</div>}
     <h3 style={{ margin: '18px 0 0' }}>对话插图（{totalGrouped}）</h3>
     {groups.length === 0 ? <div className="empty-state"><GalleryVerticalEnd size={36} /><h3>暂无对话插图</h3></div> : groups.map((group) => (
       <div key={group.chatId} className="diagnostic-card">
@@ -1240,7 +1261,11 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
 
 function GroupIllustrationThumb({ group, record, onPick, onDelete }: { group: GalleryGroup; record: Illustration; onPick: () => void; onDelete: () => void }) {
   const [source, setSource] = useState('');
-  useEffect(() => { void api.illustrationData(group.chatId, record.id).then(setSource).catch(() => setSource('')); }, [group.chatId, record.id]);
+  useEffect(() => {
+    let alive = true;
+    void api.illustrationData(group.chatId, record.id).then((data) => { if (alive) setSource(data); }).catch(() => { if (alive) setSource(''); });
+    return () => { alive = false; };
+  }, [group.chatId, record.id]);
   return <article>
     <div className="gallery-image" onClick={onPick} style={{ cursor: 'pointer' }}>{source ? <img src={source} alt={record.prompt} loading="lazy" /> : <div className="gallery-placeholder"><Sparkles size={24} /></div>}</div>
     <small>{record.model || '—'}{record.floor != null ? ` · 第 ${record.floor} 楼` : ''}</small>
@@ -1250,7 +1275,11 @@ function GroupIllustrationThumb({ group, record, onPick, onDelete }: { group: Ga
 
 function GalleryCard({ item, onDelete }: { item: DocumentSummary; onDelete: () => Promise<void> }) {
   const [source, setSource] = useState('');
-  useEffect(() => { void api.imageData(item.id).then(setSource).catch(() => setSource('')); }, [item.id]);
+  useEffect(() => {
+    let alive = true;
+    void api.imageData(item.id).then((data) => { if (alive) setSource(data); }).catch(() => { if (alive) setSource(''); });
+    return () => { alive = false; };
+  }, [item.id]);
   return <article><div className="gallery-image">{source ? <img src={source} alt={item.name} loading="lazy" /> : <div className="gallery-placeholder"><Sparkles size={24} /></div>}</div><strong>{item.name}</strong><small>{new Date(item.updatedAt).toLocaleString()}</small><div className="gallery-actions"><button onClick={() => void navigator.clipboard.writeText(item.name)}>复制提示</button><button onClick={() => void onDelete()}>删除</button></div></article>;
 }
 
