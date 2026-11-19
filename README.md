@@ -29,11 +29,18 @@ Android 上的角色扮演客户端：读 SillyTavern 角色卡，接任意 Open
 
 ```powershell
 cd desktop
-npm install
+npm ci
 npm run tauri dev
 ```
 
-桌面 CI 会跑前端测试、Rust 核心测试、Clippy 与 Windows NSIS 打包。
+本地只跑轻量前端检查（版本一致性 + `tsc` + `vitest`）：
+
+```bash
+bash desktop/scripts/quick-check.sh
+# 或在 desktop/ 内执行：npm run check
+```
+
+全量 Rust 测试、Clippy 与 Windows NSIS 安装包构建统一由 GitHub Actions（`.github/workflows/desktop.yml`）在 Windows Runner 上执行（Linux 本机无法生成 NSIS 安装包），详情见 `docs/ci.md`。
 
 ## 写代码前先认这几条
 
