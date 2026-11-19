@@ -210,35 +210,25 @@ pub fn for_image_stage(skills: &[Skill], family: &str) -> Vec<Skill> {
         .collect()
 }
 
-/// 组装插图阶段上下文包：已启用且匹配当前生图家族的插图 Skill，以及启用时读取到的
-/// `z-illustration` 分镜世界书 / 导演资料。该包专供插图阶段内部使用，不进正文提示词，
+/// 组装插图阶段上下文包：仅包含已启用且匹配当前生图家族的插图 Skill（如「挑镜头」与仅对
+/// NovelAI 生效的「NAI V5 提示词」）。该包专供插图阶段内部使用，不进正文提示词，
 /// 也不作为生图底层 API 的正向 Tag。
-pub fn image_stage_pack(skills: &[Skill], family: &str, director: Option<&str>) -> Option<String> {
+pub fn image_stage_pack(skills: &[Skill], family: &str) -> Option<String> {
     let image_skills = for_image_stage(skills, family);
-    let director = director.map(str::trim).filter(|text| !text.is_empty());
-    if image_skills.is_empty() && director.is_none() {
+    if image_skills.is_empty() {
         return None;
     }
-    let mut sections = Vec::new();
-    if !image_skills.is_empty() {
-        let body = image_skills
-            .iter()
-            .map(|skill| {
-                format!(
-                    "## {}\n适用：{}\n{}",
-                    skill.name, skill.description, skill.body
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        sections.push(format!("【插图 Skills】\n{body}"));
-    }
-    if let Some(director) = director {
-        sections.push(format!(
-            "【分镜世界书（插图阶段参考资料，仅用于本阶段选镜与提示词组织）】\n{director}"
-        ));
-    }
-    Some(sections.join("\n\n"))
+    let body = image_skills
+        .iter()
+        .map(|skill| {
+            format!(
+                "## {}\n适用：{}\n{}",
+                skill.name, skill.description, skill.body
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Some(format!("【插图 Skills】\n{body}"))
 }
 
 pub fn prompt(skills: &[Skill], tools: bool) -> Option<String> {
@@ -387,24 +377,24 @@ mod tests {
     }
 
     #[test]
-    fn image_stage_pack_includes_filtered_skills_and_director_when_enabled() {
+    fn image_stage_pack_includes_only_filtered_image_skills() {
         let skills = builtins();
-        let pack_nai = image_stage_pack(&skills, "novelai", Some("分镜规则：每轮出图")).unwrap();
+        let pack_nai = image_stage_pack(&skills, "novelai").unwrap();
+        assert!(pack_nai.contains("【插图 Skills】"));
         assert!(pack_nai.contains("挑镜头"));
         assert!(pack_nai.contains("NAI V5 提示词"));
-        assert!(pack_nai.contains("分镜世界书"));
-        assert!(pack_nai.contains("分镜规则：每轮出图"));
+        assert!(!pack_nai.contains("分镜世界书"));
+        assert!(!pack_nai.contains("每轮必出图"));
         assert!(!pack_nai.contains("文风·克制"));
 
-        let pack_openai = image_stage_pack(&skills, "openai", Some("分镜规则：每轮出图")).unwrap();
+        let pack_openai = image_stage_pack(&skills, "openai").unwrap();
         assert!(pack_openai.contains("挑镜头"));
         assert!(!pack_openai.contains("NAI V5 提示词"));
-        assert!(pack_openai.contains("分镜规则：每轮出图"));
+        assert!(!pack_openai.contains("分镜世界书"));
+        assert!(!pack_openai.contains("每轮必出图"));
 
-        let pack_no_director = image_stage_pack(&skills, "openai", None).unwrap();
-        assert!(pack_no_director.contains("挑镜头"));
-        assert!(!pack_no_director.contains("分镜世界书"));
-
-        assert!(image_stage_pack(&[], "openai", None).is_none());
+        let write_only = for_stage(&skills, "write");
+        assert!(image_stage_pack(&write_only, "novelai").is_none());
+        assert!(image_stage_pack(&[], "openai").is_none());
     }
 }

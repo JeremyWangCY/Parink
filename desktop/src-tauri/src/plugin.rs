@@ -250,18 +250,6 @@ pub fn builtin_plugin_enabled(store: &gorp_core::Store) -> bool {
     plugin_enabled(store, Z_ILLUSTRATION_PLUGIN_ID)
 }
 
-/// 插图阶段读取 `z-illustration` 分镜世界书 / 导演资料：仅当插件启用时返回，
-/// 与正文生成路径解耦（正文模型不再收到导演词）。
-pub fn illustration_stage_director(store: &gorp_core::Store) -> Option<String> {
-    if !builtin_plugin_enabled(store) {
-        return None;
-    }
-    director_prompt()
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-}
-
 /// 联网检索内置插件当前是否启用：文档不存在、被删或被禁用都返回 false。
 pub fn web_search_plugin_enabled(store: &gorp_core::Store) -> bool {
     plugin_enabled(store, WEB_SEARCH_PLUGIN_ID)
@@ -1622,17 +1610,5 @@ gorp.on('prompt', () => 'ok')
             .iter()
             .any(|(id, _, manifest)| id == Z_ILLUSTRATION_PLUGIN_ID
                 || manifest.id == Z_ILLUSTRATION_PLUGIN_ID));
-    }
-
-    #[test]
-    fn illustration_stage_director_follows_plugin_enabled_state() {
-        let store = temp_store("imgdir");
-        seed_builtin_plugin(&store).expect("播种失败");
-        let director = illustration_stage_director(&store).expect("启用时应返回分镜世界书");
-        assert!(director.contains("每轮必出图"));
-        assert!(director.contains("image###"));
-
-        set_plugin_enabled(&store, Z_ILLUSTRATION_PLUGIN_ID, false).expect("禁用失败");
-        assert!(illustration_stage_director(&store).is_none());
     }
 }
