@@ -2,9 +2,21 @@ name: desktop
 
 on:
   push:
-    paths: ['core/**', 'desktop/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/desktop.yml'
+      - 'docs/ci.md'
   pull_request:
-    paths: ['core/**', 'desktop/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/desktop.yml']
+    paths:
+      - 'core/**'
+      - 'desktop/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/desktop.yml'
+      - 'docs/ci.md'
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +27,77 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test-and-installer:
+  tsc:
+    name: tsc
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Version and product name consistency
+        working-directory: desktop
+        run: npm run check:version
+
+      - name: Frontend type check
+        working-directory: desktop
+        run: npx tsc --noEmit
+
+  vitest:
+    name: vitest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Frontend unit tests
+        working-directory: desktop
+        run: npx vitest run
+
+  cargo-test:
+    name: cargo-test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Rust lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  release:
+    name: release
+    needs: [tsc, vitest, cargo-test]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -28,39 +110,12 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Install frontend dependencies
         working-directory: desktop
         run: npm ci
-
-      - name: Frontend type check
-        working-directory: desktop
-        run: npx tsc --noEmit
-
-      - name: Version and product name consistency
-        working-directory: desktop
-        run: npm run check:version
-
-      - name: Frontend unit tests
-        working-directory: desktop
-        run: npx vitest run
-
-      - name: Frontend production build
-        working-directory: desktop
-        run: npm run build
-
-      - name: Rust format check
-        run: cargo fmt --all -- --check
-
-      - name: Rust workspace tests
-        run: cargo test --workspace
-
-      - name: Rust lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Build Windows installer
         working-directory: desktop

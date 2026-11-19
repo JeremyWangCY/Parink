@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "check:version": "node scripts/check-version.mjs",
+    "check": "npm run check:version && tsc --noEmit && vitest run",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -36,17 +36,24 @@ npm run dev
 
 ## 验证
 
-同样在 Developer PowerShell 中执行：
+日常本地改动只需跑**轻量前端快速检查**（仅包含版本一致性校验、`tsc --noEmit` 与 `vitest run`，不编译完整 Rust workspace 或 NSIS 安装包）：
 
-```powershell
-npm run test
-npm run build
-cd ..
-cargo test --package gorp-core
-cargo clippy --workspace --all-targets -- -D warnings
-cd desktop
-npm run tauri build
-```
+- **Linux / macOS（Bash）**：
+  ```bash
+  bash desktop/scripts/quick-check.sh
+  ```
+- **任意平台（已在 `desktop/` 目录内）**：
+  ```bash
+  npm run check
+  ```
+- **Windows（PowerShell 一行命令）**：
+  ```powershell
+  cd desktop; npm run check:version; npx tsc --noEmit; npx vitest run
+  ```
+
+重型编译与打包统一交给 **GitHub Actions**（[`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml)）：`tsc` 与 `vitest` 在 `ubuntu-latest` 并行，全量 `cargo fmt` / `cargo test --workspace` / `cargo clippy` 与 `npm run tauri build`（Windows NSIS 安装包）在 `windows-latest` 执行，Linux 本机不要尝试用 `npm run tauri build` 打 NSIS 安装包。详细 Job 划分、失败定位与从 Actions 下载 NSIS 安装包的方法见 [`docs/ci.md`](../docs/ci.md)。
+
+按需局部编译（仅在改动 Rust 核心时）：可在仓库根目录跑 `cargo test --package gorp-core`。
 
 ### Linux 隔离密钥环（opt-in）回归
 
@@ -56,9 +63,7 @@ npm run tauri build
 bash desktop/scripts/verify-model-settings-keyring.sh
 ```
 
-NSIS 安装包输出到仓库根目录 `target/release/bundle/nsis/`。
-
-截至 2026-11-16 的本机结果：Rust 核心 33 项测试全部通过，`cargo check -p gorp-desktop --all-targets` 通过，前端 TypeScript + Vite 生产构建通过，NSIS 安装包由当前源码重新生成。真实 API Key 生成、真实角色卡 GUI 走查和真实 Windows ↔ Android 备份互换尚未做 GUI 验收，不能写成已验证。
+截至 2026-11-16 的本机历史记录：Rust 核心 33 项测试全部通过，`cargo check -p gorp-desktop --all-targets` 通过，前端 TypeScript + Vite 生产构建通过，NSIS 安装包由当时源码重新生成。真实 API Key 生成、真实角色卡 GUI 走查和真实 Windows ↔ Android 备份互换尚未做 GUI 验收，不能写成已验证。
 
 ## 当前能力
 
