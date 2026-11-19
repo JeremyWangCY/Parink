@@ -1827,8 +1827,14 @@ pub async fn generate(
             // 卡级 autoIllustrate 为真时自动配图。
             if settings.auto_illustrate() && setting_on(&store, "illustration_enabled") {
                 let image_started = Instant::now();
-                match crate::illustrations::illustrate_message(&state, &chat.id, message.id, None)
-                    .await
+                match crate::illustrations::illustrate_message(
+                    &state,
+                    &chat.id,
+                    message.id,
+                    None,
+                    Some(&request.profile_id),
+                )
+                .await
                 {
                     Ok(_) => record_stage_usage(
                         &store,
