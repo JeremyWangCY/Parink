@@ -474,6 +474,56 @@ pub fn workbench_inventory(
     Ok(inventory(&card))
 }
 
+/// 去除卡片或世界书中嵌入的超大 `data:...;base64,...` 媒体串，避免撑爆大模型上下文窗口。
+fn strip_base64_data_uris(text: &str) -> String {
+    if !text.contains(";base64,") {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len().min(65536));
+    let mut i = 0;
+    while i < bytes.len() {
+        if text[i..].starts_with("data:") {
+            if let Some(rel) = text[i..].find(";base64,") {
+                if rel < 64 {
+                    let payload_start = i + rel + ";base64,".len();
+                    let mut end = payload_start;
+                    while end < bytes.len() {
+                        let b = bytes[end];
+                        if b.is_ascii_alphanumeric()
+                            || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'\r' | b'\n')
+                        {
+                            end += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if end > payload_start + 64 {
+                        out.push_str("[base64媒体已省略]");
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn truncate_chars_with_note(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(max_chars).collect();
+    format!("{head}\n…（已按预算截断，原文共 {total} 字）")
+}
+
+const MAX_WORKBENCH_CONTEXT_CHARS: usize = 52_000;
+
 fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
     let mut out = String::new();
     out.push_str(&format!("【角色卡：{}】\n", card.name));
@@ -487,36 +537,127 @@ fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
         ("作者备注", &card.creator_notes),
     ] {
         if !value.trim().is_empty() {
-            out.push_str(&format!("\n## {label}\n{}\n", value.trim()));
+            let cleaned = strip_base64_data_uris(value.trim());
+            let capped = truncate_chars_with_note(&cleaned, 6_000);
+            out.push_str(&format!("\n## {label}\n{capped}\n"));
         }
     }
     if !card.first_mes.trim().is_empty() {
-        out.push_str("\n## 开场白\n");
-        out.push_str(&card.first_mes);
-        out.push('\n');
+        let cleaned = strip_base64_data_uris(card.first_mes.trim());
+        let capped = truncate_chars_with_note(&cleaned, 3_500);
+        out.push_str(&format!("\n## 开场白\n{capped}\n"));
     }
-    for (index, greeting) in card.alternate_greetings.iter().enumerate() {
-        if !greeting.trim().is_empty() {
-            out.push_str(&format!("\n## 备选开场 {}\n{}\n", index + 1, greeting));
+    if !card.alternate_greetings.is_empty() {
+        let mut alt_budget = 4_800usize;
+        for (index, greeting) in card.alternate_greetings.iter().enumerate() {
+            if greeting.trim().is_empty() {
+                continue;
+            }
+            if alt_budget == 0 {
+                out.push_str(&format!(
+                    "\n（其余 {} 条备选开场白将在开场白步骤单独处理）\n",
+                    card.alternate_greetings.len().saturating_sub(index)
+                ));
+                break;
+            }
+            let cleaned = strip_base64_data_uris(greeting.trim());
+            let take = alt_budget.min(600);
+            let capped = truncate_chars_with_note(&cleaned, take);
+            alt_budget = alt_budget.saturating_sub(capped.chars().count());
+            out.push_str(&format!("\n## 备选开场 {}\n{capped}\n", index + 1));
         }
     }
     if let Some(book) = card.book.as_ref().filter(|book| !book.entries.is_empty()) {
-        out.push_str("\n【世界书】\n");
-        for (index, entry) in book.entries.iter().enumerate() {
-            out.push_str(&format!(
-                "\n### {}「{}」关键词：{}\n{}\n",
-                index,
-                if entry.comment.trim().is_empty() {
+        let mut sheets_buf = String::new();
+        if !sheets.is_empty() {
+            sheets_buf.push_str("\n【当前记录表模板】\n");
+            for sheet in sheets {
+                sheets_buf.push_str(&format!(
+                    "\n### {}\n{}\n规则：{}\n",
+                    sheet.name, sheet.ddl, sheet.note
+                ));
+            }
+        }
+        let used = out.chars().count() + sheets_buf.chars().count();
+        let wb_budget = MAX_WORKBENCH_CONTEXT_CHARS.saturating_sub(used).max(8_000);
+        let cleaned_entries: Vec<(usize, String, String, String, bool)> = book
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let title = if entry.comment.trim().is_empty() {
                     entry.content.chars().take(20).collect::<String>()
                 } else {
                     entry.comment.clone()
-                },
-                entry.keys.join("、"),
-                entry.content.trim()
-            ));
+                };
+                let keys = entry.keys.join("、");
+                let body = strip_base64_data_uris(entry.content.trim());
+                let lower = title.to_lowercase();
+                let is_core = entry.constant
+                    || lower.contains("initvar")
+                    || lower.contains("rule")
+                    || lower.contains("格式")
+                    || lower.contains("规则")
+                    || lower.contains("状态");
+                (index, title, keys, body, is_core)
+            })
+            .collect();
+        let total_wb_chars: usize = cleaned_entries
+            .iter()
+            .map(|(_, t, k, b, _)| t.chars().count() + k.chars().count() + b.chars().count() + 24)
+            .sum();
+
+        out.push_str(&format!("\n【世界书（共 {} 条）】\n", book.entries.len()));
+        if total_wb_chars <= wb_budget {
+            for (index, title, keys, body, _) in &cleaned_entries {
+                out.push_str(&format!("\n### {index}「{title}」关键词：{keys}\n{body}\n"));
+            }
+        } else {
+            out.push_str(
+                "（世界书体量较大，已优先保留核心/常驻/规则条目全文，其余条目以摘要索引呈现）\n",
+            );
+            let mut rem = wb_budget;
+            let mut listed = 0usize;
+            // 第一轮：核心/常驻/规则条目优先给最多 1000 字
+            for (index, title, keys, body, is_core) in &cleaned_entries {
+                if !is_core || rem < 200 {
+                    continue;
+                }
+                let capped = truncate_chars_with_note(body, 1_000.min(rem));
+                let chunk = format!("\n### {index}「{title}」[核心] 关键词：{keys}\n{capped}\n");
+                rem = rem.saturating_sub(chunk.chars().count());
+                out.push_str(&chunk);
+                listed += 1;
+            }
+            // 第二轮：其余条目给精简索引（标题 + 关键词 + 80 字摘要）
+            let mut omitted = 0usize;
+            for (index, title, keys, body, is_core) in &cleaned_entries {
+                if *is_core {
+                    continue;
+                }
+                if rem < 80 {
+                    omitted += 1;
+                    continue;
+                }
+                let preview = truncate_chars_with_note(body, 80);
+                let line = format!("- #{index}「{title}」关键词：{keys} | {preview}\n");
+                let len = line.chars().count();
+                if len <= rem {
+                    out.push_str(&line);
+                    rem = rem.saturating_sub(len);
+                    listed += 1;
+                } else {
+                    omitted += 1;
+                }
+            }
+            if omitted > 0 {
+                out.push_str(&format!(
+                    "\n（已展示 {listed} 条，另有 {omitted} 条长尾世界书条目因上下文预算省略）\n"
+                ));
+            }
         }
-    }
-    if !sheets.is_empty() {
+        out.push_str(&sheets_buf);
+    } else if !sheets.is_empty() {
         out.push_str("\n【当前记录表模板】\n");
         for sheet in sheets {
             out.push_str(&format!(
@@ -1255,46 +1396,153 @@ async fn step_book(
     Ok(reply)
 }
 
+fn summarize_card_regex_scripts(card: &CharacterCard) -> String {
+    let Some(items) = card
+        .extensions
+        .get("regex_scripts")
+        .and_then(Value::as_array)
+    else {
+        return "（原卡无正则脚本）".to_owned();
+    };
+    if items.is_empty() {
+        return "（原卡无正则脚本）".to_owned();
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let name = item
+                .get("scriptName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let find = item
+                .get("findRegex")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let repl = item
+                .get("replaceString")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let repl_preview = truncate_chars_with_note(&strip_base64_data_uris(repl), 240);
+            format!("#{idx} [{name}] find={find} | replace={repl_preview}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 async fn step_regex_opening(
     store: &gorp_core::Store,
     profile_id: &str,
     card: &CharacterCard,
-    context: &str,
+    _context: &str,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let mut openings_hint = String::new();
+    let mut draft = profile.clone();
+
+    // 1) 正则判断：只传结构分析 + 原卡正则摘要，避免被超大世界书/多开场白挤爆输出预算。
+    let regex_summary = summarize_card_regex_scripts(card);
+    let regex_prompt = format!(
+        "已有结构分析：\n{}\n\n【原卡正则脚本】\n{regex_summary}{extra}\n\n请逐条判断正则 keep/edit/drop/add：findRegex 用 /…/flags；替换串里 {{{{变量名}}}} 直接取变量值；认旧标签的正则要新旧两种都认，不能整条 drop。聊天预设不归工作台改。无改动可输出 []。\n只输出 JSON 数组：[{{\"index\":0,\"action\":\"keep\",\"reason\":\"\"}},{{\"action\":\"add\",\"scriptName\":\"\",\"findRegex\":\"\",\"replaceString\":\"\",\"reason\":\"\"}}]",
+        profile.analysis
+    );
+    let regex_reply = call_model(store, profile_id, BENCH, &regex_prompt, 2600).await?;
+    let regex_items = parse_json_array(&regex_reply)?;
+    draft.regex = Value::Array(regex_items);
+
+    // 2) 开场白处理：纯组件封面或已规范的开场白原样保留；其余按字符预算分批（每批 ≤ 3500 字、≤ 2 条）送模型包标签，避免多开场卡（10+ 条）撑爆单次输出。
+    let mut all_openings: Vec<(String, String)> = Vec::new();
     if !card.first_mes.trim().is_empty() {
-        openings_hint.push_str(&format!("\n【primary】\n{}\n", card.first_mes));
+        all_openings.push(("primary".to_owned(), card.first_mes.trim().to_owned()));
     }
     for (index, greeting) in card.alternate_greetings.iter().enumerate() {
         if !greeting.trim().is_empty() {
-            openings_hint.push_str(&format!("\n【alternate:{index}】\n{}\n", greeting));
+            all_openings.push((format!("alternate:{index}"), greeting.trim().to_owned()));
         }
     }
-    let prompt = format!(
-        "{context}{extra}\n\n两部分一起产出：\n1) 正则：逐条判断 keep/edit/drop/add，findRegex 用 /…/flags；替换串里 {{变量名}} 直接取变量值；认旧标签的正则要新旧两种都认，不能整条 drop。聊天预设不归工作台改。\n2) 开场白：剧情事实一字不改、不增删、不换顺序，只把正文包进 <content>…</content>，选项包进 <options>…</options>；变量块、状态栏、HTML 和出图块放在 <content> 外面原样保留。\n只输出 JSON：{{\"regex\":[{{\"index\":0,\"action\":\"keep\",\"reason\":\"\"}},{{\"action\":\"add\",\"scriptName\":\"\",\"findRegex\":\"\",\"replaceString\":\"\",\"reason\":\"\"}}],\"openings\":{{\"primary\":\"全文\",\"alternate:0\":\"全文\"}}}}\n{openings_hint}"
-    );
-    let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
-    let value = parse_json_reply(&reply);
-    if value.get("text").is_some() {
-        return Err("模型未返回 JSON 结构".into());
+
+    let mut need_llm: Vec<(String, String)> = Vec::new();
+    for (key, text) in all_openings {
+        if !opening_needs_content_tag(&text)
+            || (text.contains("<content>") && leftover_old_tags(&text).is_empty())
+        {
+            draft.openings.insert(key, text);
+        } else {
+            need_llm.push((key, text));
+        }
     }
-    let mut draft = profile.clone();
-    if let Some(regex) = value.get("regex") {
-        draft.regex = regex.clone();
+
+    // 分批调用模型改写标签（不带世界书冗余上下文）
+    let mut batches: Vec<Vec<(String, String)>> = Vec::new();
+    let mut current: Vec<(String, String)> = Vec::new();
+    let mut current_chars = 0usize;
+    for (key, text) in need_llm {
+        let len = text.chars().count();
+        if !current.is_empty() && (current.len() >= 2 || current_chars + len > 3_500) {
+            batches.push(std::mem::take(&mut current));
+            current_chars = 0;
+        }
+        current_chars += len;
+        current.push((key, text));
     }
-    if let Some(object) = value.get("openings").and_then(Value::as_object) {
-        for (key, item) in object {
-            if let Some(text) = item.as_str() {
-                if !text.trim().is_empty() {
-                    draft.openings.insert(key.clone(), text.trim().to_owned());
+    if !current.is_empty() {
+        batches.push(current);
+    }
+
+    for batch in batches {
+        let mut hint = String::new();
+        for (key, text) in &batch {
+            hint.push_str(&format!("\n【{key}】\n{text}\n"));
+        }
+        let keys_example = batch
+            .iter()
+            .map(|(k, _)| format!("\"{k}\":\"全文\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let open_prompt = format!(
+            "请为以下开场白加统一标签：剧情事实一字不改、不增删、不换顺序，只把正文包进 <content>…</content>，选项包进 <options>…</options>；变量块、状态栏、BGM、HTML 和出图块放在 <content> 外面原样保留。{extra}\n只输出 JSON：{{\"openings\":{{{keys_example}}}}}\n{hint}"
+        );
+        match call_model(store, profile_id, BENCH, &open_prompt, 4096).await {
+            Ok(reply) => {
+                let value = parse_json_reply(&reply);
+                let map = value
+                    .get("openings")
+                    .and_then(Value::as_object)
+                    .or_else(|| value.as_object());
+                for (key, orig) in &batch {
+                    let rewritten = map
+                        .and_then(|m| m.get(key))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    match rewritten {
+                        Some(text)
+                            if !opening_needs_content_tag(text) || text.contains("<content>") =>
+                        {
+                            draft.openings.insert(key.clone(), text.to_owned());
+                        }
+                        _ => {
+                            // 兜底：若模型漏掉该条或未包标签，保留原文并安全包进 <content>
+                            draft
+                                .openings
+                                .insert(key.clone(), format!("<content>\n{orig}\n</content>"));
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                // 单批模型失败时兜底包裹，确保其余已成功批次与整体步骤不因超大单条开场白崩掉
+                for (key, orig) in &batch {
+                    draft
+                        .openings
+                        .insert(key.clone(), format!("<content>\n{orig}\n</content>"));
                 }
             }
         }
     }
+
     *profile = draft;
-    Ok(reply)
+    Ok(regex_reply)
 }
 
 fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<ReviewItem> {
@@ -1457,7 +1705,22 @@ async fn step_review_fix(
         draft.guidance.summary,
         draft.sheets.as_ref().map(|sheets| sheets.iter().map(|sheet| format!("{}：{}", sheet.name, sheet.note)).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "沿用模板".into()),
         book_summary,
-        draft.openings.iter().map(|(k, v)| format!("{k}：{}", v.chars().take(160).collect::<String>())).collect::<Vec<_>>().join("\n")
+        draft
+            .openings
+            .iter()
+            .map(|(k, v)| {
+                let len = v.chars().count();
+                let has_tag = v.contains("<content>");
+                if len <= 260 {
+                    format!("{k}（共{len}字，含<content>={has_tag}）：{v}")
+                } else {
+                    let head: String = v.chars().take(120).collect();
+                    let tail: String = v.chars().skip(len.saturating_sub(120)).collect();
+                    format!("{k}（共{len}字，含<content>={has_tag}，仅首尾预览）：{head} … {tail}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let model_items: Vec<Value> =
         match call_model(store, profile_id, BENCH, &review_prompt, 1600).await {
@@ -2841,6 +3104,301 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp_root);
     }
 
+    #[tokio::test]
+    #[ignore = "live LLM batch workbench init across remaining fixture cards in isolated temp store"]
+    async fn live_workbench_init_all_cards() {
+        use std::time::Instant;
+        let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
+            println!("SKIP: GORP_LIVE_TEST_URL not set");
+            return;
+        };
+        let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
+            println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+            return;
+        };
+        if std::env::var("GORP_LIVE_TEST_KEY")
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+        {
+            println!("SKIP: GORP_LIVE_TEST_KEY not set");
+            return;
+        }
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let default_cards = [
+            "微信图片_20261104084113_179_7.png", // 芙芙
+            "微信图片_20261103144420_176_7.png", // 学园偶像大师
+            "微信图片_20261102113226_169_7.png", // 龙族remake
+        ];
+        let cards: Vec<String> = match std::env::var("GORP_LIVE_TEST_CARDS") {
+            Ok(list) if !list.trim().is_empty() => list
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            _ => default_cards.iter().map(|s| (*s).to_owned()).collect(),
+        };
+
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-live-wb-all-{}", uuid::Uuid::new_v4()));
+        let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+        let profile = gorp_core::ModelProfile {
+            id: "live-deepseek".into(),
+            name: "基元律动 DeepSeek".into(),
+            kind: "openai".into(),
+            endpoint: url,
+            model: model.clone(),
+            temperature: 0.35,
+            max_tokens: 8192,
+            updated_at: now(),
+            service_id: "live-svc".into(),
+            service_name: "基元律动".into(),
+            size: String::new(),
+            style: String::new(),
+            voice: String::new(),
+            reasoning: None,
+            context_size: 131072,
+        };
+        store.save_profile(&profile).expect("save profile");
+
+        for filename in &cards {
+            let card_path = fixture_dir.join(filename);
+            let bytes =
+                std::fs::read(&card_path).unwrap_or_else(|e| panic!("read {filename}: {e}"));
+            let raw = gorp_core::card_file::decode_card_bytes(&bytes)
+                .unwrap_or_else(|e| panic!("decode {filename}: {e}"));
+            let imported = store
+                .import_card(raw)
+                .unwrap_or_else(|e| panic!("import {filename}: {e}"));
+            let card = store
+                .read_card(&imported.id)
+                .unwrap_or_else(|e| panic!("read_card {filename}: {e}"));
+            let sheets = crate::features::active_sheets(&store).unwrap_or_default();
+            let ctx = super::card_context(&card, &sheets);
+            println!(
+                "\n================ CARD '{}' ({}) | context={}字, entries={}, openings={} ================",
+                card.name,
+                filename,
+                ctx.chars().count(),
+                card.book.as_ref().map(|b| b.entries.len()).unwrap_or(0),
+                card.alternate_greetings.len() + usize::from(!card.first_mes.trim().is_empty()),
+            );
+            let t0 = Instant::now();
+            match super::workbench_init_inner(&store, &imported.id, &profile.id, None, true).await {
+                Ok(res) => {
+                    println!(
+                        "FINISHED '{}' in {:.1}s | degraded={:?}",
+                        imported.name,
+                        t0.elapsed().as_secs_f64(),
+                        res.degraded
+                    );
+                    for st in &res.profile.step_statuses {
+                        println!(
+                            "  STEP {:<14} ({:<6}) -> state={:<8} attempts={} reason={:?}",
+                            st.id, st.label, st.state, st.attempts, st.reason
+                        );
+                    }
+                    let fixed_pass = res
+                        .profile
+                        .review
+                        .iter()
+                        .filter(|r| r.source == "fixed" && r.pass)
+                        .count();
+                    let fixed_total = res
+                        .profile
+                        .review
+                        .iter()
+                        .filter(|r| r.source == "fixed")
+                        .count();
+                    println!(
+                        "  GUIDANCE: plan={}字, write={}字(has <content>={}), update={}字, summary={}字",
+                        res.profile.guidance.plan.chars().count(),
+                        res.profile.guidance.write.chars().count(),
+                        res.profile.guidance.write.contains("<content>"),
+                        res.profile.guidance.update.chars().count(),
+                        res.profile.guidance.summary.chars().count(),
+                    );
+                    println!(
+                        "  OUTPUTS: analysis={}字, sheets={}, book_edits={}, regex_edits={}, openings={} | FIXED_ACCEPT={}/{}",
+                        res.profile.analysis.chars().count(),
+                        res.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+                        res.profile.book.as_array().map(Vec::len).unwrap_or(0),
+                        res.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+                        res.profile.openings.len(),
+                        fixed_pass,
+                        fixed_total,
+                    );
+                    for item in &res.profile.review {
+                        if !item.pass {
+                            println!("    [FAIL][{}] {} -> {}", item.source, item.item, item.note);
+                        }
+                    }
+                    let effective = super::apply_profile_to_card(
+                        &store,
+                        &imported.id,
+                        store.read_card(&imported.id).unwrap(),
+                    );
+                    println!(
+                        "  EFFECTIVE CARD: entries={}, regex={}",
+                        effective
+                            .book
+                            .as_ref()
+                            .map(|b| b.entries.len())
+                            .unwrap_or(0),
+                        effective
+                            .extensions
+                            .get("regex_scripts")
+                            .and_then(Value::as_array)
+                            .map(Vec::len)
+                            .unwrap_or(0),
+                    );
+                }
+                Err(err) => {
+                    println!(
+                        "ERROR '{}' in {:.1}s: {}",
+                        imported.name,
+                        t0.elapsed().as_secs_f64(),
+                        err
+                    );
+                }
+            }
+        }
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore = "live LLM 4 cards x 3 presets chat turn matrix in isolated temp store"]
+    async fn live_card_preset_matrix() {
+        use std::time::Instant;
+        let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
+            println!("SKIP: GORP_LIVE_TEST_URL not set");
+            return;
+        };
+        let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
+            println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+            return;
+        };
+        let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+        if api_key.trim().is_empty() {
+            println!("SKIP: GORP_LIVE_TEST_KEY not set");
+            return;
+        }
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let card_files = [
+            "微信图片_20261104084113_179_7.png", // 芙芙
+            "微信图片_20261104084728_180_7.png", // 怪谈社
+            "微信图片_20261103144420_176_7.png", // 学园偶像大师
+            "微信图片_20261102113226_169_7.png", // 龙族remake
+        ];
+        let preset_files = [
+            "【DIE】Cosmo 3.7 0821.json",
+            "Reborn2.3.json",
+            "Izumi_0914.json",
+        ];
+
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-live-matrix-{}", uuid::Uuid::new_v4()));
+        let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+        let mut cards = Vec::new();
+        for f in card_files {
+            let bytes = std::fs::read(fixture_dir.join(f)).expect("read card");
+            let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode card");
+            let summary = store.import_card(raw).expect("import card");
+            let card = store.read_card(&summary.id).expect("read card");
+            cards.push((summary.id, card));
+        }
+        let mut presets = Vec::new();
+        for f in preset_files {
+            let raw = std::fs::read_to_string(fixture_dir.join(f)).expect("read preset");
+            let parsed: Value = serde_json::from_str(&raw).expect("parse preset json");
+            let preset_rx = gorp_core::regex_scripts::from_extensions(parsed.get("extensions"));
+            let preset = gorp_core::preset::Preset::parse(f, parsed).expect("parse preset");
+            presets.push((preset, preset_rx));
+        }
+
+        let config = gorp_core::ModelConfig {
+            kind: "openai".into(),
+            endpoint: url,
+            model,
+            api_key,
+            temperature: 0.7,
+            max_tokens: 8192,
+            reasoning: None,
+            context_size: 131072,
+        };
+
+        let mut ok_count = 0usize;
+        let mut fail_count = 0usize;
+        for (cid, card) in &cards {
+            let chat = store.create_chat(cid, None).expect("create chat");
+            store
+                .append_user(&chat.id, "你好，请简短推进开场剧情（200字以内）。")
+                .expect("append user msg");
+            let history = store.all_messages(&chat.id).expect("all_messages");
+            for (preset, preset_rx) in &presets {
+                let options = gorp_core::preset::BuildOptions {
+                    user_name: "测试玩家".into(),
+                    ..Default::default()
+                };
+                let built = gorp_core::preset::build_prompt(card, &history, &options, Some(preset));
+                let total_chars: usize = built
+                    .messages
+                    .iter()
+                    .map(|m| m.content.chars().count())
+                    .sum();
+                let t0 = Instant::now();
+                let res = gorp_core::llm::stream_model(
+                    &config,
+                    &built.messages,
+                    tokio_util::sync::CancellationToken::new(),
+                    |_| {},
+                )
+                .await;
+                match res {
+                    Ok(reply) => {
+                        let card_rx =
+                            gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
+                        let mut all_rx = preset_rx.clone();
+                        all_rx.extend(card_rx);
+                        let displayed =
+                            gorp_core::regex_scripts::apply(&reply, &all_rx, 2, 0, false);
+                        ok_count += 1;
+                        println!(
+                            "  [OK]   [{:<16} x {:<26}] ({:>4.1}s) prompt={}字/{}条 -> reply={}字, rendered={}字",
+                            card.name,
+                            preset.name,
+                            t0.elapsed().as_secs_f64(),
+                            total_chars,
+                            built.messages.len(),
+                            reply.chars().count(),
+                            displayed.chars().count(),
+                        );
+                    }
+                    Err(err) => {
+                        fail_count += 1;
+                        println!(
+                            "  [FAIL] [{:<16} x {:<26}] ({:>4.1}s) prompt={}字/{}条 -> err={}",
+                            card.name,
+                            preset.name,
+                            t0.elapsed().as_secs_f64(),
+                            total_chars,
+                            built.messages.len(),
+                            err,
+                        );
+                    }
+                }
+            }
+        }
+        println!("=== MATRIX SUMMARY: ok={ok_count}/12, fail={fail_count}/12 ===");
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
     #[test]
     fn parse_json_reply_handles_fences_trailing_commas_and_raw_newlines() {
         let fenced = "说明含 {{char}} 花括号\n```json\n{\n  \"analysis\": \"第一行\n第二行\",\n  \"keep\": [\"规则一\",],\n}\n```\n附注 {}";
@@ -2863,5 +3421,15 @@ mod tests {
         assert!(super::opening_needs_content_tag(
             "<content>清晨的社团活动室很安静。</content>"
         ));
+    }
+
+    #[test]
+    fn strip_base64_data_uris_replaces_large_payloads_and_keeps_text() {
+        let payload = "A".repeat(120);
+        let raw = format!("<img src=\"data:image/png;base64,{payload}\"> 正文保留");
+        let cleaned = super::strip_base64_data_uris(&raw);
+        assert!(cleaned.contains("[base64媒体已省略]"));
+        assert!(cleaned.contains("正文保留"));
+        assert!(!cleaned.contains(&payload));
     }
 }
