@@ -2316,4 +2316,218 @@ mod tests {
             "new"
         );
     }
+
+    #[test]
+    #[ignore = "uses local user fixture directory 测试内容（卡，预设等） in an isolated temp store"]
+    fn audit_real_test_fixtures() {
+        use std::time::Instant;
+        let dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        if !dir.is_dir() {
+            println!("SKIP: fixture dir not found");
+            return;
+        }
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-real-fixture-audit-{}", uuid::Uuid::new_v4()));
+        let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+
+        let mut presets: Vec<gorp_core::preset::Preset> = Vec::new();
+        let mut cards: Vec<(String, String, gorp_core::CharacterCard)> = Vec::new();
+
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext == "xlsx" {
+                println!("SKIP (sensitive): {name}");
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("read fixture");
+            let t0 = Instant::now();
+            if ext == "png" {
+                match gorp_core::card_file::decode_card_bytes(&bytes) {
+                    Ok(raw) => match gorp_core::card::parse_card(raw.clone()) {
+                        Ok(card) => {
+                            let summary = store.import_card(raw).expect("import card");
+                            let inv = super::inventory(&card);
+                            let scripts =
+                                gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
+                            let layer =
+                                gorp_core::card_frames::parse_script_layer(&card.extensions, false);
+                            let mvu_init =
+                                gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes);
+                            let mvu_rules = gorp_core::mvu::rules(card.book.as_ref());
+                            let rendered_open = gorp_core::regex_scripts::apply(
+                                &card.first_mes,
+                                &scripts,
+                                2,
+                                0,
+                                false,
+                            );
+                            let initvar_entries: Vec<String> = card
+                                .book
+                                .as_ref()
+                                .map(|b| {
+                                    b.entries
+                                        .iter()
+                                        .filter(|e| e.comment.to_lowercase().contains("initvar"))
+                                        .map(|e| {
+                                            let err =
+                                                serde_json::from_str::<Value>(e.content.trim())
+                                                    .err()
+                                                    .map(|er| er.to_string())
+                                                    .unwrap_or_else(|| "JSON OK".into());
+                                            format!("comment='{}' err='{}'", e.comment, err)
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            println!(
+                                "PNG CARD OK [{name}] ({:.1} MB, {}ms) -> name='{}', spec={}, entries={}, openings={}, regex={}, script_layer={}, mvu_init={}, mvu_rules={}, markers={:?}, opening_rendered_len={}, initvar_entries={:?}",
+                                bytes.len() as f64 / 1_048_576.0,
+                                t0.elapsed().as_millis(),
+                                card.name,
+                                card.spec,
+                                inv.entries,
+                                inv.openings,
+                                scripts.len(),
+                                layer.len(),
+                                mvu_init.is_some(),
+                                mvu_rules.len(),
+                                inv.markers,
+                                rendered_open.chars().count(),
+                                initvar_entries,
+                            );
+                            cards.push((name, summary.id, card));
+                        }
+                        Err(e) => println!("PNG CARD PARSE ERR [{name}]: {e}"),
+                    },
+                    Err(e) => println!("PNG DECODE ERR [{name}]: {e}"),
+                }
+            } else if ext == "json" {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let parsed: Value = match serde_json::from_str(&text) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        println!("JSON SYNTAX ERR [{name}]: {e}");
+                        continue;
+                    }
+                };
+                if parsed.get("prompts").and_then(Value::as_array).is_some() {
+                    match gorp_core::preset::Preset::parse(&name, parsed.clone()) {
+                        Ok(p) => {
+                            println!(
+                                "PRESET OK [{name}] ({}ms) -> enabled_items={}, total_items={}, temp={:?}, max_tokens={:?}, regex_in_preset={}",
+                                t0.elapsed().as_millis(),
+                                p.enabled().len(),
+                                p.prompts.len(),
+                                p.sampling.temperature,
+                                p.sampling.max_tokens,
+                                parsed
+                                    .get("extensions")
+                                    .and_then(|e| e.get("regex_scripts"))
+                                    .and_then(Value::as_array)
+                                    .map(Vec::len)
+                                    .unwrap_or(0),
+                            );
+                            presets.push(p);
+                        }
+                        Err(e) => println!("PRESET PARSE ERR [{name}]: {e}"),
+                    }
+                } else if parsed.get("spec").is_some()
+                    || parsed.get("first_mes").is_some()
+                    || parsed.get("data").is_some()
+                {
+                    match gorp_core::card::parse_card(parsed.clone()) {
+                        Ok(card) => {
+                            let summary = store.import_card(parsed).expect("import json card");
+                            let inv = super::inventory(&card);
+                            println!(
+                                "JSON CARD OK [{name}] ({}ms) -> name='{}', entries={}, openings={}, regex={}, markers={:?}",
+                                t0.elapsed().as_millis(),
+                                card.name,
+                                inv.entries,
+                                inv.openings,
+                                inv.regex,
+                                inv.markers,
+                            );
+                            cards.push((name, summary.id, card));
+                        }
+                        Err(e) => println!("JSON CARD PARSE ERR [{name}]: {e}"),
+                    }
+                } else if let Ok(sheets) = gorp_core::sheets::import_template(&text) {
+                    println!(
+                        "SHEETS TEMPLATE OK [{name}] ({}ms) -> sheets={}",
+                        t0.elapsed().as_millis(),
+                        sheets.len()
+                    );
+                } else {
+                    let keys: Vec<_> = parsed
+                        .as_object()
+                        .map(|o| o.keys().take(12).cloned().collect())
+                        .unwrap_or_default();
+                    println!("JSON OTHER [{name}] -> top keys={keys:?}");
+                }
+            }
+        }
+
+        // Cross-test every card x every preset + prompt build + workbench fixed eval
+        for (cname, cid, card) in &cards {
+            let chat = store.create_chat(cid, None).expect("create chat");
+            let history = store.all_messages(&chat.id).expect("messages");
+            let prof = load_profile(&store, cid).expect("load_profile");
+            let fixed = evaluate_fixed(&prof);
+            println!(
+                "WORKBENCH [{cname}] ('{}') -> fixed_items={}, pass={}, fail={}",
+                card.name,
+                fixed.len(),
+                fixed.iter().filter(|r| r.pass).count(),
+                fixed.iter().filter(|r| !r.pass).count()
+            );
+            for preset in &presets {
+                let options = gorp_core::preset::BuildOptions {
+                    user_name: "测试玩家".into(),
+                    ..Default::default()
+                };
+                let t0 = Instant::now();
+                let built = gorp_core::preset::build_prompt(card, &history, &options, Some(preset));
+                let total_chars: usize = built
+                    .messages
+                    .iter()
+                    .map(|m| m.content.chars().count())
+                    .sum();
+                let has_ejs = built.messages.iter().any(|m| m.content.contains("<%"));
+                let unresolved_macros = built
+                    .messages
+                    .iter()
+                    .filter(|m| m.content.contains("{{char}}") || m.content.contains("{{user}}"))
+                    .count();
+                println!(
+                    "  PROMPT [{} x {}] ({}ms) -> msgs={}, chars={}, activated_wb={}, trimmed={}, has_ejs={}, unresolved_basic_macros={}",
+                    card.name,
+                    preset.name,
+                    t0.elapsed().as_millis(),
+                    built.messages.len(),
+                    total_chars,
+                    built.activated.len(),
+                    built.trimmed_chars,
+                    has_ejs,
+                    unresolved_macros,
+                );
+            }
+        }
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
 }

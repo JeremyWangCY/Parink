@@ -274,12 +274,10 @@ fn number(value: f64) -> String {
 }
 
 fn is_if_open(head: &str) -> bool {
-    head.len() > 2
-        && head[..2].eq_ignore_ascii_case("if")
-        && head
-            .as_bytes()
-            .get(2)
-            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b':')
+    let bytes = head.as_bytes();
+    bytes.len() > 2
+        && bytes[..2].eq_ignore_ascii_case(b"if")
+        && (bytes[2].is_ascii_whitespace() || bytes[2] == b':')
 }
 
 #[derive(Debug)]
@@ -395,5 +393,7 @@ mod tests {
     fn keeps_unknown_macros() {
         let mut macros = Macros::new("U", "C", HashMap::new(), HashMap::new(), HashMap::new());
         assert_eq!(macros.render("{{unknown}}"), "{{unknown}}");
+        // 非 ASCII 宏名不能在 is_if_open 里触发 UTF-8 字节边界 panic。
+        assert_eq!(macros.render("{{勇敢者}}"), "{{勇敢者}}");
     }
 }

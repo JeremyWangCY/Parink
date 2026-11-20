@@ -51,17 +51,325 @@ pub fn initial(book: Option<&crate::model::CharacterBook>, opening: &str) -> Opt
             return Some(object);
         }
     }
-    book.and_then(|book| {
-        book.entries
-            .iter()
-            .find(|entry| is_initvar_entry(&entry.comment))
-            .and_then(|entry| parse_object(&crate::worldbook::content(entry)))
-    })
+    let book = book?;
+    let mut merged = Map::new();
+    for entry in &book.entries {
+        if !is_initvar_entry(&entry.comment) {
+            continue;
+        }
+        if let Some(Value::Object(obj)) = parse_object(&crate::worldbook::content(entry)) {
+            merge_objects(&mut merged, obj);
+        }
+    }
+    (!merged.is_empty()).then_some(Value::Object(merged))
+}
+
+fn merge_objects(target: &mut Map<String, Value>, incoming: Map<String, Value>) {
+    for (key, value) in incoming {
+        match (target.get_mut(&key), value) {
+            (Some(Value::Object(existing)), Value::Object(next)) => merge_objects(existing, next),
+            (_, next) => {
+                target.insert(key, next);
+            }
+        }
+    }
 }
 
 fn parse_object(text: &str) -> Option<Value> {
-    let value: Value = serde_json::from_str(text.trim()).ok()?;
-    value.is_object().then_some(value)
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        if value.is_object() {
+            return Some(value);
+        }
+    }
+    let cleaned = strip_json5_syntax(trimmed);
+    if let Ok(value) = serde_json::from_str::<Value>(&cleaned) {
+        if value.is_object() {
+            return Some(value);
+        }
+    }
+    parse_yaml_object(trimmed)
+}
+
+/// 去掉 JSON5 常见的 `//`、`/* */` 注释与尾逗号（不破坏引号内部内容）。
+fn strip_json5_syntax(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let ch = input[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += ch_len;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            i += ch_len;
+            continue;
+        }
+        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        out.push(ch);
+        i += ch_len;
+    }
+    // 去掉紧邻 `}` 或 `]` 前的尾逗号
+    let mut result = String::with_capacity(out.len());
+    let chars: Vec<char> = out.chars().collect();
+    let mut idx = 0;
+    let mut str_mode = false;
+    let mut esc = false;
+    while idx < chars.len() {
+        let c = chars[idx];
+        if str_mode {
+            result.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                str_mode = false;
+            }
+            idx += 1;
+            continue;
+        }
+        if c == '"' {
+            str_mode = true;
+            result.push(c);
+            idx += 1;
+            continue;
+        }
+        if c == ',' {
+            let mut look = idx + 1;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            if look < chars.len() && (chars[look] == '}' || chars[look] == ']') {
+                idx += 1;
+                continue;
+            }
+        }
+        result.push(c);
+        idx += 1;
+    }
+    result
+}
+
+/// 轻量缩进 YAML 解析器：覆盖社区 MVU `[initvar]` 条目常见的嵌套键值、列表、标量与行内 JSON。
+fn parse_yaml_object(input: &str) -> Option<Value> {
+    let lines: Vec<(usize, &str)> = input
+        .lines()
+        .filter_map(|raw| {
+            let trimmed_end = raw.trim_end();
+            let stripped = strip_yaml_comment(trimmed_end).trim_end();
+            let trimmed = stripped.trim_start();
+            if trimmed.is_empty() || trimmed == "---" || trimmed == "..." {
+                return None;
+            }
+            let indent = stripped.len() - trimmed.len();
+            Some((indent, trimmed))
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut pos = 0;
+    let min_indent = lines[0].0;
+    let parsed = parse_yaml_block(&lines, &mut pos, min_indent)?;
+    match parsed {
+        Value::Object(ref map) if !map.is_empty() => Some(parsed),
+        _ => None,
+    }
+}
+
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_space = true;
+    for (idx, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else {
+            if ch == '\'' || ch == '"' {
+                quote = Some(ch);
+            } else if ch == '#' && prev_space {
+                return &line[..idx];
+            }
+        }
+        prev_space = ch.is_whitespace();
+    }
+    line
+}
+
+fn parse_yaml_block(lines: &[(usize, &str)], pos: &mut usize, min_indent: usize) -> Option<Value> {
+    if *pos >= lines.len() || lines[*pos].0 < min_indent {
+        return None;
+    }
+    let indent = lines[*pos].0;
+    if lines[*pos].1.starts_with("- ") || lines[*pos].1 == "-" {
+        let mut items = Vec::new();
+        while *pos < lines.len() && lines[*pos].0 == indent {
+            let text = lines[*pos].1;
+            let Some(rest) = text.strip_prefix('-').map(str::trim_start) else {
+                break;
+            };
+            *pos += 1;
+            if rest.is_empty() {
+                if *pos < lines.len() && lines[*pos].0 > indent {
+                    if let Some(child) = parse_yaml_block(lines, pos, indent + 1) {
+                        items.push(child);
+                    }
+                } else {
+                    items.push(Value::Null);
+                }
+            } else if let Some((k, v)) = split_yaml_kv(rest) {
+                let mut obj = Map::new();
+                if v.is_empty() && *pos < lines.len() && lines[*pos].0 > indent {
+                    if let Some(child) = parse_yaml_block(lines, pos, indent + 1) {
+                        obj.insert(k, child);
+                    }
+                } else {
+                    obj.insert(k, parse_yaml_scalar(v));
+                }
+                while *pos < lines.len() && lines[*pos].0 > indent {
+                    let sub_indent = lines[*pos].0;
+                    if let Some((sk, sv)) = split_yaml_kv(lines[*pos].1) {
+                        *pos += 1;
+                        if sv.is_empty() && *pos < lines.len() && lines[*pos].0 > sub_indent {
+                            if let Some(child) = parse_yaml_block(lines, pos, sub_indent + 1) {
+                                obj.insert(sk, child);
+                            }
+                        } else {
+                            obj.insert(sk, parse_yaml_scalar(sv));
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                items.push(Value::Object(obj));
+            } else {
+                items.push(parse_yaml_scalar(rest));
+            }
+        }
+        return Some(Value::Array(items));
+    }
+
+    let mut map = Map::new();
+    while *pos < lines.len() && lines[*pos].0 == indent {
+        let Some((key, val)) = split_yaml_kv(lines[*pos].1) else {
+            break;
+        };
+        *pos += 1;
+        if val.is_empty() {
+            if *pos < lines.len() && lines[*pos].0 > indent {
+                let child = parse_yaml_block(lines, pos, indent + 1).unwrap_or(Value::Null);
+                map.insert(key, child);
+            } else {
+                map.insert(key, Value::Null);
+            }
+        } else {
+            map.insert(key, parse_yaml_scalar(val));
+        }
+    }
+    Some(Value::Object(map))
+}
+
+fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        } else if ch == ':' {
+            let after = &line[idx + 1..];
+            if after.is_empty() || after.starts_with(char::is_whitespace) {
+                let key = unquote_yaml(line[..idx].trim());
+                if key.is_empty() {
+                    return None;
+                }
+                return Some((key, after.trim()));
+            }
+        }
+    }
+    None
+}
+
+fn unquote_yaml(s: &str) -> String {
+    if s.len() >= 2
+        && ((s.starts_with('\'') && s.ends_with('\'')) || (s.starts_with('"') && s.ends_with('"')))
+    {
+        s[1..s.len() - 1].to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+
+fn parse_yaml_scalar(raw: &str) -> Value {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" || trimmed == "~" {
+        return Value::Null;
+    }
+    if trimmed == "true" {
+        return Value::Bool(true);
+    }
+    if trimmed == "false" {
+        return Value::Bool(false);
+    }
+    if (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        || (trimmed.starts_with('"') && trimmed.ends_with('"'))
+    {
+        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+            return v;
+        }
+        let cleaned = strip_json5_syntax(trimmed);
+        if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
+            return v;
+        }
+    }
+    if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        return Value::String(trimmed[1..trimmed.len() - 1].replace("''", "'"));
+    }
+    if let Ok(i) = trimmed.parse::<i64>() {
+        return Value::Number(Number::from(i));
+    }
+    if let Ok(f) = trimmed.parse::<f64>() {
+        if let Some(n) = Number::from_f64(f) {
+            return Value::Number(n);
+        }
+    }
+    Value::String(trimmed.to_owned())
 }
 
 pub fn strip(text: &str) -> String {
@@ -817,5 +1125,48 @@ mod tests {
         let after = json!({"a":{"b":2},"c":true});
         let text = changes(Some(&before), Some(&after)).unwrap();
         assert!(text.contains("/a/b = 2"));
+    }
+
+    #[test]
+    fn parses_yaml_and_json5_initvar_and_merges_multiple_entries() {
+        let book = crate::model::CharacterBook {
+            name: "mvu".into(),
+            scan_depth: 2,
+            token_budget: 0,
+            recursive: false,
+            entries: vec![
+                crate::model::WorldEntry {
+                    id: Some(1),
+                    comment: "[initvar]变量初始化".into(),
+                    keys: vec![],
+                    secondary_keys: vec![],
+                    content: "游戏状态:\n  当前阶段: 日常\n  新手引导已完成: false\n  待处理事件: {}\n角色列表:\n  - 艾拉\n  - 林雾\n".into(),
+                    enabled: true,
+                    constant: false,
+                    selective: false,
+                    insertion_order: 100,
+                    position: "before_char".into(),
+                    raw: serde_json::Value::Null,
+                },
+                crate::model::WorldEntry {
+                    id: Some(2),
+                    comment: "[InitVar]关系".into(),
+                    keys: vec![],
+                    secondary_keys: vec![],
+                    content: "{\n  // 好感注释\n  \"好感度\": [42, \"初始\"],\n}\n".into(),
+                    enabled: true,
+                    constant: false,
+                    selective: false,
+                    insertion_order: 99,
+                    position: "before_char".into(),
+                    raw: serde_json::Value::Null,
+                },
+            ],
+        };
+        let stat = super::initial(Some(&book), "").expect("should parse yaml + json5 initvar");
+        assert_eq!(stat["游戏状态"]["当前阶段"], "日常");
+        assert_eq!(stat["游戏状态"]["新手引导已完成"], false);
+        assert_eq!(stat["角色列表"][0], "艾拉");
+        assert_eq!(stat["好感度"][0], 42);
     }
 }
