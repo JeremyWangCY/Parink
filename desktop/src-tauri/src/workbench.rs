@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gorp_core::llm::stream_model;
-use gorp_core::model::{CharacterCard, ModelConfig, PromptMessage};
+use gorp_core::llm::{stream_model, stream_with_tools};
+use gorp_core::model::{CharacterCard, ModelConfig, PromptMessage, ToolCall, ToolSpec};
+use gorp_core::preset::Preset;
 use gorp_core::sheets::Sheet;
 use gorp_core::CoreError;
 use serde::{Deserialize, Serialize};
@@ -111,12 +112,16 @@ pub struct StepStatus {
     pub attempts: u8,
 }
 
-/// 全卡通读覆盖证明：记录总条目数、已通读条目数、分片数以及是否 100% 通读。
+/// 全卡通读覆盖证明：记录总条目数、全景目录覆盖数、Agent 精读条目号列表、工具轮次以及是否覆盖完整。
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadCoverage {
     pub total_entries: usize,
+    #[serde(default)]
+    pub cataloged_entries: usize,
     pub read_entries: usize,
+    #[serde(default)]
+    pub deep_read_indices: Vec<usize>,
     pub total_chars: usize,
     pub chunks: usize,
     pub full: bool,
@@ -683,20 +688,20 @@ fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
     out
 }
 
-/// 单片全卡通读的最大字符预算：确保 64K+ 上下文模型绝不爆窗，同时零遗漏覆盖整张卡。
-const MAX_READ_CHUNK_CHARS: usize = 48_000;
-/// 分片通读并发上限（避免触发上游限流，同时把大卡读取时间缩短约 4 倍）。
-const READ_CHUNK_CONCURRENCY: usize = 4;
-
+#[cfg(test)]
 #[derive(Debug, Clone)]
 struct CardReadChunk {
+    #[allow(dead_code)]
     part: usize,
+    #[allow(dead_code)]
     total_parts: usize,
     entry_indices: Vec<usize>,
+    #[allow(dead_code)]
     text: String,
 }
 
 /// 按字符上限切分超长单条文本（优先在换行处切分），保证零字符丢失。
+#[cfg(test)]
 fn split_long_block(text: &str, limit: usize) -> Vec<String> {
     let limit = limit.max(256);
     if text.chars().count() <= limit {
@@ -743,6 +748,7 @@ fn split_long_block(text: &str, limit: usize) -> Vec<String> {
 
 /// 将整张角色卡（全部元数据 + 全部开场白 + 全部世界书条目，仅剥离二进制 Base64 媒体串）
 /// 切分为互不重叠、零遗漏的通读分片，返回 `(chunks, total_entries, total_chars)`。
+#[cfg(test)]
 fn build_full_card_chunks(
     card: &CharacterCard,
     sheets: &[Sheet],
@@ -906,6 +912,692 @@ async fn call_model(
 ) -> Result<String, String> {
     let config = resolve_model_config(store, profile_id, max_tokens)?;
     call_model_with_config(&config, system, user).await
+}
+
+/// 客观提取世界书条目的技术特征标签（仅作线索提示，不替 Agent 拍板分类）。
+fn entry_objective_signals(title: &str, body: &str) -> Vec<&'static str> {
+    let lower_title = title.to_lowercase();
+    let lower_body = body.to_lowercase();
+    let mut sig = Vec::new();
+    if body.contains("<%") {
+        sig.push("EJS");
+    }
+    if lower_body.contains("<style")
+        || lower_body.contains("<script")
+        || lower_body.contains("<div")
+        || lower_body.contains("```html")
+    {
+        sig.push("HTML");
+    }
+    if lower_title.contains("initvar")
+        || lower_body.contains("updatevariable")
+        || lower_body.contains("jsonpatch")
+        || lower_body.contains("_.add")
+        || lower_body.contains("_.set")
+        || lower_body.contains("stat_data")
+    {
+        sig.push("MVU");
+    }
+    if lower_title.contains("taverndb")
+        || lower_body.contains("taverndb")
+        || lower_body.contains("tableedit")
+        || lower_title.contains("acu")
+    {
+        sig.push("DB");
+    }
+    if lower_body.contains("<thinking")
+        || lower_body.contains("<analysis")
+        || lower_title.contains("格式")
+        || lower_title.contains("状态栏")
+        || lower_title.contains("规则")
+        || lower_title.contains("协议")
+        || lower_title.contains("阶段")
+    {
+        sig.push("RULE");
+    }
+    sig
+}
+
+fn single_line_preview(text: &str, max_chars: usize) -> String {
+    let compact: String = text
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(max_chars)
+        .collect();
+    compact.trim().to_owned()
+}
+
+/// 为工作台 Agent 生成 100% 零遗漏的「角色卡 + 绑定预设」客观全景目录。
+///
+/// 不论大卡还是小卡，都统一走这套全景目录 + 工具按需精读机制：
+/// - 每一条世界书（含关闭的 `[InitVar]` 等条目）都会进入目录，绝不静默丢弃；
+/// - 绑定预设的真实启用条目与正则脚本也会进入目录，便于 Agent 识别卡与预设的冲突点；
+/// - 返回 `(catalog_text, total_entries, total_chars)`。
+fn build_workbench_catalog(
+    card: &CharacterCard,
+    preset: Option<&Preset>,
+    sheets: &[Sheet],
+) -> (String, usize, usize) {
+    let mut out = String::new();
+    let mut total_chars = 0usize;
+
+    out.push_str(&format!("【角色卡全景目录：{}】\n", card.name));
+    for (field, label, value) in [
+        ("description", "描述", &card.description),
+        ("personality", "性格", &card.personality),
+        ("scenario", "场景", &card.scenario),
+        ("mes_example", "示例对话", &card.mes_example),
+        ("system_prompt", "系统提示", &card.system_prompt),
+        (
+            "post_history_instructions",
+            "历史后指令",
+            &card.post_history_instructions,
+        ),
+        ("creator_notes", "作者备注", &card.creator_notes),
+    ] {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cleaned = strip_base64_data_uris(trimmed);
+        let len = cleaned.chars().count();
+        total_chars += len;
+        if len <= 1200 {
+            out.push_str(&format!("\n## {label} ({field}, {len}字)\n{cleaned}\n"));
+        } else {
+            let head: String = cleaned.chars().take(600).collect();
+            out.push_str(&format!(
+                "\n## {label} ({field}, {len}字，可用 read_card_field(\"{field}\") 读全文)\n{head}…\n"
+            ));
+        }
+    }
+
+    // 开场白目录
+    let mut opening_lines = Vec::new();
+    if !card.first_mes.trim().is_empty() {
+        let cleaned = strip_base64_data_uris(card.first_mes.trim());
+        let len = cleaned.chars().count();
+        total_chars += len;
+        opening_lines.push(format!(
+            "- primary ({len}字): {}",
+            single_line_preview(&cleaned, 90)
+        ));
+    }
+    for (idx, greeting) in card.alternate_greetings.iter().enumerate() {
+        if greeting.trim().is_empty() {
+            continue;
+        }
+        let cleaned = strip_base64_data_uris(greeting.trim());
+        let len = cleaned.chars().count();
+        total_chars += len;
+        opening_lines.push(format!(
+            "- alternate:{idx} ({len}字): {}",
+            single_line_preview(&cleaned, 90)
+        ));
+    }
+    if !opening_lines.is_empty() {
+        out.push_str(&format!(
+            "\n【开场白目录（共 {} 条，可用 read_opening 读全文）】\n{}\n",
+            opening_lines.len(),
+            opening_lines.join("\n")
+        ));
+    }
+
+    // 100% 世界书客观目录（零遗漏）
+    let total_entries = card.book.as_ref().map(|b| b.entries.len()).unwrap_or(0);
+    if let Some(book) = card.book.as_ref().filter(|b| !b.entries.is_empty()) {
+        let preview_len = if total_entries <= 60 {
+            60
+        } else if total_entries <= 200 {
+            36
+        } else {
+            20
+        };
+        out.push_str(&format!(
+            "\n【世界书全景目录（共 {total_entries} 条，100% 列出，可用 read_entries 批量精读原文）】\n"
+        ));
+        for (idx, entry) in book.entries.iter().enumerate() {
+            let body = strip_base64_data_uris(entry.content.trim());
+            let len = body.chars().count();
+            total_chars += len;
+            let title = if entry.comment.trim().is_empty() {
+                single_line_preview(&body, 20)
+            } else {
+                entry.comment.trim().to_owned()
+            };
+            let kind = if entry.constant { "C" } else { "K" };
+            let state = if entry.enabled { "on" } else { "off" };
+            let sigs = entry_objective_signals(&title, &body);
+            let sig_str = if sigs.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", sigs.join(","))
+            };
+            let keys_str = if entry.keys.is_empty() {
+                String::new()
+            } else {
+                let joined = entry.keys.join("、");
+                format!(" 键:{}", single_line_preview(&joined, 30))
+            };
+            let preview = single_line_preview(&body, preview_len);
+            out.push_str(&format!(
+                "#{idx} [{kind}/{state} {len}字]{sig_str} 「{title}」{keys_str} | {preview}\n"
+            ));
+        }
+    }
+
+    // 卡内正则脚本目录
+    if let Some(scripts) = card
+        .extensions
+        .get("regex_scripts")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+    {
+        out.push_str(&format!(
+            "\n【卡内正则脚本目录（共 {} 条，可用 read_regex(index, \"card\") 查详情）】\n",
+            scripts.len()
+        ));
+        for (idx, item) in scripts.iter().enumerate() {
+            let name = item
+                .get("scriptName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let find = item
+                .get("findRegex")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let disabled = item
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let state = if disabled { "off" } else { "on" };
+            out.push_str(&format!(
+                "- card#{idx} [{state}] {name} | find={}\n",
+                single_line_preview(find, 80)
+            ));
+        }
+    }
+
+    // 绑定预设目录（只读对照，识别与角色卡的规则/标签冲突）
+    if let Some(preset) = preset {
+        let enabled_prompts = preset.enabled();
+        out.push_str(&format!(
+            "\n【当前绑定预设目录：「{}」（只读不改预设文件，仅用于识别思维链/格式标签/正则冲突；可用 read_preset_entry 查详情）】\n",
+            preset.name
+        ));
+        let mut shown = 0usize;
+        for item in enabled_prompts {
+            if item.marker || item.content.trim().is_empty() {
+                continue;
+            }
+            let len = item.content.chars().count();
+            let preview = single_line_preview(&item.content, 36);
+            out.push_str(&format!(
+                "- id={} [{} {}字] 「{}」 | {}\n",
+                item.identifier, item.role, len, item.name, preview
+            ));
+            shown += 1;
+        }
+        if shown == 0 {
+            out.push_str("（预设无非空启用正文条目）\n");
+        }
+        if let Some(rx) = preset
+            .raw
+            .get("extensions")
+            .and_then(|e| e.get("regex_scripts"))
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            out.push_str(&format!(
+                "预设自带正则脚本共 {} 条（可用 read_regex(index, \"preset\") 查详情）：\n",
+                rx.len()
+            ));
+            for (idx, item) in rx.iter().enumerate() {
+                let name = item
+                    .get("scriptName")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let find = item
+                    .get("findRegex")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let disabled = item
+                    .get("disabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let state = if disabled { "off" } else { "on" };
+                out.push_str(&format!(
+                    "- preset#{idx} [{state}] {name} | find={}\n",
+                    single_line_preview(find, 80)
+                ));
+            }
+        }
+    }
+
+    if !sheets.is_empty() {
+        out.push_str("\n【当前记录表模板】\n");
+        for sheet in sheets {
+            out.push_str(&format!(
+                "\n### {}\n{}\n规则：{}\n",
+                sheet.name, sheet.ddl, sheet.note
+            ));
+        }
+    }
+
+    (out, total_entries, total_chars)
+}
+
+fn workbench_tool_specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "read_entries".into(),
+            description: "批量读取指定世界书条目的完整原文（支持传入多个 #index 编号）。精读机制/格式/状态栏/HTML/变量/正则相关条目时优先批量调用。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "indices": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 0 },
+                        "description": "要读取的世界书条目编号列表（对应目录中的 #0, #1, ...），建议每批 3-12 条"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "字符偏移（仅单条超长分页续读时使用，默认 0）"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 500,
+                        "maximum": 24000,
+                        "description": "本次返回的最大字符数，默认 14000"
+                    }
+                },
+                "required": ["indices"]
+            }),
+        },
+        ToolSpec {
+            name: "search_book".into(),
+            description: "在整张卡的所有世界书标题、关键词和正文中按关键词检索（大小写不敏感），返回命中的 #index 与上下文片段。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "要检索的关键词或标签名（如 状态栏、UpdateVariable、InitVar、regex、HTML 标签等）"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30,
+                        "description": "最多返回条数，默认 15"
+                    }
+                },
+                "required": ["query"]
+            }),
+        },
+        ToolSpec {
+            name: "read_opening".into(),
+            description: "读取指定开场白的完整原文（如 primary、alternate:0）。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "开场白标识：primary 或 alternate:0、alternate:1 等"
+                    }
+                },
+                "required": ["key"]
+            }),
+        },
+        ToolSpec {
+            name: "read_regex".into(),
+            description: "读取卡内或绑定预设中指定编号正则脚本的完整定义（findRegex、replaceString、placement 等）。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 0 },
+                    "source": {
+                        "type": "string",
+                        "enum": ["card", "preset"],
+                        "description": "card 表示角色卡正则，preset 表示绑定预设正则，默认 card"
+                    }
+                },
+                "required": ["index"]
+            }),
+        },
+        ToolSpec {
+            name: "read_preset_entry".into(),
+            description: "读取当前绑定预设中指定条目的完整内容（按 identifier 或标题关键字匹配），用于核对卡与预设的冲突。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "identifier": {
+                        "type": "string",
+                        "description": "预设条目的 identifier 或名称关键词"
+                    }
+                },
+                "required": ["identifier"]
+            }),
+        },
+        ToolSpec {
+            name: "read_card_field".into(),
+            description: "读取角色卡基础字段的完整内容（如 description、personality、scenario、mes_example、system_prompt、post_history_instructions、creator_notes）。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "field": { "type": "string" }
+                },
+                "required": ["field"]
+            }),
+        },
+    ]
+}
+
+fn execute_workbench_tool(
+    call: &ToolCall,
+    card: &CharacterCard,
+    preset: Option<&Preset>,
+    read_indices: &mut HashSet<usize>,
+) -> String {
+    let args = &call.arguments;
+    match call.name.as_str() {
+        "read_entries" => {
+            let Some(book) = card.book.as_ref() else {
+                return "该角色卡没有世界书条目。".to_owned();
+            };
+            let indices: Vec<usize> = args
+                .get("indices")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_u64)
+                        .map(|n| n as usize)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if indices.is_empty() {
+                return "请提供非空的 indices 编号数组。".to_owned();
+            }
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(14_000)
+                .clamp(500, 24_000) as usize;
+
+            let mut buf = String::new();
+            let mut used = 0usize;
+            for idx in indices {
+                let Some(entry) = book.entries.get(idx) else {
+                    buf.push_str(&format!(
+                        "\n### #{idx} （不存在，世界书共 {} 条）\n",
+                        book.entries.len()
+                    ));
+                    continue;
+                };
+                read_indices.insert(idx);
+                let title = if entry.comment.trim().is_empty() {
+                    "(无标题)"
+                } else {
+                    entry.comment.trim()
+                };
+                let body = strip_base64_data_uris(entry.content.trim());
+                let total_len = body.chars().count();
+                let header = format!(
+                    "\n### #{idx}「{title}」[{} / {} | 键：{} | 共{}字]\n",
+                    if entry.constant {
+                        "常驻"
+                    } else {
+                        "关键词"
+                    },
+                    if entry.enabled { "启用" } else { "关闭" },
+                    entry.keys.join("、"),
+                    total_len
+                );
+                let remaining = limit.saturating_sub(used);
+                if remaining < 120 {
+                    buf.push_str(&format!(
+                        "\n（本次返回已达 {limit} 字上限，剩余条目请下一轮继续调用 read_entries）\n"
+                    ));
+                    break;
+                }
+                let body_slice: String = body
+                    .chars()
+                    .skip(offset)
+                    .take(remaining.saturating_sub(header.chars().count()))
+                    .collect();
+                let slice_len = body_slice.chars().count();
+                buf.push_str(&header);
+                buf.push_str(&body_slice);
+                buf.push('\n');
+                if offset + slice_len < total_len {
+                    buf.push_str(&format!(
+                        "（本条已读至 {}/{total_len} 字，如需续读请传 offset={}）\n",
+                        offset + slice_len,
+                        offset + slice_len
+                    ));
+                }
+                used += header.chars().count() + slice_len;
+            }
+            buf
+        }
+        "search_book" => {
+            let Some(book) = card.book.as_ref() else {
+                return "该角色卡没有世界书条目。".to_owned();
+            };
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            if query.is_empty() {
+                return "query 不能为空。".to_owned();
+            }
+            let max_results = args
+                .get("max_results")
+                .and_then(Value::as_u64)
+                .unwrap_or(15)
+                .clamp(1, 30) as usize;
+            let q_lower = query.to_lowercase();
+            let mut hits = Vec::new();
+            for (idx, entry) in book.entries.iter().enumerate() {
+                let title = entry.comment.trim();
+                let keys = entry.keys.join("、");
+                let body = strip_base64_data_uris(entry.content.trim());
+                let hit_title = title.to_lowercase().contains(&q_lower);
+                let hit_keys = keys.to_lowercase().contains(&q_lower);
+                let hit_body_pos = body.to_lowercase().find(&q_lower);
+                if hit_title || hit_keys || hit_body_pos.is_some() {
+                    let snippet = if let Some(byte_pos) = hit_body_pos {
+                        let start_char = body[..byte_pos.min(body.len())]
+                            .chars()
+                            .count()
+                            .saturating_sub(40);
+                        let frag: String = body.chars().skip(start_char).take(120).collect();
+                        single_line_preview(&frag, 120)
+                    } else {
+                        single_line_preview(&body, 80)
+                    };
+                    hits.push(format!(
+                        "- #{idx}「{title}」[{}字] 键:{keys} | {snippet}",
+                        body.chars().count()
+                    ));
+                    if hits.len() >= max_results {
+                        break;
+                    }
+                }
+            }
+            if hits.is_empty() {
+                format!("世界书中未检索到包含「{query}」的条目。")
+            } else {
+                format!(
+                    "检索「{query}」命中 {} 条：\n{}",
+                    hits.len(),
+                    hits.join("\n")
+                )
+            }
+        }
+        "read_opening" => {
+            let key = args
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or("primary")
+                .trim();
+            let text = if key == "primary" {
+                Some(card.first_mes.as_str())
+            } else if let Some(rest) = key.strip_prefix("alternate:") {
+                rest.parse::<usize>()
+                    .ok()
+                    .and_then(|i| card.alternate_greetings.get(i))
+                    .map(String::as_str)
+            } else {
+                None
+            };
+            match text {
+                Some(raw) if !raw.trim().is_empty() => {
+                    truncate_chars_with_note(&strip_base64_data_uris(raw.trim()), 8_000)
+                }
+                _ => format!("未找到开场白「{key}」。"),
+            }
+        }
+        "read_regex" => {
+            let idx = args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let source = args.get("source").and_then(Value::as_str).unwrap_or("card");
+            let scripts = if source == "preset" {
+                preset
+                    .and_then(|p| p.raw.get("extensions"))
+                    .and_then(|e| e.get("regex_scripts"))
+                    .and_then(Value::as_array)
+            } else {
+                card.extensions
+                    .get("regex_scripts")
+                    .and_then(Value::as_array)
+            };
+            match scripts.and_then(|arr| arr.get(idx)) {
+                Some(item) => {
+                    let pretty = serde_json::to_string_pretty(item).unwrap_or_default();
+                    truncate_chars_with_note(&strip_base64_data_uris(&pretty), 4_000)
+                }
+                None => format!("未找到 {source} 正则脚本 #{idx}。"),
+            }
+        }
+        "read_preset_entry" => {
+            let Some(preset) = preset else {
+                return "当前未绑定预设。".to_owned();
+            };
+            let id = args
+                .get("identifier")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            let lower = id.to_lowercase();
+            let found = preset
+                .prompts
+                .iter()
+                .find(|p| p.identifier == id || p.name.to_lowercase().contains(&lower));
+            match found {
+                Some(item) => format!(
+                    "预设「{}」条目 {}（{} / role={} / enabled={}）：\n{}",
+                    preset.name,
+                    item.identifier,
+                    item.name,
+                    item.role,
+                    item.enabled,
+                    truncate_chars_with_note(&item.content, 6_000)
+                ),
+                None => format!("预设「{}」中未找到条目「{id}」。", preset.name),
+            }
+        }
+        "read_card_field" => {
+            let field = args
+                .get("field")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            let raw = match field {
+                "description" => &card.description,
+                "personality" => &card.personality,
+                "scenario" => &card.scenario,
+                "mes_example" => &card.mes_example,
+                "system_prompt" => &card.system_prompt,
+                "post_history_instructions" => &card.post_history_instructions,
+                "creator_notes" => &card.creator_notes,
+                _ => return format!("未知基础字段「{field}」。"),
+            };
+            truncate_chars_with_note(&strip_base64_data_uris(raw.trim()), 8_000)
+        }
+        other => format!("未知工作台工具：{other}"),
+    }
+}
+
+/// 统一工作台 Agent 工具调用循环（小卡与大卡走同一路径）。
+/// 返回 `(final_reply, tool_rounds_used)`。
+async fn run_workbench_agent(
+    config: &ModelConfig,
+    system: &str,
+    user: &str,
+    card: &CharacterCard,
+    preset: Option<&Preset>,
+    max_tool_rounds: usize,
+    read_indices: &mut HashSet<usize>,
+) -> Result<(String, usize), String> {
+    let tools = workbench_tool_specs();
+    let mut messages = vec![
+        PromptMessage::system(system.to_owned()),
+        PromptMessage::user(user.to_owned()),
+    ];
+    let mut rounds_used = 0usize;
+
+    for round in 0..=max_tool_rounds {
+        let active_tools: &[ToolSpec] = if round < max_tool_rounds { &tools } else { &[] };
+        let outcome = stream_with_tools(
+            config,
+            &messages,
+            active_tools,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .map_err(|error| match error {
+            CoreError::Cancelled => "工作台已取消".to_owned(),
+            other => other.to_string(),
+        })?;
+
+        if !outcome.calls.is_empty() && round < max_tool_rounds {
+            rounds_used += 1;
+            messages.push(PromptMessage::assistant_calls(
+                outcome.text.clone(),
+                outcome.calls.clone(),
+            ));
+            for tc in &outcome.calls {
+                let result = execute_workbench_tool(tc, card, preset, read_indices);
+                messages.push(PromptMessage::tool_result(
+                    tc.id.clone(),
+                    tc.name.clone(),
+                    result,
+                ));
+            }
+            if round + 1 == max_tool_rounds {
+                messages.push(PromptMessage::user(
+                    "工具调用轮次已达上限，请立即基于上面已读取的全部材料输出最终要求的 JSON，不要再调用工具。".to_owned(),
+                ));
+            }
+            continue;
+        }
+
+        if outcome.text.trim().is_empty() {
+            return Err("模型没有返回正文".to_owned());
+        }
+        return Ok((outcome.text, rounds_used));
+    }
+
+    Err("工作台 Agent 未在限定轮次内产出结果".to_owned())
 }
 
 /// 容错清理大模型输出的 JSON：去掉 `}`/`]` 前尾逗号，并把字符串字面量内未转义的换行转为 `\n`。
@@ -1479,6 +2171,8 @@ fn set_status(
 
 // ---- 各步骤模型调用 ----
 
+const BENCH_AGENT: &str = "你是 GoRP 的桌面工作台改造 Agent，负责把角色卡改造成适合多阶段生成的结构。你拥有读取角色卡世界书、正则、开场白和绑定预设的只读工具。工作原则：1) 先看全景目录对卡和预设内容做语义分型：思维链/导演/HTML/状态栏/正则/MVU/TavernDB/EJS/格式协议属于必须精读的机制层；固定格式的剧情/人物/世界观百科属于纯内容层，通常只需抽检确认格式，不要做大型改写；2) 用 read_entries 批量精读（每次传多个编号）所有机制类条目及疑似含规则的条目（注意关闭状态的 InitVar 或纯文本状态栏也可能是关键机制）；3) 绑定预设只读不改，但要识别与角色卡的规则/标签冲突；4) 只依据真实读到的内容，不编造没写的设定；5) 收集够信息后直接输出要求的最终 JSON。";
+
 async fn step_read_analyze(
     store: &gorp_core::Store,
     profile_id: &str,
@@ -1487,125 +2181,27 @@ async fn step_read_analyze(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let sheets = features::active_sheets(store).unwrap_or_default();
-    let (chunks, total_entries, total_chars) =
-        build_full_card_chunks(card, &sheets, MAX_READ_CHUNK_CHARS);
-    let total_parts = chunks.len().max(1);
-
-    // 若整张卡（全部设定 + 全部开场白 + 全部世界书条目）能装进单片，直接 1 次 100% 全文直读；
-    // 否则启动并发分片通读（Map-Reduce），确保 100% 条目逐字读过后再做全卡汇总分析。
-    let (synthesis_material, covered_entries) = if chunks.len() <= 1 {
-        let full_text = chunks.first().map(|c| c.text.clone()).unwrap_or_default();
-        let covered: std::collections::HashSet<usize> = chunks
-            .first()
-            .map(|c| c.entry_indices.iter().copied().collect())
-            .unwrap_or_default();
-        (full_text, covered)
-    } else {
-        let config = resolve_model_config(store, profile_id, 2000)?;
-        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(READ_CHUNK_CONCURRENCY));
-        type ChunkReadOutcome = Result<(usize, Vec<usize>, String), String>;
-        let mut join_set: tokio::task::JoinSet<ChunkReadOutcome> = tokio::task::JoinSet::new();
-
-        for chunk in chunks {
-            let permit_sem = sem.clone();
-            let cfg = config.clone();
-            let card_name = card.name.clone();
-            join_set.spawn(async move {
-                let _permit = permit_sem
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| "分片通读信号量已关闭".to_owned())?;
-                let range_hint = match (chunk.entry_indices.first(), chunk.entry_indices.last()) {
-                    (Some(first), Some(last)) => format!("世界书 #{first}..#{last}"),
-                    _ => "基础设定与开场白".to_owned(),
-                };
-                let chunk_prompt = format!(
-                    "你正在通读角色卡《{card_name}》的第 {}/{} 片（覆盖：{}）。\n请完整阅读下面本片全部内容，提炼 300-600 字的精炼通读笔记，不要遗漏任何关键设定：\n1. 本片涉及的世界观、人物、势力、剧情线要点；\n2. 本片出现的输出标签/旧标签、变量/InitVar 字段、状态栏/正则/特殊机制；\n3. 若有需要改造或合并/清理的世界书条目，写出具体 #条目号与原因。\n直接输出纯文本笔记，不要编造本片未写的内容。\n\n{}",
-                    chunk.part, chunk.total_parts, range_hint, chunk.text
-                );
-                let mut last_err = String::new();
-                for _ in 0..2 {
-                    match call_model_with_config(&cfg, BENCH, &chunk_prompt).await {
-                        Ok(note) if !note.trim().is_empty() => {
-                            return Ok((
-                                chunk.part,
-                                chunk.entry_indices,
-                                format!(
-                                    "### 第 {}/{} 片（{}）\n{}\n",
-                                    chunk.part,
-                                    chunk.total_parts,
-                                    range_hint,
-                                    note.trim()
-                                ),
-                            ));
-                        }
-                        Ok(_) => last_err = "分片通读返回空内容".to_owned(),
-                        Err(err) => last_err = err,
-                    }
-                }
-                Err(format!(
-                    "全卡分片通读未完成：第 {}/{} 片（{}）失败（{}），拒绝基于残缺内容改造",
-                    chunk.part, chunk.total_parts, range_hint, last_err
-                ))
-            });
-        }
-
-        let mut notes: Vec<(usize, String)> = Vec::with_capacity(total_parts);
-        let mut covered = std::collections::HashSet::new();
-        while let Some(joined) = join_set.join_next().await {
-            let (part, indices, note) =
-                joined.map_err(|err| format!("分片通读任务异常：{err}"))??;
-            for idx in indices {
-                covered.insert(idx);
-            }
-            notes.push((part, note));
-        }
-        notes.sort_by_key(|(part, _)| *part);
-        let mut combined = format!(
-            "【全卡分片通读汇总：角色卡《{}》，共 {} 条世界书、{} 字，已 100% 分 {} 片通读完毕】\n\n",
-            card.name, total_entries, total_chars, total_parts
-        );
-        for (_, note) in &notes {
-            combined.push_str(note);
-            combined.push('\n');
-        }
-        // 若超大卡汇总笔记本身仍超过单片预算，先做一次二次归并，保证绝不超窗且不丢任何一片。
-        if combined.chars().count() > MAX_READ_CHUNK_CHARS {
-            let mut merged = String::new();
-            let note_groups = split_long_block(&combined, MAX_READ_CHUNK_CHARS);
-            for (gi, group) in note_groups.iter().enumerate() {
-                let reduce_prompt = format!(
-                    "以下是《{}》全卡通读笔记的第 {}/{} 组，请压缩整合为 2000 字以内的结构化摘要，保留所有关键人设、标签、变量、规则与带 #条目号 的问题清单：\n\n{}",
-                    card.name,
-                    gi + 1,
-                    note_groups.len(),
-                    group
-                );
-                let part_summary = call_model_with_config(&config, BENCH, &reduce_prompt).await?;
-                merged.push_str(&format!(
-                    "\n## 汇总组 {}/{}\n{}\n",
-                    gi + 1,
-                    note_groups.len(),
-                    part_summary.trim()
-                ));
-            }
-            combined = merged;
-        }
-        (combined, covered)
-    };
-
-    if covered_entries.len() < total_entries {
-        return Err(format!(
-            "全卡通读校验失败：仅覆盖 {}/{} 条世界书，拒绝基于残缺内容改造",
-            covered_entries.len(),
-            total_entries
-        ));
-    }
+    let preset = features::active_preset(store).unwrap_or(None);
+    let (catalog, total_entries, total_chars) =
+        build_workbench_catalog(card, preset.as_ref(), &sheets);
+    let config = resolve_model_config(store, profile_id, 2600)?;
 
     let prompt = format!(
-        "{synthesis_material}{extra}\n\n请基于上面已通读的全卡材料，先写结构分析，再定本卡契约。只输出 JSON：\n{{\"analysis\":\"2000 字以内结构分析：1.卡的类型与玩法；2.世界观与人物要点；3.输出格式约定（旧标签到统一标签的改写表）；4.变量系统要点；5.正则与显示；6.适合跟踪的状态；7.改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
+        "{catalog}{extra}\n\n请按 Agent 工作流完成全卡分型与结构分析：\n1. 先浏览上面的 100% 全景目录（含世界书、正则与绑定预设），区分「重点精读的机制/协议层」与「无需大改的纯剧情/人物层」；\n2. 调用 `read_entries`（建议每批传 5-12 个编号）精读所有机制/协议/状态栏/格式/变量/HTML 相关条目，必要时调用 `read_regex`、`read_preset_entry`、`read_opening` 或 `search_book` 核实；纯剧情/人物条目只需抽检 1-2 条确认格式即可；\n3. 读完后直接输出最终 JSON（不要再调工具）：\n{{\"analysis\":\"2000 字以内结构分析：1.卡与预设内容分型（哪些条目是核心机制层已精读，哪些是固定格式剧情/人物层不需大改）；2.卡的类型与玩法；3.世界观与人物要点；4.输出格式约定（旧标签到统一标签的改写表）；5.变量/表格系统要点；6.正则与显示及预设冲突点；7.适合跟踪的状态与改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
     );
-    let reply = call_model(store, profile_id, BENCH, &prompt, 2000).await?;
+
+    let mut read_indices = HashSet::new();
+    let (reply, rounds_used) = run_workbench_agent(
+        &config,
+        BENCH_AGENT,
+        &prompt,
+        card,
+        preset.as_ref(),
+        6,
+        &mut read_indices,
+    )
+    .await?;
+
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
@@ -1650,16 +2246,21 @@ async fn step_read_analyze(
                 .collect::<Vec<String>>()
         })
         .unwrap_or_default();
+    let mut deep_read_indices: Vec<usize> = read_indices.into_iter().collect();
+    deep_read_indices.sort_unstable();
+    let read_entries = deep_read_indices.len();
     // 模型只提供候选追加项；固定清单与条数上限由程序锁定，模型改不了。
     draft.accept_added = proposed;
     draft.accept_rejected = Vec::new();
     draft.contract = json!({ "goal": goal, "keep": keep });
     draft.read_coverage = Some(ReadCoverage {
         total_entries,
-        read_entries: covered_entries.len(),
+        cataloged_entries: total_entries,
+        read_entries,
+        deep_read_indices,
         total_chars,
-        chunks: total_parts,
-        full: covered_entries.len() == total_entries,
+        chunks: rounds_used,
+        full: total_entries == 0 || read_entries > 0,
     });
     lock_accept_checklist(&mut draft);
     *profile = draft;
@@ -1698,18 +2299,40 @@ async fn step_sheets_guide(
 async fn step_book(
     store: &gorp_core::Store,
     profile_id: &str,
-    context: &str,
+    card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
+    let sheets = features::active_sheets(store).unwrap_or_default();
+    let preset = features::active_preset(store).unwrap_or(None);
+    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
+    let config = resolve_model_config(store, profile_id, 2600)?;
     let prompt = format!(
-        "{context}{extra}\n\n已有分析：\n{}\n\n只对照结构分析检查世界书里真正必须改动的条目：世界书只管不变的知识，会变的状态交给变量或记录表；关键词太宽（单字/常用词）或太窄都要调；条目里规定输出格式用了旧标签的改写成统一标签。不要输出未改动的条目，也不要重写原本已可用的长模板，通常只改 0-6 条；没有要改的直接输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]",
+        "{catalog}{extra}\n\n已有全卡结构分析：\n{}\n\n请只针对机制/协议类条目及确实有问题的条目（如旧输出标签、过宽单字关键词、混入动态状态或范例错误）给出世界书改动；固定格式的纯剧情/人物条目不要做大型改写。\n修改某条前，请先用 `read_entries` 读取该条原文再精准改写，不要凭印象重写。不要输出未改动的条目，通常只改 0-6 条；没有要改的直接输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]",
         profile.analysis
     );
-    let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
+    let mut read_indices = HashSet::new();
+    let (reply, _) = run_workbench_agent(
+        &config,
+        BENCH_AGENT,
+        &prompt,
+        card,
+        preset.as_ref(),
+        4,
+        &mut read_indices,
+    )
+    .await?;
     let items = parse_json_array(&reply)?;
     let mut draft = profile.clone();
     draft.book = Value::Array(items);
+    if let Some(cov) = draft.read_coverage.as_mut() {
+        let mut merged: HashSet<usize> = cov.deep_read_indices.iter().copied().collect();
+        merged.extend(read_indices);
+        let mut sorted: Vec<usize> = merged.into_iter().collect();
+        sorted.sort_unstable();
+        cov.read_entries = sorted.len();
+        cov.deep_read_indices = sorted;
+    }
     *profile = draft;
     Ok(reply)
 }
@@ -2105,16 +2728,30 @@ async fn step_review_fix(
 async fn step_custom(
     store: &gorp_core::Store,
     profile_id: &str,
-    context: &str,
+    card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
+    let sheets = features::active_sheets(store).unwrap_or_default();
+    let preset = features::active_preset(store).unwrap_or(None);
+    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
+    let config = resolve_model_config(store, profile_id, 2000)?;
     let prompt = format!(
-        "角色卡材料：\n{context}\n\n当前改造结果：\n{}\n\n用户的改造要求：\n{}\n\n请只输出 JSON，包含需要替换的字段：{{\"analysis\":\"…\",\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"change\":\"改了什么\"}}。不需要改的字段可以省略。",
+        "{catalog}\n\n当前改造结果：\n{}\n\n用户的改造要求：\n{}\n\n如需核对原卡或绑定预设中的具体条目/正则，请先调用工具查阅，再只输出 JSON，包含需要替换的字段：{{\"analysis\":\"…\",\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"change\":\"改了什么\"}}。不需要改的字段可以省略。",
         serde_json::to_string_pretty(&profile).unwrap_or_default(),
         extra.trim_start_matches("\n\n【用户要求】\n")
     );
-    let reply = call_model(store, profile_id, BENCH, &prompt, 1600).await?;
+    let mut read_indices = HashSet::new();
+    let (reply, _) = run_workbench_agent(
+        &config,
+        BENCH_AGENT,
+        &prompt,
+        card,
+        preset.as_ref(),
+        4,
+        &mut read_indices,
+    )
+    .await?;
     let value = parse_json_reply(&reply);
     if let Some(analysis) = value.get("analysis").and_then(Value::as_str) {
         profile.analysis = analysis.trim().to_owned();
@@ -2154,12 +2791,12 @@ async fn exec_step(
     match step {
         STEP_READ_ANALYZE => step_read_analyze(store, profile_id, card, extra, profile).await,
         STEP_SHEETS_GUIDE => step_sheets_guide(store, profile_id, context, extra, profile).await,
-        STEP_BOOK => step_book(store, profile_id, context, extra, profile).await,
+        STEP_BOOK => step_book(store, profile_id, card, extra, profile).await,
         STEP_REGEX_OPENING => {
             step_regex_opening(store, profile_id, card, context, extra, profile).await
         }
         STEP_REVIEW_FIX => step_review_fix(store, profile_id, context, extra, profile).await,
-        "custom" => step_custom(store, profile_id, context, extra, profile).await,
+        "custom" => step_custom(store, profile_id, card, extra, profile).await,
         _ => Err(format!("未知工作台步骤：{step}")),
     }
 }
@@ -2287,10 +2924,10 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 return Err("契约没有验收项".into());
             }
             if let Some(cov) = &profile.read_coverage {
-                if !cov.full || cov.read_entries < cov.total_entries {
+                if !cov.full || cov.cataloged_entries < cov.total_entries {
                     return Err(format!(
-                        "未通读整张卡：仅覆盖 {}/{} 条世界书",
-                        cov.read_entries, cov.total_entries
+                        "未完成全卡盘点与精读：目录 {}/{} 条，精读 {} 条",
+                        cov.cataloged_entries, cov.total_entries, cov.read_entries
                     ));
                 }
             }
@@ -3802,5 +4439,69 @@ mod tests {
         for i in 0..10 {
             assert!(covered.contains(&i), "missing entry #{i}");
         }
+    }
+
+    #[test]
+    fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
+        let card = gorp_core::card::parse_card(json!({
+            "spec": "chara_card_v2",
+            "data": {
+                "name": "分型测试卡",
+                "description": "核心描述",
+                "first_mes": "<KaidanCoverImpl/>",
+                "character_book": {
+                    "name": "书",
+                    "entries": [
+                        { "id": 0, "keys": ["格式"], "content": "输出使用 <content> 和 <UpdateVariable>", "comment": "输出格式", "constant": true, "enabled": true },
+                        { "id": 1, "keys": [], "content": "{\"hp\": 100}", "comment": "[InitVar]初始变量", "constant": false, "enabled": false },
+                        { "id": 2, "keys": ["第一幕"], "content": "冰海王座第一幕纯剧情正文。", "comment": "冰海王座·第一幕", "constant": false, "enabled": true }
+                    ]
+                }
+            }
+        }))
+        .expect("parse_card");
+        let preset = gorp_core::preset::Preset::parse(
+            "Reborn.json",
+            json!({
+                "prompts": [
+                    { "identifier": "game_tag", "name": "📏<game>标签", "role": "system", "content": "请用 <game> 包裹正文", "enabled": true }
+                ],
+                "prompt_order": [{ "character_id": 100001, "order": [{ "identifier": "game_tag", "enabled": true }] }]
+            }),
+        )
+        .expect("parse preset");
+
+        let (catalog, total_entries, _) = super::build_workbench_catalog(&card, Some(&preset), &[]);
+        assert_eq!(total_entries, 3);
+        assert!(catalog.contains("#0 [C/on"));
+        assert!(catalog.contains("#1 [K/off"));
+        assert!(catalog.contains("[InitVar]初始变量"));
+        assert!(catalog.contains("#2 [K/on"));
+        assert!(catalog.contains("当前绑定预设目录：「Reborn.json」"));
+        assert!(catalog.contains("game_tag"));
+
+        let mut read_indices = std::collections::HashSet::new();
+        let read_call = gorp_core::model::ToolCall {
+            id: "c1".into(),
+            name: "read_entries".into(),
+            arguments: json!({ "indices": [0, 1] }),
+            raw: String::new(),
+        };
+        let out =
+            super::execute_workbench_tool(&read_call, &card, Some(&preset), &mut read_indices);
+        assert!(out.contains("<UpdateVariable>"));
+        assert!(out.contains("{\"hp\": 100}"));
+        assert!(read_indices.contains(&0));
+        assert!(read_indices.contains(&1));
+
+        let preset_call = gorp_core::model::ToolCall {
+            id: "c2".into(),
+            name: "read_preset_entry".into(),
+            arguments: json!({ "identifier": "game_tag" }),
+            raw: String::new(),
+        };
+        let pout =
+            super::execute_workbench_tool(&preset_call, &card, Some(&preset), &mut read_indices);
+        assert!(pout.contains("<game>"));
     }
 }
