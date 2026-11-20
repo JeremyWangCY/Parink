@@ -111,6 +111,17 @@ pub struct StepStatus {
     pub attempts: u8,
 }
 
+/// 全卡通读覆盖证明：记录总条目数、已通读条目数、分片数以及是否 100% 通读。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadCoverage {
+    pub total_entries: usize,
+    pub read_entries: usize,
+    pub total_chars: usize,
+    pub chunks: usize,
+    pub full: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardProfile {
@@ -131,6 +142,8 @@ pub struct CardProfile {
     pub accept_rejected: Vec<RejectedItem>,
     #[serde(default)]
     pub step_statuses: Vec<StepStatus>,
+    #[serde(default)]
+    pub read_coverage: Option<ReadCoverage>,
 }
 
 impl Default for CardProfile {
@@ -150,6 +163,7 @@ impl Default for CardProfile {
             accept_added: Vec::new(),
             accept_rejected: Vec::new(),
             step_statuses: Vec::new(),
+            read_coverage: None,
         }
     }
 }
@@ -669,13 +683,176 @@ fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
     out
 }
 
-async fn call_model(
+/// 单片全卡通读的最大字符预算：确保 64K+ 上下文模型绝不爆窗，同时零遗漏覆盖整张卡。
+const MAX_READ_CHUNK_CHARS: usize = 48_000;
+/// 分片通读并发上限（避免触发上游限流，同时把大卡读取时间缩短约 4 倍）。
+const READ_CHUNK_CONCURRENCY: usize = 4;
+
+#[derive(Debug, Clone)]
+struct CardReadChunk {
+    part: usize,
+    total_parts: usize,
+    entry_indices: Vec<usize>,
+    text: String,
+}
+
+/// 按字符上限切分超长单条文本（优先在换行处切分），保证零字符丢失。
+fn split_long_block(text: &str, limit: usize) -> Vec<String> {
+    let limit = limit.max(256);
+    if text.chars().count() <= limit {
+        return vec![text.to_owned()];
+    }
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut cur_chars = 0usize;
+    for line in text.split_inclusive('\n') {
+        let line_chars = line.chars().count();
+        if line_chars > limit {
+            if !cur.is_empty() {
+                parts.push(std::mem::take(&mut cur));
+                cur_chars = 0;
+            }
+            let mut slice = String::new();
+            let mut slice_chars = 0usize;
+            for ch in line.chars() {
+                slice.push(ch);
+                slice_chars += 1;
+                if slice_chars >= limit {
+                    parts.push(std::mem::take(&mut slice));
+                    slice_chars = 0;
+                }
+            }
+            if !slice.is_empty() {
+                cur = slice;
+                cur_chars = slice_chars;
+            }
+            continue;
+        }
+        if cur_chars + line_chars > limit && !cur.is_empty() {
+            parts.push(std::mem::take(&mut cur));
+            cur_chars = 0;
+        }
+        cur.push_str(line);
+        cur_chars += line_chars;
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    parts
+}
+
+/// 将整张角色卡（全部元数据 + 全部开场白 + 全部世界书条目，仅剥离二进制 Base64 媒体串）
+/// 切分为互不重叠、零遗漏的通读分片，返回 `(chunks, total_entries, total_chars)`。
+fn build_full_card_chunks(
+    card: &CharacterCard,
+    sheets: &[Sheet],
+    max_chunk_chars: usize,
+) -> (Vec<CardReadChunk>, usize, usize) {
+    let limit = max_chunk_chars.max(1024);
+    // 每个原子块：(可选世界书条目号, 文本)
+    let mut blocks: Vec<(Option<usize>, String)> = Vec::new();
+
+    let mut meta = format!("【角色卡：{}】\n", card.name);
+    for (label, value) in [
+        ("描述", &card.description),
+        ("性格", &card.personality),
+        ("场景", &card.scenario),
+        ("示例对话", &card.mes_example),
+        ("系统提示", &card.system_prompt),
+        ("历史后指令", &card.post_history_instructions),
+        ("作者备注", &card.creator_notes),
+    ] {
+        if !value.trim().is_empty() {
+            let cleaned = strip_base64_data_uris(value.trim());
+            meta.push_str(&format!("\n## {label}\n{cleaned}\n"));
+        }
+    }
+    if !card.first_mes.trim().is_empty() {
+        let cleaned = strip_base64_data_uris(card.first_mes.trim());
+        meta.push_str(&format!("\n## 开场白\n{cleaned}\n"));
+    }
+    for (index, greeting) in card.alternate_greetings.iter().enumerate() {
+        if !greeting.trim().is_empty() {
+            let cleaned = strip_base64_data_uris(greeting.trim());
+            meta.push_str(&format!("\n## 备选开场 {}\n{cleaned}\n", index + 1));
+        }
+    }
+    if !sheets.is_empty() {
+        meta.push_str("\n【当前记录表模板】\n");
+        for sheet in sheets {
+            meta.push_str(&format!(
+                "\n### {}\n{}\n规则：{}\n",
+                sheet.name, sheet.ddl, sheet.note
+            ));
+        }
+    }
+    for piece in split_long_block(&meta, limit) {
+        blocks.push((None, piece));
+    }
+
+    let total_entries = card.book.as_ref().map(|b| b.entries.len()).unwrap_or(0);
+    if let Some(book) = card.book.as_ref().filter(|b| !b.entries.is_empty()) {
+        for (index, entry) in book.entries.iter().enumerate() {
+            let title = if entry.comment.trim().is_empty() {
+                entry.content.chars().take(20).collect::<String>()
+            } else {
+                entry.comment.clone()
+            };
+            let keys = entry.keys.join("、");
+            let body = strip_base64_data_uris(entry.content.trim());
+            let flag = if entry.constant { "[常驻]" } else { "" };
+            let entry_text = format!("\n### #{index}「{title}」{flag} 关键词：{keys}\n{body}\n");
+            for piece in split_long_block(&entry_text, limit) {
+                blocks.push((Some(index), piece));
+            }
+        }
+    }
+
+    let total_chars: usize = blocks.iter().map(|(_, s)| s.chars().count()).sum();
+    let mut chunks: Vec<CardReadChunk> = Vec::new();
+    let mut cur_text = String::new();
+    let mut cur_chars = 0usize;
+    let mut cur_entries: Vec<usize> = Vec::new();
+
+    for (entry_idx, text) in blocks {
+        let len = text.chars().count();
+        if !cur_text.is_empty() && cur_chars + len > limit {
+            chunks.push(CardReadChunk {
+                part: chunks.len() + 1,
+                total_parts: 0,
+                entry_indices: std::mem::take(&mut cur_entries),
+                text: std::mem::take(&mut cur_text),
+            });
+            cur_chars = 0;
+        }
+        cur_text.push_str(&text);
+        cur_chars += len;
+        if let Some(idx) = entry_idx {
+            if cur_entries.last().copied() != Some(idx) {
+                cur_entries.push(idx);
+            }
+        }
+    }
+    if !cur_text.is_empty() {
+        chunks.push(CardReadChunk {
+            part: chunks.len() + 1,
+            total_parts: 0,
+            entry_indices: cur_entries,
+            text: cur_text,
+        });
+    }
+    let total_parts = chunks.len();
+    for chunk in &mut chunks {
+        chunk.total_parts = total_parts;
+    }
+    (chunks, total_entries, total_chars)
+}
+
+fn resolve_model_config(
     store: &gorp_core::Store,
     profile_id: &str,
-    system: &str,
-    user: &str,
     max_tokens: i64,
-) -> Result<String, String> {
+) -> Result<ModelConfig, String> {
     let profile = store
         .profile(profile_id)
         .map_err(|error| error.to_string())?
@@ -691,7 +868,7 @@ async fn call_model(
     // 推理模型（如 DeepSeek R1/V4、Claude/Gemini 思考模式）会先消耗 reasoning_content，
     // 不能把 max_tokens 压死在 1600-2600，否则思考过程用尽额度会导致正文为空。
     let effective_max_tokens = max_tokens.max(profile.max_tokens).max(16384);
-    let config = ModelConfig {
+    Ok(ModelConfig {
         kind: profile.kind,
         endpoint: profile.endpoint,
         model: profile.model,
@@ -700,17 +877,35 @@ async fn call_model(
         max_tokens: effective_max_tokens,
         reasoning: profile.reasoning,
         context_size: profile.context_size,
-    };
+    })
+}
+
+async fn call_model_with_config(
+    config: &ModelConfig,
+    system: &str,
+    user: &str,
+) -> Result<String, String> {
     let messages = vec![
         PromptMessage::system(system.to_owned()),
         PromptMessage::user(user.to_owned()),
     ];
-    stream_model(&config, &messages, CancellationToken::new(), |_| {})
+    stream_model(config, &messages, CancellationToken::new(), |_| {})
         .await
         .map_err(|error| match error {
             CoreError::Cancelled => "工作台已取消".to_owned(),
             other => other.to_string(),
         })
+}
+
+async fn call_model(
+    store: &gorp_core::Store,
+    profile_id: &str,
+    system: &str,
+    user: &str,
+    max_tokens: i64,
+) -> Result<String, String> {
+    let config = resolve_model_config(store, profile_id, max_tokens)?;
+    call_model_with_config(&config, system, user).await
 }
 
 /// 容错清理大模型输出的 JSON：去掉 `}`/`]` 前尾逗号，并把字符串字面量内未转义的换行转为 `\n`。
@@ -1287,12 +1482,128 @@ fn set_status(
 async fn step_read_analyze(
     store: &gorp_core::Store,
     profile_id: &str,
-    context: &str,
+    card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
+    let sheets = features::active_sheets(store).unwrap_or_default();
+    let (chunks, total_entries, total_chars) =
+        build_full_card_chunks(card, &sheets, MAX_READ_CHUNK_CHARS);
+    let total_parts = chunks.len().max(1);
+
+    // 若整张卡（全部设定 + 全部开场白 + 全部世界书条目）能装进单片，直接 1 次 100% 全文直读；
+    // 否则启动并发分片通读（Map-Reduce），确保 100% 条目逐字读过后再做全卡汇总分析。
+    let (synthesis_material, covered_entries) = if chunks.len() <= 1 {
+        let full_text = chunks.first().map(|c| c.text.clone()).unwrap_or_default();
+        let covered: std::collections::HashSet<usize> = chunks
+            .first()
+            .map(|c| c.entry_indices.iter().copied().collect())
+            .unwrap_or_default();
+        (full_text, covered)
+    } else {
+        let config = resolve_model_config(store, profile_id, 2000)?;
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(READ_CHUNK_CONCURRENCY));
+        type ChunkReadOutcome = Result<(usize, Vec<usize>, String), String>;
+        let mut join_set: tokio::task::JoinSet<ChunkReadOutcome> = tokio::task::JoinSet::new();
+
+        for chunk in chunks {
+            let permit_sem = sem.clone();
+            let cfg = config.clone();
+            let card_name = card.name.clone();
+            join_set.spawn(async move {
+                let _permit = permit_sem
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| "分片通读信号量已关闭".to_owned())?;
+                let range_hint = match (chunk.entry_indices.first(), chunk.entry_indices.last()) {
+                    (Some(first), Some(last)) => format!("世界书 #{first}..#{last}"),
+                    _ => "基础设定与开场白".to_owned(),
+                };
+                let chunk_prompt = format!(
+                    "你正在通读角色卡《{card_name}》的第 {}/{} 片（覆盖：{}）。\n请完整阅读下面本片全部内容，提炼 300-600 字的精炼通读笔记，不要遗漏任何关键设定：\n1. 本片涉及的世界观、人物、势力、剧情线要点；\n2. 本片出现的输出标签/旧标签、变量/InitVar 字段、状态栏/正则/特殊机制；\n3. 若有需要改造或合并/清理的世界书条目，写出具体 #条目号与原因。\n直接输出纯文本笔记，不要编造本片未写的内容。\n\n{}",
+                    chunk.part, chunk.total_parts, range_hint, chunk.text
+                );
+                let mut last_err = String::new();
+                for _ in 0..2 {
+                    match call_model_with_config(&cfg, BENCH, &chunk_prompt).await {
+                        Ok(note) if !note.trim().is_empty() => {
+                            return Ok((
+                                chunk.part,
+                                chunk.entry_indices,
+                                format!(
+                                    "### 第 {}/{} 片（{}）\n{}\n",
+                                    chunk.part,
+                                    chunk.total_parts,
+                                    range_hint,
+                                    note.trim()
+                                ),
+                            ));
+                        }
+                        Ok(_) => last_err = "分片通读返回空内容".to_owned(),
+                        Err(err) => last_err = err,
+                    }
+                }
+                Err(format!(
+                    "全卡分片通读未完成：第 {}/{} 片（{}）失败（{}），拒绝基于残缺内容改造",
+                    chunk.part, chunk.total_parts, range_hint, last_err
+                ))
+            });
+        }
+
+        let mut notes: Vec<(usize, String)> = Vec::with_capacity(total_parts);
+        let mut covered = std::collections::HashSet::new();
+        while let Some(joined) = join_set.join_next().await {
+            let (part, indices, note) =
+                joined.map_err(|err| format!("分片通读任务异常：{err}"))??;
+            for idx in indices {
+                covered.insert(idx);
+            }
+            notes.push((part, note));
+        }
+        notes.sort_by_key(|(part, _)| *part);
+        let mut combined = format!(
+            "【全卡分片通读汇总：角色卡《{}》，共 {} 条世界书、{} 字，已 100% 分 {} 片通读完毕】\n\n",
+            card.name, total_entries, total_chars, total_parts
+        );
+        for (_, note) in &notes {
+            combined.push_str(note);
+            combined.push('\n');
+        }
+        // 若超大卡汇总笔记本身仍超过单片预算，先做一次二次归并，保证绝不超窗且不丢任何一片。
+        if combined.chars().count() > MAX_READ_CHUNK_CHARS {
+            let mut merged = String::new();
+            let note_groups = split_long_block(&combined, MAX_READ_CHUNK_CHARS);
+            for (gi, group) in note_groups.iter().enumerate() {
+                let reduce_prompt = format!(
+                    "以下是《{}》全卡通读笔记的第 {}/{} 组，请压缩整合为 2000 字以内的结构化摘要，保留所有关键人设、标签、变量、规则与带 #条目号 的问题清单：\n\n{}",
+                    card.name,
+                    gi + 1,
+                    note_groups.len(),
+                    group
+                );
+                let part_summary = call_model_with_config(&config, BENCH, &reduce_prompt).await?;
+                merged.push_str(&format!(
+                    "\n## 汇总组 {}/{}\n{}\n",
+                    gi + 1,
+                    note_groups.len(),
+                    part_summary.trim()
+                ));
+            }
+            combined = merged;
+        }
+        (combined, covered)
+    };
+
+    if covered_entries.len() < total_entries {
+        return Err(format!(
+            "全卡通读校验失败：仅覆盖 {}/{} 条世界书，拒绝基于残缺内容改造",
+            covered_entries.len(),
+            total_entries
+        ));
+    }
+
     let prompt = format!(
-        "{context}{extra}\n\n请通读上面材料，先写结构分析，再定本卡契约。只输出 JSON：\n{{\"analysis\":\"2000 字以内结构分析：1.卡的类型与玩法；2.世界观与人物要点；3.输出格式约定（旧标签到统一标签的改写表）；4.变量系统要点；5.正则与显示；6.适合跟踪的状态；7.改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
+        "{synthesis_material}{extra}\n\n请基于上面已通读的全卡材料，先写结构分析，再定本卡契约。只输出 JSON：\n{{\"analysis\":\"2000 字以内结构分析：1.卡的类型与玩法；2.世界观与人物要点；3.输出格式约定（旧标签到统一标签的改写表）；4.变量系统要点；5.正则与显示；6.适合跟踪的状态；7.改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
     );
     let reply = call_model(store, profile_id, BENCH, &prompt, 2000).await?;
     let value = parse_json_reply(&reply);
@@ -1343,6 +1654,13 @@ async fn step_read_analyze(
     draft.accept_added = proposed;
     draft.accept_rejected = Vec::new();
     draft.contract = json!({ "goal": goal, "keep": keep });
+    draft.read_coverage = Some(ReadCoverage {
+        total_entries,
+        read_entries: covered_entries.len(),
+        total_chars,
+        chunks: total_parts,
+        full: covered_entries.len() == total_entries,
+    });
     lock_accept_checklist(&mut draft);
     *profile = draft;
     Ok(reply)
@@ -1834,7 +2152,7 @@ async fn exec_step(
     step: &str,
 ) -> Result<String, String> {
     match step {
-        STEP_READ_ANALYZE => step_read_analyze(store, profile_id, context, extra, profile).await,
+        STEP_READ_ANALYZE => step_read_analyze(store, profile_id, card, extra, profile).await,
         STEP_SHEETS_GUIDE => step_sheets_guide(store, profile_id, context, extra, profile).await,
         STEP_BOOK => step_book(store, profile_id, context, extra, profile).await,
         STEP_REGEX_OPENING => {
@@ -1967,6 +2285,14 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 .unwrap_or(0);
             if accept == 0 {
                 return Err("契约没有验收项".into());
+            }
+            if let Some(cov) = &profile.read_coverage {
+                if !cov.full || cov.read_entries < cov.total_entries {
+                    return Err(format!(
+                        "未通读整张卡：仅覆盖 {}/{} 条世界书",
+                        cov.read_entries, cov.total_entries
+                    ));
+                }
             }
             Ok(())
         }
@@ -3220,7 +3546,7 @@ mod tests {
                         res.profile.guidance.summary.chars().count(),
                     );
                     println!(
-                        "  OUTPUTS: analysis={}字, sheets={}, book_edits={}, regex_edits={}, openings={} | FIXED_ACCEPT={}/{}",
+                        "  OUTPUTS: analysis={}字, sheets={}, book_edits={}, regex_edits={}, openings={} | FIXED_ACCEPT={}/{} | READ_COVERAGE={:?}",
                         res.profile.analysis.chars().count(),
                         res.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
                         res.profile.book.as_array().map(Vec::len).unwrap_or(0),
@@ -3228,6 +3554,7 @@ mod tests {
                         res.profile.openings.len(),
                         fixed_pass,
                         fixed_total,
+                        res.profile.read_coverage,
                     );
                     for item in &res.profile.review {
                         if !item.pass {
@@ -3431,5 +3758,49 @@ mod tests {
         assert!(cleaned.contains("[base64媒体已省略]"));
         assert!(cleaned.contains("正文保留"));
         assert!(!cleaned.contains(&payload));
+    }
+
+    #[test]
+    fn build_full_card_chunks_covers_every_entry_and_splits_oversized_entries() {
+        let mut entries = Vec::new();
+        for i in 0..10 {
+            let content = if i == 4 {
+                "超长设定行。\n".repeat(400) // ~2400 chars > 1024 limit
+            } else {
+                format!("条目 {i} 的设定内容，共若干字。")
+            };
+            entries.push(json!({
+                "id": i,
+                "keys": [format!("k{i}")],
+                "content": content,
+                "comment": format!("条目{i}"),
+                "constant": i == 0,
+                "enabled": true,
+            }));
+        }
+        let card = gorp_core::card::parse_card(json!({
+            "spec": "chara_card_v2",
+            "data": {
+                "name": "测试大卡",
+                "description": "核心背景",
+                "character_book": {
+                    "name": "测试书",
+                    "entries": entries,
+                }
+            }
+        }))
+        .expect("parse_card");
+        let (chunks, total_entries, total_chars) = super::build_full_card_chunks(&card, &[], 1024);
+        assert_eq!(total_entries, 10);
+        assert!(total_chars > 2400);
+        assert!(chunks.len() >= 3);
+        let covered: std::collections::HashSet<usize> = chunks
+            .iter()
+            .flat_map(|c| c.entry_indices.iter().copied())
+            .collect();
+        assert_eq!(covered.len(), 10);
+        for i in 0..10 {
+            assert!(covered.contains(&i), "missing entry #{i}");
+        }
     }
 }
