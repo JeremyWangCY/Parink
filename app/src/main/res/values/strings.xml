@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">GoRP</string>
-    <string name="kernel_channel">内核</string>
-    <string name="kernel_running">内核运行中</string>
-</resources>
