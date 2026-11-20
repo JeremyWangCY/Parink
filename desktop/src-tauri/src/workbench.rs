@@ -529,25 +529,35 @@ fn card_context(card: &CharacterCard, sheets: &[Sheet]) -> String {
 }
 
 async fn call_model(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     system: &str,
     user: &str,
     max_tokens: i64,
 ) -> Result<String, String> {
-    let profile = state
-        .store
+    let profile = store
         .profile(profile_id)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "请选择工作台模型".to_owned())?;
+    #[cfg(test)]
+    let api_key = std::env::var("GORP_LIVE_TEST_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(Ok)
+        .unwrap_or_else(|| read_secret(&profile.id))?;
+    #[cfg(not(test))]
+    let api_key = read_secret(&profile.id)?;
+    // 推理模型（如 DeepSeek R1/V4、Claude/Gemini 思考模式）会先消耗 reasoning_content，
+    // 不能把 max_tokens 压死在 1600-2600，否则思考过程用尽额度会导致正文为空。
+    let effective_max_tokens = max_tokens.max(profile.max_tokens).max(16384);
     let config = ModelConfig {
         kind: profile.kind,
         endpoint: profile.endpoint,
         model: profile.model,
-        api_key: read_secret(&profile.id)?,
+        api_key,
         temperature: 0.35,
-        max_tokens,
-        reasoning: None,
+        max_tokens: effective_max_tokens,
+        reasoning: profile.reasoning,
         context_size: profile.context_size,
     };
     let messages = vec![
@@ -562,12 +572,96 @@ async fn call_model(
         })
 }
 
+/// 容错清理大模型输出的 JSON：去掉 `}`/`]` 前尾逗号，并把字符串字面量内未转义的换行转为 `\n`。
+fn repair_llm_json(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            if escaped {
+                out.push(c);
+                escaped = false;
+            } else if c == '\\' {
+                out.push(c);
+                escaped = true;
+            } else if c == '"' {
+                out.push(c);
+                in_string = false;
+            } else if c == '\n' {
+                out.push_str("\\n");
+            } else if c == '\r' {
+                // 跳过 CR，交由 LF 统一输出 \n
+            } else if c == '\t' {
+                out.push_str("\\t");
+            } else {
+                out.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == ',' {
+            let mut look = i + 1;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            if look < chars.len() && (chars[look] == '}' || chars[look] == ']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// 优先提取 Markdown 围栏中的候选片段，其次返回原文。
+fn json_candidates(reply: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = reply;
+    while let Some(open) = rest.find("```") {
+        let after_open = &rest[open + 3..];
+        let body_start = after_open.find('\n').map(|n| n + 1).unwrap_or(0);
+        let after_header = &after_open[body_start..];
+        if let Some(close) = after_header.find("```") {
+            out.push(after_header[..close].trim());
+            rest = &after_header[close + 3..];
+        } else {
+            break;
+        }
+    }
+    out.push(reply);
+    out
+}
+
+fn try_parse_json_delimited(text: &str, open: char, close: char) -> Option<Value> {
+    let start = text.find(open)?;
+    let end = text.rfind(close)?;
+    if end <= start {
+        return None;
+    }
+    let slice = &text[start..=end];
+    if let Ok(v) = serde_json::from_str::<Value>(slice) {
+        return Some(v);
+    }
+    let repaired = repair_llm_json(slice);
+    serde_json::from_str::<Value>(&repaired).ok()
+}
+
 fn parse_json_reply(reply: &str) -> Value {
-    let start = reply.find('{');
-    let end = reply.rfind('}');
-    if let (Some(start), Some(end)) = (start, end) {
-        if end > start {
-            if let Ok(value) = serde_json::from_str::<Value>(&reply[start..=end]) {
+    for candidate in json_candidates(reply) {
+        if let Some(value) = try_parse_json_delimited(candidate, '{', '}') {
+            if value.is_object() {
                 return value;
             }
         }
@@ -576,17 +670,12 @@ fn parse_json_reply(reply: &str) -> Value {
 }
 
 fn parse_json_array(reply: &str) -> Result<Vec<Value>, String> {
-    let start = reply.find('[');
-    let end = reply.rfind(']');
-    let slice = start
-        .zip(end)
-        .filter(|(start, end)| end > start)
-        .map(|(start, end)| &reply[start..=end]);
-    match slice {
-        Some(slice) => serde_json::from_str::<Vec<Value>>(slice)
-            .map_err(|error| format!("JSON 数组解析失败：{error}")),
-        None => Err("没有找到 JSON 数组".to_owned()),
+    for candidate in json_candidates(reply) {
+        if let Some(Value::Array(items)) = try_parse_json_delimited(candidate, '[', ']') {
+            return Ok(items);
+        }
     }
+    Err("没有找到合法的 JSON 数组".to_owned())
 }
 
 fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidance {
@@ -1055,7 +1144,7 @@ fn set_status(
 // ---- 各步骤模型调用 ----
 
 async fn step_read_analyze(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
@@ -1064,7 +1153,7 @@ async fn step_read_analyze(
     let prompt = format!(
         "{context}{extra}\n\n请通读上面材料，先写结构分析，再定本卡契约。只输出 JSON：\n{{\"analysis\":\"2000 字以内结构分析：1.卡的类型与玩法；2.世界观与人物要点；3.输出格式约定（旧标签到统一标签的改写表）；4.变量系统要点；5.正则与显示；6.适合跟踪的状态；7.改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
     );
-    let reply = call_model(state, profile_id, BENCH, &prompt, 2000).await?;
+    let reply = call_model(store, profile_id, BENCH, &prompt, 2000).await?;
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
@@ -1119,7 +1208,7 @@ async fn step_read_analyze(
 }
 
 async fn step_sheets_guide(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
@@ -1129,7 +1218,7 @@ async fn step_sheets_guide(
         "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么；write 正文要求（必须写明正文包在 <content>…</content> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
         profile.analysis
     );
-    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
@@ -1148,16 +1237,17 @@ async fn step_sheets_guide(
 }
 
 async fn step_book(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let prompt = format!(
-        "{context}{extra}\n\n根据结构分析检查这张卡的世界书是否合用，只改必须改的。世界书只管不变的知识：常驻条目每轮都发，关键词条目最近几轮提到才发；会变的状态交给变量或记录表，条目只留不变设定；关键词太宽（单字/常用词）或太窄都要调；条目里规定输出格式用了旧标签的改写成统一标签。没有要改的就输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]"
+        "{context}{extra}\n\n已有分析：\n{}\n\n只对照结构分析检查世界书里真正必须改动的条目：世界书只管不变的知识，会变的状态交给变量或记录表；关键词太宽（单字/常用词）或太窄都要调；条目里规定输出格式用了旧标签的改写成统一标签。不要输出未改动的条目，也不要重写原本已可用的长模板，通常只改 0-6 条；没有要改的直接输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]",
+        profile.analysis
     );
-    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
     let items = parse_json_array(&reply)?;
     let mut draft = profile.clone();
     draft.book = Value::Array(items);
@@ -1166,7 +1256,7 @@ async fn step_book(
 }
 
 async fn step_regex_opening(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     context: &str,
@@ -1185,7 +1275,7 @@ async fn step_regex_opening(
     let prompt = format!(
         "{context}{extra}\n\n两部分一起产出：\n1) 正则：逐条判断 keep/edit/drop/add，findRegex 用 /…/flags；替换串里 {{变量名}} 直接取变量值；认旧标签的正则要新旧两种都认，不能整条 drop。聊天预设不归工作台改。\n2) 开场白：剧情事实一字不改、不增删、不换顺序，只把正文包进 <content>…</content>，选项包进 <options>…</options>；变量块、状态栏、HTML 和出图块放在 <content> 外面原样保留。\n只输出 JSON：{{\"regex\":[{{\"index\":0,\"action\":\"keep\",\"reason\":\"\"}},{{\"action\":\"add\",\"scriptName\":\"\",\"findRegex\":\"\",\"replaceString\":\"\",\"reason\":\"\"}}],\"openings\":{{\"primary\":\"全文\",\"alternate:0\":\"全文\"}}}}\n{openings_hint}"
     );
-    let reply = call_model(state, profile_id, BENCH, &prompt, 2600).await?;
+    let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
@@ -1290,7 +1380,7 @@ fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<Revie
 }
 
 async fn step_review_fix(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
@@ -1322,10 +1412,43 @@ async fn step_review_fix(
         })
         .unwrap_or_default();
 
+    let book_summary = draft
+        .book
+        .as_array()
+        .map(|items| {
+            if items.is_empty() {
+                "无需改动（保留原世界书）".to_owned()
+            } else {
+                items
+                    .iter()
+                    .map(|item| {
+                        let action = item.get("action").and_then(Value::as_str).unwrap_or("edit");
+                        let idx = item
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .map(|n| format!("#{n}"))
+                            .unwrap_or_else(|| "新增".to_owned());
+                        let comment = item
+                            .get("comment")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let reason = item
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        format!("- [{action}] {idx} {comment}：{reason}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        })
+        .unwrap_or_else(|| "无改动".to_owned());
+
     let review_prompt = format!(
-        "{context}{extra}\n\n你是独立的验收人，对这张卡的改造结果挑错。逐条对照下面的 {} 条验收项和 {} 条红线判断，没把握就判不通过，note 写依据或问题（一句话）。产出只有阶段要求、记录表、世界书改动、卡的正则和开场白标签；聊天预设、开场白剧情、变量结构、出图不在范围。\n只输出 JSON 数组：[{{\"item\":\"验收项原文\",\"pass\":true,\"note\":\"…\"}}]\n\n【验收项】\n{}\n\n【红线】\n{}\n\n【阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【记录表】\n{}\n\n【开场白】\n{}",
+        "【原卡背景参考】\n{context}{extra}\n\n你是独立的验收人，请**只针对下面已生成的改造产出**（阶段要求、记录表、世界书改动、开场白）逐条判断下面 {} 条【验收项】是否通过，并以 {} 条【红线】作为判定依据，不要把原卡旧内容误判成“未改造”。没把握就判不通过，note 写一句话依据或问题。聊天预设、开场白剧情、变量结构、出图不在范围。\n重要：JSON 数组**只**输出下面【验收项】的 {} 条，每条 item 必须原样复制【验收项】原文，不要把【红线】另起条目放进数组。\n只输出 JSON 数组：[{{\"item\":\"验收项原文\",\"pass\":true,\"note\":\"…\"}}]\n\n【验收项】\n{}\n\n【红线（仅作判定依据，不要放进输出数组）】\n{}\n\n【已生成的阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【已生成的记录表】\n{}\n\n【已生成的世界书改动】\n{}\n\n【已生成的开场白】\n{}",
         contract_accept.len(),
         contract_keep.len(),
+        contract_accept.len(),
         contract_accept.join("\n"),
         contract_keep.join("\n"),
         draft.guidance.plan,
@@ -1333,16 +1456,18 @@ async fn step_review_fix(
         draft.guidance.update,
         draft.guidance.summary,
         draft.sheets.as_ref().map(|sheets| sheets.iter().map(|sheet| format!("{}：{}", sheet.name, sheet.note)).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "沿用模板".into()),
-        draft.openings.keys().map(String::as_str).collect::<Vec<_>>().join("、")
+        book_summary,
+        draft.openings.iter().map(|(k, v)| format!("{k}：{}", v.chars().take(160).collect::<String>())).collect::<Vec<_>>().join("\n")
     );
     let model_items: Vec<Value> =
-        match call_model(state, profile_id, BENCH, &review_prompt, 1600).await {
+        match call_model(store, profile_id, BENCH, &review_prompt, 1600).await {
             Ok(reply) => parse_json_array(&reply).unwrap_or_default(),
             Err(_) => Vec::new(),
         };
     draft.review = merge_model_review(&draft, &model_items);
 
-    // 一轮内部回修：未过项交给模型改文本类产出（阶段要求、开场白），改完重新程序检查；未减少未过项就回滚。
+    // 一轮内部回修：未过项交给模型改文本类产出（阶段要求、开场白），改完重新程序检查；
+    // 绝不允许破坏已通过的程序固定项（例如正文要求中的 <content>）。
     let failed: Vec<ReviewItem> = draft
         .review
         .iter()
@@ -1351,11 +1476,20 @@ async fn step_review_fix(
         .collect();
     if !failed.is_empty() {
         let snapshot = draft.clone();
+        let before_fixed_fails = evaluate_fixed(&snapshot)
+            .iter()
+            .filter(|review| !review.pass)
+            .count();
         let fix_prompt = format!(
-            "改造结果验收没过。针对下面的未过项回修，只改和它们有关的地方，已经通过的不要动，红线不能碰。能改的只有阶段要求和开场白标签；开场白剧情、变量结构、原卡内容改不了。\n只输出 JSON，没改的部分不写：{{\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}},\"openings\":{{\"primary\":\"全文\"}}}}\n\n【未过项】\n{}",
-            failed.iter().map(|item| format!("- {}：{}", item.item, item.note)).collect::<Vec<_>>().join("\n")
+            "改造结果验收没过。请基于下面的当前产出，针对未过项做最小改动回修：已经通过的规则（尤其是正文要求中的 <content>…</content>）和红线必须保留。能改的只有阶段要求和开场白标签；开场白剧情、变量结构、原卡内容改不了。\n只输出 JSON，没改的部分不写：{{\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}},\"openings\":{{\"primary\":\"全文\"}}}}\n\n【未过项】\n{}\n\n【当前阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【当前开场白】\n{}",
+            failed.iter().map(|item| format!("- {}：{}", item.item, item.note)).collect::<Vec<_>>().join("\n"),
+            snapshot.guidance.plan,
+            snapshot.guidance.write,
+            snapshot.guidance.update,
+            snapshot.guidance.summary,
+            snapshot.openings.iter().map(|(k, v)| format!("{k}：{}", v.chars().take(200).collect::<String>())).collect::<Vec<_>>().join("\n")
         );
-        if let Ok(reply) = call_model(state, profile_id, BENCH, &fix_prompt, 2000).await {
+        if let Ok(reply) = call_model(store, profile_id, BENCH, &fix_prompt, 2000).await {
             let patch = parse_json_reply(&reply);
             if let Some(guidance) = patch.get("guidance") {
                 draft.guidance = guidance_from_value(guidance, &draft.guidance);
@@ -1369,10 +1503,13 @@ async fn step_review_fix(
                     }
                 }
             }
-            let after = evaluate_fixed(&draft);
-            let before_fails = failed.len();
-            let after_fails = after.iter().filter(|review| !review.pass).count();
-            if after_fails < before_fails {
+            let after_fixed_fails = evaluate_fixed(&draft)
+                .iter()
+                .filter(|review| !review.pass)
+                .count();
+            let regressed = after_fixed_fails > before_fixed_fails
+                || (before_fixed_fails > 0 && after_fixed_fails >= before_fixed_fails);
+            if !regressed {
                 draft.review = merge_model_review(&draft, &model_items);
             } else {
                 draft = snapshot;
@@ -1385,7 +1522,7 @@ async fn step_review_fix(
 }
 
 async fn step_custom(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
@@ -1396,7 +1533,7 @@ async fn step_custom(
         serde_json::to_string_pretty(&profile).unwrap_or_default(),
         extra.trim_start_matches("\n\n【用户要求】\n")
     );
-    let reply = call_model(state, profile_id, BENCH, &prompt, 1600).await?;
+    let reply = call_model(store, profile_id, BENCH, &prompt, 1600).await?;
     let value = parse_json_reply(&reply);
     if let Some(analysis) = value.get("analysis").and_then(Value::as_str) {
         profile.analysis = analysis.trim().to_owned();
@@ -1425,7 +1562,7 @@ async fn step_custom(
 }
 
 async fn exec_step(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile: &mut CardProfile,
     profile_id: &str,
     card: &CharacterCard,
@@ -1434,14 +1571,14 @@ async fn exec_step(
     step: &str,
 ) -> Result<String, String> {
     match step {
-        STEP_READ_ANALYZE => step_read_analyze(state, profile_id, context, extra, profile).await,
-        STEP_SHEETS_GUIDE => step_sheets_guide(state, profile_id, context, extra, profile).await,
-        STEP_BOOK => step_book(state, profile_id, context, extra, profile).await,
+        STEP_READ_ANALYZE => step_read_analyze(store, profile_id, context, extra, profile).await,
+        STEP_SHEETS_GUIDE => step_sheets_guide(store, profile_id, context, extra, profile).await,
+        STEP_BOOK => step_book(store, profile_id, context, extra, profile).await,
         STEP_REGEX_OPENING => {
-            step_regex_opening(state, profile_id, card, context, extra, profile).await
+            step_regex_opening(store, profile_id, card, context, extra, profile).await
         }
-        STEP_REVIEW_FIX => step_review_fix(state, profile_id, context, extra, profile).await,
-        "custom" => step_custom(state, profile_id, context, extra, profile).await,
+        STEP_REVIEW_FIX => step_review_fix(store, profile_id, context, extra, profile).await,
+        "custom" => step_custom(store, profile_id, context, extra, profile).await,
         _ => Err(format!("未知工作台步骤：{step}")),
     }
 }
@@ -1454,7 +1591,7 @@ async fn exec_step(
 // 各自独立且由调用方按步骤传入；拆上下文结构体会牵动整条流水线编排，保留扁平签名。
 #[allow(clippy::too_many_arguments)]
 async fn run_pipeline_step(
-    state: &State<'_, AppState>,
+    store: &gorp_core::Store,
     profile: &mut CardProfile,
     profile_id: &str,
     card: &CharacterCard,
@@ -1467,8 +1604,10 @@ async fn run_pipeline_step(
     let mut last_error = "未运行".to_owned();
     let mut output = String::new();
     let mut ok = false;
+    let mut used_attempts = 0u8;
     for attempt in 1..=STEP_MAX_ATTEMPTS {
-        match exec_step(state, profile, profile_id, card, context, extra, step).await {
+        used_attempts = attempt;
+        match exec_step(store, profile, profile_id, card, context, extra, step).await {
             Ok(text) => match validate_step(step, profile) {
                 Ok(()) => {
                     output = text;
@@ -1501,7 +1640,7 @@ async fn run_pipeline_step(
         }
     }
     if ok {
-        set_status(profile, step, label, "success", None, STEP_MAX_ATTEMPTS);
+        set_status(profile, step, label, "success", None, used_attempts);
     } else {
         set_status(
             profile,
@@ -1509,10 +1648,42 @@ async fn run_pipeline_step(
             label,
             "degraded",
             Some(last_error.clone()),
-            STEP_MAX_ATTEMPTS,
+            used_attempts,
         );
     }
     (output, ok)
+}
+
+/// 判断开场白是否包含需要包进 `<content>` 的叙事正文。
+/// 纯封面组件/纯 HTML 标记（例如 `<KaidanCoverImpl/>` 或仅含 `<style>`/`<script>`/标签）没有正文，不强制要求 `<content>`。
+fn opening_needs_content_tag(text: &str) -> bool {
+    let mut s = text.to_owned();
+    for tag in ["script", "style"] {
+        loop {
+            let lower = s.to_lowercase();
+            let open_pat = format!("<{tag}");
+            let close_pat = format!("</{tag}>");
+            let Some(start) = lower.find(&open_pat) else {
+                break;
+            };
+            let end = lower[start..]
+                .find(&close_pat)
+                .map(|rel| start + rel + close_pat.len())
+                .unwrap_or(s.len());
+            s.replace_range(start..end, "");
+        }
+    }
+    let mut plain = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    !plain.trim().is_empty()
 }
 
 /// 每步的校验器：模型产出落到 `profile` 后，用程序规则判断这一步是否真的成立。
@@ -1600,7 +1771,7 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 return Err("开场白没有产出".into());
             }
             for (key, text) in &profile.openings {
-                if !text.contains("<content>") {
+                if opening_needs_content_tag(text) && !text.contains("<content>") {
                     return Err(format!("开场白 {key} 没把正文包进 <content>"));
                 }
             }
@@ -1643,7 +1814,7 @@ pub async fn workbench_run(
         .map(|(_, label)| label)
         .unwrap_or(step.as_str());
     let (output, ok) = run_pipeline_step(
-        &state,
+        &state.store,
         &mut profile,
         &profile_id,
         &card,
@@ -1681,29 +1852,26 @@ pub async fn workbench_run(
     }
 }
 
-#[tauri::command]
-pub async fn workbench_init(
-    card_id: String,
-    profile_id: String,
-    request: Option<String>,
-    force: Option<bool>,
-    state: State<'_, AppState>,
+pub(crate) async fn workbench_init_inner(
+    store: &gorp_core::Store,
+    card_id: &str,
+    profile_id: &str,
+    request: Option<&str>,
+    force: bool,
 ) -> Result<WorkbenchResult, String> {
-    let card = state
-        .store
-        .read_card(&card_id)
+    let card = store
+        .read_card(card_id)
         .map_err(|error| error.to_string())?;
-    let mut profile = load_profile(&state.store, &card_id)?;
-    let sheets = features::active_sheets(&state.store)?;
+    let mut profile = load_profile(store, card_id)?;
+    let sheets = features::active_sheets(store)?;
     let context = card_context(&card, &sheets);
     let extra = request
-        .as_deref()
         .filter(|value| !value.trim().is_empty())
         .map(|value| format!("\n\n【用户要求】\n{}", value.trim()))
         .unwrap_or_default();
 
     // 续跑：上次已成功的步骤直接跳过，只接着跑没成功的；force=true 则从头重跑。
-    let done: Vec<String> = if force.unwrap_or(false) {
+    let done: Vec<String> = if force {
         Vec::new()
     } else {
         profile
@@ -1720,7 +1888,7 @@ pub async fn workbench_init(
     // 1. 盘点：程序统计，不走模型。
     if !done.iter().any(|id| id == STEP_INVENTORY) {
         set_status(&mut profile, STEP_INVENTORY, "盘点", "success", None, 0);
-        save_profile(&state.store, &card_id, &profile)?;
+        save_profile(store, card_id, &profile)?;
         ran.push(STEP_INVENTORY.into());
     }
 
@@ -1735,9 +1903,9 @@ pub async fn workbench_init(
             .map(|(_, label)| label)
             .unwrap_or(step);
         let (output, ok) = run_pipeline_step(
-            &state,
+            store,
             &mut profile,
-            &profile_id,
+            profile_id,
             &card,
             &context,
             &extra,
@@ -1753,17 +1921,16 @@ pub async fn workbench_init(
         ran.push(step.to_owned());
         // 每步后落盘：中途被打断也能从这一步之后续跑。
         profile.updated_at = now();
-        save_profile(&state.store, &card_id, &profile)?;
+        save_profile(store, card_id, &profile)?;
     }
 
-    profile.model = state
-        .store
-        .profile(&profile_id)
+    profile.model = store
+        .profile(profile_id)
         .map_err(|error| error.to_string())?
         .map(|profile| profile.name)
         .unwrap_or_default();
     profile.updated_at = now();
-    save_profile(&state.store, &card_id, &profile)?;
+    save_profile(store, card_id, &profile)?;
     Ok(WorkbenchResult {
         profile,
         step: STEP_REVIEW_FIX.into(),
@@ -1771,6 +1938,24 @@ pub async fn workbench_init(
         degraded,
         ran,
     })
+}
+
+#[tauri::command]
+pub async fn workbench_init(
+    card_id: String,
+    profile_id: String,
+    request: Option<String>,
+    force: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<WorkbenchResult, String> {
+    workbench_init_inner(
+        &state.store,
+        &card_id,
+        &profile_id,
+        request.as_deref(),
+        force.unwrap_or(false),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -2529,5 +2714,154 @@ mod tests {
 
         drop(store);
         let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore = "live LLM test using local api key.xlsx env vars in an isolated temp store"]
+    async fn live_workbench_init_with_deepseek() {
+        use std::time::Instant;
+        let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
+            println!("SKIP: GORP_LIVE_TEST_URL not set");
+            return;
+        };
+        let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
+            println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+            return;
+        };
+        if std::env::var("GORP_LIVE_TEST_KEY")
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+        {
+            println!("SKIP: GORP_LIVE_TEST_KEY not set");
+            return;
+        }
+        let card_path = std::path::PathBuf::from(
+            r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\微信图片_20261104084728_180_7.png",
+        );
+        let bytes = std::fs::read(&card_path).expect("read 怪谈社 png");
+        let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode png");
+
+        let temp_root = std::env::temp_dir().join(format!("gorp-live-wb-{}", uuid::Uuid::new_v4()));
+        let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+        let imported = store.import_card(raw).expect("import card");
+        let profile = gorp_core::ModelProfile {
+            id: "live-deepseek".into(),
+            name: "基元律动 DeepSeek".into(),
+            kind: "openai".into(),
+            endpoint: url,
+            model: model.clone(),
+            temperature: 0.35,
+            max_tokens: 8192,
+            updated_at: now(),
+            service_id: "live-svc".into(),
+            service_name: "基元律动".into(),
+            size: String::new(),
+            style: String::new(),
+            voice: String::new(),
+            reasoning: None,
+            context_size: 65536,
+        };
+        store.save_profile(&profile).expect("save profile");
+
+        println!(
+            "=== LIVE WORKBENCH INIT START: card='{}' model='{}' ===",
+            imported.name, model
+        );
+        let t0 = Instant::now();
+        let res = super::workbench_init_inner(&store, &imported.id, &profile.id, None, true)
+            .await
+            .expect("workbench_init_inner");
+        println!(
+            "=== FINISHED in {:.1}s | ran={:?} | degraded={:?} ===",
+            t0.elapsed().as_secs_f64(),
+            res.ran,
+            res.degraded
+        );
+        for st in &res.profile.step_statuses {
+            println!(
+                "  STEP {:<14} ({:<6}) -> state={:<8} attempts={} reason={:?}",
+                st.id, st.label, st.state, st.attempts, st.reason
+            );
+        }
+        println!(
+            "  GUIDANCE: plan={}字, write={}字(has <content>={}), update={}字, summary={}字",
+            res.profile.guidance.plan.chars().count(),
+            res.profile.guidance.write.chars().count(),
+            res.profile.guidance.write.contains("<content>"),
+            res.profile.guidance.update.chars().count(),
+            res.profile.guidance.summary.chars().count(),
+        );
+        println!(
+            "  OUTPUTS: analysis={}字, sheets={}, book_edits={}, regex_edits={}, openings={}",
+            res.profile.analysis.chars().count(),
+            res.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+            res.profile.book.as_array().map(Vec::len).unwrap_or(0),
+            res.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+            res.profile.openings.len(),
+        );
+        println!(
+            "  ACCEPTANCE: total={}, pass={}, fail={}, rejected={}",
+            res.profile.review.len(),
+            res.profile.review.iter().filter(|r| r.pass).count(),
+            res.profile.review.iter().filter(|r| !r.pass).count(),
+            res.profile.accept_rejected.len(),
+        );
+        for item in &res.profile.review {
+            println!(
+                "    [{}][{}] {} -> {}",
+                if item.pass { "PASS" } else { "FAIL" },
+                item.source,
+                item.item,
+                item.note
+            );
+        }
+        // 验证 Profile 叠加到原卡不崩且保留原卡不动
+        let effective = super::apply_profile_to_card(
+            &store,
+            &imported.id,
+            store.read_card(&imported.id).unwrap(),
+        );
+        println!(
+            "  EFFECTIVE CARD: entries={}, regex={}",
+            effective
+                .book
+                .as_ref()
+                .map(|b| b.entries.len())
+                .unwrap_or(0),
+            effective
+                .extensions
+                .get("regex_scripts")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0),
+        );
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[test]
+    fn parse_json_reply_handles_fences_trailing_commas_and_raw_newlines() {
+        let fenced = "说明含 {{char}} 花括号\n```json\n{\n  \"analysis\": \"第一行\n第二行\",\n  \"keep\": [\"规则一\",],\n}\n```\n附注 {}";
+        let v = super::parse_json_reply(fenced);
+        assert_eq!(v["analysis"], "第一行\n第二行");
+        assert_eq!(v["keep"][0], "规则一");
+
+        let arr = super::parse_json_array("结果：\n```json\n[\n  {\"index\": 0, \"action\": \"drop\", \"reason\": \"旧协议\",},\n]\n```").unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["action"], "drop");
+    }
+
+    #[test]
+    fn opening_needs_content_tag_skips_pure_component_covers() {
+        assert!(!super::opening_needs_content_tag("<KaidanCoverImpl/>"));
+        assert!(!super::opening_needs_content_tag(
+            "<style>.a{color:red}</style><div class=\"cover\"></div>"
+        ));
+        assert!(super::opening_needs_content_tag("清晨的社团活动室很安静。"));
+        assert!(super::opening_needs_content_tag(
+            "<content>清晨的社团活动室很安静。</content>"
+        ));
     }
 }
