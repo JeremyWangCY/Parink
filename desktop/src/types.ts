@@ -389,6 +389,7 @@ export interface FrameRuntime {
 export interface FrameContext {
   data: Record<string, unknown>;
   scripts: ScriptLayerScript[];
+  displayRegexScripts?: Record<string, unknown>[];
 }
 
 export type PanelNode =

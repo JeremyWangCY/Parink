@@ -50,6 +50,8 @@ pub struct FrameRuntime {
 pub struct FrameContext {
     pub data: Value,
     pub scripts: Vec<ScriptLayerScript>,
+    #[serde(default)]
+    pub display_regex_scripts: Vec<Value>,
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -201,7 +203,27 @@ pub(crate) fn build_frame_context(
         truncated_before,
     );
     let scripts = card_frames::parse_script_layer(&card.extensions, false);
-    Ok(FrameContext { data, scripts })
+    let mut display_regex_scripts: Vec<Value> = card
+        .extensions
+        .get("regex_scripts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Ok(Some(preset)) = crate::features::active_preset(store) {
+        if let Some(preset_rx) = preset
+            .raw
+            .get("extensions")
+            .and_then(|e| e.get("regex_scripts"))
+            .and_then(Value::as_array)
+        {
+            display_regex_scripts.extend(preset_rx.iter().cloned());
+        }
+    }
+    Ok(FrameContext {
+        data,
+        scripts,
+        display_regex_scripts,
+    })
 }
 
 fn raw_card_book_entries(raw_card: &CharacterCard) -> Option<Vec<Value>> {

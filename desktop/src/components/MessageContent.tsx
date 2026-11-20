@@ -14,6 +14,8 @@ interface Props {
   content: string;
   /** 后端 EJS 显示渲染后的正文；没有模板/渲染钩子的楼层不传。 */
   rendered?: string;
+  /** 后端合并后的显示侧正则（含工作台叠加后的卡正则 + 当前启用预设正则）。 */
+  displayRegexScripts?: Record<string, unknown>[] | null;
   streaming?: boolean;
   chatId?: string;
   profileId?: string;
@@ -53,6 +55,7 @@ export const MessageContent = memo(function MessageContent({
   maxSeq,
   content,
   rendered,
+  displayRegexScripts,
   streaming,
   chatId,
   profileId,
@@ -72,7 +75,13 @@ export const MessageContent = memo(function MessageContent({
   onDeleteIllustration,
 }: Props) {
   const depth = Math.max(0, maxSeq - message.seq);
-  const tags = useMemo(() => parseReplyTags(content), [content]);
+  // 先跑显示侧正则（含工作台叠加后的卡正则 + 启用预设正则），再拆回复标签：
+  // 这样针对 <status>/<story>/<think>/<KaidanCoverImpl/> 的 HTML 渲染正则不会因标签被提前剥离而失效。
+  const regexed = useMemo(
+    () => displayText(card, rendered ?? content, message.role === 'user' ? 1 : 2, depth, undefined, displayRegexScripts),
+    [card, rendered, content, message.role, depth, displayRegexScripts],
+  );
+  const tags = useMemo(() => parseReplyTags(regexed), [regexed]);
   const [recapOpen, setRecapOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
   const [thinkOpen, setThinkOpen] = useState(false);
@@ -83,11 +92,8 @@ export const MessageContent = memo(function MessageContent({
     {tags.status && <div className="reply-status">{tags.status}</div>}
     {tags.content.trim() && (
       <BodyBlock
-        card={card}
         message={message}
-        depth={depth}
-        text={tags.content}
-        rendered={rendered}
+        renderedText={tags.content}
         chatId={chatId}
         profileId={profileId}
         frameData={frameData}
@@ -315,11 +321,8 @@ function PlainTextBlock({
 }
 
 function BodyBlock({
-  card,
   message,
-  depth,
-  text,
-  rendered,
+  renderedText,
   chatId,
   profileId,
   frameData,
@@ -337,11 +340,8 @@ function BodyBlock({
   onRerollIllustration,
   onDeleteIllustration,
 }: {
-  card: CharacterCard | null;
   message: Message;
-  depth: number;
-  text: string;
-  rendered?: string;
+  renderedText: string;
   chatId?: string;
   profileId?: string;
   frameData?: Record<string, unknown> | null;
@@ -359,10 +359,6 @@ function BodyBlock({
   onRerollIllustration?: (id: string) => Promise<void>;
   onDeleteIllustration?: (id: string) => Promise<void>;
 }) {
-  const renderedText = useMemo(
-    () => displayText(card, rendered ?? text, message.role === 'user' ? 1 : 2, depth),
-    [card, text, rendered, depth, message.role],
-  );
   const selectedInline = useMemo(
     () => (illustrations ?? []).filter((item) => item.selected && ((item.anchor && item.anchor.trim().length >= 4) || item.block !== null)),
     [illustrations],

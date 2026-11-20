@@ -503,7 +503,7 @@ function AppContent() {
     </div>
     <WindowGrips />
     <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
-    <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); }} />
+    <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); await refreshFrameContext(); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />
     <DicePanel
       open={diceOpen}

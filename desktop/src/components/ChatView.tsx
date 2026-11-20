@@ -371,7 +371,16 @@ export function ChatView(props: Props) {
       const inlineIds = new Set<string>();
       if (inlineCandidates.length > 0) {
         const depth = Math.max(0, maxSeq - message.seq);
-        const bodySource = displayText(props.card, renderedFloors[String(message.id)] ?? parseReplyTags(message.content).content, 2, depth);
+        const bodySource = parseReplyTags(
+          displayText(
+            props.card,
+            renderedFloors[String(message.id)] ?? message.content,
+            2,
+            depth,
+            undefined,
+            props.frameContext?.displayRegexScripts ?? null,
+          ),
+        ).content;
         const segments = splitDisplaySegments(bodySource);
         if (!segments.some((s) => s.kind === 'html') &&
             !/<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i.test(bodySource)) {
@@ -384,7 +393,7 @@ export function ChatView(props: Props) {
       strip.set(message.id, floorIllustrations.filter((record) => !inlineIds.has(record.id)));
     }
     return { stripByMsg: strip, inlineByMsg: inline };
-  }, [props.messages, props.card, renderedFloors, illustrationsByMsg]);
+  }, [props.messages, props.card, props.frameContext?.displayRegexScripts, renderedFloors, illustrationsByMsg]);
   if (!props.chat || !props.card) return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
   const submit = () => {
     const text = draft.trim();
@@ -491,6 +500,7 @@ export function ChatView(props: Props) {
                 maxSeq={props.messages.at(-1)?.seq ?? message.seq}
                 content={content}
                 rendered={renderedFloors[String(message.id)]}
+                displayRegexScripts={props.frameContext?.displayRegexScripts ?? null}
                 chatId={props.chat!.id}
                 profileId={props.profileId}
                 frameData={props.frameContext?.data ?? null}

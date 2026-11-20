@@ -43,8 +43,11 @@ export function displayText(
   placement: 1 | 2,
   depth: number,
   macros?: RegexMacros,
+  overrideScripts?: unknown[] | null,
 ): string {
-  const scripts = readScripts(card);
+  const scripts: Script[] = Array.isArray(overrideScripts)
+    ? overrideScripts.filter((item): item is Script => Boolean(item && typeof item === 'object'))
+    : readScripts(card);
   let out = text;
   for (const script of scripts) {
     if (script.disabled || script.enabled === false) continue;

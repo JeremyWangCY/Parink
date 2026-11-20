@@ -4504,4 +4504,223 @@ mod tests {
             super::execute_workbench_tool(&preset_call, &card, Some(&preset), &mut read_indices);
         assert!(pout.contains("<game>"));
     }
+
+    #[tokio::test]
+    #[ignore = "live end-to-end playtest of refactored cards (workbench -> chat -> MVU -> regex -> rendering)"]
+    async fn live_playtest_refactored_cards() {
+        use std::time::Instant;
+        let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
+            println!("SKIP: GORP_LIVE_TEST_URL not set");
+            return;
+        };
+        let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
+            println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+            return;
+        };
+        let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+        if api_key.trim().is_empty() {
+            println!("SKIP: GORP_LIVE_TEST_KEY not set");
+            return;
+        }
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let preset_raw =
+            std::fs::read_to_string(fixture_dir.join("Reborn2.3.json")).expect("read preset");
+        let preset_val: Value = serde_json::from_str(&preset_raw).expect("parse preset json");
+        let preset_rx = gorp_core::regex_scripts::from_extensions(preset_val.get("extensions"));
+        let preset =
+            gorp_core::preset::Preset::parse("Reborn2.3.json", preset_val).expect("parse preset");
+
+        let scenarios: [(&str, &str, [&str; 2]); 2] = [
+            (
+                "微信图片_20261104084728_180_7.png",
+                "怪谈社",
+                [
+                    "我推开旧校舍三楼怪谈社活动室的门，向白川绮罗香打招呼，问她今天准备讲什么怪谈。",
+                    "我坐下来答应参加今天的白物语仪式，请她点亮青行灯开始吧。",
+                ],
+            ),
+            (
+                "微信图片_20261103144420_176_7.png",
+                "学园偶像大师",
+                [
+                    "你好琴音，我是今天刚报到的制作人科新生，听说你正在准备初星学园的选拔，能聊聊你的目标吗？",
+                    "那我们今天就从声乐和体力基础开始排练吧，我先看看你现在的练习笔记。",
+                ],
+            ),
+        ];
+
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-live-playtest-{}", uuid::Uuid::new_v4()));
+        let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+        let model_profile = gorp_core::ModelProfile {
+            id: "live-deepseek".into(),
+            name: "基元律动 DeepSeek".into(),
+            kind: "openai".into(),
+            endpoint: url.clone(),
+            model: model.clone(),
+            temperature: 0.7,
+            max_tokens: 8192,
+            updated_at: now(),
+            service_id: "live-svc".into(),
+            service_name: "基元律动".into(),
+            size: String::new(),
+            style: String::new(),
+            voice: String::new(),
+            reasoning: None,
+            context_size: 131072,
+        };
+        store.save_profile(&model_profile).expect("save profile");
+        let chat_cfg = gorp_core::ModelConfig {
+            kind: "openai".into(),
+            endpoint: url,
+            model,
+            api_key,
+            temperature: 0.7,
+            max_tokens: 8192,
+            reasoning: None,
+            context_size: 131072,
+        };
+
+        for (filename, label, turns) in scenarios {
+            println!("\n================ PLAYTEST: {label} ({filename}) ================");
+            let bytes = std::fs::read(fixture_dir.join(filename)).expect("read card");
+            let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode card");
+            let imported = store.import_card(raw).expect("import card");
+
+            // 1) 运行工作台改造
+            let t_wb = Instant::now();
+            let wb =
+                super::workbench_init_inner(&store, &imported.id, &model_profile.id, None, true)
+                    .await
+                    .expect("workbench_init");
+            println!(
+                "  [WORKBENCH] {:.1}s | degraded={:?} | sheets={} | book_edits={} | regex_edits={} | openings={}",
+                t_wb.elapsed().as_secs_f64(),
+                wb.degraded,
+                wb.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+                wb.profile.book.as_array().map(Vec::len).unwrap_or(0),
+                wb.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+                wb.profile.openings.len(),
+            );
+
+            // 2) 应用改造后的卡片 & 模拟开局
+            let raw_card = store.read_card(&imported.id).expect("read_card");
+            let eff_card = super::apply_profile_to_card(&store, &imported.id, raw_card);
+            let card_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+            let mut combined_rx = card_rx.clone();
+            combined_rx.extend(preset_rx.clone());
+
+            let chat = store.create_chat(&imported.id, None).expect("create_chat");
+            let opening_rendered_card_only =
+                gorp_core::regex_scripts::apply(&eff_card.first_mes, &card_rx, 2, 0, false);
+            let opening_rendered_both =
+                gorp_core::regex_scripts::apply(&eff_card.first_mes, &combined_rx, 2, 0, false);
+            println!(
+                "  [OPENING] raw={}字 | card_rx={}字(has_html={}) | card+preset_rx={}字",
+                eff_card.first_mes.chars().count(),
+                opening_rendered_card_only.chars().count(),
+                opening_rendered_card_only.contains("<html")
+                    || opening_rendered_card_only.contains("<div")
+                    || opening_rendered_card_only.contains("<style"),
+                opening_rendered_both.chars().count(),
+            );
+
+            let mut stat = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes);
+            println!("  [MVU INIT] present={}", stat.is_some());
+
+            // 3) 连续玩 2 轮真实对话
+            for (turn_idx, user_msg) in turns.iter().enumerate() {
+                store.append_user(&chat.id, user_msg).expect("append_user");
+                let history = store.all_messages(&chat.id).expect("all_messages");
+                let extra_macros: HashMap<String, String> =
+                    gorp_core::mvu::macro_values(stat.as_ref())
+                        .into_iter()
+                        .collect();
+                let options = gorp_core::preset::BuildOptions {
+                    user_name: "测试玩家".into(),
+                    extra_macros,
+                    ..Default::default()
+                };
+                let mut built =
+                    gorp_core::preset::build_prompt(&eff_card, &history, &options, Some(&preset));
+                // 注入改造后的正文阶段要求（模拟真实正文阶段）
+                if !wb.profile.guidance.write.trim().is_empty() {
+                    built
+                        .messages
+                        .push(gorp_core::PromptMessage::system(format!(
+                            "【正文阶段要求】\n{}",
+                            wb.profile.guidance.write
+                        )));
+                }
+                let t_turn = Instant::now();
+                let raw_reply = gorp_core::llm::stream_model(
+                    &chat_cfg,
+                    &built.messages,
+                    tokio_util::sync::CancellationToken::new(),
+                    |_| {},
+                )
+                .await
+                .expect("stream_model turn");
+
+                // MVU 内联更新检查
+                let mvu_ops = gorp_core::mvu::inline_operations(&raw_reply);
+                let mut mvu_changes = 0usize;
+                let mut mvu_failures = 0usize;
+                if let (Some(ops), Some(cur)) = (mvu_ops.as_ref(), stat.as_ref()) {
+                    let applied = gorp_core::mvu::apply(cur, ops);
+                    mvu_changes = gorp_core::mvu::changes(Some(cur), Some(&applied.stat))
+                        .map(|s| s.lines().count())
+                        .unwrap_or(0);
+                    mvu_failures = applied.failures.len();
+                    stat = Some(applied.stat);
+                }
+
+                // 模拟 GoRP 落盘剥离 + 正则显示渲染
+                let stripped =
+                    gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+                let disp_card_only =
+                    gorp_core::regex_scripts::apply(&stripped, &card_rx, 2, 0, false);
+                let disp_both =
+                    gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+
+                // 检查是否泄漏后台标签或未闭合标签
+                let leaked_update_var = disp_both.contains("<UpdateVariable")
+                    || disp_both.contains("<JSONPatch")
+                    || disp_both.contains("<Analysis>");
+                let has_content_tag = stripped.contains("<content>");
+                let has_html_panel = disp_both.contains("<style")
+                    || disp_both.contains("<div")
+                    || disp_both.contains("<html");
+                let head_preview: String = stripped
+                    .chars()
+                    .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                    .take(160)
+                    .collect();
+                println!(
+                    "  [TURN {}] ({:.1}s) raw={}字 | stripped={}字 | has_<content>={} | mvu_ops={}(chg={},fail={}) | card_rx={}字 | both_rx={}字 | html_panel={} | leaked_backend={}",
+                    turn_idx + 1,
+                    t_turn.elapsed().as_secs_f64(),
+                    raw_reply.chars().count(),
+                    stripped.chars().count(),
+                    has_content_tag,
+                    mvu_ops.as_ref().map(Vec::len).unwrap_or(0),
+                    mvu_changes,
+                    mvu_failures,
+                    disp_card_only.chars().count(),
+                    disp_both.chars().count(),
+                    has_html_panel,
+                    leaked_update_var,
+                );
+                println!("    PREVIEW: {head_preview}");
+
+                store
+                    .commit_assistant(&chat.id, &stripped, None)
+                    .expect("commit_assistant");
+            }
+        }
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
 }
