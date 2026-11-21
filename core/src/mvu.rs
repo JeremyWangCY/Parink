@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -397,6 +399,98 @@ pub fn with_placeholder(text: &str) -> String {
 
 pub fn for_prompt(text: &str) -> String {
     strip(&text.replace(PLACEHOLDER, "")).trim_end().to_owned()
+}
+
+/// 每楼正文 → 提示词文本 的缓存（对齐 Kotlin `TurnCache`）。
+///
+/// 一楼几万字时 [`for_prompt`] 要跑整段正则；长对话每次装配提示词、每次查书扫历史都会把
+/// 整段历史重新转一遍，叠加起来就是平方级开销。这里按**消息 id + 内容哈希**缓存结果：
+/// 正文没改就直接命中，改过才重算，并用 `capacity` 封顶不会无限增长。
+pub struct PromptTextCache {
+    capacity: usize,
+    inner: Mutex<CacheInner>,
+}
+
+#[derive(Default)]
+struct CacheInner {
+    entries: HashMap<i64, (u64, String)>,
+    order: VecDeque<i64>,
+}
+
+impl Default for PromptTextCache {
+    fn default() -> Self {
+        Self::new(4096)
+    }
+}
+
+impl PromptTextCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            inner: Mutex::new(CacheInner::default()),
+        }
+    }
+
+    /// 命中就直接拿缓存，未命中（或正文改过）重算并写回。
+    ///
+    /// `message_id <= 0` 表示"还不是已落盘的消息"，不缓存，只算。
+    pub fn for_prompt(&self, message_id: i64, text: &str) -> String {
+        let tag = hash_text(text);
+        if message_id <= 0 {
+            return for_prompt(text);
+        }
+        let Ok(inner) = self.inner.lock() else {
+            return for_prompt(text);
+        };
+        if let Some((cached_tag, cached)) = inner.entries.get(&message_id) {
+            if *cached_tag == tag {
+                return cached.clone();
+            }
+        }
+        drop(inner);
+        let computed = for_prompt(text);
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.entries.insert(message_id, (tag, computed.clone()));
+            inner.order.retain(|id| *id != message_id);
+            inner.order.push_back(message_id);
+            while inner.order.len() > self.capacity {
+                if let Some(evicted) = inner.order.pop_front() {
+                    inner.entries.remove(&evicted);
+                }
+            }
+        }
+        computed
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.entries.clear();
+            inner.order.clear();
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .map(|inner| inner.entries.len())
+            .unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 进程内共享实例：提示词装配、查书扫历史都用它，跨请求复用避免重复解析。
+pub fn shared_prompt_cache() -> &'static PromptTextCache {
+    static CACHE: OnceLock<PromptTextCache> = OnceLock::new();
+    CACHE.get_or_init(PromptTextCache::default)
 }
 
 pub fn inline_operations(text: &str) -> Option<Vec<Op>> {
@@ -1082,6 +1176,34 @@ fn update_pattern() -> Regex {
 mod tests {
     use super::{apply, changes, parse_reply, Op};
     use serde_json::json;
+
+    #[test]
+    fn prompt_cache_matches_uncached_and_reacts_to_content_change() {
+        use super::{for_prompt, PromptTextCache};
+        let cache = PromptTextCache::new(8);
+        let raw = "<StatusPlaceHolderImpl/>正文<UpdateVariable>{\"op\":\"add\",\"path\":\"/a\",\"value\":1}</UpdateVariable>";
+        let first = cache.for_prompt(7, raw);
+        assert_eq!(first, for_prompt(raw));
+        assert_eq!(cache.for_prompt(7, raw), first, "内容不变应命中同一结果");
+        let changed = cache.for_prompt(7, "改过的正文");
+        assert_eq!(changed, for_prompt("改过的正文"), "内容变了必须重算");
+        assert_ne!(changed, first);
+    }
+
+    #[test]
+    fn prompt_cache_is_bounded_and_skips_unpersisted_messages() {
+        use super::{for_prompt, PromptTextCache};
+        let cache = PromptTextCache::new(2);
+        for id in 1..=5 {
+            cache.for_prompt(id, &format!("正文 {id}"));
+        }
+        assert_eq!(cache.len(), 2, "容量上限内只保留最近两楼");
+        // id <= 0 表示还没落盘的消息，只算不缓存
+        assert_eq!(cache.for_prompt(0, "临时正文"), for_prompt("临时正文"));
+        assert_eq!(cache.len(), 2);
+        cache.clear();
+        assert!(cache.is_empty());
+    }
 
     #[test]
     fn applies_patch_and_reports_failures() {

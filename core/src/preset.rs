@@ -382,7 +382,8 @@ pub fn build_prompt(
                 Turn {
                     role: message.role.clone(),
                     text: regex_scripts::apply(
-                        &crate::mvu::for_prompt(&message.content),
+                        // 长对话里每楼都要跑一遍 MVU 正则，走缓存避免平方级重复解析。
+                        &crate::mvu::shared_prompt_cache().for_prompt(message.id, &message.content),
                         &scripts,
                         placement,
                         depth,

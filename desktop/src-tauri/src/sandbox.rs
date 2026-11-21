@@ -9,6 +9,46 @@ use tokio::sync::{oneshot, Notify};
 
 use crate::AppState;
 
+/// 隐藏沙箱窗口的标签。除 [`SANDBOX_COMMANDS`] 之外，任何从这个窗口发起的 IPC 都会被
+/// [`invoke_guard`] 拒绝——插件源码是用户内容，不能让它触达 `import_card_file`、
+/// `run_table_sql`、`generate` 这类宿主命令。
+pub const SANDBOX_LABEL: &str = "gorp-template-sandbox";
+
+/// 沙箱唯一允许的命令：把结果交回宿主、上报日志，以及插件经宿主策略代理的请求。
+pub const SANDBOX_COMMANDS: &[&str] = &[
+    "sandbox_ready",
+    "sandbox_debug",
+    "template_result",
+    "plugin_result",
+    "plugin_requests",
+];
+
+/// 命令名是否在沙箱白名单内（纯函数，便于单测）。
+pub fn is_sandbox_command(command: &str) -> bool {
+    SANDBOX_COMMANDS.contains(&command)
+}
+
+/// 主机侧守卫：沙箱窗口默认拒绝，只有白名单放行；其余窗口原样交给真正的 handler。
+///
+/// Tauri 2 只对**插件/Core** 命令做 ACL 校验，应用自定义命令在未声明 app ACL manifest
+/// 时不做校验（见 `tauri/src/webview/mod.rs` 的 `has_app_acl_manifest` 分支），所以
+/// 这里必须由宿主自己兜底，不能只靠 `public/sandbox.js` 里那层可被绕过的 JS 白名单。
+pub fn invoke_guard<R: tauri::Runtime>(
+    invoke: tauri::ipc::Invoke<R>,
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool,
+) -> bool {
+    if invoke.message.webview_ref().label() == SANDBOX_LABEL
+        && !is_sandbox_command(invoke.message.command())
+    {
+        let command = invoke.message.command().to_owned();
+        invoke
+            .resolver
+            .reject(format!("GoRP 沙箱：命令 {command} 被拒绝"));
+        return true;
+    }
+    handler(invoke)
+}
+
 /// The JavaScript runtime is kept in a hidden, local-only webview. It uses the same
 /// lodash/ejs/runtime.js bundle as the Android client, but has no Tauri bridge exposed
 /// after startup and no network access through CSP. One render is one fresh JS job.
@@ -31,22 +71,18 @@ impl Default for SandboxState {
 }
 
 pub fn create(app: &AppHandle) -> Result<(), String> {
-    if app.get_webview_window("gorp-template-sandbox").is_some() {
+    if app.get_webview_window(SANDBOX_LABEL).is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(
-        app,
-        "gorp-template-sandbox",
-        WebviewUrl::App("sandbox.html".into()),
-    )
-    .title("GoRP Template Sandbox")
-    .visible(false)
-    .focused(false)
-    .skip_taskbar(true)
-    .inner_size(2.0, 2.0)
-    .build()
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    WebviewWindowBuilder::new(app, SANDBOX_LABEL, WebviewUrl::App("sandbox.html".into()))
+        .title("GoRP Template Sandbox")
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .inner_size(2.0, 2.0)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 async fn wait_ready(state: &AppState) -> Result<(), String> {
@@ -62,7 +98,7 @@ async fn wait_ready(state: &AppState) -> Result<(), String> {
 pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Value, String> {
     wait_ready(state).await?;
     let window = app
-        .get_webview_window("gorp-template-sandbox")
+        .get_webview_window(SANDBOX_LABEL)
         .ok_or_else(|| "模板沙箱窗口不可用".to_owned())?;
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = oneshot::channel();
@@ -112,7 +148,7 @@ pub async fn run_plugin(
 ) -> Result<Value, String> {
     wait_ready(state).await?;
     let window = app
-        .get_webview_window("gorp-template-sandbox")
+        .get_webview_window(SANDBOX_LABEL)
         .ok_or_else(|| "模板沙箱窗口不可用".to_owned())?;
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = oneshot::channel();
@@ -222,4 +258,46 @@ pub fn template_result(
     };
     let _ = sender.send(value);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_allow_list_covers_only_the_bridge_commands() {
+        for command in [
+            "sandbox_ready",
+            "sandbox_debug",
+            "template_result",
+            "plugin_result",
+            "plugin_requests",
+        ] {
+            assert!(is_sandbox_command(command), "{command} 应放行");
+        }
+    }
+
+    #[test]
+    fn sandbox_denies_host_capabilities() {
+        // 插件若能触达这些命令，就等于拿到文件系统、数据库与用户的 API Key。
+        for command in [
+            "import_card_file",
+            "run_table_sql",
+            "generate",
+            "setting_set",
+            "restore_backup",
+            "inspect_plugin_url",
+            "plugin_run",
+            "",
+            "template_result ",
+        ] {
+            assert!(!is_sandbox_command(command), "{command} 必须被拒绝");
+        }
+    }
+
+    #[test]
+    fn sandbox_label_is_stable() {
+        // 与 capabilities/sandbox.json 的 windows 标签、public/sandbox.js 的宿主约定保持一致。
+        assert_eq!(SANDBOX_LABEL, "gorp-template-sandbox");
+    }
 }

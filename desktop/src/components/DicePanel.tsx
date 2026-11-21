@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Dices, History, ListChecks, LoaderCircle, Scale, Sigma, Trash2, X } from './icons';
 import { Select } from './Select';
+import { Chips } from './Chips';
+import { Segmented } from './Segmented';
+import { Stepper } from './Stepper';
 import { api } from '../lib/api';
 import { checkDetail, checkHeadline, COC_DIFFICULTIES, difficultyLabel } from '../lib/dice';
 import type { AcuDiceState, DiceCheck, DiceOpposed, DiceStat } from '../types';
@@ -11,6 +14,8 @@ interface Props {
   onClose: () => void;
   notify: (message: string) => void;
   onFillDraft?: (text: string) => void;
+  /** 正文这一楼的候选行动；和表驱动的选项合并后一起呈现（对齐 Kotlin `DiceTables.merge`：正文在前，表在后）。 */
+  bodyOptions?: string[];
 }
 
 const QUICK_FORMULAS = ['1d100', '1d20', '2d6+3', '4d6kh3', '4dF'];
@@ -24,7 +29,7 @@ const RULE_OPTIONS = [
   { value: 'dnd', label: 'DND (1d20 ≥ DC)' },
 ];
 
-export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props) {
+export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOptions = [] }: Props) {
   const [tab, setTab] = useState<'check' | 'roll' | 'suggest' | 'opposed' | 'log'>('check');
   const [target, setTarget] = useState(50);
   const [difficulty, setDifficulty] = useState<'normal' | 'hard' | 'extreme'>('normal');
@@ -79,6 +84,8 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
   if (!open || !chatId) return null;
 
   const roster = acuState?.roster ?? [];
+  // 正文候选行动在前、表驱动在后，去重；Kotlin `DiceTables.merge` 同序。
+  const mergedOptions = Array.from(new Set([...bodyOptions, ...(acuState?.options ?? [])])).filter(Boolean);
   const activeChar = character && roster.includes(character) ? character : (roster[0] ?? '');
   const charAttrs = acuState?.attributesByCharacter[activeChar] ?? {};
   const attrKeys = Object.keys(charAttrs);
@@ -287,7 +294,7 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
                 </label>
                 <label>
                   规则
-                  <Select value={rule} onChange={(v) => setRule(v as 'coc' | 'dnd')} options={RULE_OPTIONS} ariaLabel="规则" />
+                  <Segmented compact value={rule} onChange={(v) => setRule(v as 'coc' | 'dnd')} options={RULE_OPTIONS} ariaLabel="规则" />
                 </label>
                 <div className="dice-quick" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <button className="primary" disabled={busy || attrValue === undefined} onClick={() => void runAttributeCheck()}>
@@ -296,7 +303,8 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
                   <button className="secondary" disabled={busy || attrValue === undefined} onClick={() => void runAttributeContest()}>
                     <Scale size={15} />角色对抗
                   </button>
-                  <Select
+                  <Segmented
+                    compact
                     value={tieRule}
                     onChange={(v) => setTieRule(v as 'initiator_win' | 'initiator_lose' | 'tie')}
                     options={TIE_RULE_OPTIONS}
@@ -307,8 +315,8 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
             )}
 
             <div className="dice-controls" style={{ marginTop: roster.length > 0 ? 12 : 0 }}>
-              <label>目标值<input type="number" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
-              <label>难度<Select value={difficulty} onChange={(val) => setDifficulty(val as 'normal' | 'hard' | 'extreme')} options={COC_DIFFICULTIES.map((item) => ({ value: item.value, label: item.label }))} ariaLabel="难度" /></label>
+              <label>目标值<Stepper value={target} min={1} max={100} step={5} ariaLabel="目标值" onChange={setTarget} /></label>
+              <label>难度<Chips value={difficulty} onChange={(val) => setDifficulty(val as 'normal' | 'hard' | 'extreme')} options={COC_DIFFICULTIES.map((item) => ({ value: item.value, label: item.label }))} ariaLabel="难度" /></label>
               <button className="primary" disabled={busy} onClick={() => void runCheck()}>{busy ? <LoaderCircle size={15} className="spin" /> : <Dices size={15} />}掷骰</button>
             </div>
 
@@ -380,12 +388,12 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
               </div>
             )}
 
-            <h3 style={{ marginTop: 16 }}>行动选项（来自选项表 / 交互列）</h3>
-            {!acuState || acuState.options.length === 0 ? (
-              <p className="muted">当前记录表暂无行动选项。</p>
+            <h3 style={{ marginTop: 16 }}>行动选项（正文 + 选项表 / 交互列）</h3>
+            {mergedOptions.length === 0 ? (
+              <p className="muted">当前没有候选行动：正文没给 &lt;options&gt;，记录表里也没有选项表 / 交互列。</p>
             ) : (
               <div className="dice-quick">
-                {acuState.options.map((opt) => (
+                {mergedOptions.map((opt) => (
                   <button key={opt} type="button" onClick={() => onFillDraft?.(opt)}>{opt}</button>
                 ))}
               </div>
@@ -398,7 +406,7 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft }: Props)
             <div className="dice-controls opposed">
               <label>左方骰式<input value={left} onChange={(event) => setLeft(event.target.value)} /></label>
               <label>右方骰式<input value={right} onChange={(event) => setRight(event.target.value)} /></label>
-              <label>DC<input type="number" value={dc} onChange={(event) => setDc(Number(event.target.value))} /></label>
+              <label>DC<Stepper value={dc} min={1} max={30} step={1} ariaLabel="DC" onChange={setDc} /></label>
               <button className="primary" disabled={busy} onClick={() => void runOpposed()}>{busy ? <LoaderCircle size={15} className="spin" /> : <Scale size={15} />}开始对抗</button>
             </div>
             {opposed && (

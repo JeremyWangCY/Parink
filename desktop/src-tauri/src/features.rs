@@ -694,6 +694,38 @@ pub fn get_memory(chat_id: String, state: State<'_, AppState>) -> Result<ChatMem
     load_memory(&state.store, &chat_id)
 }
 
+/// 把这一楼的候选行动（正文 `<options>`）落到记忆里，对齐 Kotlin `ChatEngine` 的
+/// `MemoryStore.options(at, items)`：切楼 / 重启后选项还在，不必依赖表数据重算。
+#[tauri::command]
+pub fn save_memory_options(
+    chat_id: String,
+    items: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ChatMemory, String> {
+    let mut memory = load_memory(&state.store, &chat_id)?;
+    let at = state
+        .store
+        .all_messages(&chat_id)
+        .map_err(error_text)?
+        .last()
+        .map(|message| message.id)
+        .unwrap_or_default();
+    let cleaned: Vec<String> = items
+        .into_iter()
+        .map(|item| item.trim().to_owned())
+        .filter(|item| !item.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        if memory.options.as_ref().is_some_and(|value| value.at == at) {
+            memory.options = None;
+        }
+    } else {
+        memory.put_options(at, cleaned);
+    }
+    save_memory(&state.store, &chat_id, &memory)?;
+    Ok(memory)
+}
+
 #[tauri::command]
 pub fn save_memory_summary(
     chat_id: String,

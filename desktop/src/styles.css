@@ -2555,3 +2555,643 @@ button.tiny.danger:hover {
   .app-body { grid-template-columns: 220px minmax(0, 1fr); }
   .inspector { display: none; }
 }
+
+/* ---- Choice chips（有限枚举：对齐 Kotlin FilterChip 的选型）---- */
+.choice-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.choice-chip {
+  padding: 4px 11px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--soft-line);
+  border-radius: 999px;
+  font-size: var(--fs-help);
+  line-height: 1.6;
+  cursor: pointer;
+}
+.choice-chip:hover { border-color: var(--line); color: var(--text); }
+.choice-chip.active { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); font-weight: 500; }
+.choice-chip.active:hover { border-color: var(--accent); }
+.choice-chips-field { display: flex; flex-direction: column; gap: 6px; }
+.choice-chips-field input[type="number"] { width: 100%; }
+.reading-slider .choice-chips { margin-top: 6px; }
+
+
+/* ---- Segmented bar（2-4 项互斥模式切换：对齐 Kotlin SegmentedButton）---- */
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  max-width: 100%;
+  flex-wrap: nowrap;
+}
+.segmented-control.compact { padding: 2px; border-radius: var(--radius-sm); }
+.segmented-control.is-disabled { opacity: 0.55; pointer-events: none; }
+.segmented-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-help);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.segmented-control.compact .segmented-item { padding: 3px 9px; border-radius: calc(var(--radius-sm) - 2px); }
+.segmented-item:hover { color: var(--text); background: var(--hover); }
+.segmented-item.active {
+  background: var(--raised);
+  color: var(--accent);
+  border-color: var(--accent-border);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+/* ---- Numeric Stepper（有界数字步进器：对齐 Kotlin Kit.kt StepperRow）---- */
+.stepper-control {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+}
+.stepper-control:focus-within { border-color: var(--accent); }
+.stepper-control.is-disabled { opacity: 0.55; }
+.stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+.stepper-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.stepper-btn:disabled { opacity: 0.32; cursor: not-allowed; }
+.stepper-value-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  min-width: 48px;
+  padding: 0 4px;
+}
+.stepper-input {
+  width: 52px;
+  min-width: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text);
+  padding: 0 !important;
+  outline: none;
+}
+.stepper-unit {
+  font-size: var(--fs-help);
+  color: var(--faint);
+  user-select: none;
+}
+
+/* ---- Tactile Slider（带填充轨与实时徽章的连续滑块）---- */
+.slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.slider-field.is-disabled { opacity: 0.55; }
+.slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.slider-label { font-size: var(--fs-help); color: var(--muted); }
+.slider-badge {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-help);
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  line-height: 1.5;
+}
+.slider-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--slider-pct, 50%),
+    var(--line) var(--slider-pct, 50%),
+    var(--line) 100%
+  );
+}
+.slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.slider-input::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  background: var(--accent);
+}
+.slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-help);
+  color: var(--faint);
+}
+
+
+/* ---- 截图审计细节打磨（Switch 不换行、次按钮不折行、诊断卡片按钮对齐）---- */
+.reading-popover .switch-row {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reading-popover .switch-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.diagnostic-card button,
+.models-pane .secondary,
+.settings-nav button {
+  white-space: nowrap;
+}
+
+
+/* ---- 卡片式记录表（替代传统横向滚动 HTML 表格，适配侧栏与设置中心）---- */
+.sheet-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sheet-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.sheet-row-card {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.sheet-row-card:hover {
+  border-color: var(--strong-line);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+.sheet-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.sheet-row-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.sheet-row-id {
+  font-family: var(--font-mono);
+  font-size: var(--fs-help);
+  color: var(--faint);
+}
+.sheet-row-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px 10px;
+}
+.sheet-field-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sheet-field-label {
+  font-size: var(--fs-help);
+  color: var(--faint);
+  line-height: 1.3;
+}
+.sheet-field-item input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: var(--fs-body);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--soft-line);
+  color: var(--text);
+}
+.sheet-field-item input:focus {
+  border-color: var(--accent);
+}
+.sheet-field-val {
+  font-size: var(--fs-body);
+  color: var(--text);
+  word-break: break-word;
+}
+.sheet-empty-card {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--line);
+  color: var(--faint);
+  font-size: var(--fs-help);
+  text-align: center;
+}
+.sql-details {
+  margin-top: 8px;
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  background: var(--input-bg);
+}
+.sql-details summary {
+  font-size: var(--fs-help);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.sql-details[open] summary {
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+/* ---- 统一入口跳转条（Single Source of Truth：同类设置指向同一处）---- */
+.unified-route-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  margin-bottom: 8px;
+}
+.unified-route-bar > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.unified-route-bar strong {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+.unified-route-bar small {
+  font-size: var(--fs-help);
+  color: var(--muted);
+}
+.unified-route-bar button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.service-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--soft-line);
+}
+.service-group h4 {
+  margin: 0;
+  font-size: var(--fs-title);
+  color: var(--text);
+}
+
+
+/* ==========================================================================
+   方案 3 · 纸韵书房 Kinfolk Paper（默认浅色棉纸 + 配套松墨夜读深色）
+   ========================================================================== */
+:root,
+html[data-theme="dark"] {
+  --page: #121714;
+  --panel: #181e1a;
+  --raised: #1f2722;
+  --hover: #27312b;
+  --input-bg: #151b17;
+  --line: rgba(232, 240, 234, 0.11);
+  --soft-line: rgba(232, 240, 234, 0.065);
+  --strong-line: rgba(232, 240, 234, 0.2);
+
+  --text: #edf2ee;
+  --muted: #a6b4aa;
+  --faint: #75857a;
+  --accent: #52b788;
+  --accent-hover: #74c69d;
+  --accent-soft: rgba(82, 183, 136, 0.14);
+  --accent-border: rgba(82, 183, 136, 0.38);
+  --accent-ink: #0c1711;
+  --control: #52b788;
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(232, 240, 234, 0.06);
+}
+
+html[data-theme="light"] {
+  --page: #faf7f0;
+  --panel: #f2ede2;
+  --raised: #ffffff;
+  --hover: #ebe5d8;
+  --input-bg: #f6f2e8;
+  --line: rgba(36, 32, 26, 0.11);
+  --soft-line: rgba(36, 32, 26, 0.065);
+  --strong-line: rgba(36, 32, 26, 0.2);
+
+  --text: #24201a;
+  --muted: #5c5347;
+  --faint: #8a8072;
+  --accent: #2d6a4f;
+  --accent-hover: #1b4332;
+  --accent-soft: rgba(45, 106, 79, 0.11);
+  --accent-border: rgba(45, 106, 79, 0.34);
+  --accent-ink: #ffffff;
+  --control: #2d6a4f;
+  --shadow-popover: 0 14px 36px rgba(36, 32, 26, 0.11), 0 0 0 1px rgba(36, 32, 26, 0.07);
+}
+
+html[data-theme="light"] .card-item.active,
+html[data-theme="light"] .chat-item.active,
+html[data-theme="light"] .sheet-row-card,
+html[data-theme="light"] .diagnostic-card,
+html[data-theme="light"] .composer {
+  box-shadow: 0 2px 8px rgba(36, 32, 26, 0.045);
+}
+
+.chat-item .chat-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.chat-item:hover .chat-actions,
+.chat-item:focus-within .chat-actions {
+  opacity: 1;
+}
+
+html[data-theme="light"] .prose-quote {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: #1b4332;
+  padding: 10px 14px;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+html[data-theme="light"] .segmented-control {
+  background: #ebe5d8;
+}
+html[data-theme="light"] .segmented-item.active {
+  background: #ffffff;
+  color: var(--accent);
+  box-shadow: 0 1px 4px rgba(36, 32, 26, 0.1);
+}
+
+html[data-theme="light"] .stepper-control {
+  background: #f2ede2;
+}
+
+html[data-theme="light"] .chat-item .chat-actions {
+  background: linear-gradient(90deg, transparent 0%, var(--panel) 28%);
+  padding-left: 14px;
+}
+html[data-theme="light"] .chat-item.active .chat-actions {
+  background: linear-gradient(90deg, transparent 0%, var(--raised) 28%);
+}
+
+
+/* ---- 结构化 MVU 变量卡片编辑器（单项识别编辑，4 档字号规范）---- */
+.var-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.var-editor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.var-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  color: var(--faint);
+}
+.var-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 2px 0 !important;
+  font-size: var(--fs-help);
+  color: var(--text);
+  outline: none;
+}
+.var-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.var-group-card {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+}
+html[data-theme="light"] .var-group-card {
+  box-shadow: 0 2px 8px rgba(36, 32, 26, 0.045);
+}
+.var-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-body);
+  color: var(--text);
+  user-select: none;
+}
+.var-group-head::-webkit-details-marker { display: none; }
+.var-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--soft-line);
+}
+.var-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid transparent;
+}
+.var-item.is-dirty {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.var-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.var-item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-help);
+  font-weight: 600;
+  color: var(--text);
+}
+.var-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.var-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.var-reset-btn:hover { background: var(--hover); color: var(--text); }
+.var-item-desc {
+  font-size: var(--fs-help);
+  color: var(--faint);
+  line-height: 1.4;
+}
+.var-switch-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.var-text-input {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--fs-body);
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+.var-array-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.var-array-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.var-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-help);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.var-tag button {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0;
+}
+.var-tag button:hover { color: var(--text); }
+.var-array-add {
+  display: flex;
+  gap: 4px;
+}
+.var-array-add input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-help);
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+.var-json-leaf {
+  min-height: 64px;
+  font-size: var(--fs-help);
+}

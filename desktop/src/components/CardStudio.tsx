@@ -4,6 +4,9 @@ import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
+import { Chips } from './Chips';
+import { Segmented } from './Segmented';
+import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
@@ -462,12 +465,12 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               <label>篇幅下限（字符）<input type="number" min="0" max="20000" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /></label>
               <label>篇幅上限（字符）<input type="number" min="0" max="20000" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></label>
             </div>
-            <label>叙述人称<Select
+            <label>叙述人称<Segmented
               value={settings.person ?? ''}
               ariaLabel="叙述人称"
               onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
               options={[
-                { value: '', label: '不指定（跟随默认）' },
+                { value: '', label: '默认' },
                 { value: 'first', label: '第一人称' },
                 { value: 'second', label: '第二人称' },
                 { value: 'third', label: '第三人称' },
@@ -508,45 +511,15 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               {settings.script && (
                 <label>
                   每步推进（字）
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={(settings.scriptStep ?? 1500) <= 500}
-                      onClick={() => setSettings({
-                        ...settings,
-                        scriptStep: Math.max(500, (settings.scriptStep ?? 1500) - 500),
-                      })}
-                    >
-                      -500
-                    </button>
-                    <input
-                      type="number"
-                      aria-label="每步推进"
-                      min="500"
-                      max="6000"
-                      step="500"
-                      value={settings.scriptStep ?? 1500}
-                      onChange={(e) => {
-                        const raw = Number(e.target.value);
-                        if (Number.isFinite(raw)) {
-                          setSettings({ ...settings, scriptStep: Math.min(6000, Math.max(500, Math.trunc(raw))) });
-                        }
-                      }}
-                      style={{ flex: 1 }}
-                    />
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={(settings.scriptStep ?? 1500) >= 6000}
-                      onClick={() => setSettings({
-                        ...settings,
-                        scriptStep: Math.min(6000, (settings.scriptStep ?? 1500) + 500),
-                      })}
-                    >
-                      +500
-                    </button>
-                  </div>
+                  <Stepper
+                    ariaLabel="每步推进"
+                    min={500}
+                    max={6000}
+                    step={500}
+                    unit="字"
+                    value={settings.scriptStep ?? 1500}
+                    onChange={(scriptStep) => setSettings({ ...settings, scriptStep })}
+                  />
                 </label>
               )}
             </div>
@@ -578,7 +551,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               </label>
               <label>
                 每日自动配图上限
-                <Select
+                <Chips
                   ariaLabel="每日自动配图上限"
                   value={String(settings.imageBudget ?? 0)}
                   onChange={(val) => setSettings({ ...settings, imageBudget: Number(val) })}

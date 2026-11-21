@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
 import type { CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
@@ -304,6 +304,32 @@ export function ChatView(props: Props) {
   useEffect(() => {
     if (stick.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: props.generation?.phase === 'running' ? 'instant' : 'smooth' });
   }, [props.messages.length, props.generation?.text, props.generation?.phase]);
+  // 打开对话 / 首屏楼层到位时强制落到底部。旧的 stick 判断会被「楼层还没渲染完」时的高度抖动
+  // 打成 false，于是停在列表上方的空白处（2026-11-20 实测：必须手动滚轮才看到正文）。
+  const pinnedChat = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || !props.chat || props.messages.length === 0) return;
+    if (pinnedChat.current === props.chat.id) return;
+    pinnedChat.current = props.chat.id;
+    stick.current = true;
+    const jump = () => { el.scrollTop = el.scrollHeight; };
+    jump();
+    // 测试用的迷你 DOM 没有 rAF/cAF，兼容一下就跳过二次校正。
+    if (typeof requestAnimationFrame !== 'function') return;
+    const first = requestAnimationFrame(() => { jump(); requestAnimationFrame(jump); });
+    return () => { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(first); };
+  }, [props.chat?.id, props.messages.length]);
+  // 楼层里的图片 / 脚本层 iframe 会在之后才把高度撑开，撑开时若仍贴着底部就继续贴住。
+  useEffect(() => {
+    const el = scroll.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const keep = () => { if (stick.current) el.scrollTop = el.scrollHeight; };
+    const observer = new ResizeObserver(keep);
+    observer.observe(el);
+    Array.from(el.children).forEach((child) => observer.observe(child));
+    return () => observer.disconnect();
+  }, [props.chat?.id, props.messages.length]);
   useEffect(() => { setDraft(''); props.onSearchClose(); setEditingId(null); setActionsMenuId(null); stick.current = true; }, [props.chat?.id]);
   // 可见楼层里带模板或渲染钩子的才要跑沙箱；拿不到就静默沿用正则后的正文。
   const floorSignature = props.messages.map((message) => `${message.id}:${message.swipeId}`).join(',');

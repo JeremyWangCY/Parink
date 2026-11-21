@@ -11,6 +11,7 @@ import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../
 import { StatusLight } from './StatusLight';
 import { Switch } from './Switch';
 import { SheetRefillDialog } from './SheetRefillDialog';
+import { VariableEditor } from './VariableEditor';
 import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
@@ -214,8 +215,12 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     {tab === 'state' && <div className="inspector-content" {...uia(UIA_IDS.inspector.content, '检查器内容')}>
       <div className="metric-grid"><div><strong>{chat?.floors ?? 0}</strong><span>楼层</span></div><div><strong>{card?.book?.entries.length ?? 0}</strong><span>世界书</span></div></div>
       <div className="panel-heading"><span>当前楼变量快照</span><span>{last ? `#${last.seq}` : '—'}</span></div>
-      <textarea className="code-editor" {...uia(UIA_IDS.inspector.variables, '变量快照编辑器')} value={variables} onChange={(event) => setVariables(event.target.value)} spellCheck={false} />
-      <button className="secondary full" {...uia(UIA_IDS.inspector.saveVariables, '保存变量')} disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
+      <VariableEditor
+        value={variables}
+        baseline={last?.variables ?? '{}'}
+        onChange={setVariables}
+      />
+      <button className="primary full" {...uia(UIA_IDS.inspector.saveVariables, '保存变量')} disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
       <button className="secondary full" {...uia(UIA_IDS.inspector.settleMvu, '按 MVU 规则二次结算')} disabled={!last || settling} onClick={() => void settle()}>{settling ? <RefreshCw size={14} className="spin" /> : <Activity size={14} />}按 MVU 规则二次结算</button>
       {notice && <p className="muted small">{notice}</p>}
       <div className="info-note">变量与当前正文版本关联，切换版本时将恢复对应快照；无内联补丁时可手动二次结算。</div>
@@ -237,19 +242,52 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
               ? <span className="muted small">每 {sheet.frequency} 层随填表更新</span>
               : sheet.periodic ? <span className="muted small">定期随填表更新</span> : null}
           </div>
-          <div className="mini-table-wrap"><table className="mini-table"><thead><tr><th className="table-light-cell">状态灯</th>{sheet.schema?.columns.map((column) => <th key={column.name}>{column.label}</th>)}</tr></thead><tbody>
-            {rows.length === 0 ? <tr><td colSpan={(sheet.schema?.columns.length ?? 0) + 1} className="empty-row">空表 · 可用 SQL 或等待模型填表</td></tr> : rows.map((row, index) => {
+          <div className="sheet-card-list">
+            {rows.length === 0 ? (
+              <div className="sheet-empty-card">空表 · 等待模型填表或展开下方 SQL 手动写入</div>
+            ) : rows.map((row, index) => {
+              const cols = sheet.schema?.columns ?? [];
+              const titleCol = cols.find((c) => c.name !== 'row_id') ?? cols[0];
+              const cardTitle = (titleCol ? row[titleCol.name] : '') || `记录 #${row.row_id ?? index + 1}`;
               const rowState = enabled ? rowLight(sheet, row) : 'off';
               const next = toggleRowLight(sheet, rows, index);
-              return <tr key={index}><td className="table-light-cell"><StatusLight compact light={rowState}
-                onClick={next ? () => void saveLight(sheet, next) : undefined}
-                title={next ? `点击把第 ${index + 1} 行切换为${rowState === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'} /></td>{sheet.schema?.columns.map((column) => <td key={column.name}><input value={row[column.name] ?? ''} onChange={(event) => setCell(key, index, column.name, event.target.value)} /></td>)}</tr>;
+              return (
+                <article key={index} className="sheet-row-card">
+                  <header className="sheet-row-head">
+                    <strong className="sheet-row-title">{cardTitle}</strong>
+                    <span className="sheet-row-meta">
+                      <span className="sheet-row-id">#{row.row_id ?? index + 1}</span>
+                      <StatusLight
+                        compact
+                        light={rowState}
+                        onClick={next ? () => void saveLight(sheet, next) : undefined}
+                        title={next ? `点击把第 ${index + 1} 行切换为${rowState === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'}
+                      />
+                    </span>
+                  </header>
+                  <div className="sheet-row-fields">
+                    {cols.filter((c) => c.name !== 'row_id').map((column) => (
+                      <label key={column.name} className="sheet-field-item">
+                        <span className="sheet-field-label">{column.label}</span>
+                        <input
+                          value={row[column.name] ?? ''}
+                          placeholder="—"
+                          onChange={(event) => setCell(key, index, column.name, event.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </article>
+              );
             })}
-          </tbody></table></div>
+          </div>
         </div>;
       })}
       {tables.length > 0 && <><button className="secondary full" onClick={() => void saveTables()}><Save size={14} />保存表数据</button>
-        <div className="sql-box"><label>执行 SQL（INSERT / UPDATE / DELETE）<textarea rows={4} value={sql} onChange={(event) => setSql(event.target.value)} placeholder="UPDATE actors SET 姓名 = '艾拉' WHERE row_id = 1;" spellCheck={false} /></label><button onClick={() => void runSql()}><Search size={14} />执行</button></div></>}
+        <details className="sql-details">
+          <summary>高级：手动执行 SQL</summary>
+          <div className="sql-box"><label>执行 SQL（INSERT / UPDATE / DELETE）<textarea rows={3} value={sql} onChange={(event) => setSql(event.target.value)} placeholder="UPDATE actors SET 姓名 = '艾拉' WHERE row_id = 1;" spellCheck={false} /></label><button className="secondary" onClick={() => void runSql()}><Search size={14} />执行</button></div>
+        </details></>}
       {tableNotice && <p className="muted small pre">{tableNotice}</p>}
     </div>}
     {tab === 'memory' && <div className="inspector-content">

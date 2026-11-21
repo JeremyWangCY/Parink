@@ -1,6 +1,7 @@
 import type { WorldEntry } from '../types';
 import { splitKeys } from '../lib/worldbook';
-import { Select } from './Select';
+import { Segmented } from './Segmented';
+import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 
 interface Props {
@@ -33,17 +34,17 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
   };
 
   return <>
-    <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => onPatch({ comment: event.target.value })} /></label><label>插入顺序<input type="number" value={entry.insertionOrder} onChange={(event) => onPatch({ insertionOrder: Number(event.target.value) })} /></label></div>
+    <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => onPatch({ comment: event.target.value })} /></label><label>插入顺序<Stepper value={entry.insertionOrder} step={10} ariaLabel="插入顺序" onChange={(value) => onPatch({ insertionOrder: value })} /></label></div>
     <label>主关键词（逗号分隔）<input value={entry.keys.join(', ')} onChange={(event) => onPatch({ keys: splitKeys(event.target.value) })} /></label>
     <label>次关键词（逗号分隔）<input value={entry.secondaryKeys.join(', ')} onChange={(event) => onPatch({ secondaryKeys: splitKeys(event.target.value) })} /></label>
     <div className="form-grid three">
-      <label>位置<Select value={placement} onChange={patchPlacement} ariaLabel="位置" options={[
+      <label>位置<Segmented compact value={placement} onChange={patchPlacement} ariaLabel="位置" options={[
         { value: 'before_char', label: '角色前' },
         { value: 'after_char', label: '角色后' },
-        { value: 'depth', label: '按深度插入' },
+        { value: 'depth', label: '按深度' },
       ]} /></label>
-      <label>深度<input type="number" min="0" max="20" value={rawNumber('depth', 4)} onChange={(event) => patchExtension('depth', Number(event.target.value))} /></label>
-      <label>角色<Select value={String(rawNumber('role', 0))} onChange={(val) => patchExtension('role', Number(val))} ariaLabel="角色" options={[
+      <label>深度<Stepper value={rawNumber('depth', 4)} min={0} max={20} unit="层" ariaLabel="深度" onChange={(value) => patchExtension('depth', value)} /></label>
+      <label>角色<Segmented compact value={String(rawNumber('role', 0))} onChange={(val) => patchExtension('role', Number(val))} ariaLabel="角色" options={[
         { value: '0', label: 'system' },
         { value: '1', label: 'user' },
         { value: '2', label: 'assistant' },

@@ -132,6 +132,8 @@ export const api = {
   selectSheets: (name: string | null) => invoke<void>('select_sheets', { name }),
   deleteSheets: (name: string) => invoke<void>('delete_sheets', { name }),
   getMemory: (chatId: string) => invoke<ChatMemory>('get_memory', { chatId }),
+  saveMemoryOptions: (chatId: string, items: string[]) =>
+    invoke<ChatMemory>('save_memory_options', { chatId, items }),
   saveMemorySummary: (chatId: string, from: number, to: number, text: string) =>
     invoke<ChatMemory>('save_memory_summary', { chatId, from, to, text }),
   deleteMemorySummary: (chatId: string, from: number) => invoke<ChatMemory>('delete_memory_summary', { chatId, from }),

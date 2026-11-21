@@ -364,7 +364,7 @@ pub fn recall_history(
         } else {
             char_name
         };
-        let text = mvu::for_prompt(&message.content);
+        let text = mvu::shared_prompt_cache().for_prompt(message.id, &message.content);
         return Ok(format!(
             "第 {floor} 楼（{speaker}）\n{}",
             page(&text, offset, PAGE)
@@ -401,7 +401,7 @@ pub fn recall_history(
         .iter()
         .enumerate()
         .map(|(index, message)| {
-            let text = mvu::for_prompt(&message.content);
+            let text = mvu::shared_prompt_cache().for_prompt(message.id, &message.content);
             (index, message, score(&text, &words))
         })
         .filter(|(_, _, score)| *score > 0)
@@ -416,7 +416,7 @@ pub fn recall_history(
             } else {
                 char_name
             };
-            let text = mvu::for_prompt(&message.content);
+            let text = mvu::shared_prompt_cache().for_prompt(message.id, &message.content);
             let at = words
                 .iter()
                 .filter_map(|word| text.to_lowercase().find(&word.to_lowercase()))

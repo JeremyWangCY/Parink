@@ -147,6 +147,10 @@ export const ScriptOverlay = forwardRef<ScriptOverlayHandle, Props>(function Scr
       srcDoc={srcDoc}
       style={{
         display: visible ? 'block' : 'none',
+        // 脚本层是一层透明覆盖：只有报上来 hit rect 的区域才该被看见/点中。
+        // 没有 rect 时如果不收起，沙箱 iframe 会整块盖住对话（2026-11-20 实测「怪谈社」卡
+        // 整屏变白，消息仍在 DOM 里）。visibility 不收脚本执行，display:none 会。
+        visibility: rects.length > 0 ? 'visible' : 'hidden',
         pointerEvents: rects.length > 0 ? 'auto' : 'none',
         clipPath,
       }}

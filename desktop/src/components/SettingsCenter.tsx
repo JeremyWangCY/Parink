@@ -30,6 +30,10 @@ import { isBuiltinPluginId } from '../lib/plugins';
 import { ExportPanel } from './ExportPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { Select } from './Select';
+import { Chips } from './Chips';
+import { Segmented } from './Segmented';
+import { Stepper } from './Stepper';
+import { SliderField } from './SliderField';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { useConfirm } from './ConfirmDialog';
@@ -48,6 +52,17 @@ interface Props {
 }
 
 type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'usage' | 'gallery' | 'about';
+
+/** 上下文长度常用档位（chips），下面仍保留数字输入做自定义。 */
+const CONTEXT_CHIPS = [
+  { value: '0', label: '不限' },
+  { value: '8192', label: '8K' },
+  { value: '16384', label: '16K' },
+  { value: '32768', label: '32K' },
+  { value: '65536', label: '64K' },
+  { value: '128000', label: '128K' },
+  { value: '200000', label: '200K' },
+];
 const tabs: { id: Tab; label: string; hint: string; icon: typeof KeyRound }[] = [
   { id: 'models', label: '模型', hint: '服务与凭据', icon: KeyRound },
   { id: 'presets', label: '预设', hint: '提示词顺序', icon: ScrollText },
@@ -286,6 +301,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
       {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
+        onOpenModels={() => setTab('models')}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
       {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} profileId={profileId} />}
@@ -294,7 +310,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
       {tab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
-      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} notify={notify} />}
+      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => setTab('models')} notify={notify} />}
       {tab === 'usage' && <UsagePanel notify={notify} />}
       {tab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {tab === 'about' && <AboutPanel notify={notify} />}
@@ -425,26 +441,36 @@ function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfi
           <p className="security-note" style={{ alignSelf: 'end' }}>用于向量召回 / 重排，点击「测试连接」可检验维度或排序结果。</p>
         </div>
       ) : <>
-        <div className="form-grid two"><label>温度 <output>{profile.temperature.toFixed(1)}</output><input type="range" min="0" max="2" step="0.1" value={profile.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></label><label>最大输出 Token<input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></label></div>
         <div className="form-grid two">
-          <label>思考强度<Select value={profile.reasoning ?? ''} ariaLabel="思考强度" onChange={(val) => update('reasoning', val || null)} options={[
+          <div className="choice-chips-field"><SliderField label="温度" min={0} max={2} step={0.1} value={profile.temperature} displayValue={profile.temperature.toFixed(1)} minLabel="严谨 0.0" maxLabel="发散 2.0" onChange={(value) => update('temperature', value)} /></div>
+          <label>最大输出 Token<div className="choice-chips-field"><Chips ariaLabel="最大输出 Token" value={String(profile.maxTokens)} onChange={(val) => update('maxTokens', Number(val))} options={[
+            { value: '2048', label: '2K' },
+            { value: '4096', label: '4K' },
+            { value: '8192', label: '8K' },
+            { value: '16384', label: '16K' },
+            { value: '32768', label: '32K' },
+          ]} /><input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></div></label>
+        </div>
+        <div className="form-grid two">
+          {/* 思考强度是有限枚举，按 Kotlin 的选型用 chips 而不是下拉。 */}
+          <label>思考强度<div className="choice-chips-field"><Chips ariaLabel="思考强度" value={profile.reasoning ?? ''} onChange={(val) => update('reasoning', val || null)} options={[
             { value: '', label: '自动' },
-            { value: 'minimal', label: '最低 (minimal)' },
-            { value: 'low', label: '低 (low)' },
-            { value: 'medium', label: '中 (medium)' },
-            { value: 'high', label: '高 (high)' },
-            { value: 'max', label: '最高 (max)' },
-          ]} /></label>
-          <label>上下文长度（0 不限）<input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></label>
+            { value: 'minimal', label: '最低' },
+            { value: 'low', label: '低' },
+            { value: 'medium', label: '中' },
+            { value: 'high', label: '高' },
+            { value: 'max', label: '最高' },
+          ]} /></div></label>
+          <label>上下文长度（0 不限）<div className="choice-chips-field"><Chips ariaLabel="上下文长度" value={String(profile.contextSize ?? 0)} onChange={(value) => update('contextSize', Number(value))} options={CONTEXT_CHIPS} /><input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></div></label>
         </div>
         <p className="security-note">预设采样参数优先于模型默认参数。</p>
       </>}
-      <div className="diagnostic-card">
+      <div className="service-group">
         <h4>生图与语音服务</h4>
         {imageServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
           <div className="toolbar-row"><strong>{service.name || '图片服务'}</strong><span className={`key-state ${mediaKeyState[`image:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`image:${service.id}`] === undefined ? '' : mediaKeyState[`image:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setImageServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
           <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="nai-diffusion-4-5-full" spellCheck={false} /></label></div>
-          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="图片尺寸" onChange={(size) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size } : item))} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label></div>
+          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<div className="choice-chips-field"><Chips ariaLabel="图片尺寸" value={service.size ?? '1024x1024'} onChange={(size) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size } : item))} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></div></label></div>
           <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label></div>
           <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia('image', service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button><span className="muted">可在插图页选择该服务。</span></div>
         </div>)}
@@ -608,8 +634,11 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
               />
             </label>
           </div>
-          <pre className="ddl-block">{sheet.ddl}</pre>
-          {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
+          <details className="sql-details">
+            <summary>查看建表结构（DDL）与字段说明</summary>
+            <pre className="ddl-block">{sheet.ddl}</pre>
+            {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
+          </details>
           {sheet.note && <p className="muted">{sheet.note}</p>}
           {chatId && <TablePreview data={rows} sheet={sheet} onLight={(next) => void onLight(sheet, next)} />}
         </article>;
@@ -630,20 +659,48 @@ function TablePreview({ sheet, data, onLight }: {
   const columns = sheet.schema?.columns ?? [];
   if (!columns.length) return null;
   const enabled = sheetLightState(sheet, data).light !== 'off';
-  return <div className="data-table-wrap"><table className="data-table"><thead><tr><th className="table-light-cell">状态灯</th>{columns.map((column) => <th key={column.name}>{column.label}<small>{column.name}</small></th>)}</tr></thead><tbody>
-    {data.length === 0 ? <tr><td colSpan={columns.length + 1} className="empty-row">当前对话暂无数据</td></tr> : data.map((row, index) => {
-      const light = enabled ? rowLight(sheet, row) : 'off';
-      const next = toggleRowLight(sheet, data, index);
-      return <tr key={index}><td className="table-light-cell"><StatusLight compact light={light}
-        onClick={next ? () => onLight(next) : undefined}
-        title={next ? `点击把第 ${index + 1} 行切换为${light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'} /></td>{columns.map((column) => <td key={column.name}>{row[column.name] ?? <span className="null">NULL</span>}</td>)}</tr>;
-    })}
-  </tbody></table></div>;
+  const titleCol = columns.find((c) => c.name !== 'row_id') ?? columns[0];
+  return (
+    <div className="sheet-preview-grid">
+      {data.length === 0 ? (
+        <div className="sheet-empty-card">当前对话暂无数据</div>
+      ) : data.map((row, index) => {
+        const light = enabled ? rowLight(sheet, row) : 'off';
+        const next = toggleRowLight(sheet, data, index);
+        const cardTitle = (titleCol ? row[titleCol.name] : '') || `记录 #${row.row_id ?? index + 1}`;
+        return (
+          <article key={index} className="sheet-row-card">
+            <header className="sheet-row-head">
+              <strong className="sheet-row-title">{cardTitle}</strong>
+              <span className="sheet-row-meta">
+                <span className="sheet-row-id">#{row.row_id ?? index + 1}</span>
+                <StatusLight
+                  compact
+                  light={light}
+                  onClick={next ? () => onLight(next) : undefined}
+                  title={next ? `点击把第 ${index + 1} 行切换为${light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'}
+                />
+              </span>
+            </header>
+            <div className="sheet-row-fields">
+              {columns.filter((c) => c.name !== 'row_id').map((column) => (
+                <div key={column.name} className="sheet-field-item readonly">
+                  <span className="sheet-field-label">{column.label}</span>
+                  <span className="sheet-field-val">{row[column.name] ?? <span className="null">空</span>}</span>
+                </div>
+              ))}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
 }
 
-function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSaveStyle, onDeleteStyle }: {
+function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpenModels, onSaveStyle, onDeleteStyle }: {
   settings: Record<string, string>; styles: DocumentSummary[]; stylePresets: ImagePreset[];
   saveSetting: (key: string, value: string | null) => Promise<void>;
+  onOpenModels: () => void;
   onSaveStyle: (name: string, data: unknown) => Promise<void>;
   onDeleteStyle: (name: string) => Promise<void>;
 }) {
@@ -792,14 +849,18 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
 
   return <section className="settings-section two-column illustration-section">
     <div className="settings-form">
-      <h3>图片后端</h3>
+      <div className="unified-route-bar">
+        <span><strong>生图服务与 API Key</strong><small>所有服务地址与密钥统一在「模型与服务」配置，避免重复填写</small></span>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往模型与服务 →</button>
+      </div>
+      <h3>图片后端与采样参数</h3>
       <div className="form-grid two">
-        <label>图片后端<Select value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
+        <label>图片后端<Chips value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
         <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
       </div>
       <div className="form-grid two">
         <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
-        <label>尺寸<Select value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
+        <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
           ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
           ...sizeOptions.map((item) => ({ value: item, label: item })),
         ]} /></label>
@@ -807,9 +868,9 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
       {params.workflow && <label>工作流<textarea rows={3} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
       {params.sampling && <div className="form-grid three">
-        <label>采样步数<Select value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
-        <label>CFG<Select value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
-        <label>采样器<Select value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>CFG<Chips value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>采样器<Chips value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
       </div>}
       <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后按关键词建议插图</small></span><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
       <div className="form-grid two">
@@ -835,13 +896,13 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onSave
       </div>
       <div className="form-grid two">
         <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
-        <label>归属后端<Select value={styleFamily} ariaLabel="归属后端" onChange={(val) => setStyleFamily(val as ImageFamily)} options={[
+        <label>归属后端<Segmented value={styleFamily} ariaLabel="归属后端" onChange={(val) => setStyleFamily(val as ImageFamily)} options={[
           { value: 'novelai', label: 'NovelAI' },
           { value: 'sd', label: 'SD / ComfyUI' },
           { value: 'natural', label: '自然语言' },
         ]} /></label>
       </div>
-      <label>尺寸<Select value={styleSize} ariaLabel="风格尺寸" onChange={setStyleSize} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label>
+      <label>尺寸<Chips value={styleSize} ariaLabel="风格尺寸" onChange={setStyleSize} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label>
       <button className="secondary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
     </div>
   </section>;
@@ -1245,10 +1306,10 @@ function WebSearchPluginConfig({ enabled, notify }: { enabled: boolean | null; n
     <label>检索服务地址<input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="留空使用内置 DuckDuckGo 检索" /></label>
     <label>API Key<input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={keyPresent ? '已保存 Key；留空不改动' : '留空不保存 Key'} /></label>
     <div className="form-grid two">
-      <label>结果条数上限<input type="number" min={1} max={10} value={maxResults} onChange={(event) => setMaxResults(event.target.value)} /></label>
+      <label>结果条数上限<Stepper min={1} max={10} step={1} unit="条" ariaLabel="结果条数上限" value={Number(maxResults) || 5} onChange={(val) => setMaxResults(String(val))} /></label>
       <label>语言 / 区域<input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="zh-CN" /></label>
     </div>
-    <label>超时（秒）<input type="number" min={3} max={60} value={timeoutSecs} onChange={(event) => setTimeoutSecs(event.target.value)} /></label>
+    <label>超时（秒）<Stepper min={3} max={60} step={3} unit="秒" ariaLabel="超时（秒）" value={Number(timeoutSecs) || 12} onChange={(val) => setTimeoutSecs(String(val))} /></label>
     <div className="button-row">
       <button className="primary" disabled={saving || testing} onClick={() => void save()}><Save size={15} />保存配置</button>
       <button className="secondary" disabled={saving || testing} onClick={() => void test()}><Activity size={15} />测试连接</button>
@@ -1275,15 +1336,18 @@ function UserPanel({ settings, saveSetting }: { settings: Record<string, string>
   </section>;
 }
 
-function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, notify }: {
+function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels, notify }: {
   settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>;
-  profiles: ModelProfile[]; profileId: string; onProfileChange: (id: string) => void; notify: (message: string) => void;
+  profiles: ModelProfile[]; profileId: string; onProfileChange: (id: string) => void; onOpenModels: () => void; notify: (message: string) => void;
 }) {
   const imageServices = parseMedia(settings.image_services);
   const ttsServices = parseMedia(settings.tts_services);
   return <section className="settings-section two-column">
     <div className="settings-form">
-      <h3>默认模型</h3>
+      <div className="unified-route-bar">
+        <span><strong>默认模型</strong><small>修改 API 地址与密钥统一前往「模型与服务」</small></span>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理模型与 Key →</button>
+      </div>
       <label>默认对话模型<Select value={profileId} ariaLabel="默认对话模型" onChange={(next) => { onProfileChange(next); void saveSetting('default_profile_id', next || null); }} options={[
         { value: '', label: '未配置' },
         ...profiles.map((item) => ({ value: item.id, label: `${item.serviceName ? `${item.serviceName} · ` : ''}${item.model || item.name}` })),
@@ -1291,12 +1355,19 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       {imageServices.length > 0 && <label>默认生图服务<Select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} ariaLabel="默认生图服务" onChange={(next) => void saveSetting('image_service_id', next || null)} options={imageServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
       {ttsServices.length > 0 && <label>默认语音服务<Select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} ariaLabel="默认语音服务" onChange={(next) => void saveSetting('tts_service_id', next || null)} options={ttsServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
       <h3>阅读习惯</h3>
-      <label>主题<Select value={settings.theme ?? 'dark'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
-        { value: 'dark', label: '深色' },
-        { value: 'light', label: '浅色' },
+      <label>主题<Segmented value={settings.theme ?? 'light'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
+        { value: 'light', label: '纸韵浅色' },
+        { value: 'dark', label: '松墨深色' },
         { value: 'system', label: '跟随系统' },
       ]} /></label>
-      <div className="form-grid two"><label>正文字号<input type="number" min="12" max="24" value={settings.reading_font_size ?? '16'} onChange={(event) => void saveSetting('reading_font_size', event.target.value)} /></label><label>行高<input type="number" min="1.2" max="2.4" step="0.1" value={settings.reading_line_height ?? '1.75'} onChange={(event) => void saveSetting('reading_line_height', event.target.value)} /></label></div>
+      <div className="form-grid two">
+        <label>正文字号<Stepper min={12} max={24} step={1} unit="px" ariaLabel="正文字号" value={Number(settings.reading_font_size ?? 16) || 16} onChange={(val) => void saveSetting('reading_font_size', String(val))} /></label>
+        <label>行高<Chips ariaLabel="行高" value={settings.reading_line_height ?? '1.7'} onChange={(val) => void saveSetting('reading_line_height', val)} options={[
+          { value: '1.5', label: '紧凑 1.5' },
+          { value: '1.7', label: '标准 1.7' },
+          { value: '1.95', label: '宽松 1.95' },
+        ]} /></label>
+      </div>
       <label className="switch-row"><span><strong>宋体 / 衬线字体</strong><small>长篇连续阅读比无衬线更省眼</small></span><Switch label="宋体 / 衬线字体" checked={settings.reading_serif === 'true'} onChange={(checked) => void saveSetting('reading_serif', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
@@ -1306,7 +1377,7 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
-      <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
+      <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button type="button" className="secondary" onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
   </section>;
 }

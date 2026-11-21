@@ -37,6 +37,18 @@ google-services.json
 *apikey*
 *api-key*
 *api_key*
+# 带空格的写法同样要挡（如 `api key.xlsx`），否则 git add -A 会直接入库
+*api key*
+*API key*
+*API KEY*
+apikey*
+# 密钥 / 配置类表格，仓库里不放二进制密钥载体
+*.xlsx
+*.xls
+
+# 本地测试素材：真实角色卡、预设、插图、密钥表格一律不入库
+/测试内容*/
+*测试内容*
 
 # 参考资料、测试数据等本地缓存（含示例卡、dsh/TavernDB 资料）
 .cache/
@@ -58,6 +70,7 @@ desktop/dist/
 # 本地评审产物 / 临时构建目录 / 运行日志（发布前不随仓库公开）
 .verify/
 .verify-linux/
+.verify-win/
 target-check/
 target-msvc-check/
 .history/

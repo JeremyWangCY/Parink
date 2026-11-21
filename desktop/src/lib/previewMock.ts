@@ -258,11 +258,11 @@ const DEMO_MEMORY: ChatMemory = {
 };
 
 const DEMO_SETTINGS: Record<string, string> = {
-  theme: 'dark',
+  theme: 'light',
   default_profile_id: 'prof-ds',
   reading_font_size: '16',
-  reading_line_height: '1.8',
-  reading_serif: 'false',
+  reading_line_height: '1.7',
+  reading_serif: 'true',
   streaming: 'true',
   auto_scroll: 'true',
   mvu_enabled: 'true',

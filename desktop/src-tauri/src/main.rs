@@ -87,7 +87,7 @@ fn main() {
                     });
                     let result = sandbox::render(&handle, &state, job).await;
                     let mut diagnostics = serde_json::Map::new();
-                    if let Some(window) = handle.get_webview_window("gorp-template-sandbox") {
+                    if let Some(window) = handle.get_webview_window(sandbox::SANDBOX_LABEL) {
                         let _ = window.eval(
                             "document.title = 'GORPDBG ' + typeof window.__TAURI_INTERNALS__ + ' ' + typeof window.GoRPTemplate + ' ' + document.readyState + ' ' + document.body.innerHTML.length;",
                         );
@@ -108,7 +108,12 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        // 沙箱窗口默认拒绝：Tauri 2 只对 core/plugin 命令做 ACL，应用自定义命令不受保护，
+        // 所以由 `sandbox::invoke_guard` 在宿主侧兜底，只放行桥命令。
+        .invoke_handler(|invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            sandbox::invoke_guard(
+                invoke,
+                tauri::generate_handler![
             commands::list_cards,
             commands::import_card,
             commands::import_card_file,
@@ -183,6 +188,7 @@ fn main() {
             features::select_sheets,
             features::delete_sheets,
             features::get_memory,
+            features::save_memory_options,
             features::save_memory_summary,
             features::delete_memory_summary,
             features::get_table_data,
@@ -271,7 +277,9 @@ fn main() {
             illustrations::reroll_illustration,
             illustrations::delete_illustration,
             illustrations::select_illustration,
-        ])
+                ],
+            )
+        })
         .run(tauri::generate_context!())
         .expect("error while running GoRP");
 }

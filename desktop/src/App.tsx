@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { X } from './components/icons';
@@ -19,6 +19,7 @@ import { PluginSheet } from './components/PluginSheet';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
+import { parseReplyTags } from './lib/tags';
 import { isBrowserPreview } from './lib/previewMock';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
@@ -62,6 +63,11 @@ function AppContent() {
   const [reviewRecord, setReviewRecord] = useState<ReviewRecord | null>(null);
   const [illustrations, setIllustrations] = useState<Illustration[]>([]);
   const [memoryOptions, setMemoryOptions] = useState<string[]>([]);
+  // 最后一楼 assistant 的指纹：长度或内容变了才重算选项，避免流式期间每次 setState 都打 IPC。
+  const lastAssistantSignature = useMemo(() => {
+    const last = [...messages].reverse().find((message) => message.role === 'assistant');
+    return last ? `${last.id}:${last.content.length}` : '';
+  }, [messages]);
   const [pluginDraft, setPluginDraft] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
   const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
@@ -126,15 +132,28 @@ function AppContent() {
     Promise.all([
       api.getMemory(chat.id).catch(() => null),
       typeof api.acuDiceState === 'function' ? api.acuDiceState(chat.id).catch(() => null) : Promise.resolve(null),
-    ]).then(([memory, acu]) => {
+    ]).then(async ([memory, acu]) => {
       if (!active) return;
-      const base = memory?.options?.items ?? [];
+      const stored = memory?.options?.items ?? [];
       const chips = acu?.tableChips ?? [];
-      const merged = Array.from(new Set([...base, ...chips])).filter(Boolean);
-      setMemoryOptions(merged);
+      // 正文这一楼的候选行动要落到记忆里（Kotlin `MemoryStore.options` 同款），
+      // 否则切楼 / 重启后只剩表驱动的那几条，正文选项凭空消失。
+      const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
+      const parsed = lastAssistant ? parseReplyTags(lastAssistant.content).options : [];
+      let base = stored;
+      if (parsed.length > 0 && JSON.stringify(parsed) !== JSON.stringify(stored)) {
+        try {
+          const saved = await api.saveMemoryOptions(chat.id, parsed);
+          base = saved.options?.items ?? parsed;
+        } catch {
+          base = parsed;
+        }
+      }
+      if (!active) return;
+      setMemoryOptions(Array.from(new Set([...base, ...chips])).filter(Boolean));
     });
     return () => { active = false; };
-  }, [chat?.id, messages.length]);
+  }, [chat?.id, messages.length, lastAssistantSignature]);
 
   useEffect(() => {
     let active = true;
@@ -145,7 +164,7 @@ function AppContent() {
       const saved = settings.default_profile_id ?? '';
       setProfileId(nextProfiles.some((item) => item.id === saved) ? saved : nextProfiles[0]?.id ?? '');
       applyReadingFromSettings(settings);
-      disposeTheme = watchTheme((settings.theme as 'dark' | 'light' | 'system') ?? 'dark');
+      disposeTheme = watchTheme((settings.theme as 'dark' | 'light' | 'system') ?? 'light');
     }).catch((error) => setNotice(String(error)));
     return () => { active = false; disposeTheme(); };
   }, [applyReadingFromSettings]);
@@ -510,6 +529,7 @@ function AppContent() {
       chatId={chat?.id ?? null}
       onClose={() => setDiceOpen(false)}
       notify={setNotice}
+      bodyOptions={memoryOptions}
       onFillDraft={(text) => {
         setPluginDraft({ id: Date.now(), text });
         setDiceOpen(false);

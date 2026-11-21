@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clapperboard, Lightbulb, ListChecks, LoaderCircle, Plus, Save, Trash2, X } from './icons';
 import { Select } from './Select';
+import { SliderField } from './SliderField';
 import { api } from '../lib/api';
 import type { ChatScriptState, PlotThread, StoryState } from '../types';
 
@@ -104,7 +105,7 @@ export function StoryPanel({ open, chatId, onClose, notify }: Props) {
             <>
               <div className="story-row">
                 <input value={story.script?.name ?? ''} placeholder="剧本名" onChange={(event) => setStory({ ...story, script: { ...(story.script ?? { name: '', text: '', progress: 0 }), name: event.target.value } })} />
-                <label className="story-progress">进度<input type="range" min={0} max={100} step={1} value={story.script?.progress ?? 0} onChange={(event) => setStory({ ...story, script: { ...(story.script ?? { name: '', text: '', progress: 0 }), progress: Number(event.target.value) } })} /><output>{story.script?.progress ?? 0}%</output></label>
+                <SliderField label="进度" min={0} max={100} step={1} value={story.script?.progress ?? 0} displayValue={`${story.script?.progress ?? 0}%`} onChange={(progress) => setStory({ ...story, script: { ...(story.script ?? { name: '', text: '', progress: 0 }), progress } })} />
               </div>
               <textarea rows={10} value={story.script?.text ?? ''} placeholder="当前进度附近的剧本片段（生成时仅作方向参考）" onChange={(event) => setStory({ ...story, script: { name: story.script?.name ?? '', text: event.target.value, progress: story.script?.progress ?? 0 } })} />
             </>
