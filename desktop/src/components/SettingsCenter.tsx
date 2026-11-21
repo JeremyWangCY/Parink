@@ -127,6 +127,7 @@ function newMedia(kind: 'image' | 'tts'): MediaService {
 export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, notify }: Props) {
   const confirm = useConfirm();
   const [tab, setTab] = useState<Tab>('models');
+  const [modelsKind, setModelsKind] = useState<'text' | 'image' | 'tts'>('text');
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [presets, setPresets] = useState<PresetListEntry[]>([]);
@@ -278,7 +279,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
     <main className="settings-main" {...uia(UIA_IDS.settings.main, '设置内容区')}>
       <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} {...uia(UIA_IDS.settings.close, '关闭设置')}><X size={20} /></button></header>
       {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
-      {tab === 'models' && <ModelsPanel profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
+      {tab === 'models' && <ModelsPanel initialKind={modelsKind} profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
       {tab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
         const confirmed = await confirm({
           title: '删除预设',
@@ -301,7 +302,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
       {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
-        onOpenModels={() => setTab('models')}
+        onOpenModels={() => { setModelsKind('image'); setTab('models'); }}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
       {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} profileId={profileId} />}
@@ -310,7 +311,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
       {tab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
-      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => setTab('models')} notify={notify} />}
+      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => { setModelsKind('text'); setTab('models'); }} notify={notify} />}
       {tab === 'usage' && <UsagePanel notify={notify} />}
       {tab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {tab === 'about' && <AboutPanel notify={notify} />}
@@ -318,10 +319,11 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   </div>;
 }
 
-function ModelsPanel({ profiles, settings, saveSetting, notify, onSaved, onProfilesChanged }: { profiles: ModelProfile[]; settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void; onSaved: (profile: ModelProfile) => void; onProfilesChanged: () => void }) {
+function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, notify, onSaved, onProfilesChanged }: { initialKind?: 'text' | 'image' | 'tts'; profiles: ModelProfile[]; settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void; onSaved: (profile: ModelProfile) => void; onProfilesChanged: () => void }) {
   const confirm = useConfirm();
   const [profile, setProfile] = useState<ModelProfile>(profiles[0] ?? emptyProfile);
-  const [modelKind, setModelKind] = useState<'text' | 'image' | 'tts'>('text');
+  const [modelKind, setModelKind] = useState<'text' | 'image' | 'tts'>(initialKind);
+  useEffect(() => { setModelKind(initialKind); }, [initialKind]);
   const [apiKey, setApiKey] = useState('');
   const [imageServices, setImageServices] = useState<MediaService[]>(() => parseMedia(settings.image_services));
   const [ttsServices, setTtsServices] = useState<MediaService[]>(() => parseMedia(settings.tts_services));
@@ -697,6 +699,14 @@ function TablePreview({ sheet, data, onLight }: {
   );
 }
 
+const IMAGE_MODEL_PRESETS: Record<ImageApi, string[]> = {
+  openai: ['gpt-image-1', 'dall-e-3'],
+  novelai: ['nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated', 'nai-diffusion-4-full', 'nai-diffusion-3'],
+  gemini: ['gemini-2.5-flash-image', 'imagen-3.0-generate-002'],
+  sd_webui: ['sd_xl_base_1.0'],
+  comfyui: ['sd_xl_base_1.0.safetensors'],
+};
+
 function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpenModels, onSaveStyle, onDeleteStyle }: {
   settings: Record<string, string>; styles: DocumentSummary[]; stylePresets: ImagePreset[];
   saveSetting: (key: string, value: string | null) => Promise<void>;
@@ -754,6 +764,37 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
   const updateSlot = async (patch: Partial<BackendSettings>) => {
     await persistBackendMap({ ...backendMap, [backend]: { ...backendMap[backend], ...patch } }, backend);
   };
+
+  const selectService = async (serviceId: string) => {
+    const chosen = services.find((item) => item.id === serviceId);
+    if (!chosen) return;
+    const api = imageApiFromString(chosen.api) ?? imageApiOf(chosen);
+    const current = backendMap[api];
+    const nextSlot: BackendSettings = {
+      ...current,
+      endpoint: chosen.endpoint || current.endpoint,
+      model: chosen.model || current.model,
+      size: chosen.size || current.size,
+      style: chosen.style ?? current.style,
+      workflow: chosen.workflow ?? current.workflow,
+      steps: chosen.steps ?? current.steps,
+      cfg: chosen.cfg ?? current.cfg,
+      sampler: chosen.sampler ?? current.sampler,
+    };
+    const nextMap = { ...backendMap, [api]: nextSlot };
+    setBackend(api);
+    setBackendMap(nextMap);
+    await saveSetting('image_service_id', chosen.id);
+    await saveSetting('image_backend', api);
+    await saveSetting('image_backend_settings', JSON.stringify(nextMap));
+    if (nextSlot.size) await saveSetting('illustration_size', nextSlot.size);
+  };
+
+  const activeServiceId = settings.image_service_id
+    && services.some((item) => item.id === settings.image_service_id)
+    ? settings.image_service_id
+    : (services.find((item) => (item.api ? imageApiFromString(item.api) : imageApiOf(item)) === backend)?.id ?? services[0]?.id ?? '');
+  const modelPresets = IMAGE_MODEL_PRESETS[backend] ?? [info.defaultModel];
 
   const familyMap = parsePresetFamilyMap(settings.image_preset_families);
   const customPresets: ImagePreset[] = stylePresets.map((item) => ({
@@ -851,13 +892,19 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     <div className="settings-form">
       <div className="unified-route-bar">
         <span>
-          <strong>生图服务与 API Key</strong>
-          <small>当前：{slot.model || info.defaultModel} · {slot.endpoint || info.defaultEndpoint}（地址与密钥统一在「模型与服务」维护）</small>
+          <strong>生图地址与 API Key</strong>
+          <small>当前地址：{slot.endpoint || info.defaultEndpoint}（地址与密钥统一在「模型 → 生图服务」维护）</small>
         </span>
-        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往模型与服务 →</button>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往生图服务 →</button>
       </div>
-      <h3>图片后端与采样参数</h3>
+      <h3>图片后端、模型与采样参数</h3>
+      {services.length > 0 && <label>生图服务<Select value={activeServiceId} ariaLabel="生图服务" onChange={(id) => void selectService(id)} options={services.map((service) => {
+        const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
+        const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
+        return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
+      })} /></label>}
       <label>图片后端<Chips value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
+      <label>生图模型<div className="choice-chips-field"><Chips value={slot.model} ariaLabel="常用生图模型" onChange={(model) => void updateSlot({ model })} options={modelPresets.map((item) => ({ value: item, label: item }))} /><input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} spellCheck={false} /></div></label>
       <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
         ...sizeOptions.map((item) => ({ value: item, label: item })),
