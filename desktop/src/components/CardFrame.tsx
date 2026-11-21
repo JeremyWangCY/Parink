@@ -242,7 +242,7 @@ export function CardFrame({
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc || '<!doctype html><html><body></body></html>'}
-      style={{ height: `${effectiveHeight}px` }}
+      style={{ height: `${effectiveHeight}px`, background: 'transparent', colorScheme: 'normal' }}
     />
   );
 }

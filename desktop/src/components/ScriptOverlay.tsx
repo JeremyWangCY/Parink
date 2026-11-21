@@ -152,6 +152,8 @@ export const ScriptOverlay = forwardRef<ScriptOverlayHandle, Props>(function Scr
         // 整屏变白，消息仍在 DOM 里）。visibility 不收脚本执行，display:none 会。
         visibility: rects.length > 0 ? 'visible' : 'hidden',
         pointerEvents: rects.length > 0 ? 'auto' : 'none',
+        background: 'transparent',
+        colorScheme: 'normal',
         clipPath,
       }}
     />

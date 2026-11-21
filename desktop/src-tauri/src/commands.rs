@@ -2135,66 +2135,71 @@ pub async fn generate(
                 &message.content,
                 None,
             );
-            // 填表阶段：到期记录表（含按各自频率到期的纪要表）；plugin_sheets 关闭时整体跳过。
-            if setting_on(&store, "plugin_sheets") {
-                run_due_fill(
-                    &app,
-                    &state,
-                    &chat,
-                    &message,
-                    &settings,
-                    &request.profile_id,
-                )
-                .await;
-            }
-            crate::plugin::after_reply(
+            state.dice.consume(&request.chat_id);
+            crate::extras::advance_story_script(&store, &chat.id, &settings, message.id);
+
+            // 落楼后三路并行（对齐 Kotlin `coroutineScope { summarize ‖ runPlugins ‖ illustrate }`）：
+            // 填表/纪要、回复后插件与自动配图彼此独立，并发执行把等待时间缩短近一半。
+            let fill_fut = async {
+                if setting_on(&store, "plugin_sheets") {
+                    run_due_fill(
+                        &app,
+                        &state,
+                        &chat,
+                        &message,
+                        &settings,
+                        &request.profile_id,
+                    )
+                    .await;
+                }
+            };
+            let plugin_fut = crate::plugin::after_reply(
                 &app,
                 &state,
                 &request.chat_id,
                 &message,
                 &request.profile_id,
-            )
-            .await;
-            state.dice.consume(&request.chat_id);
-            crate::extras::advance_story_script(&store, &chat.id, &settings, message.id);
-            // 卡级 autoIllustrate 为真时自动配图。
-            if settings.auto_illustrate()
-                && setting_on(&store, "illustration_enabled")
-                && crate::illustrations::daily_budget_left(&store, &chat.id, &settings) > 0
-            {
-                let image_started = Instant::now();
-                match crate::illustrations::illustrate_message(
-                    &state,
-                    &chat.id,
-                    message.id,
-                    None,
-                    Some(&request.profile_id),
-                )
-                .await
+            );
+            let illustrate_fut = async {
+                if settings.auto_illustrate()
+                    && setting_on(&store, "illustration_enabled")
+                    && crate::illustrations::daily_budget_left(&store, &chat.id, &settings) > 0
                 {
-                    Ok(_) => record_stage_usage(
-                        &store,
+                    let image_started = Instant::now();
+                    match crate::illustrations::illustrate_message(
+                        &state,
                         &chat.id,
-                        "image",
-                        &request.profile_id,
-                        &Usage::default(),
-                        image_started.elapsed().as_millis() as u64,
-                        0,
-                        0,
-                    ),
-                    Err(error) => {
-                        eprintln!("auto illustrate skipped: {error}");
-                        emit(
-                            &app,
+                        message.id,
+                        None,
+                        Some(&request.profile_id),
+                    )
+                    .await
+                    {
+                        Ok(_) => record_stage_usage(
+                            &store,
                             &chat.id,
-                            &generation_id,
-                            "error",
-                            "",
-                            Some(format!("自动配图失败：{error}")),
-                        );
+                            "image",
+                            &request.profile_id,
+                            &Usage::default(),
+                            image_started.elapsed().as_millis() as u64,
+                            0,
+                            0,
+                        ),
+                        Err(error) => {
+                            eprintln!("auto illustrate skipped: {error}");
+                            emit(
+                                &app,
+                                &chat.id,
+                                &generation_id,
+                                "error",
+                                "",
+                                Some(format!("自动配图失败：{error}")),
+                            );
+                        }
                     }
                 }
-            }
+            };
+            tokio::join!(fill_fut, plugin_fut, illustrate_fut);
             Ok(message)
         }
         Err(CoreError::Cancelled) if !partial.is_empty() => {

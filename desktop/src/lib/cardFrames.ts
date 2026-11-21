@@ -84,10 +84,15 @@ export function buildFrameDocument({
   helpers = [],
   layer = '',
 }: BuildFrameDocOptions): string {
+  const isLight =
+    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+  const themeStyle = isLight
+    ? ':root{color-scheme:light;--gorp-page:#faf7f0;--gorp-panel:#f2ede2;--gorp-raised:#ffffff;--gorp-text:#24201a;--gorp-muted:#5c5347;--gorp-accent:#2d6a4f;--gorp-line:rgba(36,32,26,0.11);}html,body{margin:0;background:transparent !important;color:var(--gorp-text);}'
+    : ':root{color-scheme:dark;--gorp-page:#121714;--gorp-panel:#181e1a;--gorp-raised:#1f2722;--gorp-text:#edf2ee;--gorp-muted:#a6b4aa;--gorp-accent:#52b788;--gorp-line:rgba(232,240,234,0.11);}html,body{margin:0;background:transparent !important;color:var(--gorp-text);}';
   const headParts = [
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
     `<link rel="stylesheet" href="${FONT_AWESOME}" media="print" onload="this.media='all'">`,
-    '<style>html,body{margin:0;background:transparent}</style>',
+    `<style>${themeStyle}</style>`,
     `<script>window.__gorp=${scriptSafe(JSON.stringify(data))};</script>`,
     `<script>${scriptSafe(hostBridgeShim(frameId))}</script>`,
     ...scripts.map((src) => `<script>${scriptSafe(src)}</script>`),

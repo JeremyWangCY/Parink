@@ -850,21 +850,18 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
   return <section className="settings-section two-column illustration-section">
     <div className="settings-form">
       <div className="unified-route-bar">
-        <span><strong>生图服务与 API Key</strong><small>所有服务地址与密钥统一在「模型与服务」配置，避免重复填写</small></span>
+        <span>
+          <strong>生图服务与 API Key</strong>
+          <small>当前：{slot.model || info.defaultModel} · {slot.endpoint || info.defaultEndpoint}（地址与密钥统一在「模型与服务」维护）</small>
+        </span>
         <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往模型与服务 →</button>
       </div>
       <h3>图片后端与采样参数</h3>
-      <div className="form-grid two">
-        <label>图片后端<Chips value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
-        <label>地址<input value={slot.endpoint} onChange={(event) => void updateSlot({ endpoint: event.target.value })} placeholder={info.defaultEndpoint} /></label>
-      </div>
-      <div className="form-grid two">
-        <label>模型<input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} /></label>
-        <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
-          ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
-          ...sizeOptions.map((item) => ({ value: item, label: item })),
-        ]} /></label>
-      </div>
+      <label>图片后端<Chips value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
+      <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
+        ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
+        ...sizeOptions.map((item) => ({ value: item, label: item })),
+      ]} /></label>
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
       {params.workflow && <label>工作流<textarea rows={3} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
       {params.sampling && <div className="form-grid three">
