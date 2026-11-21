@@ -522,12 +522,27 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
     </div>
     </div> : <div className="models-pane"><div className="settings-form media-kind-panel">
       <div className="media-service-list">
-      {mediaServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
+      {mediaServices.map((service) => {
+        const svcApi = modelKind === 'image' ? (imageApiFromString(service.api) ?? imageApiOf(service)) : 'openai';
+        const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
+        const svcPresets = IMAGE_MODEL_PRESETS[svcApi] ?? [svcInfo.defaultModel];
+        return <div key={service.id} className="diagnostic-card service-card">
         <div className="toolbar-row"><strong>{service.name || (modelKind === 'image' ? '生图服务' : '语音服务')}</strong><span className={`key-state ${mediaKeyState[`${modelKind}:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`${modelKind}:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setMediaServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
-        <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => updateMedia(service.id, { name: event.target.value })} /></label><label>模型<input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder={modelKind === 'image' ? 'nai-diffusion-4-5-full' : 'gpt-4o-mini-tts'} spellCheck={false} /></label></div>
-        <label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? 'https://image.novelai.net' : 'https://api.openai.com/v1'} spellCheck={false} /></label>
-        {modelKind === 'image' && <div className="form-grid two"><label>尺寸<Select value={service.size ?? '1024x1024'} ariaLabel="生图尺寸" onChange={(size) => updateMedia(service.id, { size })} options={['832x1216', '1216x832', '1024x1024'].map((item) => ({ value: item, label: item }))} /></label><label>风格<input value={service.style ?? ''} onChange={(event) => updateMedia(service.id, { style: event.target.value })} placeholder="可留空" /></label></div>}
-        {modelKind === 'tts' && <label>音色<input value={service.voice ?? ''} onChange={(event) => updateMedia(service.id, { voice: event.target.value })} placeholder="alloy / Kore" /></label>}
+        {modelKind === 'image' && <label>图片后端<Chips value={svcApi} ariaLabel="图片后端" onChange={(val) => {
+          const nextApi = val as ImageApi;
+          const nextInfo = IMAGE_APIS.find((item) => item.id === nextApi) ?? IMAGE_APIS[0];
+          const isDefaultEndpoint = !service.endpoint.trim() || IMAGE_APIS.some((item) => item.defaultEndpoint === service.endpoint.trim());
+          const isDefaultModel = !service.model.trim() || IMAGE_APIS.some((item) => item.defaultModel === service.model.trim()) || Object.values(IMAGE_MODEL_PRESETS).some((list) => list.includes(service.model.trim()));
+          updateMedia(service.id, {
+            api: nextApi,
+            ...(isDefaultEndpoint ? { endpoint: nextInfo.defaultEndpoint } : {}),
+            ...(isDefaultModel ? { model: nextInfo.defaultModel } : {}),
+          });
+        }} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>}
+        <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => updateMedia(service.id, { name: event.target.value })} /></label><label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? svcInfo.defaultEndpoint : 'https://api.openai.com/v1'} spellCheck={false} /></label></div>
+        {modelKind === 'image'
+          ? <label>生图模型<div className="choice-chips-field"><Chips value={service.model} ariaLabel="常用生图模型" onChange={(model) => updateMedia(service.id, { model })} options={svcPresets.map((item) => ({ value: item, label: item }))} /><input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder={svcInfo.defaultModel} spellCheck={false} /></div></label>
+          : <div className="form-grid two"><label>模型<input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder="gpt-4o-mini-tts" spellCheck={false} /></label><label>音色<input value={service.voice ?? ''} onChange={(event) => updateMedia(service.id, { voice: event.target.value })} placeholder="alloy / Kore" /></label></div>}
         <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} autoComplete="off" /></label><div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => {
           try {
             await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices));
@@ -538,7 +553,8 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
             notify('服务与 Key 已保存');
           } catch (reason) { notify(`保存失败：${String(reason)}`); }
         }}><KeyRound size={15} />保存 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia(modelKind, service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button></div></div>
-      </div>)}
+      </div>;
+      })}
       </div>
       {mediaTestNotice && <p className="test-banner">{mediaTestNotice}</p>}
       <div className="key-import-row"><button className="secondary" onClick={() => setMediaServices((items) => [...items, newMedia(modelKind)])}><Plus size={15} />添加{modelKind === 'image' ? '生图' : '语音'}服务</button><button className="primary" onClick={async () => { await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices)); notify('服务列表已保存'); }}><Save size={16} />保存服务列表</button></div>
@@ -755,12 +771,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     if (next[api].size) await saveSetting('illustration_size', next[api].size);
   };
 
-  const selectBackend = async (api: ImageApi) => {
-    setBackend(api);
-    await saveSetting('image_backend', api);
-    await persistBackendMap(backendMap, api);
-  };
-
   const updateSlot = async (patch: Partial<BackendSettings>) => {
     await persistBackendMap({ ...backendMap, [backend]: { ...backendMap[backend], ...patch } }, backend);
   };
@@ -794,7 +804,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     && services.some((item) => item.id === settings.image_service_id)
     ? settings.image_service_id
     : (services.find((item) => (item.api ? imageApiFromString(item.api) : imageApiOf(item)) === backend)?.id ?? services[0]?.id ?? '');
-  const modelPresets = IMAGE_MODEL_PRESETS[backend] ?? [info.defaultModel];
 
   const familyMap = parsePresetFamilyMap(settings.image_preset_families);
   const customPresets: ImagePreset[] = stylePresets.map((item) => ({
@@ -892,19 +901,19 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     <div className="settings-form">
       <div className="unified-route-bar">
         <span>
-          <strong>生图地址与 API Key</strong>
-          <small>当前地址：{slot.endpoint || info.defaultEndpoint}（地址与密钥统一在「模型 → 生图服务」维护）</small>
+          <strong>生图后端、模型与 API Key</strong>
+          <small>当前：{info.label} · {slot.model || info.defaultModel}（统一在「模型 → 生图服务」配置）</small>
         </span>
         <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往生图服务 →</button>
       </div>
-      <h3>图片后端、模型与采样参数</h3>
-      {services.length > 0 && <label>生图服务<Select value={activeServiceId} ariaLabel="生图服务" onChange={(id) => void selectService(id)} options={services.map((service) => {
-        const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
-        const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
-        return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
-      })} /></label>}
-      <label>图片后端<Chips value={backend} ariaLabel="图片后端" onChange={(val) => void selectBackend(val as ImageApi)} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>
-      <label>生图模型<div className="choice-chips-field"><Chips value={slot.model} ariaLabel="常用生图模型" onChange={(model) => void updateSlot({ model })} options={modelPresets.map((item) => ({ value: item, label: item }))} /><input value={slot.model} onChange={(event) => void updateSlot({ model: event.target.value })} placeholder={info.defaultModel} spellCheck={false} /></div></label>
+      <h3>生图服务与采样参数</h3>
+      {services.length > 0
+        ? <label>生图服务<Select value={activeServiceId} ariaLabel="生图服务" onChange={(id) => void selectService(id)} options={services.map((service) => {
+          const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
+          const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
+          return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
+        })} /></label>
+        : <p className="muted">尚未配置生图服务，请点击上方「前往生图服务 →」添加后端、模型与密钥。</p>}
       <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
         ...sizeOptions.map((item) => ({ value: item, label: item })),
