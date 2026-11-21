@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  Database, GalleryVerticalEnd, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
+  Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
   ScrollText, Settings2, Sparkles, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { api } from '../lib/api';
@@ -17,8 +17,7 @@ import { describeColumn, summarizeEntry } from '../lib/sheets';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
 import {
-  BUILTIN_IMAGE_PRESETS, DEFAULT_PRESET_BY_FAMILY, familyFromString, filterImagePresets, joinPositive,
-  KOTLIN_IMAGE_STYLES, paramSetForFamily, splitPositive,
+  familyFromString, filterImagePresets, joinPositive, paramSetForFamily, splitPositive,
 } from '../lib/imageFamily';
 import {
   familyOfApi, IMAGE_APIS, imageApiFromString, imageApiOf, migrateBackendSettingsFromServices,
@@ -301,7 +300,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
           if (!confirmed) return;
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
-      {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting}
+      {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting} notify={notify}
         onOpenModels={() => { setModelsKind('image'); setTab('models'); }}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
@@ -723,9 +722,10 @@ const IMAGE_MODEL_PRESETS: Record<ImageApi, string[]> = {
   comfyui: ['sd_xl_base_1.0.safetensors'],
 };
 
-function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpenModels, onSaveStyle, onDeleteStyle }: {
+function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify, onOpenModels, onSaveStyle, onDeleteStyle }: {
   settings: Record<string, string>; styles: DocumentSummary[]; stylePresets: ImagePreset[];
   saveSetting: (key: string, value: string | null) => Promise<void>;
+  notify: (message: string) => void;
   onOpenModels: () => void;
   onSaveStyle: (name: string, data: unknown) => Promise<void>;
   onDeleteStyle: (name: string) => Promise<void>;
@@ -810,15 +810,14 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     ...item,
     family: item.family ?? familyMap[item.name] ?? null,
   }));
-  const kotlinMatches = family === 'natural'
-    ? []
-    : KOTLIN_IMAGE_STYLES
-      .filter((preset) => customPresets.every((item) => item.name !== preset.name))
-      .map((preset) => ({ preset, available: true, reason: null as string | null }));
-  const familyMatches = filterImagePresets([...BUILTIN_IMAGE_PRESETS, ...customPresets], family);
-  const matches = [...kotlinMatches, ...familyMatches];
+  const matches = filterImagePresets(customPresets, family);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [activePreset, setActivePreset] = useState<string | null>(settings.active_style ?? null);
+  const [activePreset, setActivePreset] = useState<string | null>(
+    settings.active_style && customPresets.some((item) => item.name === settings.active_style)
+      ? settings.active_style
+      : null,
+  );
   const [styleName, setStyleName] = useState(settings.active_style ?? '');
   const [styleFamily, setStyleFamily] = useState<ImageFamily>(family);
   const initialParts = splitPositive(settings.illustration_prompt ?? '');
@@ -833,34 +832,17 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     setStyleBack((current) => current === parts.back ? current : parts.back);
     const negative = settings.illustration_negative ?? '';
     setStyleNegative((current) => current === negative ? current : negative);
-    if (settings.active_style) {
+    if (settings.active_style && stylePresets.some((item) => item.name === settings.active_style)) {
       setActivePreset((current) => current === settings.active_style ? current : settings.active_style);
       setStyleName((current) => current === settings.active_style ? current : settings.active_style ?? current);
     }
     if (settings.illustration_size) setStyleSize((current) => current === settings.illustration_size ? current : settings.illustration_size ?? current);
-  }, [settings.illustration_prompt, settings.illustration_negative, settings.active_style, settings.illustration_size]);
+  }, [settings.illustration_prompt, settings.illustration_negative, settings.active_style, settings.illustration_size, stylePresets]);
 
   const persistWorking = async (front: string, back: string, negative: string) => {
     await saveSetting('illustration_prompt', joinPositive(front, back) || null);
     await saveSetting('illustration_negative', negative.trim() || null);
   };
-
-  useEffect(() => {
-    const current = matches.find((item) => item.preset.name === activePreset);
-    if (activePreset && current && !current.available) {
-      const fallback = DEFAULT_PRESET_BY_FAMILY[family];
-      const parts = splitPositive(fallback.positive);
-      setActivePreset(fallback.name);
-      setStyleName('');
-      setStyleFront(parts.front);
-      setStyleBack(parts.back);
-      setStyleNegative(fallback.negative);
-      setStyleSize(fallback.size ?? '1024x1024');
-      setStyleFamily(family);
-      void persistWorking(parts.front, parts.back, fallback.negative);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [family]);
 
   const applyPreset = (preset: ImagePreset) => {
     const parts = splitPositive(preset.positive);
@@ -896,6 +878,72 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     setActivePreset(name);
     setStyleName(name);
   };
+
+  const exportPresets = () => {
+    const selected = activePreset ? customPresets.find((item) => item.name === activePreset) : null;
+    const payload = selected
+      ? selected
+      : customPresets.length > 0
+        ? { presets: customPresets }
+        : {
+          name: styleName.trim() || '未命名风格',
+          positive: joinPositive(styleFront, styleBack),
+          negative: styleNegative,
+          size: styleSize,
+          family: styleFamily,
+        };
+    const fileName = selected
+      ? `gorp-style-${selected.name}.json`
+      : customPresets.length > 0
+        ? 'gorp-style-presets.json'
+        : `gorp-style-${styleName.trim() || 'custom'}.json`;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    URL.revokeObjectURL(url);
+    notify(selected ? `已导出预设「${selected.name}」` : customPresets.length > 0 ? `已导出 ${customPresets.length} 个风格预设` : '已导出当前风格配置');
+  };
+
+  const importPresetsFromFile = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { presets?: unknown[] }).presets))
+          ? (parsed as { presets: unknown[] }).presets
+          : [parsed];
+      const nextMap = { ...familyMap };
+      let importedCount = 0;
+      let firstPreset: ImagePreset | null = null;
+      for (const entry of rawList) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = entry as Record<string, unknown>;
+        const name = String(item.name ?? '').trim() || file.name.replace(/\.json$/i, '') || `导入预设 ${importedCount + 1}`;
+        const positive = String(item.positive ?? item.prompt ?? '');
+        const negative = String(item.negative ?? '');
+        const size = typeof item.size === 'string' && item.size.trim() ? item.size.trim() : undefined;
+        const fam = familyFromString(typeof item.family === 'string' ? item.family : null) ?? family;
+        await onSaveStyle(name, { prompt: positive, positive, negative, size, family: fam });
+        nextMap[name] = fam;
+        if (!firstPreset) firstPreset = { name, positive, negative, size, family: fam };
+        importedCount += 1;
+      }
+      if (importedCount === 0) {
+        notify('未在 JSON 中找到有效的风格预设');
+        return;
+      }
+      await saveSetting('image_preset_families', JSON.stringify(nextMap));
+      if (firstPreset) applyPreset(firstPreset);
+      notify(`已导入 ${importedCount} 个风格预设`);
+    } catch (reason) {
+      notify(`导入预设失败：${String(reason)}`);
+    }
+  };
+
+  const selectedMatch = activePreset ? matches.find((item) => item.preset.name === activePreset) : null;
 
   return <section className="settings-section two-column illustration-section">
     <div className="settings-form">
@@ -934,19 +982,39 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
     </div>
     <div className="settings-form">
       <h3>风格预设</h3>
-      <div className="doc-list style-preset-list">
-        {matches.length === 0 && <p className="muted">暂无可用风格预设。</p>}
-        {matches.map((match) => (
-          <article key={`${match.preset.family ?? 'any'}:${match.preset.name}`}>
-            <span>{match.preset.name}{match.preset.family ? ` · ${match.preset.family}` : (KOTLIN_IMAGE_STYLES.some((item) => item.name === match.preset.name) ? ' · 内置' : '')}{match.preset.name === activePreset ? ' · 当前' : ''}</span>
-            {!match.available && <small className="muted">{match.reason}</small>}
-            <span>
-              {match.available && <button onClick={() => applyPreset(match.preset)}><Sparkles size={13} />套用</button>}
-              {stylePresets.some((item) => item.name === match.preset.name) && <button onClick={() => void onDeleteStyle(match.preset.name)}><Trash2 size={13} /></button>}
-            </span>
-          </article>
-        ))}
-      </div>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void importPresetsFromFile(file);
+        }}
+      />
+      <label>选择风格预设<Select
+        value={activePreset ?? ''}
+        ariaLabel="风格预设"
+        onChange={(value) => {
+          if (!value) {
+            setActivePreset(null);
+            setStyleName('');
+            void saveSetting('active_style', null);
+            return;
+          }
+          const picked = customPresets.find((item) => item.name === value);
+          if (picked) applyPreset(picked);
+        }}
+        options={[
+          { value: '', label: customPresets.length ? '自定义（不套用预设）' : '暂无已保存预设，可新建或导入' },
+          ...matches.map((match) => ({
+            value: match.preset.name,
+            label: `${match.preset.name}${match.preset.family ? ` · ${match.preset.family}` : ''}${!match.available ? '（后端不匹配）' : ''}`,
+          })),
+        ]}
+      /></label>
+      {selectedMatch && !selectedMatch.available && selectedMatch.reason && <small className="muted">{selectedMatch.reason}</small>}
       <div className="form-grid two">
         <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
         <label>归属后端<Segmented value={styleFamily} ariaLabel="归属后端" onChange={(val) => setStyleFamily(val as ImageFamily)} options={[
@@ -956,7 +1024,21 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, onOpen
         ]} /></label>
       </div>
       <label>尺寸<Chips value={styleSize} ariaLabel="风格尺寸" onChange={setStyleSize} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label>
-      <button className="secondary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
+      <div className="key-import-row">
+        <button className="primary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
+        <button className="secondary" onClick={() => importInputRef.current?.click()}><Import size={14} />导入预设</button>
+        <button className="secondary" onClick={exportPresets}><Download size={14} />导出预设</button>
+        {activePreset && customPresets.some((item) => item.name === activePreset) && (
+          <button className="tiny danger" onClick={async () => {
+            const target = activePreset;
+            await onDeleteStyle(target);
+            setActivePreset(null);
+            setStyleName('');
+            await saveSetting('active_style', null);
+            notify(`已删除预设「${target}」`);
+          }}><Trash2 size={14} />删除</button>
+        )}
+      </div>
     </div>
   </section>;
 }
