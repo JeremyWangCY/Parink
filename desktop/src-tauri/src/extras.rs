@@ -267,9 +267,15 @@ fn fill_prompt(
         }
         None => String::new(),
     };
+    let guidance_block = if guidance.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n\n【本卡的填表要求】\n{}", guidance.trim())
+    };
     format!(
-        "你是互动小说的记录员，负责在每段新正文之后更新记录表。\n只依据正文里实际发生的事，用 SQL 修改表格；没有变化的表不写。严格遵守每张表的规则和约束。\n\n【本卡的填表要求】\n{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
-        if guidance.trim().is_empty() { "（未设置）" } else { guidance.trim() },
+        "{}{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
+        gorp_core::writing::UPDATE,
+        guidance_block,
         gorp_core::sheets::rules(sheets),
         recap_note,
         gorp_core::sheets::for_update(sheets, data),
@@ -515,10 +521,11 @@ pub(crate) async fn plan_turn_inner(
     }
     let story_prompt = story_parts.join("\n\n");
     let plan_skills = skills_for_card_stage(&state.store, settings, "plan");
-    let mut system = format!(
-        "你是长篇互动小说的剧情策划，只做构思，不写正文。\n根据人物卡、世界书、前情和最近的正文，为下一段正文列出相关前情并规划走向。\n人物保持独立意志，不替玩家做决定；走向要承接现场，推动有意义的变化。\n\n【本卡的构思要求】\n{}",
-        if plan_guidance.trim().is_empty() { "（未设置）" } else { plan_guidance.trim() }
-    );
+    let mut system = gorp_core::writing::PLAN.to_owned();
+    if !plan_guidance.trim().is_empty() {
+        system.push_str("\n\n【本卡的构思要求】\n");
+        system.push_str(plan_guidance.trim());
+    }
     if let Some(skills_note) = gorp_core::writing::prompt(&plan_skills, false) {
         system.push_str("\n\n");
         system.push_str(&skills_note);
@@ -541,7 +548,7 @@ pub(crate) async fn plan_turn_inner(
     };
     let user = format!(
         "{}\n\n<recall>S0012（理由）, 名字（理由）</recall>\n\
-         记忆召回：先看纪要索引和人物、地点、物品等表格行，判断本轮牵涉哪些过往事件和人物，写进 <recall>；分号前写纪要编码（形如 S0012），分号后写人物/地点/物品等表格行名字或别名，每项括号里写一句为什么相关。确实没有就写空的 <recall></recall>，不要编造。",
+         记忆召回：根据纪要索引与表格行，把本轮相关的纪要编码（如 S0012）或人物/地点/物品名（可写别名）用逗号分隔写入 <recall>，每项括号内附一句理由；确实无关则输出空的 <recall></recall>，不要编造。",
         user
     );
     let stage_profile = resolve_profile(&state.store, profile_id, "plan", settings)?;
