@@ -62,6 +62,77 @@ export function hostBridgeShim(frameId: string): string {
     try{var s=window[prop];s.getItem('__gorp_test__');}
     catch(_){try{Object.defineProperty(window,prop,{value:memStore(),configurable:true});}catch(__){}}
   });
+  (function(){
+    var needsIdb=false;
+    try{
+      if(window.indexedDB){var p=window.indexedDB.open('__gorp_probe__',1);if(p&&p.onerror)p.onerror=function(){};}
+    }catch(_){needsIdb=true;}
+    if(!needsIdb)return;
+    var dbs=Object.create(null);
+    function mkReq(run){
+      var req={result:undefined,error:null,readyState:'pending',onsuccess:null,onerror:null,onupgradeneeded:null};
+      setTimeout(function(){
+        try{run(req);}
+        catch(e){req.error=e;req.readyState='done';if(typeof req.onerror==='function')req.onerror({target:req});}
+      },0);
+      return req;
+    }
+    function mkDb(name){
+      var rec=dbs[name]||(dbs[name]={stores:Object.create(null)});
+      return {
+        name:name,version:1,
+        objectStoreNames:{
+          contains:function(n){return Object.prototype.hasOwnProperty.call(rec.stores,n);},
+          get length(){return Object.keys(rec.stores).length;}
+        },
+        createObjectStore:function(n,opts){
+          if(!rec.stores[n])rec.stores[n]={map:new Map(),keyPath:opts&&opts.keyPath||null};
+          return {};
+        },
+        close:function(){},
+        transaction:function(names){
+          var tx={error:null,oncomplete:null,onerror:null,onabort:null,objectStore:function(sn){
+            var st=rec.stores[sn]||(rec.stores[sn]={map:new Map(),keyPath:null});
+            function done(val){
+              return mkReq(function(r){
+                r.result=val;r.readyState='done';
+                if(typeof r.onsuccess==='function')r.onsuccess({target:r});
+                if(typeof tx.oncomplete==='function')setTimeout(function(){tx.oncomplete({target:tx});},0);
+              });
+            }
+            return {
+              get:function(k){return done(st.map.has(k)?st.map.get(k):undefined);},
+              put:function(v,k){var key=k!==undefined?k:(st.keyPath&&v&&typeof v==='object'?v[st.keyPath]:String(st.map.size));st.map.set(key,v);return done(key);},
+              add:function(v,k){var key=k!==undefined?k:(st.keyPath&&v&&typeof v==='object'?v[st.keyPath]:String(st.map.size));st.map.set(key,v);return done(key);},
+              delete:function(k){st.map.delete(k);return done(undefined);},
+              clear:function(){st.map.clear();return done(undefined);},
+              getAll:function(){return done(Array.from(st.map.values()));},
+              getAllKeys:function(){return done(Array.from(st.map.keys()));},
+              count:function(){return done(st.map.size);}
+            };
+          }};
+          return tx;
+        }
+      };
+    }
+    var fakeIdb={
+      open:function(name,ver){
+        var isNew=!dbs[name];
+        var db=mkDb(name);
+        if(ver)db.version=ver;
+        return mkReq(function(r){
+          r.result=db;r.readyState='done';
+          if(isNew&&typeof r.onupgradeneeded==='function')r.onupgradeneeded({target:r});
+          if(typeof r.onsuccess==='function')r.onsuccess({target:r});
+        });
+      },
+      deleteDatabase:function(name){
+        delete dbs[name];
+        return mkReq(function(r){r.result=undefined;r.readyState='done';if(typeof r.onsuccess==='function')r.onsuccess({target:r});});
+      }
+    };
+    try{Object.defineProperty(window,'indexedDB',{value:fakeIdb,configurable:true});}catch(__){}
+  })();
   window.GoRPHost={
     postMessage:function(raw){
       try{ window.parent.postMessage({__gorpFrame:FID,raw:String(raw)},'*'); }catch(e){}
