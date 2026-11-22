@@ -242,7 +242,7 @@ pub(crate) fn save_profile(
     save_profile_locked(store, card_id, profile)
 }
 
-fn parse_profile_book_edits(
+pub(crate) fn parse_profile_book_edits(
     value: &Value,
     entries: &[gorp_core::model::WorldEntry],
 ) -> Vec<gorp_core::book_edits::BookEdit> {
@@ -386,6 +386,28 @@ pub(crate) fn apply_profile_to_card(
             }
         }
     }
+    if let Ok(binding) = store.worldbook_binding(card_id) {
+        let mut extra_entries: Vec<gorp_core::model::WorldEntry> = Vec::new();
+        for book_name in &binding.additional {
+            if let Ok(Some(raw_entries)) = store.worldbook_read(book_name) {
+                let parsed = gorp_core::card::parse_world_entries(&raw_entries);
+                let applied =
+                    crate::workbench_assets::apply_worldbook_profile(store, book_name, parsed);
+                extra_entries.extend(applied);
+            }
+        }
+        if !extra_entries.is_empty() {
+            let mut book = card.book.take().unwrap_or_else(|| gorp_core::model::CharacterBook {
+                name: String::new(),
+                entries: Vec::new(),
+                scan_depth: 4,
+                token_budget: 2048,
+                recursive: false,
+            });
+            book.entries.extend(extra_entries);
+            card.book = Some(book);
+        }
+    }
     card
 }
 
@@ -494,7 +516,7 @@ pub fn workbench_inventory(
 }
 
 /// 去除卡片或世界书中嵌入的超大 `data:...;base64,...` 媒体串，避免撑爆大模型上下文窗口。
-fn strip_base64_data_uris(text: &str) -> String {
+pub(crate) fn strip_base64_data_uris(text: &str) -> String {
     if !text.contains(";base64,") {
         return text.to_owned();
     }
@@ -532,7 +554,7 @@ fn strip_base64_data_uris(text: &str) -> String {
     out
 }
 
-fn truncate_chars_with_note(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars_with_note(text: &str, max_chars: usize) -> String {
     let total = text.chars().count();
     if total <= max_chars {
         return text.to_owned();
@@ -903,7 +925,7 @@ async fn call_model_with_config(
         })
 }
 
-async fn call_model(
+pub(crate) async fn call_model(
     store: &gorp_core::Store,
     profile_id: &str,
     system: &str,
@@ -1686,7 +1708,7 @@ fn try_parse_json_delimited(text: &str, open: char, close: char) -> Option<Value
     serde_json::from_str::<Value>(&repaired).ok()
 }
 
-fn parse_json_reply(reply: &str) -> Value {
+pub(crate) fn parse_json_reply(reply: &str) -> Value {
     for candidate in json_candidates(reply) {
         if let Some(value) = try_parse_json_delimited(candidate, '{', '}') {
             if value.is_object() {
@@ -1736,7 +1758,7 @@ fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidance {
     }
 }
 
-const BENCH: &str = "你是 GoRP 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。GoRP 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
+pub(crate) const BENCH: &str = "你是 GoRP 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。GoRP 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
 
 // ---- 固定验收清单（程序内置，模型不可增删）----
 
@@ -1773,7 +1795,7 @@ fn has_old_tag(text: &str, name: &str) -> bool {
     false
 }
 
-fn leftover_old_tags(text: &str) -> Vec<String> {
+pub(crate) fn leftover_old_tags(text: &str) -> Vec<String> {
     OLD_TAG_NAMES
         .iter()
         .copied()
@@ -2183,13 +2205,13 @@ async fn step_read_analyze(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let sheets = features::active_sheets(store).unwrap_or_default();
-    let preset = features::active_preset(store).unwrap_or(None);
+    let preset: Option<gorp_core::preset::Preset> = None;
     let (catalog, total_entries, total_chars) =
         build_workbench_catalog(card, preset.as_ref(), &sheets);
     let config = resolve_model_config(store, profile_id, 2600)?;
 
     let prompt = format!(
-        "{catalog}{extra}\n\n请按 Agent 工作流完成全卡分型与结构分析：\n1. 先浏览上面的 100% 全景目录（含世界书、正则与绑定预设），区分「重点精读的机制/协议层」与「无需大改的纯剧情/人物层」；\n2. 调用 `read_entries`（建议每批传 5-12 个编号）精读所有机制/协议/状态栏/格式/变量/HTML 相关条目，必要时调用 `read_regex`、`read_preset_entry`、`read_opening` 或 `search_book` 核实；纯剧情/人物条目只需抽检 1-2 条确认格式即可；\n3. 读完后直接输出最终 JSON（不要再调工具）：\n{{\"analysis\":\"2000 字以内结构分析：1.卡与预设内容分型（哪些条目是核心机制层已精读，哪些是固定格式剧情/人物层不需大改）；2.卡的类型与玩法；3.世界观与人物要点；4.输出格式约定（旧标签到统一标签的改写表）；5.变量/表格系统要点；6.正则与显示及预设冲突点；7.适合跟踪的状态与改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
+        "{catalog}{extra}\n\n请按 Agent 工作流完成全卡分型与结构分析（预设与独立世界书在各自独立工作台改造，此处只聚焦本角色卡）：\n1. 先浏览上面的 100% 全景目录（含卡内世界书与卡正则），区分「重点精读的机制/协议层」与「无需大改的纯剧情/人物层」；\n2. 调用 `read_entries`（建议每批传 5-12 个编号）精读所有机制/协议/状态栏/格式/变量/HTML 相关条目，必要时调用 `read_regex`、`read_opening` 或 `search_book` 核实；纯剧情/人物条目只需抽检 1-2 条确认格式即可；\n3. 读完后直接输出最终 JSON（不要再调工具）：\n{{\"analysis\":\"2000 字以内结构分析：1.卡内条目分型（哪些是核心机制层已精读，哪些是固定格式剧情/人物层不需大改）；2.卡的类型与玩法；3.世界观与人物要点；4.输出格式约定（旧标签到 GoRP 统一标签 <contents>/<thinkings>/<plans>/<summarys>/<status>/<options> 的改写表）；5.变量/表格系统要点；6.正则与显示要点；7.适合跟踪的状态与改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、关键格式标记和显示效果，写出具体名字\"],\"accept\":[\"建议补充的验收项，每条必须能对着阶段要求/记录表/世界书/正则/开场白标签等具体产出判断；最多 8 条；聊天预设、开场白剧情、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
     );
 
     let mut read_indices = HashSet::new();
@@ -2306,7 +2328,7 @@ async fn step_book(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let sheets = features::active_sheets(store).unwrap_or_default();
-    let preset = features::active_preset(store).unwrap_or(None);
+    let preset: Option<gorp_core::preset::Preset> = None;
     let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
     let config = resolve_model_config(store, profile_id, 2600)?;
     let prompt = format!(
@@ -2736,7 +2758,7 @@ async fn step_custom(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let sheets = features::active_sheets(store).unwrap_or_default();
-    let preset = features::active_preset(store).unwrap_or(None);
+    let preset: Option<gorp_core::preset::Preset> = None;
     let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
     let config = resolve_model_config(store, profile_id, 2000)?;
     let prompt = format!(

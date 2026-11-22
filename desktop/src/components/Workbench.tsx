@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, RotateCcw, RefreshCw, Save, Sparkles, X, XCircle } from './icons';
+import { Segmented } from './Segmented';
 import { Select } from './Select';
+import { Switch } from './Switch';
 import { api } from '../lib/api';
-import type { CardProfile, Inventory, ModelProfile, StepStatus, WorkbenchResult } from '../types';
+import type {
+  CardProfile, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
+  StepStatus, WorkbenchResult, WorldbookSummary, WorldbookWorkbenchState,
+} from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
 import { uia, UIA_IDS } from '../lib/uia';
+
+type TargetKind = 'card' | 'preset' | 'worldbook';
 
 interface Props {
   open: boolean;
@@ -37,8 +44,15 @@ function statusText(status: StepStatus | undefined): string {
 }
 
 export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: Props) {
+  const [targetKind, setTargetKind] = useState<TargetKind>('card');
   const [profile, setProfile] = useState<CardProfile | null>(null);
   const [inventory, setInventory] = useState<Inventory | null>(null);
+  const [presets, setPresets] = useState<PresetListEntry[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [presetState, setPresetState] = useState<PresetWorkbenchState | null>(null);
+  const [worldbooks, setWorldbooks] = useState<WorldbookSummary[]>([]);
+  const [bookName, setBookName] = useState('');
+  const [bookState, setBookState] = useState<WorldbookWorkbenchState | null>(null);
   const [profileId, setProfileId] = useState(profiles[0]?.id ?? '');
   const [request, setRequest] = useState('');
   const [busy, setBusy] = useState('');
@@ -47,17 +61,43 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const [tab, setTab] = useState(WORKBENCH_STEPS[0].id);
 
   useEffect(() => {
-    if (!open || !cardId) return;
+    if (!open) return;
+    if (!cardId && targetKind === 'card') setTargetKind('preset');
     setBusy(''); setLastOutput(''); setLastError('');
-    void Promise.all([api.workbenchProfile(cardId), api.workbenchInventory(cardId)])
-      .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
-      .catch((error) => notify(String(error)));
+    if (cardId) {
+      void Promise.all([api.workbenchProfile(cardId), api.workbenchInventory(cardId)])
+        .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
+        .catch((error) => notify(String(error)));
+    }
+    void api.listPresets().then((list) => {
+      setPresets(list);
+      setPresetName((cur) => cur && list.some((p) => p.name === cur) ? cur : (list.find((p) => p.active)?.name ?? list[0]?.name ?? ''));
+    }).catch(() => undefined);
+    void api.listWorldbooks().then((list) => {
+      setWorldbooks(list);
+      setBookName((cur) => cur && list.some((w) => w.name === cur) ? cur : (list[0]?.name ?? ''));
+    }).catch(() => undefined);
   }, [open, cardId, notify]);
 
-  if (!open || !cardId) return null;
+  useEffect(() => {
+    if (!open || targetKind !== 'preset' || !presetName) return;
+    void api.workbenchPresetProfile(presetName)
+      .then(setPresetState)
+      .catch((error) => notify(String(error)));
+  }, [open, targetKind, presetName, notify]);
+
+  useEffect(() => {
+    if (!open || targetKind !== 'worldbook' || !bookName) return;
+    void api.workbenchBookProfile(bookName)
+      .then(setBookState)
+      .catch((error) => notify(String(error)));
+  }, [open, targetKind, bookName, notify]);
+
+  if (!open) return null;
   const statuses = stepStatusMap(profile?.stepStatuses ?? []);
 
   const run = async (step: string, force = false) => {
+    if (!cardId) return;
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy(step); setLastError('');
     try {
@@ -78,9 +118,62 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
     } catch (error) { setLastError(String(error)); notify(`工作台失败：${String(error)}`); }
     finally { setBusy(''); }
   };
+
+  const runPreset = async () => {
+    if (!presetName) return;
+    if (!profileId) { notify('请先选择工作台模型'); return; }
+    setBusy('preset_run'); setLastError('');
+    try {
+      const next = await api.workbenchPresetRun(presetName, profileId, request);
+      setPresetState(next);
+      await onSaved();
+      notify(`预设「${presetName}」改造完成`);
+    } catch (error) { setLastError(String(error)); notify(`预设改造失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
+  const savePreset = async (override?: PresetWorkbenchState['profile']) => {
+    const target = override ?? presetState?.profile;
+    if (!presetName || !target) return;
+    setBusy('save');
+    try {
+      const next = await api.workbenchPresetSave(presetName, target);
+      setPresetState(next);
+      await onSaved();
+      notify('预设工作台方案已保存');
+    } catch (error) { notify(`保存失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
+  const runBook = async () => {
+    if (!bookName) return;
+    if (!profileId) { notify('请先选择工作台模型'); return; }
+    setBusy('book_run'); setLastError('');
+    try {
+      const next = await api.workbenchBookRun(bookName, profileId, request);
+      setBookState(next);
+      await onSaved();
+      notify(`世界书「${bookName}」改造完成`);
+    } catch (error) { setLastError(String(error)); notify(`世界书改造失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
+  const saveBook = async (override?: WorldbookWorkbenchState['profile']) => {
+    const target = override ?? bookState?.profile;
+    if (!bookName || !target) return;
+    setBusy('save');
+    try {
+      const next = await api.workbenchBookSave(bookName, target);
+      setBookState(next);
+      await onSaved();
+      notify('世界书工作台方案已保存');
+    } catch (error) { notify(`保存失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
   const patch = (next: Partial<CardProfile>) => setProfile((current) => current ? { ...current, ...next } : current);
   const save = async () => {
-    if (!profile) return;
+    if (!cardId || !profile) return;
     setBusy('save');
     try { setProfile(await api.workbenchSave(cardId, profile)); await onSaved(); notify('工作台结果已保存，后续生成将应用阶段要求'); }
     catch (error) { notify(`保存失败：${String(error)}`); }
@@ -93,8 +186,21 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const failedIds = statusesList.filter((status) => status.state === 'degraded' || status.state === 'failed').map((status) => status.id);
 
   return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="workbench-dialog" role="dialog" aria-modal="true" {...uia(UIA_IDS.workbench.root, '角色卡工作台')}>
-      <header><div><h2>角色卡工作台</h2></div>
+    <section className="workbench-dialog" role="dialog" aria-modal="true" {...uia(UIA_IDS.workbench.root, '工作台')}>
+      <header>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <h2>工作台</h2>
+          <Segmented
+            value={targetKind}
+            onChange={(v) => setTargetKind(v as TargetKind)}
+            ariaLabel="工作台改造对象"
+            options={[
+              ...(cardId ? [{ value: 'card', label: '角色卡' }] : []),
+              { value: 'preset', label: '预设' },
+              { value: 'worldbook', label: '世界书' },
+            ]}
+          />
+        </div>
         <div className="workbench-head-actions">
           <Select
             value={profileId}
@@ -105,39 +211,183 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
               ...profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` })),
             ]}
           />
-          <button className="workbench-init" {...uia(UIA_IDS.workbench.init, '一键初始化')} disabled={Boolean(busy) || !profileId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
-          {canResume && <button className="workbench-resume" {...uia(UIA_IDS.workbench.resume, '续跑未完成步骤')} disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
-          {canResume && <button className="workbench-restart" {...uia(UIA_IDS.workbench.restart, '重跑全部步骤')} disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
+          {targetKind === 'card' && (
+            <>
+              <button className="workbench-init" {...uia(UIA_IDS.workbench.init, '一键初始化')} disabled={Boolean(busy) || !profileId || !cardId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
+              {canResume && <button className="workbench-resume" {...uia(UIA_IDS.workbench.resume, '续跑未完成步骤')} disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
+              {canResume && <button className="workbench-restart" {...uia(UIA_IDS.workbench.restart, '重跑全部步骤')} disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
+            </>
+          )}
+          {targetKind === 'preset' && (
+            <button className="workbench-init" disabled={Boolean(busy) || !profileId || !presetName} onClick={() => void runPreset()}>{busy === 'preset_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造预设</button>
+          )}
+          {targetKind === 'worldbook' && (
+            <button className="workbench-init" disabled={Boolean(busy) || !profileId || !bookName} onClick={() => void runBook()}>{busy === 'book_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造世界书</button>
+          )}
           <button className="icon-button" {...uia(UIA_IDS.workbench.close, '关闭工作台')} onClick={onClose}><X size={18} /></button>
         </div>
       </header>
-      <div className="workbench-body">
-        {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>上一步执行失败，已降级保留旧值</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
-        {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，已保留旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
-        <aside className="workbench-rail">
-          {inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
-          <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
-            const status = statuses[item.id];
-            return <button key={item.id} role="tab" aria-selected={tab === item.id} {...uia(`${UIA_IDS.workbench.stepPrefix}${item.id}`, item.label)} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
-              <span>{item.label} {statusBadge(status, busy === item.id)}</span>
-              <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
-            </button>;
-          })}</div>
-          <label className="workbench-request"><span>全局改写要求（应用于各步骤）</span><textarea {...uia(UIA_IDS.workbench.request, '全局改写要求')} rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
-        </aside>
-        <main className="workbench-main">
-          {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
-          {tab === 'inventory' && <InventoryPanel inventory={inventory} />}
-          {tab === 'read_analyze' && profile && <ReadAnalyzePanel profile={profile} onChange={patch} onRun={() => void run('read_analyze')} busy={busy === 'read_analyze'} />}
-          {tab === 'sheets_guide' && profile && <SheetsGuidePanel profile={profile} onChange={patch} onRun={() => void run('sheets_guide')} busy={busy === 'sheets_guide'} />}
-          {tab === 'book' && <BookPanel profile={profile} onRun={() => void run('book')} busy={busy === 'book'} />}
-          {tab === 'regex_opening' && <RegexOpeningPanel profile={profile} onRun={() => void run('regex_opening')} busy={busy === 'regex_opening'} />}
-          {tab === 'review_fix' && <VerifyList profile={profile} onRun={() => void run('review_fix')} busy={busy === 'review_fix'} />}
-          {tab === 'save' && <section className="workbench-panel"><h3>保存</h3><div className="section-actions"><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />保存工作台结果</button></div></section>}
-          {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
-        </main>
-      </div>
-      <footer><div><Layers3 size={14} /><span>{profile?.model || '未运行'} · {profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}</span></div><button className="primary" {...uia(UIA_IDS.workbench.save, '保存工作台结果')} disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button></footer>
+      {targetKind === 'card' && (
+        <div className="workbench-body">
+          {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>上一步执行失败，已降级保留旧值</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
+          {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，已保留旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
+          <aside className="workbench-rail">
+            {inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
+            <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
+              const status = statuses[item.id];
+              return <button key={item.id} role="tab" aria-selected={tab === item.id} {...uia(`${UIA_IDS.workbench.stepPrefix}${item.id}`, item.label)} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
+                <span>{item.label} {statusBadge(status, busy === item.id)}</span>
+                <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
+              </button>;
+            })}</div>
+            <label className="workbench-request"><span>全局改写要求</span><textarea {...uia(UIA_IDS.workbench.request, '全局改写要求')} rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
+          </aside>
+          <main className="workbench-main">
+            {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
+            {tab === 'inventory' && <InventoryPanel inventory={inventory} />}
+            {tab === 'read_analyze' && profile && <ReadAnalyzePanel profile={profile} onChange={patch} onRun={() => void run('read_analyze')} busy={busy === 'read_analyze'} />}
+            {tab === 'sheets_guide' && profile && <SheetsGuidePanel profile={profile} onChange={patch} onRun={() => void run('sheets_guide')} busy={busy === 'sheets_guide'} />}
+            {tab === 'book' && <BookPanel profile={profile} onRun={() => void run('book')} busy={busy === 'book'} />}
+            {tab === 'regex_opening' && <RegexOpeningPanel profile={profile} onRun={() => void run('regex_opening')} busy={busy === 'regex_opening'} />}
+            {tab === 'review_fix' && <VerifyList profile={profile} onRun={() => void run('review_fix')} busy={busy === 'review_fix'} />}
+            {tab === 'save' && <section className="workbench-panel"><h3>保存</h3><div className="section-actions"><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />保存工作台结果</button></div></section>}
+            {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
+          </main>
+        </div>
+      )}
+      {targetKind === 'preset' && (
+        <div className="workbench-body">
+          <aside className="workbench-rail">
+            <Select
+              value={presetName}
+              onChange={setPresetName}
+              ariaLabel="选择预设"
+              options={presets.length ? presets.map((p) => ({ value: p.name, label: p.active ? `${p.name}（当前）` : p.name })) : [{ value: '', label: '暂无预设' }]}
+            />
+            {presetState && (
+              <article className="inventory-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>启用改造叠加</strong>
+                  <Switch
+                    checked={presetState.profile.enabled}
+                    onChange={(enabled) => void savePreset({ ...presetState.profile, enabled })}
+                  />
+                </div>
+                <div>{presetState.promptsCount} 提示词条目 · {presetState.regexCount} 正则</div>
+                <small>{presetState.oldTags.length ? `旧标签：${presetState.oldTags.join(' / ')}` : '无旧核心标签残留'}</small>
+              </article>
+            )}
+            <label className="workbench-request"><span>改造要求</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保留文风与破限，统一标签为 <contents>/<thinkings>。" /></label>
+          </aside>
+          <main className="workbench-main">
+            {!presetState ? <div className="empty-state"><h3>暂无预设</h3></div> : (
+              <>
+                {presetState.profile.review.length > 0 && (
+                  <div className={`review-banner ${presetState.profile.review.every((r) => r.pass) ? 'pass' : 'fail'}`}>
+                    {presetState.profile.review.every((r) => r.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+                    <span>{presetState.profile.review.filter((r) => r.pass).length}/{presetState.profile.review.length} 项通过</span>
+                  </div>
+                )}
+                <section className="workbench-panel">
+                  <h3>结构分析</h3>
+                  <textarea className="workbench-editor" rows={6} value={presetState.profile.analysis} onChange={(e) => setPresetState({ ...presetState, profile: { ...presetState.profile, analysis: e.target.value } })} placeholder="点击「一键改造预设」自动生成分析与叠加方案。" />
+                </section>
+                <section className="workbench-panel">
+                  <h3>提示词改动（{presetState.profile.promptEdits.length}）</h3>
+                  {presetState.profile.promptEdits.length === 0 ? <p className="muted">暂无提示词改动</p> : (
+                    <div className="sheet-plan-list">
+                      {presetState.profile.promptEdits.map((item, idx) => (
+                        <article key={idx}>
+                          <strong>{String(item.action ?? 'keep')} · {String(item.identifier ?? '')}</strong>
+                          {Boolean(item.reason) && <p>{String(item.reason)}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+                <section className="workbench-panel">
+                  <h3>正则改动（{presetState.profile.regexEdits.length}）</h3>
+                  {presetState.profile.regexEdits.length === 0 ? <p className="muted">暂无正则改动</p> : (
+                    <div className="sheet-plan-list">
+                      {presetState.profile.regexEdits.map((item, idx) => (
+                        <article key={idx}>
+                          <strong>{String(item.action ?? 'keep')} · #{String(item.index ?? idx)}</strong>
+                          {Boolean(item.reason) && <p>{String(item.reason)}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </main>
+        </div>
+      )}
+      {targetKind === 'worldbook' && (
+        <div className="workbench-body">
+          <aside className="workbench-rail">
+            <Select
+              value={bookName}
+              onChange={setBookName}
+              ariaLabel="选择世界书"
+              options={worldbooks.length ? worldbooks.map((w) => ({ value: w.name, label: `${w.name}（${w.entries}）` })) : [{ value: '', label: '暂无独立世界书' }]}
+            />
+            {bookState && (
+              <article className="inventory-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>启用改造叠加</strong>
+                  <Switch
+                    checked={bookState.profile.enabled}
+                    onChange={(enabled) => void saveBook({ ...bookState.profile, enabled })}
+                  />
+                </div>
+                <div>{bookState.entriesCount} 条目 · {bookState.constantCount} 常驻</div>
+                <small>{bookState.oldTags.length ? `旧标签：${bookState.oldTags.join(' / ')}` : '无旧核心标签残留'}</small>
+              </article>
+            )}
+            <label className="workbench-request"><span>改造要求</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：清理旧格式标签，保留所有世界观设定。" /></label>
+          </aside>
+          <main className="workbench-main">
+            {!bookState ? <div className="empty-state"><h3>暂无独立世界书</h3></div> : (
+              <>
+                {bookState.profile.review.length > 0 && (
+                  <div className={`review-banner ${bookState.profile.review.every((r) => r.pass) ? 'pass' : 'fail'}`}>
+                    {bookState.profile.review.every((r) => r.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+                    <span>{bookState.profile.review.filter((r) => r.pass).length}/{bookState.profile.review.length} 项通过</span>
+                  </div>
+                )}
+                <section className="workbench-panel">
+                  <h3>结构分析</h3>
+                  <textarea className="workbench-editor" rows={6} value={bookState.profile.analysis} onChange={(e) => setBookState({ ...bookState, profile: { ...bookState.profile, analysis: e.target.value } })} placeholder="点击「一键改造世界书」自动生成分析与叠加方案。" />
+                </section>
+                <section className="workbench-panel">
+                  <h3>条目改动（{bookState.profile.bookEdits.length}）</h3>
+                  {bookState.profile.bookEdits.length === 0 ? <p className="muted">暂无条目改动</p> : (
+                    <div className="sheet-plan-list">
+                      {bookState.profile.bookEdits.map((item, idx) => (
+                        <article key={idx}>
+                          <strong>{String(item.action ?? 'keep')} · {String(item.comment ?? `#${item.index ?? idx}`)}</strong>
+                          {Boolean(item.reason) && <p>{String(item.reason)}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </main>
+        </div>
+      )}
+      <footer>
+        <div><Layers3 size={14} /><span>
+          {targetKind === 'card' && `${profile?.model || '未运行'} · ${profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
+          {targetKind === 'preset' && `${presetState?.profile.model || '未运行'} · ${presetState?.profile.updatedAt ? new Date(presetState.profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
+          {targetKind === 'worldbook' && `${bookState?.profile.model || '未运行'} · ${bookState?.profile.updatedAt ? new Date(bookState.profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
+        </span></div>
+        {targetKind === 'card' && <button className="primary" {...uia(UIA_IDS.workbench.save, '保存工作台结果')} disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button>}
+        {targetKind === 'preset' && <button className="primary" disabled={Boolean(busy) || !presetState} onClick={() => void savePreset()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存预设方案'}</button>}
+        {targetKind === 'worldbook' && <button className="primary" disabled={Boolean(busy) || !bookState} onClick={() => void saveBook()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存世界书方案'}</button>}
+      </footer>
     </section>
   </div>;
 }

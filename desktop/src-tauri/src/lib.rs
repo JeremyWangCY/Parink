@@ -13,6 +13,7 @@ mod sandbox;
 mod secrets;
 mod webtools;
 mod workbench;
+mod workbench_assets;
 mod worldbooks;
 
 use std::collections::HashMap;
@@ -174,6 +175,12 @@ pub fn run() {
                     features::move_preset_item,
                     features::save_preset_sampling,
                     features::save_preset_raw,
+                    workbench_assets::workbench_preset_profile,
+                    workbench_assets::workbench_preset_run,
+                    workbench_assets::workbench_preset_save,
+                    workbench_assets::workbench_book_profile,
+                    workbench_assets::workbench_book_run,
+                    workbench_assets::workbench_book_save,
                     features::update_card_book,
                     worldbooks::list_worldbooks,
                     worldbooks::read_worldbook,

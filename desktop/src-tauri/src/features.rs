@@ -659,7 +659,8 @@ pub fn active_preset(store: &Store) -> Result<Option<Preset>, String> {
         .map_err(error_text)?
         .ok_or_else(|| "当前预设不存在".to_owned())?;
     let raw: Value = serde_json::from_str(&text).map_err(error_text)?;
-    Preset::parse(&name, raw).map(Some).map_err(error_text)
+    let effective = crate::workbench_assets::apply_preset_profile(store, &name, raw);
+    Preset::parse(&name, effective).map(Some).map_err(error_text)
 }
 
 pub fn load_memory(store: &Store, chat_id: &str) -> Result<ChatMemory, String> {

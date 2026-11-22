@@ -413,3 +413,38 @@ export interface PluginSourcePreview {
   hosts: string[];
   tools: string[];
 }
+
+export interface PresetProfile {
+  name: string;
+  enabled: boolean;
+  model: string;
+  updatedAt: number;
+  analysis: string;
+  promptEdits: Array<Record<string, unknown>>;
+  regexEdits: Array<Record<string, unknown>>;
+  review: ReviewItem[];
+}
+
+export interface PresetWorkbenchState {
+  profile: PresetProfile;
+  promptsCount: number;
+  regexCount: number;
+  oldTags: string[];
+}
+
+export interface WorldbookProfile {
+  name: string;
+  enabled: boolean;
+  model: string;
+  updatedAt: number;
+  analysis: string;
+  bookEdits: Array<Record<string, unknown>>;
+  review: ReviewItem[];
+}
+
+export interface WorldbookWorkbenchState {
+  profile: WorldbookProfile;
+  entriesCount: number;
+  constantCount: number;
+  oldTags: string[];
+}

@@ -14,6 +14,7 @@ import type {
   Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
+  PresetProfile, PresetWorkbenchState, WorldbookProfile, WorldbookWorkbenchState,
 } from '../types';
 
 export const api = {
@@ -75,6 +76,12 @@ export const api = {
   workbenchSave: (cardId: string, profile: CardProfile) => invoke<CardProfile>('workbench_save', { cardId, profile }),
   workbenchRun: (cardId: string, profileId: string, step: string, request?: string) => invoke<WorkbenchResult>('workbench_run', { cardId, profileId, step, request }),
   workbenchInit: (cardId: string, profileId: string, request?: string, force?: boolean) => invoke<WorkbenchResult>('workbench_init', { cardId, profileId, request, force }),
+  workbenchPresetProfile: (name: string) => invoke<PresetWorkbenchState>('workbench_preset_profile', { name }),
+  workbenchPresetRun: (name: string, profileId: string, request?: string) => invoke<PresetWorkbenchState>('workbench_preset_run', { name, profileId, request }),
+  workbenchPresetSave: (name: string, profile: PresetProfile) => invoke<PresetWorkbenchState>('workbench_preset_save', { name, profile }),
+  workbenchBookProfile: (name: string) => invoke<WorldbookWorkbenchState>('workbench_book_profile', { name }),
+  workbenchBookRun: (name: string, profileId: string, request?: string) => invoke<WorldbookWorkbenchState>('workbench_book_run', { name, profileId, request }),
+  workbenchBookSave: (name: string, profile: WorldbookProfile) => invoke<WorldbookWorkbenchState>('workbench_book_save', { name, profile }),
   storyGet: (chatId: string) => invoke<StoryState>('story_get', { chatId }),
   storySave: (chatId: string, story: StoryState) => invoke<StoryState>('story_save', { chatId, story }),
   diceCheck: (chatId: string, expression: string, dc: number, mode: string) => invoke<DiceCheck>('dice_check', { chatId, expression, dc, mode }),
