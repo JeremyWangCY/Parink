@@ -177,7 +177,7 @@ export function splitDisplaySegments(text: string): DisplaySegment[] {
     block = null;
   };
 
-  const source = text.replace(COMMENT_RE, '');
+  const source = text.replace(/\r\n?/g, '\n').replace(COMMENT_RE, '');
   if (DOCUMENT_RE.test(source)) {
     return [{ kind: 'html', html: source.trim() }];
   }
@@ -230,7 +230,7 @@ export function splitDisplaySegments(text: string): DisplaySegment[] {
     }
 
     fenced += `${line}\n`;
-    const closing = /^[ \t]{0,3}(`+|~+)[ \t]*$/.exec(line);
+    const closing = /^[ \t]{0,3}(`+|~+)[ \t]*(?:<\/[A-Za-z][\w:-]*>[ \t]*)*$/.exec(line);
     if (closing && closing[1][0] === fence.char && closing[1].length >= fence.len) {
       if (isFencedHtml(content, info)) {
         flush();

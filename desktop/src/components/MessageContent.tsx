@@ -364,34 +364,28 @@ function BodyBlock({
     [illustrations],
   );
   const segments = useMemo(() => splitDisplaySegments(renderedText), [renderedText]);
-  const [expanded, setExpanded] = useState(false);
 
   if (segments.some((seg) => seg.kind === 'html')) {
     return (
       <div className="message-segments">
         {segments.map((seg, idx) =>
           seg.kind === 'html' ? (
-            <div key={`h-${idx}`} className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
-              <CardFrame
-                html={seg.html}
-                title={`第 ${message.seq} 楼 HTML 面板`}
-                chatId={chatId}
-                profileId={profileId}
-                data={frameData}
-                messageIndex={messageIndex ?? message.seq}
-                readOnly={readOnly}
-                expanded={expanded}
-                onSend={onFrameSend}
-                onInput={onFrameInput}
-                onTrigger={onFrameTrigger}
-                onSetMessage={onFrameSetMessage}
-                onMutated={onFrameMutated}
-                notify={notify}
-              />
-              <button className="panel-expand" onClick={() => setExpanded((value) => !value)}>
-                {expanded ? '收起面板' : '展开面板'}
-              </button>
-            </div>
+            <HtmlSegmentPanel
+              key={`h-${idx}`}
+              html={seg.html}
+              title={`第 ${message.seq} 楼 HTML 面板`}
+              chatId={chatId}
+              profileId={profileId}
+              data={frameData}
+              messageIndex={messageIndex ?? message.seq}
+              readOnly={readOnly}
+              onSend={onFrameSend}
+              onInput={onFrameInput}
+              onTrigger={onFrameTrigger}
+              onSetMessage={onFrameSetMessage}
+              onMutated={onFrameMutated}
+              notify={notify}
+            />
           ) : hasHtml.test(seg.text) ? (
             <div key={`hi-${idx}`} className="message-content html-inline" dangerouslySetInnerHTML={{ __html: sanitizeHtml(seg.text) }} />
           ) : (
@@ -424,6 +418,65 @@ function BodyBlock({
       onRerollIllustration={onRerollIllustration}
       onDeleteIllustration={onDeleteIllustration}
     />
+  );
+}
+
+function HtmlSegmentPanel({
+  html,
+  title,
+  chatId,
+  profileId,
+  data,
+  messageIndex,
+  readOnly,
+  onSend,
+  onInput,
+  onTrigger,
+  onSetMessage,
+  onMutated,
+  notify,
+}: {
+  html: string;
+  title: string;
+  chatId?: string;
+  profileId?: string;
+  data?: Record<string, unknown> | null;
+  messageIndex: number;
+  readOnly?: boolean;
+  onSend?: (text: string, trigger: boolean) => void;
+  onInput?: (text: string) => void;
+  onTrigger?: () => void;
+  onSetMessage?: (index: number, text?: string, swipe?: number) => void;
+  onMutated?: () => void;
+  notify?: (message: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  return (
+    <div className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
+      <CardFrame
+        html={html}
+        title={title}
+        chatId={chatId}
+        profileId={profileId}
+        data={data}
+        messageIndex={messageIndex}
+        readOnly={readOnly}
+        expanded={expanded}
+        onClippedChange={setClipped}
+        onSend={onSend}
+        onInput={onInput}
+        onTrigger={onTrigger}
+        onSetMessage={onSetMessage}
+        onMutated={onMutated}
+        notify={notify}
+      />
+      {(clipped || expanded) && (
+        <button className="panel-expand" onClick={() => setExpanded((value) => !value)}>
+          {expanded ? '收起面板' : '展开面板'}
+        </button>
+      )}
+    </div>
   );
 }
 

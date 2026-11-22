@@ -68,4 +68,21 @@ describe('regex & display segments', () => {
       { kind: 'html', html: '<section>面板</section>\n' },
     ]);
   });
+
+  it('closes fenced html when lookahead regex leaves trailing custom closing tags and CRLF', () => {
+    const input = [
+      '双方互报姓名后。',
+      '',
+      '```',
+      '<!DOCTYPE html><html><head><title>BGM 播放器</title></head><body><div>bgm</div></body></html>',
+      '```</BGM>',
+      '<div class="status-panel"><span>状态栏</span></div>',
+    ].join('\r\n');
+
+    const segs = splitDisplaySegments(input);
+    expect(segs.map((s) => s.kind)).toEqual(['text', 'html', 'html']);
+    expect(segs[0]).toEqual({ kind: 'text', text: '双方互报姓名后。' });
+    expect(segs[1].kind === 'html' && segs[1].html).toContain('BGM 播放器');
+    expect(segs[2].kind === 'html' && segs[2].html).toContain('status-panel');
+  });
 });

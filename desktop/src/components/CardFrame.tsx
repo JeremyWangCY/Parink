@@ -16,6 +16,91 @@ const MUTATING_METHODS = new Set([
 let seqCounter = 1;
 const toastMemory = { text: '', at: 0 };
 
+interface AudioSlot {
+  el: HTMLAudioElement;
+  url: string;
+  pendingPlay: boolean;
+}
+const audioSlots = new Map<string, AudioSlot>();
+let gestureHooked = false;
+
+function ensureGestureResume(): void {
+  if (gestureHooked || typeof window === 'undefined') return;
+  gestureHooked = true;
+  const resume = () => {
+    for (const slot of audioSlots.values()) {
+      if (slot.pendingPlay && slot.url) {
+        slot.pendingPlay = false;
+        void slot.el.play().catch(() => { slot.pendingPlay = true; });
+      }
+    }
+  };
+  window.addEventListener('pointerdown', resume, { passive: true });
+  window.addEventListener('keydown', resume, { passive: true });
+}
+
+function getAudioSlot(channel: string): AudioSlot | null {
+  if (typeof Audio === 'undefined') return null;
+  const key = channel === 'ambient' ? 'ambient' : 'bgm';
+  let slot = audioSlots.get(key);
+  if (!slot) {
+    const el = new Audio();
+    el.preload = 'auto';
+    el.loop = key === 'bgm';
+    slot = { el, url: '', pendingPlay: false };
+    audioSlots.set(key, slot);
+  }
+  return slot;
+}
+
+export function stopAllFrameAudio(): void {
+  for (const slot of audioSlots.values()) {
+    slot.pendingPlay = false;
+    slot.el.pause();
+    slot.el.currentTime = 0;
+  }
+}
+
+function handleFrameAudio(msg: Record<string, unknown>): void {
+  const action = typeof msg.action === 'string' ? msg.action.toLowerCase() : '';
+  const channel = typeof msg.channel === 'string' ? msg.channel.toLowerCase() : 'bgm';
+  const slot = getAudioSlot(channel);
+  if (!slot) return;
+  if (action === 'select') {
+    const rawUrl = typeof msg.url === 'string' ? msg.url.trim() : '';
+    if (!/^https?:\/\//i.test(rawUrl)) return;
+    if (slot.url !== rawUrl) {
+      slot.url = rawUrl;
+      slot.el.src = rawUrl;
+    }
+  } else if (action === 'mode') {
+    const mode = typeof msg.mode === 'string' ? msg.mode.toLowerCase() : '';
+    slot.el.loop = mode === 'single' || mode === 'repeat' || mode === 'loop';
+  } else if (action === 'play') {
+    if (!slot.url) return;
+    ensureGestureResume();
+    slot.pendingPlay = false;
+    void slot.el.play().then(() => {
+      console.info(`[GoRP Audio] playing ${channel}: ${slot.url}`);
+    }).catch((err: unknown) => {
+      slot.pendingPlay = true;
+      console.warn(`[GoRP Audio] deferred ${channel} until gesture:`, err instanceof Error ? err.message : String(err));
+    });
+  } else if (action === 'pause') {
+    slot.pendingPlay = false;
+    slot.el.pause();
+  } else if (action === 'stop') {
+    slot.pendingPlay = false;
+    slot.el.pause();
+    slot.el.currentTime = 0;
+  } else if (action === 'volume') {
+    const vol = Number(msg.volume);
+    if (Number.isFinite(vol)) {
+      slot.el.volume = Math.max(0, Math.min(1, vol > 1 ? vol / 100 : vol));
+    }
+  }
+}
+
 export interface FrameBridgeHandlers {
   chatId?: string;
   profileId?: string;
@@ -114,6 +199,9 @@ export function handleFrameProtocolMessage(
       }
       break;
     }
+    case 'audio':
+      handleFrameAudio(msg);
+      break;
     case 'call': {
       const callId = typeof msg.id === 'number' ? msg.id : null;
       const method = typeof msg.method === 'string' ? msg.method : '';
@@ -152,6 +240,7 @@ interface Props {
   messageIndex?: number;
   readOnly?: boolean;
   expanded?: boolean;
+  onClippedChange?: (clipped: boolean) => void;
   onSend?: (text: string, trigger: boolean) => void;
   onInput?: (text: string) => void;
   onTrigger?: () => void;
@@ -169,6 +258,7 @@ export function CardFrame({
   messageIndex = 0,
   readOnly = false,
   expanded = false,
+  onClippedChange,
   onSend,
   onInput,
   onTrigger,
@@ -187,7 +277,10 @@ export function CardFrame({
     chatId,
     profileId,
     readOnly,
-    onResize: setHeight,
+    onResize: (nextH) => {
+      setHeight(nextH);
+      onClippedChange?.(nextH > 560);
+    },
     onSend,
     onInput,
     onTrigger,

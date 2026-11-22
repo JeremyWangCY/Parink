@@ -10,6 +10,7 @@ import { snippetAround } from '../lib/search';
 import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
+import { stopAllFrameAudio } from './CardFrame';
 import { ScriptOverlay, type ScriptButtonItem, type ScriptOverlayHandle } from './ScriptOverlay';
 import { useConfirm } from './ConfirmDialog';
 import { uia, UIA_IDS } from '../lib/uia';
@@ -285,6 +286,7 @@ export function ChatView(props: Props) {
   const stick = useRef(true);
   useEffect(() => {
     setScriptButtons([]);
+    return () => stopAllFrameAudio();
   }, [props.chat?.id]);
   useEffect(() => {
     if (!props.frameContext?.scripts.length) {

@@ -47,6 +47,21 @@ export function hostBridgeShim(frameId: string): string {
   const idLit = JSON.stringify(frameId);
   return `(function(){
   var FID=${idLit};
+  function memStore(){
+    var m=Object.create(null);
+    return {
+      getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},
+      setItem:function(k,v){m[String(k)]=String(v);},
+      removeItem:function(k){delete m[String(k)];},
+      clear:function(){m=Object.create(null);},
+      key:function(i){var ks=Object.keys(m);return i>=0&&i<ks.length?ks[i]:null;},
+      get length(){return Object.keys(m).length;}
+    };
+  }
+  ['localStorage','sessionStorage'].forEach(function(prop){
+    try{var s=window[prop];s.getItem('__gorp_test__');}
+    catch(_){try{Object.defineProperty(window,prop,{value:memStore(),configurable:true});}catch(__){}}
+  });
   window.GoRPHost={
     postMessage:function(raw){
       try{ window.parent.postMessage({__gorpFrame:FID,raw:String(raw)},'*'); }catch(e){}

@@ -172,6 +172,31 @@
   }
 
   // ---- 宿主动作 ----
+  function dispatchAudioSlash(segment) {
+    var m = segment.match(/^\/audio(select|mode|play|stop|pause|volume)\b(.*)$/i)
+    if (!m) return false
+    var action = m[1].toLowerCase()
+    var rest = (m[2] || '').trim()
+    var channel = 'bgm'
+    var mode = ''
+    var restParts = []
+    rest.split(/\s+/).filter(Boolean).forEach(function (tok) {
+      var kv = tok.match(/^([a-zA-Z_]+)=(.+)$/)
+      if (kv) {
+        var k = kv[1].toLowerCase()
+        if (k === 'type') channel = kv[2].toLowerCase()
+        else if (k === 'mode') mode = kv[2].toLowerCase()
+      } else {
+        restParts.push(tok)
+      }
+    })
+    var payload = { action: action, channel: channel }
+    if (action === 'select') payload.url = restParts.join(' ')
+    else if (action === 'mode') payload.mode = mode || (restParts[0] || '').toLowerCase()
+    else if (action === 'volume') payload.volume = Number(restParts[0])
+    post('audio', payload)
+    return true
+  }
   window.triggerSlash = async function (command) {
     var text = String(command || '')
     var send = text.match(/\/send\s+([\s\S]*?)(?:\|\s*\/trigger\b.*)?$/)
@@ -179,6 +204,11 @@
     var input = text.match(/\/setinput\s+([\s\S]*)$/)
     if (input) { post('input', { text: input[1].trim() }); return '' }
     if (/^\s*\/trigger\b/.test(text)) { post('trigger'); return '' }
+    var parts = text.split('|').map(function (s) { return s.trim() }).filter(Boolean)
+    if (parts.length > 0 && parts.every(function (p) { return /^\/audio(select|mode|play|stop|pause|volume)\b/i.test(p) })) {
+      parts.forEach(dispatchAudioSlash)
+      return ''
+    }
     console.warn('[GoRP] 不支持的命令：' + text)
     return ''
   }
