@@ -1,0 +1,59 @@
+export const COC_BASE_ATTRS = ['力量', '敏捷', '体质', '智力', '感知', '魅力'] as const;
+
+export interface AttrPair {
+  key: string;
+  value: string;
+}
+
+/** 解析 `"力量:55; 敏捷:31; ..."`（兼容全/半角分号与冒号）。 */
+export function parseAttrPairs(raw: string): AttrPair[] {
+  if (!raw || !raw.trim()) return [];
+  return raw
+    .split(/[;；\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const idx = part.search(/[:：]/);
+      if (idx < 0) return { key: part, value: '' };
+      return {
+        key: part.slice(0, idx).trim(),
+        value: part.slice(idx + 1).trim(),
+      };
+    })
+    .filter((pair) => pair.key.length > 0);
+}
+
+/** 返回固定六维（按力量→敏捷→体质→智力→感知→魅力顺序）+ 可能存在的额外项。 */
+export function parseBaseAttributes(raw: string): AttrPair[] {
+  const parsed = parseAttrPairs(raw);
+  const byKey = new Map(parsed.map((p) => [p.key, p.value]));
+  const result: AttrPair[] = COC_BASE_ATTRS.map((key) => ({
+    key,
+    value: byKey.get(key) ?? '',
+  }));
+  const baseSet = new Set<string>(COC_BASE_ATTRS);
+  for (const pair of parsed) {
+    if (!baseSet.has(pair.key)) result.push(pair);
+  }
+  return result;
+}
+
+/** 序列化回标准模板格式：`"力量:55; 敏捷:31; ..."`。 */
+export function formatAttrPairs(pairs: AttrPair[]): string {
+  return pairs
+    .filter((p) => p.key.trim() && p.value.trim() !== '')
+    .map((p) => `${p.key.trim()}:${p.value.trim()}`)
+    .join('; ');
+}
+
+/** 对齐 `core/assets/sheets/default.json` 属性标尺：5-14 缺失 | 15-41 弱项 | 42-59 平均 | 60-77 精英 | 78-86 极限 | 87-95 破格。 */
+export function attrTierLabel(rawValue: string): string {
+  const n = Number(rawValue);
+  if (!Number.isFinite(n) || rawValue.trim() === '') return '';
+  if (n <= 14) return '缺失';
+  if (n <= 41) return '弱项';
+  if (n <= 59) return '平均';
+  if (n <= 77) return '精英';
+  if (n <= 86) return '极限';
+  return '破格';
+}

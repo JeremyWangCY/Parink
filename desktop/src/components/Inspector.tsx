@@ -8,6 +8,7 @@ import type {
   CharacterCard, ChatMemory, ChatSummary, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary, WorldBookPreviewEntry,
 } from '../types';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
+import { attrTierLabel, formatAttrPairs, parseBaseAttributes } from '../lib/sheetAttributes';
 import { StatusLight } from './StatusLight';
 import { Chips } from './Chips';
 import { Switch } from './Switch';
@@ -283,14 +284,47 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                   <div className="sheet-row-fields">
                     {cols.filter((c) => c.name !== 'row_id').map((column) => {
                       const cellValue = row[column.name] ?? '';
+                      const isBaseAttrs = column.name === 'base_attributes' || column.label === '基础属性';
+                      if (isBaseAttrs) {
+                        const pairs = parseBaseAttributes(cellValue);
+                        return (
+                          <div key={column.name} className="sheet-field-item sheet-field-full">
+                            <span className="sheet-field-label">{column.label}（5–95）</span>
+                            <div className="sheet-stat-grid">
+                              {pairs.map((pair, pairIdx) => {
+                                const tier = attrTierLabel(pair.value);
+                                return (
+                                  <label key={pair.key} className="sheet-stat-cell">
+                                    <span className="sheet-stat-head">
+                                      <span>{pair.key}</span>
+                                      {tier && <em className={`sheet-stat-tier${tier === '破格' || tier === '极限' ? ' is-high' : ''}`}>{tier}</em>}
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={5}
+                                      max={95}
+                                      value={pair.value}
+                                      placeholder="50"
+                                      onChange={(event) => {
+                                        const nextPairs = pairs.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
+                                        setCell(key, index, column.name, formatAttrPairs(nextPairs));
+                                      }}
+                                    />
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
                       const isLong = cellValue.length > 40 || cellValue.includes('\n')
-                        || /外貌|描述|经历|纪要|详情|事件|背景|性格|备注|摘要|关系|外观|summary|desc|note|detail/i.test(column.label + column.name);
+                        || /外貌|描述|经历|纪要|详情|事件|背景|性格|备注|摘要|关系|外观|特有属性|special_attributes|summary|desc|note|detail/i.test(column.label + column.name);
                       return (
-                        <label key={column.name} className="sheet-field-item">
+                        <label key={column.name} className={`sheet-field-item${isLong ? ' sheet-field-full' : ''}`}>
                           <span className="sheet-field-label">{column.label}</span>
                           {isLong ? (
                             <textarea
-                              rows={Math.min(5, Math.max(2, Math.ceil(cellValue.length / 26)))}
+                              rows={Math.min(5, Math.max(2, Math.ceil(Math.max(cellValue.length, 28) / 28)))}
                               value={cellValue}
                               placeholder="—"
                               onChange={(event) => setCell(key, index, column.name, event.target.value)}

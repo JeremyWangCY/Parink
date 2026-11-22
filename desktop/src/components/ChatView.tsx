@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
-import type { CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
+import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
 import { loadIllustrationData } from '../lib/illustrationCache';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
@@ -277,6 +277,20 @@ export function ChatView(props: Props) {
   const [speechError, setSpeechError] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
+  const [diceSuggestions, setDiceSuggestions] = useState<AcuDiceSuggestion[]>([]);
+  const [rollingSuggestionIdx, setRollingSuggestionIdx] = useState<number | null>(null);
+  const [lastDiceOutcome, setLastDiceOutcome] = useState('');
+  useEffect(() => {
+    if (!props.chat?.id || props.busy || typeof api.acuDiceState !== 'function') {
+      if (!props.chat?.id) { setDiceSuggestions([]); setLastDiceOutcome(''); }
+      return;
+    }
+    let alive = true;
+    void api.acuDiceState(props.chat.id)
+      .then((state) => { if (alive) setDiceSuggestions(state?.suggestions ?? []); })
+      .catch(() => { if (alive) setDiceSuggestions([]); });
+    return () => { alive = false; };
+  }, [props.chat?.id, props.messages.length, props.busy]);
   // 楼层显示渲染：后端用同一套 EJS（runType=render，最近 20 楼）算出要覆盖的正文。
   const [renderedFloors, setRenderedFloors] = useState<Record<string, string>>({});
   const [scriptButtons, setScriptButtons] = useState<ScriptButtonItem[]>([]);
@@ -435,8 +449,30 @@ export function ChatView(props: Props) {
   const lastAssistant = [...props.messages].reverse().find((message) => message.role === 'assistant');
   const lastAssistantId = lastAssistant?.id;
   const parsedOptions = lastAssistant ? parseReplyTags(lastAssistant.content).options : [];
-  const chipOptions = [...new Set([...parsedOptions, ...props.memoryOptions])].filter(Boolean).slice(0, 6);
+  const suggestionLabels = new Set(diceSuggestions.map((s) => s.label.trim()));
+  const chipOptions = [...new Set([...parsedOptions, ...props.memoryOptions])]
+    .filter((opt) => opt && !suggestionLabels.has(opt.trim()))
+    .slice(0, 6);
   const fillDraft = (text: string) => { setDraft(text); composerRef.current?.focus(); };
+  const pickSuggestion = async (item: AcuDiceSuggestion, index: number) => {
+    const cmd = item.command?.trim() ?? '';
+    const skipRoll = !cmd || cmd === '无' || item.fixed === '无' || typeof api.acuDiceCall !== 'function' || Boolean(item.error);
+    if (skipRoll) {
+      setLastDiceOutcome('');
+      fillDraft(item.label);
+      return;
+    }
+    setRollingSuggestionIdx(index);
+    try {
+      const result = String((await api.acuDiceCall(props.chat!.id, 'runCommand', { command: cmd })) ?? '').trim();
+      setLastDiceOutcome(result);
+      fillDraft(result ? `${item.label}\n${result}` : item.label);
+    } catch {
+      fillDraft(item.label);
+    } finally {
+      setRollingSuggestionIdx(null);
+    }
+  };
   const lastMessageId = props.messages.at(-1)?.id;
   const startEdit = (message: Message) => { setEditingId(message.id); setEditDraft(message.content); };
   const saveEdit = async (message: Message) => {
@@ -591,9 +627,37 @@ export function ChatView(props: Props) {
     <div className="composer-wrap">
       {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
       {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
-      {chipOptions.length > 0 && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
+      {lastDiceOutcome && !props.busy && (
+        <div className="dice-outcome-banner">
+          <Dices size={13} />
+          <span>{lastDiceOutcome}</span>
+          <button type="button" className="icon-button" aria-label="关闭判定条" onClick={() => setLastDiceOutcome('')}><X size={12} /></button>
+        </div>
+      )}
+      {(diceSuggestions.length > 0 || chipOptions.length > 0) && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
         <div className="option-chips">
           <span className="option-chips-label">候选行动</span>
+          {diceSuggestions.map((item, index) => {
+            const hasRoll = Boolean(item.command?.trim() && item.command.trim() !== '无' && item.fixed !== '无' && !item.error);
+            const isHard = /困难|极难|极限/.test(`${item.caption} ${item.command}`);
+            return (
+              <button
+                key={`sug-${index}-${item.label}`}
+                type="button"
+                className={`option-chip option-chip-check${hasRoll ? ' has-check' : ''}`}
+                disabled={rollingSuggestionIdx !== null}
+                onClick={() => void pickSuggestion(item, index)}
+              >
+                <span className="option-chip-text">{item.label}</span>
+                {item.caption && item.caption !== '无' && (
+                  <span className={`option-check-badge${isHard ? ' is-hard' : ''}`}>
+                    {rollingSuggestionIdx === index ? <LoaderCircle size={11} className="spin" /> : hasRoll ? <Dices size={11} /> : null}
+                    {item.caption}
+                  </span>
+                )}
+              </button>
+            );
+          })}
           {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => fillDraft(option)}>{option}</button>)}
         </div>
       )}
