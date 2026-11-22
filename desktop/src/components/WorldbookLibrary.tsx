@@ -3,6 +3,7 @@ import { BookOpen, ChevronLeft, Copy, Download, Plus, Save, Search, Trash2, Uplo
 import { useConfirm } from './ConfirmDialog';
 import { MultiSelect } from './MultiSelect';
 import { Segmented } from './Segmented';
+import { StatusLight } from './StatusLight';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
 import { WorldEntryFields } from './WorldEntryFields';
@@ -307,12 +308,13 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
                   {filtered.map(({ entry: item, index }) => (
                     <button
                       key={`${item.id ?? 'new'}-${index}`}
-                      className={index === selectedEntry ? 'active' : ''}
+                      className={`${index === selectedEntry ? 'active' : ''}${item.enabled ? '' : ' is-disabled'}`}
+                      style={item.enabled ? undefined : { opacity: 0.55 }}
                       onClick={() => { setSelectedEntry(index); if (isMobile) setMobileStep('detail'); }}
                     >
-                      <span>{item.enabled ? '●' : '○'}</span>
+                      <StatusLight compact light={!item.enabled ? 'off' : item.constant ? 'blue' : 'green'} />
                       <strong>{item.comment || `条目 ${index + 1}`}</strong>
-                      <small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small>
+                      <small>{!item.enabled ? '已禁用' : item.constant ? '蓝灯 · 常驻' : `绿灯 · ${item.keys.join(', ') || '无关键词'}`}</small>
                     </button>
                   ))}
                   {filtered.length === 0 && <p className="muted small" style={{ padding: 12 }}>没有匹配的条目</p>}

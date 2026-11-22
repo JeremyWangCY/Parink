@@ -13,6 +13,7 @@ import { MessageContent } from './MessageContent';
 import { stopAllFrameAudio } from './CardFrame';
 import { ScriptOverlay, type ScriptButtonItem, type ScriptOverlayHandle } from './ScriptOverlay';
 import { useConfirm } from './ConfirmDialog';
+import { useMobile } from '../lib/useMobile';
 import { uia, UIA_IDS } from '../lib/uia';
 
 function Highlighted({ text, query }: { text: string; query: string }) {
@@ -257,6 +258,7 @@ function IllustrationDrawer({ open, chatId, records, onClose, onSelect, onReroll
 }
 
 export function ChatView(props: Props) {
+  const isMobile = useMobile();
   const [draft, setDraft] = useState('');
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -611,8 +613,8 @@ export function ChatView(props: Props) {
         </div>
       )}
       <div className="composer">
-        <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? '输入你的行动或对白…  Ctrl + Enter 发送' : '请先在右上角选择或配置模型'} disabled={props.busy} rows={3} />
-        <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{draft.length} 字 · Enter 换行 · Ctrl + Enter 发送</span>{props.busy ? <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
+        <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
+        <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>{props.busy ? <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
       </div>
     </div>
     {props.frameContext && props.frameContext.scripts.length > 0 && (

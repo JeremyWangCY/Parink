@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, FileJson, Layers3, LoaderCircle, RotateCcw, RefreshCw, Save, Sparkles, X, XCircle } from './icons';
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, CheckCircle2, FileJson, Globe, Layers3, LoaderCircle, Plus, RotateCcw, RefreshCw, Save, Sparkles, Trash2, X, XCircle } from './icons';
 import { Segmented } from './Segmented';
 import { Select } from './Select';
 import { Switch } from './Switch';
 import { api } from '../lib/api';
 import type {
-  CardProfile, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
+  CardProfile, CardSummary, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
   StepStatus, WorkbenchResult, WorldbookSummary, WorldbookWorkbenchState,
 } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
@@ -13,9 +13,53 @@ import { uia, UIA_IDS } from '../lib/uia';
 
 type TargetKind = 'card' | 'preset' | 'worldbook';
 
+interface WorkbenchPresetItem {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  prompt: string;
+}
+
+const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
+  {
+    id: 'builtin:standard',
+    name: '标准规范（内置）',
+    builtin: true,
+    prompt: '按 GoRP 标准多阶段规范改造：统一核心标签（<contents>/<thinkings>/<plans>/<summarys>/<status>/<options>），保留小众标签，保持原设定与文风。',
+  },
+  {
+    id: 'builtin:worldbookize',
+    name: '世界书化（内置）',
+    builtin: true,
+    prompt: '将外部素材、OC 设定或世界观（如历史/架空/原作设定）整理为结构化世界书条目：1 条蓝灯常驻总览 + 按关键词触发的绿灯人物/势力/地点/规则条目，关键词精准不泛化。',
+  },
+  {
+    id: 'builtin:none',
+    name: '自定义（不开预设）',
+    builtin: true,
+    prompt: '',
+  },
+];
+
+const WB_PRESETS_KEY = 'gorp_workbench_custom_presets_v1';
+
+function loadCustomWbPresets(): WorkbenchPresetItem[] {
+  try {
+    const raw = localStorage.getItem(WB_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is WorkbenchPresetItem =>
+      Boolean(x && typeof x === 'object' && typeof (x as WorkbenchPresetItem).id === 'string' && typeof (x as WorkbenchPresetItem).name === 'string'));
+  } catch {
+    return [];
+  }
+}
+
 interface Props {
   open: boolean;
   cardId: string | null;
+  cards?: CardSummary[];
   profiles: ModelProfile[];
   onClose: () => void;
   notify: (message: string) => void;
@@ -43,8 +87,9 @@ function statusText(status: StepStatus | undefined): string {
   }
 }
 
-export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: Props) {
+export function Workbench({ open, cardId, cards = [], profiles, onClose, notify, onSaved }: Props) {
   const [targetKind, setTargetKind] = useState<TargetKind>('card');
+  const [activeCardId, setActiveCardId] = useState<string>(cardId ?? cards[0]?.id ?? '');
   const [profile, setProfile] = useState<CardProfile | null>(null);
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [presets, setPresets] = useState<PresetListEntry[]>([]);
@@ -54,21 +99,55 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const [bookName, setBookName] = useState('');
   const [bookState, setBookState] = useState<WorldbookWorkbenchState | null>(null);
   const [profileId, setProfileId] = useState(profiles[0]?.id ?? '');
+  const [wbPresetId, setWbPresetId] = useState<string>('builtin:standard');
+  const [customWbPresets, setCustomWbPresets] = useState<WorkbenchPresetItem[]>(() => loadCustomWbPresets());
+  const [newWbPresetName, setNewWbPresetName] = useState('');
+  const [webSearch, setWebSearch] = useState(false);
   const [request, setRequest] = useState('');
   const [busy, setBusy] = useState('');
   const [lastOutput, setLastOutput] = useState('');
   const [lastError, setLastError] = useState('');
   const [tab, setTab] = useState(WORKBENCH_STEPS[0].id);
 
+  const allWbPresets = useMemo(() => [...BUILTIN_WB_PRESETS, ...customWbPresets], [customWbPresets]);
+  const activeWbPreset = useMemo(() => allWbPresets.find((p) => p.id === wbPresetId) ?? BUILTIN_WB_PRESETS[0], [allWbPresets, wbPresetId]);
+
+  const effectiveRequest = () => {
+    const parts: string[] = [];
+    if (activeWbPreset.prompt.trim()) parts.push(activeWbPreset.prompt.trim());
+    if (webSearch) parts.push('【允许联网检索】涉及外部原作、历史世界观或百科细节时，请优先基于真实准确设定整理，不要凭空编造。');
+    if (request.trim()) parts.push(request.trim());
+    return parts.join('\n\n');
+  };
+
+  const saveCustomWbPreset = () => {
+    const name = newWbPresetName.trim();
+    const prompt = request.trim();
+    if (!name || !prompt) { notify('请填写预设名和额外要求内容'); return; }
+    const nextItem: WorkbenchPresetItem = { id: `custom:${Date.now()}`, name, prompt };
+    const next = [...customWbPresets, nextItem];
+    setCustomWbPresets(next);
+    try { localStorage.setItem(WB_PRESETS_KEY, JSON.stringify(next)); } catch {}
+    setWbPresetId(nextItem.id);
+    setNewWbPresetName('');
+    notify(`已保存改造预设「${name}」`);
+  };
+
+  const deleteCustomWbPreset = () => {
+    if (activeWbPreset.builtin) return;
+    const next = customWbPresets.filter((p) => p.id !== activeWbPreset.id);
+    setCustomWbPresets(next);
+    try { localStorage.setItem(WB_PRESETS_KEY, JSON.stringify(next)); } catch {}
+    setWbPresetId('builtin:standard');
+    notify(`已删除改造预设「${activeWbPreset.name}」`);
+  };
+
   useEffect(() => {
     if (!open) return;
-    if (!cardId && targetKind === 'card') setTargetKind('preset');
+    const nextCard = cardId ?? cards[0]?.id ?? '';
+    setActiveCardId(nextCard);
+    if (!nextCard && targetKind === 'card') setTargetKind('preset');
     setBusy(''); setLastOutput(''); setLastError('');
-    if (cardId) {
-      void Promise.all([api.workbenchProfile(cardId), api.workbenchInventory(cardId)])
-        .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
-        .catch((error) => notify(String(error)));
-    }
     void api.listPresets().then((list) => {
       setPresets(list);
       setPresetName((cur) => cur && list.some((p) => p.name === cur) ? cur : (list.find((p) => p.active)?.name ?? list[0]?.name ?? ''));
@@ -77,7 +156,14 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
       setWorldbooks(list);
       setBookName((cur) => cur && list.some((w) => w.name === cur) ? cur : (list[0]?.name ?? ''));
     }).catch(() => undefined);
-  }, [open, cardId, notify]);
+  }, [open, cardId, cards, notify]);
+
+  useEffect(() => {
+    if (!open || targetKind !== 'card' || !activeCardId) return;
+    void Promise.all([api.workbenchProfile(activeCardId), api.workbenchInventory(activeCardId)])
+      .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
+      .catch((error) => notify(String(error)));
+  }, [open, targetKind, activeCardId, notify]);
 
   useEffect(() => {
     if (!open || targetKind !== 'preset' || !presetName) return;
@@ -97,13 +183,14 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const statuses = stepStatusMap(profile?.stepStatuses ?? []);
 
   const run = async (step: string, force = false) => {
-    if (!cardId) return;
+    if (!activeCardId) return;
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy(step); setLastError('');
     try {
+      const combinedReq = effectiveRequest();
       const result: WorkbenchResult = step === 'init'
-        ? await api.workbenchInit(cardId, profileId, request, force)
-        : await api.workbenchRun(cardId, profileId, step, request);
+        ? await api.workbenchInit(activeCardId, profileId, combinedReq, force)
+        : await api.workbenchRun(activeCardId, profileId, step, combinedReq);
       setProfile(result.profile); setLastOutput(result.output);
       setTab(step === 'init' ? 'review_fix' : step);
       const degraded = result.degraded ?? [];
@@ -124,7 +211,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy('preset_run'); setLastError('');
     try {
-      const next = await api.workbenchPresetRun(presetName, profileId, request);
+      const next = await api.workbenchPresetRun(presetName, profileId, effectiveRequest());
       setPresetState(next);
       await onSaved();
       notify(`预设「${presetName}」改造完成`);
@@ -150,7 +237,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy('book_run'); setLastError('');
     try {
-      const next = await api.workbenchBookRun(bookName, profileId, request);
+      const next = await api.workbenchBookRun(bookName, profileId, effectiveRequest());
       setBookState(next);
       await onSaved();
       notify(`世界书「${bookName}」改造完成`);
@@ -173,9 +260,9 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
 
   const patch = (next: Partial<CardProfile>) => setProfile((current) => current ? { ...current, ...next } : current);
   const save = async () => {
-    if (!cardId || !profile) return;
+    if (!activeCardId || !profile) return;
     setBusy('save');
-    try { setProfile(await api.workbenchSave(cardId, profile)); await onSaved(); notify('工作台结果已保存，后续生成将应用阶段要求'); }
+    try { setProfile(await api.workbenchSave(activeCardId, profile)); await onSaved(); notify('工作台结果已保存，后续生成将应用阶段要求'); }
     catch (error) { notify(`保存失败：${String(error)}`); }
     finally { setBusy(''); }
   };
@@ -184,6 +271,47 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
   const resumePending = pendingSteps(statusesList);
   const canResume = hasResumePoint(statusesList) && resumePending.length > 0;
   const failedIds = statusesList.filter((status) => status.state === 'degraded' || status.state === 'failed').map((status) => status.id);
+
+  const sharedExtraControls = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <Select
+            value={wbPresetId}
+            onChange={setWbPresetId}
+            ariaLabel="改造预设"
+            options={allWbPresets.map((p) => ({ value: p.id, label: p.name }))}
+          />
+        </div>
+        {!activeWbPreset.builtin && (
+          <button type="button" className="icon-button" title="删除自定义改造预设" onClick={deleteCustomWbPreset}><Trash2 size={14} /></button>
+        )}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Globe size={14} />联网检索</span>
+        <Switch label="联网检索" checked={webSearch} onChange={setWebSearch} />
+      </div>
+      <label className="workbench-request">
+        <span>额外要求</span>
+        <textarea
+          {...uia(UIA_IDS.workbench.request, '额外要求')}
+          rows={3}
+          value={request}
+          onChange={(event) => setRequest(event.target.value)}
+          placeholder="例如：粘贴 OC/三国世界观素材转为世界书，或补充文风要求。"
+        />
+      </label>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input
+          value={newWbPresetName}
+          onChange={(e) => setNewWbPresetName(e.target.value)}
+          placeholder="存为新改造预设名"
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        <button type="button" className="secondary" onClick={saveCustomWbPreset}><Plus size={13} />存预设</button>
+      </div>
+    </div>
+  );
 
   return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="workbench-dialog" role="dialog" aria-modal="true" {...uia(UIA_IDS.workbench.root, '工作台')}>
@@ -195,7 +323,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
             onChange={(v) => setTargetKind(v as TargetKind)}
             ariaLabel="工作台改造对象"
             options={[
-              ...(cardId ? [{ value: 'card', label: '角色卡' }] : []),
+              { value: 'card', label: '角色卡' },
               { value: 'preset', label: '预设' },
               { value: 'worldbook', label: '世界书' },
             ]}
@@ -232,6 +360,14 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
           {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>上一步执行失败，已降级保留旧值</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
           {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，已保留旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
           <aside className="workbench-rail">
+            {cards.length > 0 && (
+              <Select
+                value={activeCardId}
+                onChange={setActiveCardId}
+                ariaLabel="选择角色卡"
+                options={cards.map((c) => ({ value: c.id, label: c.name }))}
+              />
+            )}
             {inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
             <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
               const status = statuses[item.id];
@@ -240,7 +376,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
                 <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
               </button>;
             })}</div>
-            <label className="workbench-request"><span>全局改写要求</span><textarea {...uia(UIA_IDS.workbench.request, '全局改写要求')} rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保持原作冷硬文风；不要替玩家做决定。" /></label>
+            {sharedExtraControls}
           </aside>
           <main className="workbench-main">
             {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
@@ -277,7 +413,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
                 <small>{presetState.oldTags.length ? `旧标签：${presetState.oldTags.join(' / ')}` : '无旧核心标签残留'}</small>
               </article>
             )}
-            <label className="workbench-request"><span>改造要求</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：保留文风与破限，统一标签为 <contents>/<thinkings>。" /></label>
+            {sharedExtraControls}
           </aside>
           <main className="workbench-main">
             {!presetState ? <div className="empty-state"><h3>暂无预设</h3></div> : (
@@ -345,7 +481,7 @@ export function Workbench({ open, cardId, profiles, onClose, notify, onSaved }: 
                 <small>{bookState.oldTags.length ? `旧标签：${bookState.oldTags.join(' / ')}` : '无旧核心标签残留'}</small>
               </article>
             )}
-            <label className="workbench-request"><span>改造要求</span><textarea rows={4} value={request} onChange={(event) => setRequest(event.target.value)} placeholder="例如：清理旧格式标签，保留所有世界观设定。" /></label>
+            {sharedExtraControls}
           </aside>
           <main className="workbench-main">
             {!bookState ? <div className="empty-state"><h3>暂无独立世界书</h3></div> : (

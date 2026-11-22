@@ -327,22 +327,19 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     const switches = container.querySelectorAll('[role="switch"]');
     expect(switches.map((el: any) => el.getAttribute('aria-label'))).toEqual([
-      '启用', '常驻', '需要次关键词', '忽略预算',
+      '启用', '需要次关键词',
     ]);
 
     act(() => { switches[0].click(); });
     expect(onPatch).toHaveBeenCalledWith({ enabled: false });
 
-    act(() => { switches[1].click(); });
+    const lightBtn = container.querySelector('.light-toggle');
+    expect(lightBtn).toBeTruthy();
+    act(() => { (lightBtn as HTMLElement).click(); });
     expect(onPatch).toHaveBeenCalledWith({ constant: true });
 
-    act(() => { switches[2].click(); });
+    act(() => { switches[1].click(); });
     expect(onPatch).toHaveBeenCalledWith({ selective: true });
-
-    act(() => { switches[3].click(); });
-    expect(onPatch).toHaveBeenCalledWith({
-      raw: { extensions: { depth: 4, role: 0, ignore_budget: true } },
-    });
 
     act(() => { root.unmount(); });
   });

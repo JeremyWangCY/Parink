@@ -964,15 +964,20 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
         <span>
           <strong>{info.label} · {slot.model || info.defaultModel}</strong>
         </span>
-        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />生图服务 →</button>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理服务 →</button>
       </div>
-      {services.length > 0
-        ? <label>生图服务<Select value={activeServiceId} ariaLabel="生图服务" onChange={(id) => void selectService(id)} options={services.map((service) => {
-          const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
-          const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
-          return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
-        })} /></label>
-        : <p className="muted">未配置生图服务</p>}
+      <label>生图模型<Select
+        value={services.length > 0 ? activeServiceId : ''}
+        ariaLabel="生图模型"
+        onChange={(id) => { if (id) void selectService(id); }}
+        options={services.length > 0
+          ? services.map((service) => {
+            const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
+            const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
+            return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
+          })
+          : [{ value: '', label: '未配置，点右上角「管理服务 →」添加' }]}
+      /></label>
       <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
         ...sizeOptions.map((item) => ({ value: item, label: item })),
@@ -984,15 +989,20 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
         <label>CFG<Chips value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
         <label>采样器<Chips value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
       </div>}
+      <div className="form-grid three">
+        <label>请求间隔<Stepper value={Number(settings.illustration_queue_delay ?? 2)} min={0} max={30} step={1} unit="秒" ariaLabel="请求间隔" onChange={(v) => void saveSetting('illustration_queue_delay', String(v))} /></label>
+        <label>超时等待<Stepper value={Number(settings.illustration_timeout ?? 90)} min={15} max={300} step={15} unit="秒" ariaLabel="超时等待" onChange={(v) => void saveSetting('illustration_timeout', String(v))} /></label>
+        <label>失败重试<Stepper value={Number(settings.illustration_retry ?? 1)} min={0} max={5} step={1} unit="次" ariaLabel="失败重试" onChange={(v) => void saveSetting('illustration_retry', String(v))} /></label>
+      </div>
       <label className="switch-row"><strong>启用插图</strong><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
       <div className="form-grid two">
-        <label>正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
-        <label>反面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
+        <label>前置正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '加在画面描述之前：画风、镜头与整体氛围' : 'masterpiece, best quality, illustration'} /></label>
+        <label>后置正面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
       </div>
       <label>负面提示词<textarea rows={2} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
     </div>
     <div className="settings-form">
-      <h3>风格预设</h3>
+      <h3>预设</h3>
       <input
         ref={importInputRef}
         type="file"
@@ -1004,9 +1014,9 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
           if (file) void importPresetsFromFile(file);
         }}
       />
-      <label>选择风格预设<Select
+      <label>选择预设<Select
         value={activePreset ?? ''}
-        ariaLabel="风格预设"
+        ariaLabel="预设"
         onChange={(value) => {
           if (!value) {
             setActivePreset(null);

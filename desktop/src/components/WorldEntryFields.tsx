@@ -1,6 +1,7 @@
 import type { WorldEntry } from '../types';
 import { splitKeys } from '../lib/worldbook';
 import { Segmented } from './Segmented';
+import { StatusLight } from './StatusLight';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 
@@ -52,9 +53,13 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
     </div>
     <div className="entry-switch-row">
       <label className="switch-inline"><Switch label="启用" checked={entry.enabled} onChange={(checked) => onPatch({ enabled: checked })} /><span>启用</span></label>
-      <label className="switch-inline"><Switch label="常驻" checked={entry.constant} onChange={(checked) => onPatch({ constant: checked })} /><span>常驻</span></label>
+      <StatusLight
+        light={entry.constant ? 'blue' : 'green'}
+        label={entry.constant ? '蓝灯 · 常驻' : '绿灯 · 关键词'}
+        onClick={() => onPatch({ constant: !entry.constant })}
+        title={entry.constant ? '点击切换为绿灯·关键词触发' : '点击切换为蓝灯·常驻'}
+      />
       <label className="switch-inline"><Switch label="需要次关键词" checked={entry.selective} onChange={(checked) => onPatch({ selective: checked })} /><span>需要次关键词</span></label>
-      <label className="switch-inline"><Switch label="忽略预算" checked={Boolean((entry.raw?.extensions as Record<string, unknown> | undefined)?.ignore_budget)} onChange={(checked) => patchExtension('ignore_budget', checked)} /><span>忽略预算</span></label>
     </div>
     <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => onPatch({ content: event.target.value })} /></label>
   </>;

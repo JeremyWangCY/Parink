@@ -48,14 +48,17 @@ export function MobileLibrary(props: Props) {
       ? '工作台'
       : homeTab === 'books'
         ? '世界书'
-        : 'GoRP';
+        : '角色卡';
+  const countBadge = homeTab === 'chats'
+    ? (props.recentChats.length ? `${props.recentChats.length}` : '')
+    : (props.cards.length ? `${props.cards.length}` : '');
 
   return (
     <div className="mobile-library">
       <header className="mobile-appbar">
         <span className="mobile-brand">
-          <span className="brand-mark">G</span>
-          <strong>{title}</strong>
+          <strong style={{ fontSize: 19, letterSpacing: '-0.01em' }}>{title}</strong>
+          {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{countBadge}</small>}
         </span>
         <div className="mobile-appbar-actions">
           <button type="button" className="icon-button" aria-label="导入角色卡" onClick={props.onImport}>

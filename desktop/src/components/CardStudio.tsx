@@ -6,6 +6,7 @@ import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
 import { Chips } from './Chips';
 import { Segmented } from './Segmented';
+import { StatusLight } from './StatusLight';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
@@ -720,7 +721,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 { value: 'disabled', label: '已禁用' },
               ]} />
             </div>
-            <div className="world-list">{filteredEntries.map(({ entry: item, index }) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
+            <div className="world-list">{filteredEntries.map(({ entry: item, index }) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} style={item.enabled ? undefined : { opacity: 0.55 }} onClick={() => setSelected(index)}><StatusLight compact light={!item.enabled ? 'off' : item.constant ? 'blue' : 'green'} /><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{!item.enabled ? '已禁用' : item.constant ? '蓝灯 · 常驻' : `绿灯 · ${item.keys.join(', ') || '无关键词'}`}</small></button>)}</div>
             <div className="world-binding">
               <div className="panel-heading"><span>世界书绑定</span><span>{bookBinding.additional.length} 本附加</span></div>
               <p className="muted small">主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）</p>
