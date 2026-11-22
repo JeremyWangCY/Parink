@@ -1,7 +1,6 @@
 import type { WorldEntry } from '../types';
 import { splitKeys } from '../lib/worldbook';
 import { Segmented } from './Segmented';
-import { StatusLight } from './StatusLight';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 
@@ -35,9 +34,26 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
   };
 
   return <>
+    <div className="entry-enable-bar">
+      <label className="switch-inline"><Switch label="启用" checked={entry.enabled} onChange={(checked) => onPatch({ enabled: checked })} /><span>{entry.enabled ? '已启用' : '已禁用'}</span></label>
+    </div>
     <div className="form-grid two"><label>备注名<input value={entry.comment} onChange={(event) => onPatch({ comment: event.target.value })} /></label><label>插入顺序<Stepper value={entry.insertionOrder} step={10} ariaLabel="插入顺序" onChange={(value) => onPatch({ insertionOrder: value })} /></label></div>
+    <label>触发方式
+      <Segmented
+        value={entry.constant ? 'constant' : 'keyword'}
+        onChange={(value) => onPatch({ constant: value === 'constant' })}
+        ariaLabel="触发方式"
+        options={[
+          { value: 'constant', label: <span className="seg-light seg-light-blue"><span className="light-dot" aria-hidden="true" />蓝灯 · 常驻</span> },
+          { value: 'keyword', label: <span className="seg-light seg-light-green"><span className="light-dot" aria-hidden="true" />绿灯 · 关键词</span> },
+        ]}
+      />
+    </label>
     <label>主关键词（逗号分隔）<input value={entry.keys.join(', ')} onChange={(event) => onPatch({ keys: splitKeys(event.target.value) })} /></label>
     <label>次关键词（逗号分隔）<input value={entry.secondaryKeys.join(', ')} onChange={(event) => onPatch({ secondaryKeys: splitKeys(event.target.value) })} /></label>
+    <div className="entry-switch-row">
+      <label className="switch-inline"><Switch label="需要次关键词" checked={entry.selective} onChange={(checked) => onPatch({ selective: checked })} /><span>需要次关键词</span></label>
+    </div>
     <div className="form-grid three">
       <label>位置<Segmented compact value={placement} onChange={patchPlacement} ariaLabel="位置" options={[
         { value: 'before_char', label: '角色前' },
@@ -50,16 +66,6 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
         { value: '1', label: 'user' },
         { value: '2', label: 'assistant' },
       ]} /></label>
-    </div>
-    <div className="entry-switch-row">
-      <label className="switch-inline"><Switch label="启用" checked={entry.enabled} onChange={(checked) => onPatch({ enabled: checked })} /><span>启用</span></label>
-      <StatusLight
-        light={entry.constant ? 'blue' : 'green'}
-        label={entry.constant ? '蓝灯 · 常驻' : '绿灯 · 关键词'}
-        onClick={() => onPatch({ constant: !entry.constant })}
-        title={entry.constant ? '点击切换为绿灯·关键词触发' : '点击切换为蓝灯·常驻'}
-      />
-      <label className="switch-inline"><Switch label="需要次关键词" checked={entry.selective} onChange={(checked) => onPatch({ selective: checked })} /><span>需要次关键词</span></label>
     </div>
     <label>内容（支持 {'{{user}}'}、变量与 @@decorators）<textarea rows={16} value={entry.content} onChange={(event) => onPatch({ content: event.target.value })} /></label>
   </>;

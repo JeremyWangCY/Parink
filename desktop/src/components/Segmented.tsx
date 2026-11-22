@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
+
 export interface SegmentedOption {
   value: string;
-  label: string;
+  label: ReactNode;
 }
 
 interface Props {

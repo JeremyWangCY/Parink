@@ -333,9 +333,11 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
     act(() => { switches[0].click(); });
     expect(onPatch).toHaveBeenCalledWith({ enabled: false });
 
-    const lightBtn = container.querySelector('.light-toggle');
-    expect(lightBtn).toBeTruthy();
-    act(() => { (lightBtn as HTMLElement).click(); });
+    const triggerGroup = container.querySelector('[role="radiogroup"][aria-label="触发方式"]');
+    expect(triggerGroup).toBeTruthy();
+    const constantRadio = triggerGroup?.querySelectorAll('[role="radio"]')[0];
+    expect(constantRadio).toBeTruthy();
+    act(() => { (constantRadio as HTMLElement).click(); });
     expect(onPatch).toHaveBeenCalledWith({ constant: true });
 
     act(() => { switches[1].click(); });
