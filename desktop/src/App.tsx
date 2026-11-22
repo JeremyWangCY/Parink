@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { X } from './components/icons';
+import { ChevronLeft, Settings2, SlidersHorizontal, X } from './components/icons';
 import { TopBar } from './components/TopBar';
 import { WindowGrips } from './components/WindowGrips';
 import { Sidebar } from './components/Sidebar';
+import { MobileLibrary } from './components/MobileLibrary';
 import { ChatView } from './components/ChatView';
 import { Inspector } from './components/Inspector';
+import { useMobile } from './lib/useMobile';
 import { SettingsCenter } from './components/SettingsCenter';
 import { CardStudio } from './components/CardStudio';
 import { WorldbookLibrary } from './components/WorldbookLibrary';
@@ -35,6 +37,9 @@ export default function App() {
 
 function AppContent() {
   const confirm = useConfirm();
+  const isMobile = useMobile();
+  const [mobileRoute, setMobileRoute] = useState<'library' | 'chat'>('library');
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -468,6 +473,109 @@ function AppContent() {
   };
 
   return <>
+    {isMobile ? (
+      <div className="mobile-shell">
+        {mobileRoute === 'library' ? (
+          <MobileLibrary
+            cards={cards}
+            covers={covers}
+            chats={chats}
+            selectedCardId={selectedCard?.id ?? null}
+            onOpenCard={(target) => {
+              void selectCard(target).then(() => setMobileRoute('chat'));
+            }}
+            onSelectChat={(target) => {
+              void openChat(target).then(() => setMobileRoute('chat'));
+            }}
+            onNewChat={(target) => {
+              void selectCard(target).then(() => newChat()).then(() => setMobileRoute('chat'));
+            }}
+            onImport={() => void importCard()}
+            onEditCard={(target) => {
+              setSelectedCard(target);
+              setCardStudioId(target.id);
+              void selectCard(target);
+            }}
+            onDeleteCard={(target) => void deleteCard(target)}
+            onOpenWorldbooks={() => setWorldbookOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        ) : (
+          <div className="mobile-chat-screen">
+            <header className="mobile-appbar">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="返回角色卡库"
+                onClick={() => { setMobileInspectorOpen(false); setMobileRoute('library'); }}
+              >
+                <ChevronLeft size={20} />
+              </button>
+              <span className="mobile-chat-title">{card?.name || selectedCard?.name || '对话'}</span>
+              <div className="mobile-appbar-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="角色与状态"
+                  onClick={() => setMobileInspectorOpen(true)}
+                >
+                  <SlidersHorizontal size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="设置"
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings2 size={18} />
+                </button>
+              </div>
+            </header>
+            <div className="mobile-chat-body">
+              <ChatView chat={chat} card={card} messages={messages} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
+                generation={generation} busy={busy} regeneratingId={regeneratingId} onSend={(text) => runGeneration(text)} onStop={stop}
+                onRegenerate={(id) => runGeneration(undefined, id)} onSwipe={swipe} onLoadOlder={loadOlder} onFork={fork} onExport={exportChat} onExportNovel={exportNovel}
+                onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
+                onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
+                onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
+                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+                galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
+                frameContext={frameContext}
+                scriptOverlayVisible={!settingsOpen && !mobileInspectorOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
+                onFrameSend={(text, trigger) => {
+                  if (trigger) {
+                    if (!busy) void runGeneration(text);
+                  } else {
+                    setPluginDraft({ id: Date.now(), text });
+                  }
+                }}
+                onFrameInput={(text) => setPluginDraft({ id: Date.now(), text })}
+                onFrameTrigger={() => {
+                  const last = [...messages].reverse().find((m) => m.role === 'assistant');
+                  if (!busy && last) void runGeneration(undefined, last.id);
+                }}
+                onFrameSetMessage={(index, textValue, swipeIdx) => {
+                  if (!chat || typeof api.frameSetMessage !== 'function') return;
+                  void api.frameSetMessage(chat.id, index, textValue, swipeIdx)
+                    .then(() => Promise.all([reloadMessages(), refreshFrameContext(chat.id)]))
+                    .catch((reason) => setNotice(String(reason)));
+                }}
+                onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
+                notify={setNotice}
+              />
+            </div>
+            {mobileInspectorOpen && (
+              <div className="mobile-sheet-backdrop" onClick={() => setMobileInspectorOpen(false)}>
+                <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
+                  <div className="mobile-sheet-handle" />
+                  <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setMobileInspectorOpen(false); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setMobileInspectorOpen(false); setWorldbookOpen(true); }} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    ) : (
     <div className={`app-shell ${immersed ? 'immersed' : ''}`}>
       <TopBar chat={chat} card={card} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
         reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
@@ -520,7 +628,8 @@ function AppContent() {
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
       </div>
     </div>
-    <WindowGrips />
+    )}
+    {!isMobile && <WindowGrips />}
     <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); await refreshFrameContext(); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />

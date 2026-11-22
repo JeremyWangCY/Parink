@@ -2,9 +2,10 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
+  ChevronLeft, ChevronRight, Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
   ScrollText, Settings2, Sparkles, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
+import { useMobile } from '../lib/useMobile';
 import { api } from '../lib/api';
 import { formatCostUsd, stageColor, stageLabel as usageStageLabel, summarizeUsage } from '../lib/usage';
 import { APP_VERSION } from '../lib/version';
@@ -125,8 +126,13 @@ function newMedia(kind: 'image' | 'tts'): MediaService {
 
 export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, notify }: Props) {
   const confirm = useConfirm();
+  const isMobile = useMobile();
   const [tab, setTab] = useState<Tab>('models');
+  const [mobilePage, setMobilePage] = useState<Tab | null>(null);
   const [modelsKind, setModelsKind] = useState<'text' | 'image' | 'tts'>('text');
+  useEffect(() => {
+    if (open && isMobile) setMobilePage(null);
+  }, [open, isMobile]);
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [presets, setPresets] = useState<PresetListEntry[]>([]);
@@ -269,17 +275,53 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   };
 
   if (!open) return null;
-  return <div className="settings-center" role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'GoRP 设置中心')}>
-    <aside className="settings-rail">
-      <header><h1>设置中心</h1></header>
-      <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} /><strong>{label}</strong></button>)}</nav>
-      <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
-    </aside>
+  const activeTab: Tab = isMobile ? (mobilePage ?? tab) : tab;
+  const openModelsOn = (kind: 'text' | 'image' | 'tts') => {
+    setModelsKind(kind);
+    setTab('models');
+    if (isMobile) setMobilePage('models');
+  };
+  return <div className={`settings-center${isMobile ? ' mobile-settings' : ''}`} role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'GoRP 设置中心')}>
+    {!isMobile && (
+      <aside className="settings-rail">
+        <header><h1>设置中心</h1></header>
+        <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} /><strong>{label}</strong></button>)}</nav>
+        <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
+      </aside>
+    )}
+    {isMobile && mobilePage === null ? (
+      <main className="settings-main mobile-settings-root" {...uia(UIA_IDS.settings.main, '设置内容区')}>
+        <header className="settings-title mobile-appbar">
+          <button className="icon-button" onClick={onClose} aria-label="返回"><ChevronLeft size={20} /></button>
+          <h2>设置</h2>
+          <span className="mobile-appbar-spacer" />
+        </header>
+        <nav className="mobile-settings-list" role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={false}
+              {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)}
+              className="mobile-settings-row"
+              onClick={() => { setTab(id); setMobilePage(id); }}
+            >
+              <span className="mobile-settings-row-left"><Icon size={18} /><strong>{label}</strong></span>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+        </nav>
+      </main>
+    ) : (
     <main className="settings-main" {...uia(UIA_IDS.settings.main, '设置内容区')}>
-      <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} {...uia(UIA_IDS.settings.close, '关闭设置')}><X size={20} /></button></header>
+      <header className={`settings-title${isMobile ? ' mobile-appbar' : ''}`}>
+        {isMobile && <button className="icon-button" onClick={() => setMobilePage(null)} aria-label="返回设置列表"><ChevronLeft size={20} /></button>}
+        <h2>{tabs.find((item) => item.id === activeTab)?.label}</h2>
+        <button className="icon-button" onClick={onClose} {...uia(UIA_IDS.settings.close, '关闭设置')}><X size={20} /></button>
+      </header>
       {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
-      {tab === 'models' && <ModelsPanel initialKind={modelsKind} profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
-      {tab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
+      {activeTab === 'models' && <ModelsPanel initialKind={modelsKind} profiles={profiles} settings={settings} saveSetting={saveSetting} notify={notify} onProfilesChanged={onProfilesChanged} onSaved={(profile) => { onSavedProfile(profile); notify('模型配置已保存'); }} />}
+      {activeTab === 'presets' && <PresetsPanel presets={presets} preset={preset} presetName={presetName} onImport={importPreset} onChoose={choosePreset} onToggle={togglePrompt} onMove={movePrompt} onSampling={saveSampling} onRaw={async (raw) => { const next = await api.savePresetRaw(presetName, raw); setPreset(next); notify('原始预设 JSON 已保存'); }} onDelete={async (name) => {
         const confirmed = await confirm({
           title: '删除预设',
           message: `删除预设「${name}」？`,
@@ -289,7 +331,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         if (!confirmed) return;
         try { await api.deletePreset(name); await refreshPresets(); notify('预设已删除'); } catch (reason) { setError(String(reason)); }
       }} />}
-      {tab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
+      {activeTab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
         onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onFrequency={saveSheetFrequency} onDelete={async (name) => {
           const confirmed = await confirm({
             title: '删除表格模板',
@@ -300,21 +342,22 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
           if (!confirmed) return;
           try { await api.deleteSheets(name); await refreshSheets(); notify('表格模板已删除'); } catch (reason) { setError(String(reason)); }
         }} onRefreshData={async () => { if (chatId) setTableData(await api.getTableData(chatId)); }} />}
-      {tab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting} notify={notify}
-        onOpenModels={() => { setModelsKind('image'); setTab('models'); }}
+      {activeTab === 'illustration' && <IllustrationPanel settings={settings} styles={styles} stylePresets={stylePresets} saveSetting={saveSetting} notify={notify}
+        onOpenModels={() => openModelsOn('image')}
         onSaveStyle={async (name, data) => { try { await api.saveStyle(name, data); await refreshDocs(); notify('插图风格已保存'); } catch (reason) { setError(String(reason)); } }}
         onDeleteStyle={async (name) => { await api.deleteStyle(name); await refreshDocs(); }} />}
-      {tab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} profileId={profileId} />}
-      {tab === 'plugins' && <PluginsPanel settings={settings} saveSetting={saveSetting} plugins={plugins} profileId={profileId} notify={notify}
+      {activeTab === 'writing' && <WritingPanel settings={settings} saveSetting={saveSetting} profileId={profileId} />}
+      {activeTab === 'plugins' && <PluginsPanel settings={settings} saveSetting={saveSetting} plugins={plugins} profileId={profileId} notify={notify}
         onReload={refreshDocs}
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
-      {tab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
-      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => { setModelsKind('text'); setTab('models'); }} />}
-      {tab === 'usage' && <UsagePanel notify={notify} />}
-      {tab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
-      {tab === 'about' && <AboutPanel notify={notify} />}
+      {activeTab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
+      {activeTab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => openModelsOn('text')} />}
+      {activeTab === 'usage' && <UsagePanel notify={notify} />}
+      {activeTab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
+      {activeTab === 'about' && <AboutPanel notify={notify} />}
     </main>
+    )}
   </div>;
 }
 
