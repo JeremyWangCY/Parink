@@ -43,6 +43,7 @@ function AppContent() {
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [recentChats, setRecentChats] = useState<ChatSummary[]>([]);
   const [selectedCard, setSelectedCard] = useState<CardSummary | null>(null);
   const [card, setCard] = useState<CharacterCard | null>(null);
   const [chat, setChat] = useState<ChatSummary | null>(null);
@@ -104,6 +105,11 @@ function AppContent() {
     try { setUiPlugins(await api.listUiPlugins()); } catch { setUiPlugins([]); }
   }, []);
   useEffect(() => { void refreshUiPlugins(); }, [refreshUiPlugins]);
+
+  useEffect(() => {
+    if (!isMobile || typeof api.recentChats !== 'function') return;
+    void api.recentChats().then(setRecentChats).catch(() => undefined);
+  }, [isMobile, cards.length, chats.length, mobileRoute]);
 
   const refreshChats = useCallback(async (cardId: string) => {
     const next = await api.listChats(cardId);
@@ -487,7 +493,7 @@ function AppContent() {
           <MobileLibrary
             cards={cards}
             covers={covers}
-            chats={chats}
+            recentChats={recentChats}
             selectedCardId={selectedCard?.id ?? null}
             onOpenCard={(target) => {
               void (async () => {
@@ -505,6 +511,10 @@ function AppContent() {
             }}
             onNewChat={(target) => {
               void selectCard(target).then(() => newChat()).then(() => setMobileRoute('chat'));
+            }}
+            onOpenWorkbench={(target) => {
+              setSelectedCard(target);
+              setWorkbenchId(target.id);
             }}
             onImport={() => void importCard()}
             onEditCard={(target) => {

@@ -3343,10 +3343,53 @@ html[data-theme="light"] .var-group-card {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 14px 14px calc(20px + var(--mobile-safe-bottom));
+    padding: 14px 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .mobile-chat-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mobile-bottom-nav {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 6px 8px calc(6px + var(--mobile-safe-bottom));
+    background: var(--panel);
+    border-top: 1px solid var(--soft-line);
+  }
+  .mobile-bottom-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-help);
+  }
+  .mobile-nav-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 28px;
+    border-radius: 999px;
+    transition: background .15s ease, color .15s ease;
+  }
+  .mobile-bottom-nav button.active {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .mobile-bottom-nav button.active .mobile-nav-pill {
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .mobile-search-box {
     display: flex;
