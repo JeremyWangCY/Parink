@@ -531,7 +531,7 @@ pub(crate) async fn plan_turn_inner(
         system.push_str(&skills_note);
     }
     let user = format!(
-        "{}\n\n{}{}\n\n【最近的正文】\n{}\n\n【任务：构思下一段正文】\n玩家本轮输入：\n{}\n\n先从前情、表格和世界书里找出和本轮相关的内容，再规划本轮走向。不写正文。按格式输出：\n<plan>\n相关前情：\n- （人物、地点、物品、伏笔、未完成事件，各一行）\n本轮走向：\n- （3-6 条要点：发生什么、谁有什么反应、在哪里收住）\n注意：\n- （需要避免的重复、矛盾或越权）\n</plan>",
+        "{}\n\n{}{}\n\n【最近的正文】\n{}\n\n【任务：构思下一段正文】\n玩家本轮输入：\n{}\n\n先从前情、表格和世界书里找出和本轮相关的内容，再规划本轮走向。不写正文。按格式输出：\n<plans>\n相关前情：\n- （人物、地点、物品、伏笔、未完成事件，各一行）\n本轮走向：\n- （3-6 条要点：发生什么、谁有什么反应、在哪里收住）\n注意：\n- （需要避免的重复、矛盾或越权）\n</plans>",
         card_context(&card),
         story_prompt,
         if story_prompt.is_empty() { "" } else { "\n" },
@@ -585,12 +585,14 @@ pub(crate) async fn plan_turn_inner(
 }
 
 fn plan_text(reply: &str) -> Option<String> {
-    if let Some(start) = reply.find("<plan>") {
-        let body = &reply[start + 6..];
-        let end = body.find("</plan>").unwrap_or(body.len());
-        let text = body[..end].trim();
-        if !text.is_empty() {
-            return Some(text.to_owned());
+    for (open, close) in [("<plans>", "</plans>"), ("<plan>", "</plan>")] {
+        if let Some(start) = reply.find(open) {
+            let body = &reply[start + open.len()..];
+            let end = body.find(close).unwrap_or(body.len());
+            let text = body[..end].trim();
+            if !text.is_empty() {
+                return Some(text.to_owned());
+            }
         }
     }
     let text = reply.trim();

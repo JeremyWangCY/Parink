@@ -1,29 +1,30 @@
 /**
  * 回复标签语义解析（对齐契约第 6 节与 Kotlin `chat/Tags.kt`）。
  *
- * 统一标签：`<content>` 正文、`<options>` 行动选项、`<status>` 状态栏、
- * `<recap>` 前情提要、`<think>` 思考、`<plan>` 构思。旧写法别名按 Kotlin 基线一并识别。
- * 规则：各结构块取首个闭合块；未闭合标签按纯文本留在正文；`<content>` 存在时正文只取块内，
+ * GoRP 统一标签：`<contents>` 正文、`<thinkings>` 思考、`<plans>` 构思、
+ * `<summarys>` 总结/前情提要、`<status>` 状态栏、`<options>` 行动选项；
+ * 同时向下兼容 `<content>`/`<think>`/`<plan>`/`<recap>` 及常见旧写法别名。
+ * 规则：各结构块取首个闭合块；未闭合标签按纯文本留在正文；`<contents>`/`<content>` 存在时正文只取块内，
  * 块外散字并回正文末尾；选项行支持 `1.` `-` `*` 等前缀与 `<option>` 子标签。
  */
 
 export type ReplyTags = {
-  content: string;            // <content> 正文（缺标签则整段）
+  content: string;            // <contents> 正文（缺标签则整段）
   options: string[];          // <options> 内每行/每个 <option>
   status: string | null;      // <status>
-  recap: string | null;       // <recap>
-  think: string | null;       // <think>
-  plan: string | null;        // <plan>（构思）
+  recap: string | null;       // <summarys> / <recap>
+  think: string | null;       // <thinkings> / <think>
+  plan: string | null;        // <plans> / <plan>（构思）
 };
 
-/** 统一标签名 → 常见旧写法别名（Kotlin Tags.kt ALL 表，长名在前避免前缀误吃）。 */
+/** 统一标签名 → 兼容旧写法别名（长名在前避免前缀误吃）。 */
 const ALIASES: Record<string, string[]> = {
-  content: ['content', 'game', 'story', 'main_text', 'maintext', '正文'],
+  content: ['contents', 'game_content', 'content', 'game', 'story', 'main_text', 'maintext', '正文'],
   options: ['options', 'choice', 'choices', 'act_options', 'actions'],
   status: ['status', 'statuses', 'statusbar', 'status_bar', '状态栏'],
-  recap: ['recap', 'summarization', 'current_event', '小总结'],
-  think: ['think_nya~', 'konatan_planning~', 'Chain_of_Thought', 'thinking', 'reasoning', 'cot', 'think'],
-  plan: ['plan', 'plot', 'background', 'advice'],
+  recap: ['summarys', 'summaries', 'summary', 'recap', 'summarization', 'current_event', '小总结'],
+  think: ['thinkings', 'think_nya~', 'konatan_planning~', 'Chain_of_Thought', 'thinking', 'reasoning', 'cot', 'think'],
+  plan: ['plans', 'plan', 'plot', 'background', 'advice'],
   // 协议外的元信息块：不暴露字段，解析后从正文剔除（对齐 Kotlin HIDE 语义）。
   disclaimer: ['disclaimer', 'safety_check', 'guifan'],
 };

@@ -72,4 +72,20 @@ describe('parseReplyTags', () => {
     expect(tags.content).toBe('正文用旧标签包裹。');
     expect(tags.options).toEqual(['旧写法选项一']);
   });
+
+  it('recognizes GoRP plural canonical tags <contents>/<thinkings>/<plans>/<summarys> and <game_content>', () => {
+    const tags = parseReplyTags([
+      '<thinkings>先理清角色动机。</thinkings>',
+      '<plans>第一幕先冲突再停顿。</plans>',
+      '<contents>雨声敲打着旧校舍的玻璃。</contents>',
+      '<summarys>主角在三楼见到了社长。</summarys>',
+    ].join('\n'));
+    expect(tags.think).toBe('先理清角色动机。');
+    expect(tags.plan).toBe('第一幕先冲突再停顿。');
+    expect(tags.content).toBe('雨声敲打着旧校舍的玻璃。');
+    expect(tags.recap).toBe('主角在三楼见到了社长。');
+
+    const gc = parseReplyTags('<game_content>预设正文。</game_content>');
+    expect(gc.content).toBe('预设正文。');
+  });
 });

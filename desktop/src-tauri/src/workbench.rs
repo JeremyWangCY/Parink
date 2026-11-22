@@ -1736,12 +1736,13 @@ fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidance {
     }
 }
 
-const BENCH: &str = "你是 GoRP 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。";
+const BENCH: &str = "你是 GoRP 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。GoRP 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
 
 // ---- 固定验收清单（程序内置，模型不可增删）----
 
-/// 统一标签之外的旧写法别名（对齐 Kotlin Tags.kt 别名表，长名在前）。
-const OLD_TAG_NAMES: [&str; 12] = [
+/// 统一标签之外的旧写法别名（长名在前）。
+const OLD_TAG_NAMES: [&str; 13] = [
+    "game_content",
     "main_text",
     "maintext",
     "choices",
@@ -1804,8 +1805,8 @@ pub fn fixed_accept_items() -> Vec<AcceptItem> {
         },
         AcceptItem {
             id: "f_content_tag".into(),
-            title: "正文要求写明 <content>".into(),
-            check: "正文阶段要求里写明正文包在 <content>…</content> 里".into(),
+            title: "正文要求写明 <contents>".into(),
+            check: "正文阶段要求里写明正文包在 <contents>…</contents> 里".into(),
             required: true,
         },
         AcceptItem {
@@ -1900,14 +1901,15 @@ pub fn evaluate_fixed(profile: &CardProfile) -> Vec<ReviewItem> {
         }),
     }
 
+    let has_content_tag = g.write.contains("<contents>") || g.write.contains("<content>");
     out.push(ReviewItem {
         id: "f_content_tag".into(),
-        item: "正文要求写明 <content>".into(),
-        pass: g.write.contains("<content>"),
-        note: if g.write.contains("<content>") {
+        item: "正文要求写明 <contents>".into(),
+        pass: has_content_tag,
+        note: if has_content_tag {
             String::new()
         } else {
-            "缺：<content>".into()
+            "缺：<contents>".into()
         },
         source: "fixed".into(),
     });
@@ -2275,7 +2277,7 @@ async fn step_sheets_guide(
     profile: &mut CardProfile,
 ) -> Result<String, String> {
     let prompt = format!(
-        "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么；write 正文要求（必须写明正文包在 <content>…</content> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
+        "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
         profile.analysis
     );
     let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
@@ -2405,7 +2407,8 @@ async fn step_regex_opening(
     let mut need_llm: Vec<(String, String)> = Vec::new();
     for (key, text) in all_openings {
         if !opening_needs_content_tag(&text)
-            || (text.contains("<content>") && leftover_old_tags(&text).is_empty())
+            || ((text.contains("<contents>") || text.contains("<content>"))
+                && leftover_old_tags(&text).is_empty())
         {
             draft.openings.insert(key, text);
         } else {
@@ -2441,7 +2444,7 @@ async fn step_regex_opening(
             .collect::<Vec<_>>()
             .join(",");
         let open_prompt = format!(
-            "请为以下开场白加统一标签：剧情事实一字不改、不增删、不换顺序，只把正文包进 <content>…</content>，选项包进 <options>…</options>；变量块、状态栏、BGM、HTML 和出图块放在 <content> 外面原样保留。{extra}\n只输出 JSON：{{\"openings\":{{{keys_example}}}}}\n{hint}"
+            "请为以下开场白加统一标签：剧情事实一字不改、不增删、不换顺序，只把正文包进 <contents>…</contents>，选项包进 <options>…</options>；变量块、状态栏、BGM、HTML 和出图块放在 <contents> 外面原样保留。{extra}\n只输出 JSON：{{\"openings\":{{{keys_example}}}}}\n{hint}"
         );
         match call_model(store, profile_id, BENCH, &open_prompt, 4096).await {
             Ok(reply) => {
@@ -2946,8 +2949,10 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
             if !blank.is_empty() {
                 return Err(format!("阶段要求缺：{}", blank.join("、")));
             }
-            if !profile.guidance.write.contains("<content>") {
-                return Err("正文要求没写明 <content> 标签".into());
+            if !profile.guidance.write.contains("<contents>")
+                && !profile.guidance.write.contains("<content>")
+            {
+                return Err("正文要求没写明 <contents> 标签".into());
             }
             for sheet in profile.sheets.as_deref().unwrap_or_default() {
                 if sheet.name.trim().is_empty() {
@@ -2997,8 +3002,11 @@ fn validate_step(step: &str, profile: &CardProfile) -> Result<(), String> {
                 return Err("开场白没有产出".into());
             }
             for (key, text) in &profile.openings {
-                if opening_needs_content_tag(text) && !text.contains("<content>") {
-                    return Err(format!("开场白 {key} 没把正文包进 <content>"));
+                if opening_needs_content_tag(text)
+                    && !text.contains("<contents>")
+                    && !text.contains("<content>")
+                {
+                    return Err(format!("开场白 {key} 没把正文包进 <contents>"));
                 }
             }
             Ok(())

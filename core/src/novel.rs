@@ -34,8 +34,14 @@ pub fn story_text(raw: &str) -> String {
         "initvar",
         "status",
         "options",
+        "thinkings",
+        "thinking",
         "think",
+        "plans",
         "plan",
+        "summarys",
+        "summaries",
+        "summary",
         "recap",
         "imgthink",
         "disclaimer",
@@ -49,7 +55,7 @@ pub fn story_text(raw: &str) -> String {
             out = pattern.replace_all(&out, "").into_owned();
         }
     }
-    let content = Regex::new(r"(?is)</?content(?:\s[^<>]*)?>").unwrap();
+    let content = Regex::new(r"(?is)</?(?:contents|content)(?:\s[^<>]*)?>").unwrap();
     out = content.replace_all(&out, "").into_owned();
     let image = Regex::new(r"(?is)image###[\s\S]*?###").unwrap();
     out = image.replace_all(&out, "").into_owned();
