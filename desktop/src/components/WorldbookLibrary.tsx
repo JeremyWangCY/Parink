@@ -228,9 +228,12 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
       <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={(e) => void importJsonFile(e)} />
       {showRail && (
         <aside className="card-studio-rail">
-          <header>
-            <h1>世界书库</h1>
-            <p>{books.length} 本</p>
+          <header className="worldbook-rail-head">
+            <div>
+              <h1>世界书库</h1>
+              <p>{books.length} 本</p>
+            </div>
+            {isMobile && <button className="icon-button" aria-label="关闭" onClick={onClose}><X size={19} /></button>}
           </header>
           <div className="worldbook-create">
             <input value={newName} onChange={(event) => setNewName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }} placeholder="新世界书名字" />
@@ -253,24 +256,42 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
       )}
       {showMain && (
         <main className="card-studio-main">
-          <header className="settings-title">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <header className="settings-title worldbook-appbar">
+            <div className="worldbook-appbar-left">
               {isMobile && (
                 <button className="icon-button" aria-label="返回" onClick={() => setMobileStep(mobileStep === 'detail' ? 'entries' : 'books')}>
                   <ChevronLeft size={18} />
                 </button>
               )}
-              <h2>{detail?.name || '选择世界书'}{dirty ? ' · 未保存' : ''}</h2>
+              <h2>
+                {isMobile && mobileStep === 'detail'
+                  ? (entry?.comment || `条目 ${selectedEntry + 1}`)
+                  : (detail?.name || '选择世界书')}
+                {dirty ? ' · 未保存' : ''}
+              </h2>
             </div>
-            <div className="worldbook-title-actions">
-              {detail && <>
-                <button className={tab === 'entries' ? 'active' : ''} onClick={() => setTab('entries')}><BookOpen size={14} />条目</button>
-                <button className={tab === 'bindings' ? 'active' : ''} onClick={() => setTab('bindings')}><BookOpen size={14} />绑定关系</button>
-                <button title="导出 JSON" onClick={exportJsonFile}><Download size={14} />导出</button>
-              </>}
-              <button className="icon-button" onClick={onClose}><X size={19} /></button>
+            <div className="worldbook-appbar-actions">
+              {detail && !(isMobile && mobileStep === 'detail') && (
+                <button className="icon-button" title="导出 JSON" aria-label="导出 JSON" onClick={exportJsonFile}>
+                  <Download size={17} />
+                </button>
+              )}
+              <button className="icon-button" aria-label="关闭" onClick={onClose}><X size={19} /></button>
             </div>
           </header>
+          {detail && !(isMobile && mobileStep === 'detail') && (
+            <div className="worldbook-subbar">
+              <Segmented
+                value={tab}
+                onChange={(v) => setTab(v as 'entries' | 'bindings')}
+                ariaLabel="世界书视图"
+                options={[
+                  { value: 'entries', label: `条目（${entries.length}）` },
+                  { value: 'bindings', label: '绑定关系' },
+                ]}
+              />
+            </div>
+          )}
           {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
           {!detail && <div className="card-studio-scroll"><div className="empty-state"><BookOpen size={34} /><h3>世界书库</h3><p>新建、导入或选择世界书</p></div></div>}
           {detail && tab === 'entries' && <div className="world-editor" style={isMobile ? { gridTemplateColumns: '1fr' } : undefined}>

@@ -315,8 +315,8 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
 
   return <div className="workbench-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="workbench-dialog" role="dialog" aria-modal="true" {...uia(UIA_IDS.workbench.root, '工作台')}>
-      <header>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <header className="workbench-header">
+        <div className="workbench-header-top">
           <h2>工作台</h2>
           <Segmented
             value={targetKind}
@@ -328,6 +328,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
               { value: 'worldbook', label: '世界书' },
             ]}
           />
+          <button className="icon-button workbench-close-btn" {...uia(UIA_IDS.workbench.close, '关闭工作台')} onClick={onClose}><X size={18} /></button>
         </div>
         <div className="workbench-head-actions">
           <Select
@@ -352,7 +353,6 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           {targetKind === 'worldbook' && (
             <button className="workbench-init" disabled={Boolean(busy) || !profileId || !bookName} onClick={() => void runBook()}>{busy === 'book_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造世界书</button>
           )}
-          <button className="icon-button" {...uia(UIA_IDS.workbench.close, '关闭工作台')} onClick={onClose}><X size={18} /></button>
         </div>
       </header>
       {targetKind === 'card' && (

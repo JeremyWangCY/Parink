@@ -2956,13 +2956,80 @@ button.tiny.danger:hover {
   padding: 5px 8px;
   font-size: 12px;
 }
+.worldbook-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.worldbook-appbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.worldbook-appbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.worldbook-appbar-left h2 {
+  margin: 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.worldbook-appbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.worldbook-subbar {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--soft-line);
+  background: var(--bg);
+}
+.worldbook-subbar .segmented-control {
+  width: 100%;
+}
+.workbench-header-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.workbench-close-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.worldbook-library.mobile .worldbook-subbar {
+  padding: 8px 12px;
+}
+.worldbook-library.mobile .world-settings {
+  background: transparent;
+  border: 0;
+  padding: 2px 0 8px;
+  margin-bottom: 4px;
+}
 .worldbook-library.mobile .settings-title h2 {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: 16px;
 }
 @media (max-width: 760px) {
+  .workbench-header-top {
+    width: 100%;
+  }
+  .workbench-header-top .segmented-control {
+    flex: 1;
+    min-width: 0;
+  }
   .workbench-backdrop {
     padding: 0;
   }

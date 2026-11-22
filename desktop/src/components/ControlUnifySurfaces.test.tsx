@@ -544,7 +544,7 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
     act(() => { bookBtn.click(); });
     await flush();
 
-    const bindingsTab = container.querySelectorAll('.worldbook-title-actions button').find((b: any) => b.textContent.includes('绑定关系'));
+    const bindingsTab = container.querySelectorAll('.worldbook-subbar [role="radio"]').find((b: any) => b.textContent.includes('绑定关系'));
     act(() => { bindingsTab.click(); });
     await flush();
 
