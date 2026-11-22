@@ -244,9 +244,17 @@ pub async fn workbench_preset_run(
     request: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PresetWorkbenchState, String> {
-    let text = state
-        .store
-        .doc_get(PRESET_KIND, &name)
+    run_preset_workbench_inner(&state.store, &name, &profile_id, request.as_deref()).await
+}
+
+pub async fn run_preset_workbench_inner(
+    store: &Store,
+    name: &str,
+    profile_id: &str,
+    request: Option<&str>,
+) -> Result<PresetWorkbenchState, String> {
+    let text = store
+        .doc_get(PRESET_KIND, name)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "预设不存在".to_owned())?;
     let raw: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -312,7 +320,6 @@ pub async fn workbench_preset_run(
     }
 
     let extra = request
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("\n\n【用户补充要求】\n{s}"))
@@ -328,11 +335,26 @@ pub async fn workbench_preset_run(
         只输出 JSON：{{\"analysis\":\"200-500字结构与冲突分析\",\"promptEdits\":[{{\"identifier\":\"id\",\"action\":\"edit\",\"content\":\"改写后完整内容\",\"reason\":\"原因\"}},{{\"identifier\":\"id\",\"action\":\"disable\",\"reason\":\"原因\"}}],\"regexEdits\":[{{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/.../g\",\"reason\":\"原因\"}}]}}"
     );
 
-    let reply = call_model(&state.store, &profile_id, BENCH, &prompt, 3200).await?;
-    let val = parse_json_reply(&reply);
-    let mut profile = load_preset_profile(&state.store, &name)?;
+    let mut val = Value::Null;
+    for attempt in 0..2 {
+        let req_prompt = if attempt == 0 {
+            prompt.clone()
+        } else {
+            format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
+        };
+        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
+        let parsed = parse_json_reply(&reply);
+        if parsed.get("text").is_none() && parsed.is_object() {
+            val = parsed;
+            break;
+        }
+    }
+    if !val.is_object() {
+        return Err("预设工作台返回 JSON 无法解析，已保留旧方案".into());
+    }
+    let mut profile = load_preset_profile(store, name)?;
     profile.enabled = true;
-    profile.model = profile_id;
+    profile.model = profile_id.to_owned();
     if let Some(a) = val.get("analysis").and_then(Value::as_str) {
         if !a.trim().is_empty() {
             profile.analysis = a.trim().to_owned();
@@ -344,11 +366,11 @@ pub async fn workbench_preset_run(
     if let Some(re) = val.get("regexEdits").filter(|v| v.is_array()) {
         profile.regex_edits = re.clone();
     }
-    let saved = save_preset_profile(&state.store, profile)?;
-    let effective = apply_preset_profile(&state.store, &name, raw);
+    let saved = save_preset_profile(store, profile)?;
+    let effective = apply_preset_profile(store, name, raw);
     let mut verified = saved;
     verified.review = evaluate_preset_profile(&effective, &verified);
-    let final_saved = save_preset_profile(&state.store, verified)?;
+    let final_saved = save_preset_profile(store, verified)?;
     let (prompts_count, regex_count, old_tags) = inspect_preset_raw(&effective);
     Ok(PresetWorkbenchState {
         profile: final_saved,
@@ -548,9 +570,17 @@ pub async fn workbench_book_run(
     request: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<WorldbookWorkbenchState, String> {
-    let raw = state
-        .store
-        .worldbook_read(&name)
+    run_book_workbench_inner(&state.store, &name, &profile_id, request.as_deref()).await
+}
+
+pub async fn run_book_workbench_inner(
+    store: &Store,
+    name: &str,
+    profile_id: &str,
+    request: Option<&str>,
+) -> Result<WorldbookWorkbenchState, String> {
+    let raw = store
+        .worldbook_read(name)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "世界书不存在".to_owned())?;
     let entries = parse_world_entries(&raw);
@@ -572,7 +602,6 @@ pub async fn workbench_book_run(
     }
 
     let extra = request
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("\n\n【用户补充要求】\n{s}"))
@@ -586,11 +615,26 @@ pub async fn workbench_book_run(
         只输出 JSON：{{\"analysis\":\"150-400字结构分析\",\"bookEdits\":[{{\"index\":0,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"完整改写内容\",\"reason\":\"原因\"}}]}}"
     );
 
-    let reply = call_model(&state.store, &profile_id, BENCH, &prompt, 3200).await?;
-    let val = parse_json_reply(&reply);
-    let mut profile = load_worldbook_profile(&state.store, &name)?;
+    let mut val = Value::Null;
+    for attempt in 0..2 {
+        let req_prompt = if attempt == 0 {
+            prompt.clone()
+        } else {
+            format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
+        };
+        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
+        let parsed = parse_json_reply(&reply);
+        if parsed.get("text").is_none() && parsed.is_object() {
+            val = parsed;
+            break;
+        }
+    }
+    if !val.is_object() {
+        return Err("预设工作台返回 JSON 无法解析，已保留旧方案".into());
+    }
+    let mut profile = load_worldbook_profile(store, name)?;
     profile.enabled = true;
-    profile.model = profile_id;
+    profile.model = profile_id.to_owned();
     if let Some(a) = val.get("analysis").and_then(Value::as_str) {
         if !a.trim().is_empty() {
             profile.analysis = a.trim().to_owned();
@@ -599,8 +643,8 @@ pub async fn workbench_book_run(
     if let Some(be) = val.get("bookEdits").filter(|v| v.is_array()) {
         profile.book_edits = be.clone();
     }
-    let saved = save_worldbook_profile(&state.store, profile)?;
-    let effective = apply_worldbook_profile(&state.store, &name, entries);
+    let saved = save_worldbook_profile(store, profile)?;
+    let effective = apply_worldbook_profile(store, name, entries);
     let (entries_count, constant_count, old_tags) = inspect_worldbook_entries(&effective);
     let mut verified = saved;
     verified.review = vec![
@@ -623,7 +667,7 @@ pub async fn workbench_book_run(
             source: "fixed".into(),
         },
     ];
-    let final_saved = save_worldbook_profile(&state.store, verified)?;
+    let final_saved = save_worldbook_profile(store, verified)?;
     Ok(WorldbookWorkbenchState {
         profile: final_saved,
         entries_count,
@@ -730,5 +774,263 @@ mod tests {
         save_worldbook_profile(&store, prof).unwrap();
         let disabled = apply_worldbook_profile(&store, "通用规则书", entries);
         assert_eq!(disabled[0].content, "输出使用 <game> 包裹正文");
+    }
+
+    #[tokio::test]
+    #[ignore = "live DeepSeek end-to-end 3-way workbench (Preset + Worldbook + Card) assembly test"]
+    async fn live_three_way_workbench_assembly_with_deepseek() {
+        use std::collections::HashMap;
+        use std::time::Instant;
+
+        let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
+            println!("SKIP: GORP_LIVE_TEST_URL not set");
+            return;
+        };
+        let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
+            println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+            return;
+        };
+        let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+        if api_key.trim().is_empty() {
+            println!("SKIP: GORP_LIVE_TEST_KEY not set");
+            return;
+        }
+
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-3way-wb-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(temp_root.clone()).expect("open temp store");
+
+        let model_profile = gorp_core::ModelProfile {
+            id: "live-ds".into(),
+            name: "DeepSeek".into(),
+            kind: "openai".into(),
+            endpoint: url.clone(),
+            model: model.clone(),
+            temperature: 0.7,
+            max_tokens: 8192,
+            updated_at: now(),
+            service_id: "live-svc".into(),
+            service_name: "DeepSeek".into(),
+            size: String::new(),
+            style: String::new(),
+            voice: String::new(),
+            reasoning: None,
+            context_size: 131072,
+        };
+        store.save_profile(&model_profile).expect("save profile");
+
+        // 1) 导入真实预设 Reborn2.3.json 并单独过【预设工作台】
+        let preset_name = "Reborn2.3.json";
+        let preset_raw_text =
+            std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
+        let preset_raw_val: Value =
+            serde_json::from_str(&preset_raw_text).expect("parse preset json");
+        let (_, _, old_preset_tags) = inspect_preset_raw(&preset_raw_val);
+        store
+            .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
+            .expect("store preset");
+        store
+            .set_setting("active_preset", Some(preset_name))
+            .expect("set active_preset");
+
+        let t0 = Instant::now();
+        let preset_wb = run_preset_workbench_inner(&store, preset_name, &model_profile.id, None)
+            .await
+            .expect("preset workbench");
+        println!(
+            "[1/3 PRESET WORKBENCH] {:.1}s | old_tags: {:?} -> {:?} | prompt_edits={} | regex_edits={} | review={}/{}",
+            t0.elapsed().as_secs_f64(),
+            old_preset_tags,
+            preset_wb.old_tags,
+            preset_wb.profile.prompt_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb.profile.regex_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb.profile.review.iter().filter(|r| r.pass).count(),
+            preset_wb.profile.review.len(),
+        );
+
+        // 2) 创建独立世界书（含旧标签规则）并单独过【世界书工作台】
+        let book_name = "校园怪谈扩展设定";
+        let raw_entries = vec![
+            json!({
+                "id": 1,
+                "keys": ["旧校舍", "怪谈社"],
+                "comment": "旧校舍传闻与输出格式",
+                "content": "宁琦二中旧校舍三楼黄昏后会响起老旧座钟的滴答声。输出正文时必须包在 <game> 标签中，思考写在 <thinking> 里。",
+                "constant": true,
+                "enabled": true,
+                "position": "before_char",
+                "insertion_order": 100
+            }),
+            json!({
+                "id": 2,
+                "keys": ["青行灯", "白物语"],
+                "comment": "青行灯器物设定",
+                "content": "活动室角落那盏铜制青行灯在点亮时会散发微弱的冷青色光晕，灯油带着淡淡的松烟味。",
+                "constant": false,
+                "enabled": true,
+                "position": "after_char",
+                "insertion_order": 110
+            }),
+        ];
+        store
+            .worldbook_write(book_name, &raw_entries)
+            .expect("write worldbook");
+        let t1 = Instant::now();
+        let book_wb = run_book_workbench_inner(&store, book_name, &model_profile.id, None)
+            .await
+            .expect("book workbench");
+        println!(
+            "[2/3 WORLDBOOK WORKBENCH] {:.1}s | old_tags_after={:?} | book_edits={} | review={}/{}",
+            t1.elapsed().as_secs_f64(),
+            book_wb.old_tags,
+            book_wb.profile.book_edits.as_array().map(Vec::len).unwrap_or(0),
+            book_wb.profile.review.iter().filter(|r| r.pass).count(),
+            book_wb.profile.review.len(),
+        );
+
+        // 3) 导入真实卡【怪谈社】并单独过【角色卡工作台】（与预设解耦）
+        let card_bytes =
+            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+        let imported = store.import_card(raw_card).expect("import card");
+        let t2 = Instant::now();
+        let card_wb = crate::workbench::workbench_init_inner(
+            &store,
+            &imported.id,
+            &model_profile.id,
+            None,
+            true,
+        )
+        .await
+        .expect("card workbench");
+        println!(
+            "[3/3 CARD WORKBENCH (怪谈社)] {:.1}s | degraded={:?} | write_has_<contents>={} | sheets={} | book_edits={} | regex_edits={} | openings={}",
+            t2.elapsed().as_secs_f64(),
+            card_wb.degraded,
+            card_wb.profile.guidance.write.contains("<contents>"),
+            card_wb.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+            card_wb.profile.book.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.openings.len(),
+        );
+
+        // 4) 组装三者（绑定独立世界书 + 启用预设 + 改造后角色卡）并用 DeepSeek 实测 2 轮对话
+        store
+            .worldbook_set_binding(
+                &imported.id,
+                &gorp_core::worldbooks::Binding {
+                    primary: None,
+                    additional: vec![book_name.to_owned()],
+                },
+            )
+            .expect("bind worldbook");
+
+        let eff_preset = crate::features::active_preset(&store)
+            .expect("active_preset")
+            .expect("preset present");
+        let raw_loaded = store.read_card(&imported.id).expect("read_card");
+        let eff_card = crate::workbench::apply_profile_to_card(&store, &imported.id, raw_loaded);
+        let merged_wb_has_lore = eff_card
+            .book
+            .as_ref()
+            .map(|b| b.entries.iter().any(|e| e.comment.contains("青行灯")))
+            .unwrap_or(false);
+        println!(
+            "[ASSEMBLY] card_wb_entries={} (merged_standalone_lore={}) | preset={}",
+            eff_card.book.as_ref().map(|b| b.entries.len()).unwrap_or(0),
+            merged_wb_has_lore,
+            eff_preset.name,
+        );
+
+        let chat = store.create_chat(&imported.id, None).expect("create_chat");
+        let chat_cfg = gorp_core::ModelConfig {
+            kind: "openai".into(),
+            endpoint: url,
+            model,
+            api_key,
+            temperature: 0.7,
+            max_tokens: 4096,
+            reasoning: None,
+            context_size: 131072,
+        };
+        let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+        if let Some(preset_rx) = eff_preset
+            .raw
+            .get("extensions")
+            .and_then(|e| e.get("regex_scripts"))
+            .and_then(Value::as_array)
+        {
+            combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+                "regex_scripts": preset_rx
+            }))));
+        }
+
+        let turns = [
+            "我推开旧校舍三楼怪谈社活动室的门，向白川绮罗香打招呼，问她角落那盏铜制青行灯今天要点亮吗。",
+            "我在旧沙发上坐下，答应参加今天的白物语仪式，让她先讲第一个怪谈。",
+        ];
+        for (i, user_msg) in turns.iter().enumerate() {
+            store.append_user(&chat.id, user_msg).expect("append_user");
+            let history = store.all_messages(&chat.id).expect("history");
+            let mut built = gorp_core::preset::build_prompt(
+                &eff_card,
+                &history,
+                &gorp_core::preset::BuildOptions {
+                    user_name: "新社员".into(),
+                    extra_macros: HashMap::new(),
+                    ..Default::default()
+                },
+                Some(&eff_preset),
+            );
+            if !card_wb.profile.guidance.write.trim().is_empty() {
+                built
+                    .messages
+                    .push(gorp_core::PromptMessage::system(format!(
+                        "【正文阶段要求】\n{}",
+                        card_wb.profile.guidance.write
+                    )));
+            }
+            let t_turn = Instant::now();
+            let raw_reply = gorp_core::llm::stream_model(
+                &chat_cfg,
+                &built.messages,
+                tokio_util::sync::CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .expect("deepseek turn");
+            let stripped =
+                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+            let rendered = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            let has_contents = stripped.contains("<contents>");
+            let has_thinkings = raw_reply.contains("<thinkings>");
+            let has_old_game = stripped.contains("<game>") || stripped.contains("<game_content>");
+            let has_html = rendered.contains("<div") || rendered.contains("<style");
+            let preview: String = stripped
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                .take(160)
+                .collect();
+            println!(
+                "  [TURN {}] ({:.1}s) raw={}字 | <contents>={} | <thinkings>={} | old_<game>={} | combined_rx={}字(html={})",
+                i + 1,
+                t_turn.elapsed().as_secs_f64(),
+                raw_reply.chars().count(),
+                has_contents,
+                has_thinkings,
+                has_old_game,
+                rendered.chars().count(),
+                has_html,
+            );
+            println!("    PREVIEW: {preview}");
+            store
+                .commit_assistant(&chat.id, &stripped, None)
+                .expect("commit_assistant");
+        }
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
     }
 }
