@@ -64,6 +64,9 @@ private/
 # Rust / desktop frontend
 target/
 node_modules/
+desktop/src-tauri/gen/android/
+desktop/src-tauri/gen/schemas/android-schema.json
+desktop/src-tauri/gen/schemas/mobile-schema.json
 desktop/dist/
 *.local
 

@@ -161,6 +161,6 @@ export function Sidebar(props: Props) {
         })}</div>
       </>}
     </div>
-    <div className="sidebar-footer"><span className="status-dot" />Windows · Rust Core</div>
+    <div className="sidebar-footer"><span className="status-dot" />{/Android/i.test(navigator.userAgent) ? 'Android' : /Mac/i.test(navigator.userAgent) ? 'macOS' : /Linux/i.test(navigator.userAgent) ? 'Linux' : 'Windows'} · Rust Core</div>
   </aside>;
 }
