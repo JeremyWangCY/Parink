@@ -310,7 +310,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
       {tab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
-      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => { setModelsKind('text'); setTab('models'); }} notify={notify} />}
+      {tab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => { setModelsKind('text'); setTab('models'); }} />}
       {tab === 'usage' && <UsagePanel notify={notify} />}
       {tab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {tab === 'about' && <AboutPanel notify={notify} />}
@@ -466,30 +466,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
         </div>
         <p className="security-note">预设采样参数优先于模型默认参数。</p>
       </>}
-      <div className="service-group">
-        <h4>生图与语音服务</h4>
-        {imageServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
-          <div className="toolbar-row"><strong>{service.name || '图片服务'}</strong><span className={`key-state ${mediaKeyState[`image:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`image:${service.id}`] === undefined ? '' : mediaKeyState[`image:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setImageServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
-          <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="nai-diffusion-4-5-full" spellCheck={false} /></label></div>
-          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://image.novelai.net" spellCheck={false} /></label><label>尺寸<div className="choice-chips-field"><Chips ariaLabel="图片尺寸" value={service.size ?? '1024x1024'} onChange={(size) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, size } : item))} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></div></label></div>
-          <div className="form-grid two"><label>风格提示<input value={service.style ?? ''} onChange={(event) => setImageServices((items) => items.map((item) => item.id === service.id ? { ...item, style: event.target.value } : item))} placeholder="可留空" /></label><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label></div>
-          <div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('image_services', JSON.stringify(imageServices)); if (!settings.image_service_id && imageServices[0]) await saveSetting('image_service_id', imageServices[0].id); await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('image', service.id); notify(`「${service.name}」的 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存该服务 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia('image', service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button><span className="muted">可在插图页选择该服务。</span></div>
-        </div>)}
-        <div className="key-import-row"><button className="secondary" onClick={() => setImageServices((items) => [...items, newMedia('image')])}><Plus size={15} />添加生图服务</button><button className="primary" onClick={async () => { await saveSetting('image_services', JSON.stringify(imageServices)); notify('生图服务列表已保存'); }}><Save size={15} />保存服务列表</button></div>
-        {ttsServices.map((service) => <div key={service.id} className="diagnostic-card service-card">
-          <div className="toolbar-row"><strong>{service.name || '语音服务'}</strong><span className={`key-state ${mediaKeyState[`tts:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`tts:${service.id}`] === undefined ? '' : mediaKeyState[`tts:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setTtsServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
-          <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, name: event.target.value } : item))} /></label><label>模型<input value={service.model} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, model: event.target.value } : item))} placeholder="gpt-4o-mini-tts" spellCheck={false} /></label></div>
-          <div className="form-grid two"><label>地址<input value={service.endpoint} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, endpoint: event.target.value } : item))} placeholder="https://api.openai.com/v1" spellCheck={false} /></label><label>厂商<Select value={service.vendor ?? 'openai'} ariaLabel="语音厂商" onChange={(vendor) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, vendor } : item))} options={[
-            { value: 'openai', label: 'OpenAI 兼容 /audio/speech' },
-            { value: 'gemini', label: 'Gemini' },
-            { value: 'minimax', label: 'MiniMax' },
-          ]} /></label></div>
-          <div className="form-grid two"><label>音色<input value={service.voice ?? ''} onChange={(event) => setTtsServices((items) => items.map((item) => item.id === service.id ? { ...item, voice: event.target.value } : item))} placeholder="alloy / Kore / female-shaonv" /></label><span className="muted">用于角色回复朗读，独立保存凭据。</span></div>
-          <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} placeholder="仅写入当前服务凭据项" autoComplete="off" /></label><div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => { try { await saveSetting('tts_services', JSON.stringify(ttsServices)); if (!settings.tts_service_id && ttsServices[0]) await saveSetting('tts_service_id', ttsServices[0].id); await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim()); setServiceKeys((keys) => ({ ...keys, [service.id]: '' })); void refreshMediaKey('tts', service.id); notify(`「${service.name}」的语音 Key 已保存`); } catch (reason) { notify(`保存失败：${String(reason)}`); } }}><KeyRound size={15} />保存语音 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia('tts', service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button></div></div>
-        </div>)}
-        {mediaTestNotice && <p className="test-banner">{mediaTestNotice}</p>}
-        <div className="key-import-row"><button className="secondary" onClick={() => setTtsServices((items) => [...items, newMedia('tts')])}><Plus size={15} />添加语音服务</button><button className="primary" onClick={async () => { await saveSetting('tts_services', JSON.stringify(ttsServices)); notify('语音服务列表已保存'); }}><Save size={15} />保存语音服务列表</button></div>
-      </div>
       <div className="key-import">
         <div className="key-import-row">
           <button className="secondary" onClick={async () => {
@@ -824,7 +800,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
   const [styleFront, setStyleFront] = useState(initialParts.front);
   const [styleBack, setStyleBack] = useState(initialParts.back);
   const [styleNegative, setStyleNegative] = useState(settings.illustration_negative ?? '');
-  const [styleSize, setStyleSize] = useState(settings.illustration_size ?? '1024x1024');
 
   useEffect(() => {
     const parts = splitPositive(settings.illustration_prompt ?? '');
@@ -836,8 +811,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
       setActivePreset((current) => current === settings.active_style ? current : settings.active_style);
       setStyleName((current) => current === settings.active_style ? current : settings.active_style ?? current);
     }
-    if (settings.illustration_size) setStyleSize((current) => current === settings.illustration_size ? current : settings.illustration_size ?? current);
-  }, [settings.illustration_prompt, settings.illustration_negative, settings.active_style, settings.illustration_size, stylePresets]);
+  }, [settings.illustration_prompt, settings.illustration_negative, settings.active_style, stylePresets]);
 
   const persistWorking = async (front: string, back: string, negative: string) => {
     await saveSetting('illustration_prompt', joinPositive(front, back) || null);
@@ -851,7 +825,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
     setStyleFront(parts.front);
     setStyleBack(parts.back);
     setStyleNegative(preset.negative);
-    setStyleSize(preset.size ?? settings.illustration_size ?? '1024x1024');
     setStyleFamily(preset.family ?? family);
     void saveSetting('active_style', preset.name);
     void persistWorking(parts.front, parts.back, preset.negative);
@@ -868,7 +841,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
       && (styles.some((item) => item.name === activePreset) || stylePresets.some((item) => item.name === activePreset))
       ? activePreset
       : null;
-    await onSaveStyle(name, { prompt: positive, positive, negative: styleNegative, size: styleSize, family: styleFamily });
+    await onSaveStyle(name, { prompt: positive, positive, negative: styleNegative, size: slot.size || '1024x1024', family: styleFamily });
     const nextMap = { ...familyMap, [name]: styleFamily };
     if (previous) delete nextMap[previous];
     await saveSetting('image_preset_families', JSON.stringify(nextMap));
@@ -889,7 +862,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
           name: styleName.trim() || '未命名风格',
           positive: joinPositive(styleFront, styleBack),
           negative: styleNegative,
-          size: styleSize,
+          size: slot.size || '1024x1024',
           family: styleFamily,
         };
     const fileName = selected
@@ -1023,7 +996,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
           { value: 'natural', label: '自然语言' },
         ]} /></label>
       </div>
-      <label>尺寸<Chips value={styleSize} ariaLabel="风格尺寸" onChange={setStyleSize} options={['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'].map((item) => ({ value: item, label: item }))} /></label>
       <div className="key-import-row">
         <button className="primary" onClick={() => void saveStyle()}><Save size={15} />保存预设</button>
         <button className="secondary" onClick={() => importInputRef.current?.click()}><Import size={14} />导入预设</button>
@@ -1471,11 +1443,10 @@ function UserPanel({ settings, saveSetting }: { settings: Record<string, string>
   </section>;
 }
 
-function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels, notify }: {
+function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels }: {
   settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>;
-  profiles: ModelProfile[]; profileId: string; onProfileChange: (id: string) => void; onOpenModels: () => void; notify: (message: string) => void;
+  profiles: ModelProfile[]; profileId: string; onProfileChange: (id: string) => void; onOpenModels: () => void;
 }) {
-  const imageServices = parseMedia(settings.image_services);
   const ttsServices = parseMedia(settings.tts_services);
   return <section className="settings-section two-column">
     <div className="settings-form">
@@ -1487,7 +1458,6 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
         { value: '', label: '未配置' },
         ...profiles.map((item) => ({ value: item.id, label: `${item.serviceName ? `${item.serviceName} · ` : ''}${item.model || item.name}` })),
       ]} /></label>
-      {imageServices.length > 0 && <label>默认生图服务<Select value={settings.image_service_id ?? imageServices[0]?.id ?? ''} ariaLabel="默认生图服务" onChange={(next) => void saveSetting('image_service_id', next || null)} options={imageServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
       {ttsServices.length > 0 && <label>默认语音服务<Select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} ariaLabel="默认语音服务" onChange={(next) => void saveSetting('tts_service_id', next || null)} options={ttsServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
       <h3>阅读习惯</h3>
       <label>主题<Segmented value={settings.theme ?? 'light'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
@@ -1512,7 +1482,6 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
-      <div className="diagnostic-card"><h4>运行检查</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button type="button" className="secondary" onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
   </section>;
 }
