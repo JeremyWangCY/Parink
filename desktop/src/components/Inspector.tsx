@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
+import { Chips } from './Chips';
 import { Switch } from './Switch';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { VariableEditor } from './VariableEditor';
@@ -37,6 +38,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const [notice, setNotice] = useState('');
   const [settling, setSettling] = useState(false);
   const [tables, setTables] = useState<Sheet[]>([]);
+  const [activeTable, setActiveTable] = useState<string>('__all__');
   const [sheetTemplate, setSheetTemplate] = useState('');
   const [tableData, setTableData] = useState<TableData>({});
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
@@ -227,8 +229,21 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     </div>}
     {tab === 'table' && <div className="inspector-content">
       <div className="panel-heading"><span>当前对话记录表</span><span>{tables.length} 表</span></div>
+      {tables.length > 1 && (
+        <div style={{ marginBottom: 8 }}>
+          <Chips
+            value={activeTable}
+            onChange={setActiveTable}
+            ariaLabel="切换记录表"
+            options={[
+              { value: '__all__', label: '全部' },
+              ...tables.map((s) => ({ value: s.schema?.table ?? s.name, label: s.name })),
+            ]}
+          />
+        </div>
+      )}
       {tables.length === 0 && <div className="empty-panel"><Database size={20} /><p>请先在设置中心 → 表格导入模板。</p></div>}
-      {tables.map((sheet) => {
+      {tables.filter((s) => activeTable === '__all__' || (s.schema?.table ?? s.name) === activeTable).map((sheet) => {
         const key = sheet.schema?.table ?? sheet.name;
         const rows = tableData[key] ?? [];
         const light = sheetLightState(sheet, rows);
@@ -266,16 +281,30 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                     </span>
                   </header>
                   <div className="sheet-row-fields">
-                    {cols.filter((c) => c.name !== 'row_id').map((column) => (
-                      <label key={column.name} className="sheet-field-item">
-                        <span className="sheet-field-label">{column.label}</span>
-                        <input
-                          value={row[column.name] ?? ''}
-                          placeholder="—"
-                          onChange={(event) => setCell(key, index, column.name, event.target.value)}
-                        />
-                      </label>
-                    ))}
+                    {cols.filter((c) => c.name !== 'row_id').map((column) => {
+                      const cellValue = row[column.name] ?? '';
+                      const isLong = cellValue.length > 40 || cellValue.includes('\n')
+                        || /外貌|描述|经历|纪要|详情|事件|背景|性格|备注|摘要|关系|外观|summary|desc|note|detail/i.test(column.label + column.name);
+                      return (
+                        <label key={column.name} className="sheet-field-item">
+                          <span className="sheet-field-label">{column.label}</span>
+                          {isLong ? (
+                            <textarea
+                              rows={Math.min(5, Math.max(2, Math.ceil(cellValue.length / 26)))}
+                              value={cellValue}
+                              placeholder="—"
+                              onChange={(event) => setCell(key, index, column.name, event.target.value)}
+                            />
+                          ) : (
+                            <input
+                              value={cellValue}
+                              placeholder="—"
+                              onChange={(event) => setCell(key, index, column.name, event.target.value)}
+                            />
+                          )}
+                        </label>
+                      );
+                    })}
                   </div>
                 </article>
               );

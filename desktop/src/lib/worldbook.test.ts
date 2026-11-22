@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addWorldEntry, bindingJson, bindingRole, boundUsageCards, chatsForCard, deleteWorldEntry,
-  emptyBinding, emptyWorldEntry, isBookBound, nextEntryId, parseBinding, primaryName,
+  duplicateWorldEntry, emptyBinding, emptyWorldEntry, exportWorldbookJson, filterWorldEntries,
+  isBookBound, nextEntryId, parseBinding, parseImportedWorldbookJson, primaryName,
   replaceBookEntries, serializeBinding, summarizeWorldbook, toggleAdditional, updateWorldEntry,
 } from './worldbook';
 import type { ChatSummary, WorldEntry, WorldbookBinding, WorldbookUsageCard } from '../types';
@@ -85,5 +86,30 @@ describe('世界书条目列表操作', () => {
     expect(next.B).toEqual(books.B);
     expect(books.A[0].comment).toBe('A1');
     expect(summarizeWorldbook('A', next.A.length)).toBe('A · 1 条');
+  });
+
+  it('filters entries by query and status, duplicates entries, and round-trips SillyTavern JSON', () => {
+    const entries = [
+      { ...entry('常驻设定'), id: 1, constant: true, enabled: true, keys: [] },
+      { ...entry('青行灯'), id: 2, constant: false, enabled: true, keys: ['青行灯', '怪谈'] },
+      { ...entry('草稿条目'), id: 3, constant: false, enabled: false, keys: ['测试'] },
+    ];
+    expect(filterWorldEntries(entries, '', 'constant').map((r) => r.index)).toEqual([0]);
+    expect(filterWorldEntries(entries, '', 'keyword').map((r) => r.index)).toEqual([1]);
+    expect(filterWorldEntries(entries, '', 'disabled').map((r) => r.index)).toEqual([2]);
+    expect(filterWorldEntries(entries, '怪谈', 'all').map((r) => r.index)).toEqual([1]);
+
+    const dup = duplicateWorldEntry(entries, 1);
+    expect(dup.entries).toHaveLength(4);
+    expect(dup.nextIndex).toBe(2);
+    expect(dup.entries[2].comment).toBe('青行灯（副本）');
+    expect(dup.entries[2].id).toBe(4);
+
+    const exported = exportWorldbookJson('怪谈书', dup.entries);
+    const imported = parseImportedWorldbookJson(exported, 'fallback.json');
+    expect(imported.name).toBe('怪谈书');
+    expect(imported.entries).toHaveLength(4);
+    expect(imported.entries[1].keys).toEqual(['青行灯', '怪谈']);
+    expect(imported.entries[3].enabled).toBe(false);
   });
 });

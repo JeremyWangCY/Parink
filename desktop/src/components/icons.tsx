@@ -695,3 +695,20 @@ export function AlertTriangle(props: IconProps) {
     </Svg>
   );
 }
+
+export function Copy(props: IconProps) {
+  return (
+    <Svg {...props} label="复制">
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </Svg>
+  );
+}
+
+export function Upload(props: IconProps) {
+  return (
+    <Svg {...props} label="上传导入">
+      <path d="M12 16V4M7.5 8.5 12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
+    </Svg>
+  );
+}

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, Braces, Download, ImageUp, Images, Plus, Save, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Braces, Copy, Download, ImageUp, Images, Plus, Save, Search, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
@@ -9,7 +9,7 @@ import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
-import { parseBinding, primaryName, toggleAdditional } from '../lib/worldbook';
+import { duplicateWorldEntry, filterWorldEntries, parseBinding, primaryName, toggleAdditional, type WorldEntryFilter } from '../lib/worldbook';
 import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, StageSkills, StoryScriptSummary, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
@@ -150,6 +150,9 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   const [coverBusy, setCoverBusy] = useState(false);
   const [galleryImages, setGalleryImages] = useState<DocumentSummary[]>([]);
   const [galleryPickOpen, setGalleryPickOpen] = useState(false);
+  const [worldSearch, setWorldSearch] = useState('');
+  const [worldFilter, setWorldFilter] = useState<WorldEntryFilter>('all');
+  const filteredEntries = useMemo(() => filterWorldEntries(entries, worldSearch, worldFilter), [entries, worldSearch, worldFilter]);
 
   useEffect(() => {
     if (!open || !cardId) return;
@@ -705,7 +708,19 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         {tab === 'world' && <div className="world-editor">
           <div className="card-studio-scroll">
             <div className="world-settings"><label>世界书名称<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label><label>扫描深度<input type="number" min="0" max="20" value={scanDepth} onChange={(event) => setScanDepth(Number(event.target.value))} /></label><label>Token 预算<input type="number" min="0" max="50000" value={tokenBudget} onChange={(event) => setTokenBudget(Number(event.target.value))} /></label><label className="switch-inline"><Switch label="递归扫描" checked={recursive} onChange={setRecursive} /><span>递归扫描</span></label><button onClick={() => { setEntries([...entries, { ...emptyEntry, id: null, comment: `条目 ${entries.length + 1}` }]); setSelected(entries.length); }}><Plus size={14} />新增条目</button><button className="primary" onClick={() => void saveBook()}><Save size={14} />保存世界书</button></div>
-            <div className="world-list">{entries.map((item, index) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
+            <div className="world-filter-bar" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <span style={{ position: 'absolute', left: 10, opacity: 0.6, pointerEvents: 'none', display: 'inline-flex' }}><Search size={14} /></span>
+                <input value={worldSearch} onChange={(e) => setWorldSearch(e.target.value)} placeholder="搜索备注、关键词或正文…" style={{ width: '100%', paddingLeft: 30 }} />
+              </div>
+              <Segmented compact value={worldFilter} onChange={(v) => setWorldFilter(v as WorldEntryFilter)} ariaLabel="条目筛选" options={[
+                { value: 'all', label: `全部 (${entries.length})` },
+                { value: 'constant', label: '常驻' },
+                { value: 'keyword', label: '关键词' },
+                { value: 'disabled', label: '已禁用' },
+              ]} />
+            </div>
+            <div className="world-list">{filteredEntries.map(({ entry: item, index }) => <button key={`${item.id}-${index}`} className={index === selected ? 'active' : ''} onClick={() => setSelected(index)}><span>{item.enabled ? '●' : '○'}</span><strong>{item.comment || `条目 ${index + 1}`}</strong><small>{item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small></button>)}</div>
             <div className="world-binding">
               <div className="panel-heading"><span>世界书绑定</span><span>{bookBinding.additional.length} 本附加</span></div>
               <p className="muted small">主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）</p>
@@ -735,7 +750,10 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
           </div>
           <div className="world-detail">{entry ? <>
             <WorldEntryFields entry={entry} onPatch={patchEntry} />
-            <button className="danger-button" onClick={() => { setEntries(entries.filter((_, index) => index !== selected)); setSelected(Math.max(0, selected - 1)); }}><Trash2 size={14} />删除条目</button>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button className="secondary" onClick={() => { const res = duplicateWorldEntry(entries, selected); setEntries(res.entries); setSelected(res.nextIndex); }}><Copy size={14} />复制条目</button>
+              <button className="danger-button" onClick={() => { setEntries(entries.filter((_, index) => index !== selected)); setSelected(Math.max(0, selected - 1)); }}><Trash2 size={14} />删除条目</button>
+            </div>
           </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3></div>}</div>
         </div>}
         {tab === 'regex' && <div className="card-studio-scroll">

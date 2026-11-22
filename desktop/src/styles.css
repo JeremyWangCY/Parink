@@ -2828,18 +2828,35 @@ button.tiny.danger:hover {
   color: var(--faint);
   line-height: 1.3;
 }
-.sheet-field-item input {
+.sheet-field-item input,
+.sheet-field-item textarea {
   width: 100%;
   min-width: 0;
   padding: 4px 7px;
   font-size: var(--fs-body);
+  font-family: inherit;
+  line-height: 1.45;
   border-radius: var(--radius-sm);
   background: var(--input-bg);
   border: 1px solid var(--soft-line);
   color: var(--text);
+  resize: vertical;
 }
-.sheet-field-item input:focus {
+.sheet-field-item input:focus,
+.sheet-field-item textarea:focus {
   border-color: var(--accent);
+}
+.worldbook-library.mobile {
+  grid-template-columns: 1fr !important;
+  width: 100vw;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+.worldbook-library.mobile .card-studio-rail {
+  width: 100%;
+  border-right: 0;
 }
 .sheet-field-val {
   font-size: var(--fs-body);
