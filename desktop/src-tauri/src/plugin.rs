@@ -279,15 +279,15 @@ const DEFAULT_MAX_RESULTS: u32 = 8;
 const DEFAULT_REGION: &str = "zh-CN";
 const DEFAULT_TIMEOUT_SECS: u32 = 20;
 
-fn web_search_secret_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("dev.gorp.GoRP", WEB_SEARCH_SECRET_LABEL)
+fn web_search_secret_entry() -> Result<crate::secrets::Entry, String> {
+    crate::secrets::Entry::new("dev.gorp.GoRP", WEB_SEARCH_SECRET_LABEL)
         .map_err(|error| format!("系统凭据库不可用：{error}"))
 }
 
 pub fn web_search_secret() -> Result<String, String> {
     match web_search_secret_entry()?.get_password() {
         Ok(secret) => Ok(secret),
-        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(crate::secrets::Error::NoEntry) => Ok(String::new()),
         Err(error) => Err(format!("密钥读取失败：{error}")),
     }
 }

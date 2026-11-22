@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::secrets::Entry;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use gorp_core::booktools;
 use gorp_core::ejs::{EjsContext, EjsEntry, EjsMessage};
@@ -28,7 +29,6 @@ use gorp_core::worldbook;
 use gorp_core::writing;
 use gorp_core::CardSettings;
 use gorp_core::CoreError;
-use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
@@ -177,11 +177,11 @@ pub fn media_key_present(kind: String, service_id: String) -> Result<bool, Strin
         "tts" => "tts",
         _ => return Err("未知的媒体服务类型".into()),
     };
-    let entry = keyring::Entry::new("dev.gorp.GoRP", &format!("{prefix}:{service_id}"))
+    let entry = crate::secrets::Entry::new("dev.gorp.GoRP", &format!("{prefix}:{service_id}"))
         .map_err(|error| format!("系统凭据库不可用：{error}"))?;
     Ok(match entry.get_password() {
         Ok(secret) => !secret.trim().is_empty(),
-        Err(keyring::Error::NoEntry) => false,
+        Err(crate::secrets::Error::NoEntry) => false,
         Err(error) => return Err(format!("读取服务 Key 失败：{error}")),
     })
 }
@@ -2853,7 +2853,7 @@ pub fn delete_profile(id: String, state: State<'_, AppState>) -> Result<bool, St
 pub(crate) fn read_secret(profile_id: &str) -> Result<String, String> {
     match secret_entry(profile_id)?.get_password() {
         Ok(secret) => Ok(secret),
-        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(crate::secrets::Error::NoEntry) => Ok(String::new()),
         Err(error) => Err(format!("密钥读取失败：{error}")),
     }
 }

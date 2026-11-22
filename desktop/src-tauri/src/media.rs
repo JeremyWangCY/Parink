@@ -1,6 +1,6 @@
+use crate::secrets::Entry;
 use gorp_core::imagegen::{self, ImageApi};
 use gorp_core::Store;
-use keyring::Entry;
 use serde_json::Value;
 
 /// 模型页登记的媒体服务：同一服务下一把 Key，插图/朗读只引用服务 id。
@@ -52,7 +52,7 @@ fn secret(target: &str) -> Result<String, String> {
         .get_password()
     {
         Ok(value) => Ok(value),
-        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(crate::secrets::Error::NoEntry) => Ok(String::new()),
         Err(error) => Err(format!("密钥读取失败：{error}")),
     }
 }

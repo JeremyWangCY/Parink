@@ -4,12 +4,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::secrets::Entry;
 use gorp_core::memory::{memory_document, ChatMemory};
 use gorp_core::model::{CardSummary, DocumentSummary, Message};
 use gorp_core::preset::{self, ImagePreset, Preset, Sampling};
 use gorp_core::sheets::{self, Sheet, SheetExport, TableData};
 use gorp_core::{CardSettings, Store, UsageSummary};
-use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::State;

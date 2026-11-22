@@ -3,6 +3,10 @@ name = "gorp-desktop"
 version = "0.2.0"
 edition = "2021"
 
+[lib]
+name = "gorp_desktop_lib"
+crate-type = ["rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

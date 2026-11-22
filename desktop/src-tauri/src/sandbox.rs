@@ -4,7 +4,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
+#[cfg(desktop)]
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+#[cfg(mobile)]
+use tauri::{AppHandle, State};
 use tokio::sync::{oneshot, Notify};
 
 use crate::AppState;
@@ -70,6 +73,7 @@ impl Default for SandboxState {
     }
 }
 
+#[cfg(desktop)]
 pub fn create(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window(SANDBOX_LABEL).is_some() {
         return Ok(());
@@ -85,6 +89,12 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+#[cfg(mobile)]
+pub fn create(_app: &AppHandle) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(desktop)]
 async fn wait_ready(state: &AppState) -> Result<(), String> {
     tokio::time::timeout(Duration::from_secs(20), async {
         while !state.sandbox.ready.load(Ordering::Acquire) {
@@ -95,6 +105,7 @@ async fn wait_ready(state: &AppState) -> Result<(), String> {
     .map_err(|_| "模板沙箱启动超时，请重启 GoRP".to_owned())
 }
 
+#[cfg(desktop)]
 pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Value, String> {
     wait_ready(state).await?;
     let window = app
@@ -134,6 +145,12 @@ pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Val
     }
 }
 
+#[cfg(mobile)]
+pub async fn render(_app: &AppHandle, _state: &AppState, _job: Value) -> Result<Value, String> {
+    Err("移动端暂不支持隐藏 JS 模板沙箱，已自动回退原生渲染".to_owned())
+}
+
+#[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_plugin(
     app: &AppHandle,
@@ -190,6 +207,22 @@ pub async fn run_plugin(
             Err("插件运行超时（60 秒）".to_owned())
         }
     }
+}
+
+#[cfg(mobile)]
+#[allow(clippy::too_many_arguments)]
+pub async fn run_plugin(
+    _app: &AppHandle,
+    _state: &AppState,
+    _source: &str,
+    _event: &str,
+    _payload: &Value,
+    _storage: &str,
+    _policy: &Value,
+    _profile_id: &str,
+    _plugin_id: &str,
+) -> Result<Value, String> {
+    Err("移动端暂不支持隐藏 JS 插件沙箱".to_owned())
 }
 
 #[tauri::command]
