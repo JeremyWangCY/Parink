@@ -1321,6 +1321,9 @@ pub fn delete_after(
         .delete_messages_after(&chat_id, keep_through_seq)
         .map_err(text)?;
     crate::commands::rewind_threads(&state.store, &chat_id, keep_through_seq)?;
+    // 同步持久化按存活楼层裁剪后的记忆/表格快照/选项/剧本游标，避免孤立快照残留磁盘。
+    let pruned = crate::features::load_memory(&state.store, &chat_id)?;
+    crate::features::save_memory(&state.store, &chat_id, &pruned)?;
     Ok(deleted)
 }
 

@@ -296,6 +296,9 @@ function AppContent() {
   const swipe = async (messageId: number, index: number) => {
     const updated = await api.selectSwipe(messageId, index);
     setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
+    if (chat) {
+      void refreshFrameContext(chat.id);
+    }
   };
   const loadOlder = async () => {
     if (!chat || !messages.length) return;
@@ -339,7 +342,12 @@ function AppContent() {
     if (!confirmed) return;
     try {
       await api.deleteAfter(chat.id, seq);
-      await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
+      await Promise.all([
+        reloadMessages(),
+        refreshChats(chat.cardId),
+        api.listIllustrations(chat.id).then(setIllustrations).catch(() => undefined),
+        refreshFrameContext(chat.id),
+      ]);
       setNotice(`已截断到第 ${seq} 楼`);
     } catch (error) { setNotice(String(error)); }
   };
@@ -482,7 +490,15 @@ function AppContent() {
             chats={chats}
             selectedCardId={selectedCard?.id ?? null}
             onOpenCard={(target) => {
-              void selectCard(target).then(() => setMobileRoute('chat'));
+              void (async () => {
+                setSelectedCard(target);
+                setMobileRoute('chat');
+                const nextChats = await api.listChats(target.id);
+                setChats(nextChats);
+                const activeChat = nextChats[0] ?? await api.createChat(target.id);
+                if (!nextChats.length) setChats([activeChat]);
+                await openChat(activeChat);
+              })().catch((reason) => setNotice(String(reason)));
             }}
             onSelectChat={(target) => {
               void openChat(target).then(() => setMobileRoute('chat'));
