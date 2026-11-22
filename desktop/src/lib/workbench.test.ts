@@ -189,7 +189,7 @@ describe('failureSummary', () => {
     ];
     const summary = failureSummary(statuses, ['book', 'regex_opening']);
     expect(summary).toContain('世界书：世界书 edit 条目缺正文');
-    expect(summary).toContain('正则+预设+开场白：开场白 primary 没把正文包进 <content>');
+    expect(summary).toContain('正则+开场白：开场白 primary 没把正文包进 <content>');
   });
 
   it('falls back to a readable placeholder when the reason is missing', () => {

@@ -21,7 +21,7 @@ export const WORKBENCH_STEPS: WorkbenchStep[] = [
   { id: 'read_analyze', label: '读卡分析', hint: '精读 + 结构分析 + 契约' },
   { id: 'sheets_guide', label: '记录表+阶段', hint: '数据表与阶段要求' },
   { id: 'book', label: '世界书', hint: '条目改写/关闭/新增' },
-  { id: 'regex_opening', label: '正则+预设+开场白', hint: '正则适配与开场白标签' },
+  { id: 'regex_opening', label: '正则+开场白', hint: '正则适配与开场白标签' },
   { id: 'review_fix', label: '验收修正', hint: '固定清单 + 追加项评审回修' },
   { id: 'save', label: '保存', hint: '落盘工作台结果' },
 ];
