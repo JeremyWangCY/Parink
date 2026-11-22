@@ -26,7 +26,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; connect-src ipc: http://ipc.localhost https://api.github.com; img-src 'self' asset: data:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' asset: data: blob: https:; font-src 'self' data: https:; media-src 'self' data: blob: https:; connect-src ipc: http://ipc.localhost https:",
+      "dangerousDisableAssetCspModification": ["script-src", "style-src"]
     }
   },
   "bundle": {
