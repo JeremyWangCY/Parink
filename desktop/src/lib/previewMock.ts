@@ -319,6 +319,8 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_writing_skills': return { catalog: [], enabled: [] } as unknown as T;
     case 'list_story_scripts': return [] as unknown as T;
     case 'list_worldbooks': return [{ name: '旧城雨夜设定集', entries: 3 }] as unknown as T;
+    case 'read_worldbook': return { name: '旧城雨夜设定集', entries: DEMO_CARD_DETAIL.book?.entries ?? [] } as unknown as T;
+    case 'worldbook_usage': return { name: '旧城雨夜设定集', primaryCards: ['demo-linwu'], extraCards: [] } as unknown as T;
     case 'web_search_config': return { enabled: true, endpoint: '', maxResults: 8, region: 'zh-CN', timeoutSecs: 20, keyPresent: false } as unknown as T;
     case 'render_floors': return {} as unknown as T;
     case 'frame_context': return { data: {}, scripts: [] } as unknown as T;
