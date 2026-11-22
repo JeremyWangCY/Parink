@@ -3195,3 +3195,84 @@ html[data-theme="light"] .var-group-card {
   min-height: 64px;
   font-size: var(--fs-help);
 }
+
+/* ---- 去 AI 味 · 非内容类页面一屏紧凑布局 ---- */
+.settings-center {
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+.settings-rail header {
+  padding: 14px 16px 10px;
+}
+.settings-rail h1 {
+  margin: 0;
+}
+.settings-rail nav {
+  gap: 2px;
+  padding: 8px;
+}
+.settings-rail nav button {
+  padding: 8px 11px;
+  gap: 9px;
+}
+.settings-rail footer {
+  justify-content: flex-end;
+  padding: 10px 14px;
+}
+.settings-title {
+  min-height: 46px;
+  padding: 0 20px;
+}
+.settings-main > .settings-section {
+  padding: 14px 20px 18px;
+}
+.models-section > .settings-kind-tabs {
+  padding: 8px 20px 0;
+}
+.models-section > .split {
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+.settings-subnav {
+  padding: 10px 8px;
+  gap: 6px;
+}
+.models-pane {
+  padding: 12px 18px 16px;
+}
+.settings-form {
+  padding: 14px 16px;
+  gap: 10px;
+}
+.settings-form h3 {
+  margin: 0 0 2px;
+}
+.settings-form label {
+  gap: 5px;
+  font-size: var(--fs-help);
+}
+.settings-form input:not([type="range"]),
+.settings-form .gorp-select-trigger {
+  height: 33px;
+}
+.switch-row {
+  padding: 7px 0;
+}
+.switch-row:last-child {
+  border-bottom: 0;
+}
+.unified-route-bar {
+  padding: 8px 12px;
+}
+.key-import {
+  padding-top: 8px;
+  gap: 6px;
+}
+.section-actions {
+  padding-top: 6px;
+}
+.about-hero {
+  padding: 10px 14px;
+}
+.diagnostic-card {
+  padding: 12px 14px;
+  gap: 8px;
+}

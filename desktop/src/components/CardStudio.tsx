@@ -476,9 +476,9 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 { value: 'third', label: '第三人称' },
               ]}
             /></label>
-            <label className="switch-row"><span><strong>检定规则注入</strong><small>把候选行动的检定规则写进正文提示词，并解析回复中的检定结果</small></span><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
-            <label className="switch-row"><span><strong>工作台改造版</strong><small>启用卡级工作台改造后的世界书、正则与表格模板（关闭时退回原卡）</small></span><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
-            <label className="switch-row"><span><strong>落楼后自动配图</strong><small>回复完成后自动选取场景生成插图</small></span><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            <label className="switch-row"><strong>检定规则注入</strong><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
+            <label className="switch-row"><strong>工作台改造版</strong><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
+            <label className="switch-row"><strong>落楼后自动配图</strong><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
             <h3>剧本绑定</h3>
             <div className="form-grid two">
               <label>
@@ -565,7 +565,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 />
               </label>
             </div>
-            <label className="switch-row"><span><strong>固定角色种子</strong><small>同一组人物使用同一随机种子，保持角色外貌与画风一致</small></span><Switch label="固定角色种子" checked={settings.imageSeed === true} onChange={(checked) => setSettings({ ...settings, imageSeed: checked })} /></label>
+            <label className="switch-row"><strong>固定角色种子</strong><Switch label="固定角色种子" checked={settings.imageSeed === true} onChange={(checked) => setSettings({ ...settings, imageSeed: checked })} /></label>
             <div className="appearance-editor" style={{ marginTop: 8 }}>
               <div className="panel-heading">
                 <span>角色外貌库</span>
@@ -736,7 +736,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
           <div className="world-detail">{entry ? <>
             <WorldEntryFields entry={entry} onPatch={patchEntry} />
             <button className="danger-button" onClick={() => { setEntries(entries.filter((_, index) => index !== selected)); setSelected(Math.max(0, selected - 1)); }}><Trash2 size={14} />删除条目</button>
-          </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3><p>新增条目，关键词命中和常驻条目会按位置/深度进入提示词。</p></div>}</div>
+          </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3></div>}</div>
         </div>}
         {tab === 'regex' && <div className="card-studio-scroll">
           <div className="settings-form">

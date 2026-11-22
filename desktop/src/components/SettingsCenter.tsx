@@ -62,18 +62,18 @@ const CONTEXT_CHIPS = [
   { value: '128000', label: '128K' },
   { value: '200000', label: '200K' },
 ];
-const tabs: { id: Tab; label: string; hint: string; icon: typeof KeyRound }[] = [
-  { id: 'models', label: '模型', hint: '服务与凭据', icon: KeyRound },
-  { id: 'presets', label: '预设', hint: '提示词顺序', icon: ScrollText },
-  { id: 'sheets', label: '表格', hint: 'MVU · TavernDB', icon: Database },
-  { id: 'illustration', label: '插图', hint: '图片服务与风格', icon: Palette },
-  { id: 'writing', label: '写作', hint: '技能与文风', icon: Wand2 },
-  { id: 'plugins', label: '插件', hint: '骰子 · JS 插件', icon: Plug },
-  { id: 'user', label: '用户', hint: '玩家人设', icon: UserRound },
-  { id: 'general', label: '通用', hint: '阅读 · 诊断', icon: Settings2 },
-  { id: 'usage', label: '用量', hint: 'Token · 耗时 · 工具', icon: Activity },
-  { id: 'gallery', label: '图库', hint: '生成图片', icon: GalleryVerticalEnd },
-  { id: 'about', label: '关于', hint: '更新 · 全量备份', icon: Info },
+const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
+  { id: 'models', label: '模型', icon: KeyRound },
+  { id: 'presets', label: '预设', icon: ScrollText },
+  { id: 'sheets', label: '表格', icon: Database },
+  { id: 'illustration', label: '插图', icon: Palette },
+  { id: 'writing', label: '写作', icon: Wand2 },
+  { id: 'plugins', label: '插件', icon: Plug },
+  { id: 'user', label: '用户', icon: UserRound },
+  { id: 'general', label: '通用', icon: Settings2 },
+  { id: 'usage', label: '用量', icon: Activity },
+  { id: 'gallery', label: '图库', icon: GalleryVerticalEnd },
+  { id: 'about', label: '关于', icon: Info },
 ];
 
 const emptyProfile: ModelProfile = {
@@ -272,8 +272,8 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   return <div className="settings-center" role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'GoRP 设置中心')}>
     <aside className="settings-rail">
       <header><h1>设置中心</h1></header>
-      <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, hint, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={17} /><span><strong>{label}</strong><small>{hint}</small></span></button>)}</nav>
-      <footer><span>数据保存在本机</span><button onClick={onClose}><X size={16} />关闭</button></footer>
+      <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} /><strong>{label}</strong></button>)}</nav>
+      <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
     </aside>
     <main className="settings-main" {...uia(UIA_IDS.settings.main, '设置内容区')}>
       <header className="settings-title"><h2>{tabs.find((item) => item.id === tab)?.label}</h2><button className="icon-button" onClick={onClose} {...uia(UIA_IDS.settings.close, '关闭设置')}><X size={20} /></button></header>
@@ -439,7 +439,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
             { value: 'cohere', label: 'Cohere' },
             { value: 'voyage', label: 'Voyage' },
           ]} /></label>
-          <p className="security-note" style={{ alignSelf: 'end' }}>用于向量召回 / 重排，点击「测试连接」可检验维度或排序结果。</p>
         </div>
       ) : <>
         <div className="form-grid two">
@@ -453,7 +452,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
           ]} /><input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></div></label>
         </div>
         <div className="form-grid two">
-          {/* 思考强度是有限枚举，按 Kotlin 的选型用 chips 而不是下拉。 */}
           <label>思考强度<div className="choice-chips-field"><Chips ariaLabel="思考强度" value={profile.reasoning ?? ''} onChange={(val) => update('reasoning', val || null)} options={[
             { value: '', label: '自动' },
             { value: 'minimal', label: '最低' },
@@ -464,7 +462,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
           ]} /></div></label>
           <label>上下文长度（0 不限）<div className="choice-chips-field"><Chips ariaLabel="上下文长度" value={String(profile.contextSize ?? 0)} onChange={(value) => update('contextSize', Number(value))} options={CONTEXT_CHIPS} /><input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></div></label>
         </div>
-        <p className="security-note">预设采样参数优先于模型默认参数。</p>
       </>}
       <div className="key-import">
         <div className="key-import-row">
@@ -578,7 +575,7 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
           {([['temperature', '温度'], ['topP', 'Top P'], ['topK', 'Top K'], ['frequencyPenalty', '频率惩罚'], ['presencePenalty', '存在惩罚'], ['maxTokens', '最大输出']] as const).map(([key, label]) => <label key={key}>{label}<input type="number" step={key === 'topK' || key === 'maxTokens' ? 1 : 0.01} value={sampling[key] ?? ''} placeholder="跟随模型" onChange={(event) => updateSampling(key, event.target.value)} /></label>)}
         </div><footer className="section-actions"><button className="primary" onClick={() => onSampling(sampling)}><Save size={15} />保存采样</button></footer></div>}
         </>}
-      </> : <div className="empty-state"><ScrollText size={34} /><h3>选择一个预设</h3><p>选择预设以查看或设为当前</p></div>}</div>
+      </> : <div className="empty-state"><ScrollText size={32} /><h3>未选择预设</h3></div>}</div>
     </div>
   </section>;
 }
@@ -597,7 +594,7 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
     <div className="preset-layout">
       <aside className="preset-list">{list.length === 0 && <div className="empty-state"><Database size={30} /><p>导入表格模板后，生成会注入 DDL 与当前表数据，并解析 SQL 填表。</p></div>}
         {list.map((item) => <article key={item.name} className={item.name === selected ? 'active' : ''}><button className="preset-main" onClick={() => onChoose(item.name, true)}><span>{item.name}{item.active && <span className="pill">启用中</span>}</span><small>{summarizeEntry(item)}</small></button><div className="tiny-actions"><button onClick={() => onChoose(item.name, false)}>查看</button><button onClick={() => onDelete(item.name)}><Trash2 size={13} /></button></div></article>)}</aside>
-      <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={34} /><h3>暂无表格模板</h3><p>用于 MVU 状态、人物档案、物品与任务；DDL 需包含 row_id 列。</p></div> : <>
+      <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={32} /><h3>暂无表格模板</h3></div> : <>
         {detail.map((sheet) => {
           const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
           const light = sheetLightState(sheet, rows);
@@ -922,31 +919,29 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
     <div className="settings-form">
       <div className="unified-route-bar">
         <span>
-          <strong>生图后端、模型与 API Key</strong>
-          <small>当前：{info.label} · {slot.model || info.defaultModel}（统一在「模型 → 生图服务」配置）</small>
+          <strong>{info.label} · {slot.model || info.defaultModel}</strong>
         </span>
-        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />前往生图服务 →</button>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />生图服务 →</button>
       </div>
-      <h3>生图服务与采样参数</h3>
       {services.length > 0
         ? <label>生图服务<Select value={activeServiceId} ariaLabel="生图服务" onChange={(id) => void selectService(id)} options={services.map((service) => {
           const svcApi = imageApiFromString(service.api) ?? imageApiOf(service);
           const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
           return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
         })} /></label>
-        : <p className="muted">尚未配置生图服务，请点击上方「前往生图服务 →」添加后端、模型与密钥。</p>}
+        : <p className="muted">未配置生图服务</p>}
       <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
         ...sizeOptions.map((item) => ({ value: item, label: item })),
       ]} /></label>
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
-      {params.workflow && <label>工作流<textarea rows={3} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空则使用内置文生图工作流。占位符：%prompt% %negative% %width% %height% %seed% %model%" /></label>}
+      {params.workflow && <label>工作流<textarea rows={2} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空使用内置工作流" /></label>}
       {params.sampling && <div className="form-grid three">
         <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
         <label>CFG<Chips value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
         <label>采样器<Chips value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
       </div>}
-      <label className="switch-row"><span><strong>启用插图</strong><small>生成角色回复后按关键词建议插图</small></span><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>启用插图</strong><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
       <div className="form-grid two">
         <label>正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '用完整句子描述角色、姿态、场景与光线' : 'masterpiece, best quality, illustration'} /></label>
         <label>反面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
@@ -1310,11 +1305,10 @@ gorp.on('prompt', function (turn) {
   };
   return <section className="settings-section two-column plugins-section">
     <div className="settings-form">
-      <h3>内置插件</h3>
-      <label className="switch-row"><span><strong>剧本</strong><small>按进度注入剧本片段</small></span><Switch label="剧本" checked={settings.plugin_script !== 'false'} onChange={(checked) => void saveSetting('plugin_script', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>插图</strong><small>按分镜或出图块生成插图</small></span><Switch label="插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>骰子工具</strong><small>允许模型调用 roll_dice</small></span><Switch label="骰子工具" checked={settings.plugin_dice === 'true'} onChange={(checked) => void saveSetting('plugin_dice', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>记录表工具</strong><small>允许模型查询与填写 TavernDB 表</small></span><Switch label="记录表工具" checked={settings.plugin_sheets === 'true'} onChange={(checked) => void saveSetting('plugin_sheets', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>剧本</strong><Switch label="剧本" checked={settings.plugin_script !== 'false'} onChange={(checked) => void saveSetting('plugin_script', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>插图</strong><Switch label="插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>骰子工具</strong><Switch label="骰子工具" checked={settings.plugin_dice === 'true'} onChange={(checked) => void saveSetting('plugin_dice', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>记录表工具</strong><Switch label="记录表工具" checked={settings.plugin_sheets === 'true'} onChange={(checked) => void saveSetting('plugin_sheets', checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
       <h3>插件列表</h3>
@@ -1451,7 +1445,7 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
   return <section className="settings-section two-column">
     <div className="settings-form">
       <div className="unified-route-bar">
-        <span><strong>默认模型</strong><small>修改 API 地址与密钥统一前往「模型与服务」</small></span>
+        <span><strong>模型与服务</strong></span>
         <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理模型与 Key →</button>
       </div>
       <label>默认对话模型<Select value={profileId} ariaLabel="默认对话模型" onChange={(next) => { onProfileChange(next); void saveSetting('default_profile_id', next || null); }} options={[
@@ -1459,7 +1453,6 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
         ...profiles.map((item) => ({ value: item.id, label: `${item.serviceName ? `${item.serviceName} · ` : ''}${item.model || item.name}` })),
       ]} /></label>
       {ttsServices.length > 0 && <label>默认语音服务<Select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} ariaLabel="默认语音服务" onChange={(next) => void saveSetting('tts_service_id', next || null)} options={ttsServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
-      <h3>阅读习惯</h3>
       <label>主题<Segmented value={settings.theme ?? 'light'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
         { value: 'light', label: '纸韵浅色' },
         { value: 'dark', label: '松墨深色' },
@@ -1468,20 +1461,19 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <div className="form-grid two">
         <label>正文字号<Stepper min={12} max={24} step={1} unit="px" ariaLabel="正文字号" value={Number(settings.reading_font_size ?? 16) || 16} onChange={(val) => void saveSetting('reading_font_size', String(val))} /></label>
         <label>行高<Chips ariaLabel="行高" value={settings.reading_line_height ?? '1.7'} onChange={(val) => void saveSetting('reading_line_height', val)} options={[
-          { value: '1.5', label: '紧凑 1.5' },
-          { value: '1.7', label: '标准 1.7' },
-          { value: '1.95', label: '宽松 1.95' },
+          { value: '1.5', label: '1.5' },
+          { value: '1.7', label: '1.7' },
+          { value: '1.95', label: '1.95' },
         ]} /></label>
       </div>
-      <label className="switch-row"><span><strong>宋体 / 衬线字体</strong><small>长篇连续阅读比无衬线更省眼</small></span><Switch label="宋体 / 衬线字体" checked={settings.reading_serif === 'true'} onChange={(checked) => void saveSetting('reading_serif', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>流式输出</strong><small>关闭后等待完整回复一次性返回</small></span><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>发送时自动滚动到底部</strong><small>浏览历史楼层时保持当前位置</small></span><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
     </div>
     <div className="settings-form">
-      <h3>状态与记忆</h3>
-      <label className="switch-row"><span><strong>MVU 变量</strong><small>解析回复里的 JSONPatch 并保存到楼层</small></span><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>长期记忆</strong><small>将记忆纪要注入后续请求</small></span><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><span><strong>记录表</strong><small>注入当前表数据与 DDL</small></span><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>宋体 / 衬线字体</strong><Switch label="宋体 / 衬线字体" checked={settings.reading_serif === 'true'} onChange={(checked) => void saveSetting('reading_serif', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>流式输出</strong><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>发送时自动滚动到底部</strong><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>MVU 变量</strong><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>长期记忆</strong><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>记录表</strong><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
     </div>
   </section>;
 }
@@ -1679,7 +1671,7 @@ function UsagePanel({ notify }: { notify: (message: string) => void }) {
   const formattedCost = stats ? formatCostUsd(stats.estimatedCostUsd) : '';
   return <section className="settings-section">
     <div className="toolbar-row"><button onClick={() => void load()}>{loading ? <RefreshCw size={15} className="spin" /> : <RefreshCw size={15} />}刷新</button></div>
-    {!summary || summary.rounds.length === 0 || !stats ? <div className="empty-state"><Activity size={34} /><h3>暂无用量记录</h3><p>暂无模型调用记录</p></div> : <>
+    {!summary || summary.rounds.length === 0 || !stats ? <div className="empty-state"><Activity size={32} /><h3>暂无用量记录</h3></div> : <>
       <dl className="run-details">
         <div><dt>调用次数</dt><dd>{totals?.calls ?? 0}</dd></div>
         <div><dt>输入 tokens</dt><dd>{totals?.inputTokens ?? 0}</dd></div>

@@ -135,7 +135,7 @@ export function TopBar(props: Props) {
               onChange={(value) => props.onReadingChange({ ...props.reading, lineHeight: Number(value) })}
             />
           </div>
-          <label className="switch-row"><span><strong>宋体排版</strong><small>长篇连续阅读更省眼</small></span><Switch label="宋体排版" checked={Boolean(props.reading.serif)} onChange={(serif) => props.onReadingChange({ ...props.reading, serif })} /></label>
+          <label className="switch-row"><strong>宋体排版</strong><Switch label="宋体排版" checked={Boolean(props.reading.serif)} onChange={(serif) => props.onReadingChange({ ...props.reading, serif })} /></label>
           <p className="reading-preview" style={{ fontSize: `${props.reading.fontSize}px`, lineHeight: props.reading.lineHeight, fontFamily: props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : undefined }}>她把传单翻了个面，纸背面用铅笔画着草稿：一张桌子，四把椅子，桌上摆着笔和纸。</p>
           <footer><button className="secondary" onClick={() => props.onReadingChange({ fontSize: 16, lineHeight: 1.7, serif: false })}>恢复默认</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.min(24, props.reading.fontSize + 1) })}>A+</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.max(12, props.reading.fontSize - 1) })}>A−</button></footer>
         </section>}
