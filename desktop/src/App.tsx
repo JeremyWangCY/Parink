@@ -595,7 +595,7 @@ function AppContent() {
               <div className="mobile-sheet-backdrop" onClick={() => setMobileInspectorOpen(false)}>
                 <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
                   <div className="mobile-sheet-handle" />
-                  <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setMobileInspectorOpen(false); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setMobileInspectorOpen(false); setWorldbookOpen(true); }} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
+                  <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setMobileInspectorOpen(false); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setMobileInspectorOpen(false); setWorldbookOpen(true); }} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} onFillDraft={(text) => setPluginDraft({ id: Date.now(), text })} />
                 </div>
               </div>
             )}
@@ -653,7 +653,7 @@ function AppContent() {
         onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
         notify={setNotice}
       />
-      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
+      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} onFillDraft={(text) => setPluginDraft({ id: Date.now(), text })} />
       {inspectorDialog && chat && <Inspector dialogView={inspectorDialog} onCloseDialog={() => setInspectorDialog(null)} chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setInspectorDialog(null); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setInspectorDialog(null); setWorldbookOpen(true); }} />}
       </div>
     </div>

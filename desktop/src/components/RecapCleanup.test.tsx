@@ -12,6 +12,7 @@ const apiMocks = vi.hoisted(() => ({
   updateSheetExport: vi.fn(),
   updateSheetFrequency: vi.fn(),
   getTableData: vi.fn(),
+  saveTableData: vi.fn(),
   settingsBundle: vi.fn(),
   settingSet: vi.fn(),
   listPresets: vi.fn(),
@@ -367,6 +368,71 @@ describe('#18 前端清理与填表周期入口回归', () => {
     expect(tabs.some((t) => t.includes('表格'))).toBe(true);
     expect(container.textContent).not.toContain('长期记忆');
     expect(apiMocks.saveMemorySummary).not.toHaveBeenCalled();
+
+    act(() => { root.unmount(); });
+  });
+
+  it('表格默认只读，点击卡片进入编辑，保存前二次确认', async () => {
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+
+    const sheet = {
+      name: '主角信息', ddl: '', note: '', examples: '', periodic: false, keyed: false, index: [], export: null,
+      schema: {
+        table: 'actors', label: '主角信息', maxRows: 1,
+        columns: [
+          { name: 'row_id', label: '行号', notNull: true, unique: false, integer: true },
+          { name: '姓名', label: '姓名', notNull: false, unique: false, integer: false },
+        ],
+      },
+    };
+    apiMocks.listSheets.mockResolvedValue([{ name: '默认表格', active: true, sheets: 1, labels: ['主角信息'], updatedAt: 1 }]);
+    apiMocks.sheetDetail.mockResolvedValue([sheet]);
+    apiMocks.getTableData.mockResolvedValue({ actors: [{ row_id: '1', 姓名: '沈砚' }] });
+    apiMocks.saveTableData.mockResolvedValue({ summaries: [], tables: [], options: null, script: [] });
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <Inspector
+            chat={{ id: 'c1', cardId: 'card1', title: '测试', openingId: 'primary', createdAt: 1, updatedAt: 1, preview: null, floors: 3 }}
+            card={null}
+            messages={[]}
+            generation={null}
+            onSaveVariables={async () => undefined}
+            onOpenCardStudio={() => undefined}
+            onOpenWorldbooks={() => undefined}
+          />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+
+    const tableTab = container.querySelectorAll('.inspector-tabs button').find((b: any) => b.textContent.includes('表格'));
+    act(() => { tableTab.click(); });
+    await flush();
+    await flush();
+
+    expect(container.querySelectorAll('.sheet-row-card input').length).toBe(0);
+    expect(container.textContent).toContain('沈砚');
+
+    act(() => { (container.querySelector('.sheet-row-card') as any).click(); });
+    await flush();
+    expect(container.querySelectorAll('.sheet-row-card.is-editing input').length).toBeGreaterThan(0);
+
+    const saveBtn = container.querySelectorAll('.sheet-edit-bar button').find((b: any) => b.textContent.includes('保存修改'));
+    act(() => { saveBtn.click(); });
+    await flush();
+    expect(body.textContent).toContain('确认把这张表的改动写入当前对话');
+    expect(apiMocks.saveTableData).not.toHaveBeenCalled();
+
+    const confirmBtn = [...body.querySelectorAll('button')].find((b: any) => b.textContent === '确认保存');
+    act(() => { confirmBtn.click(); });
+    await flush();
+    await flush();
+    expect(apiMocks.saveTableData).toHaveBeenCalled();
 
     act(() => { root.unmount(); });
   });

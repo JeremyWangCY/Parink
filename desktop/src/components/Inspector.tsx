@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import {
-  Activity, BookOpen, Braces, Database, Dices, FileText, RefreshCw, Save, Search, X,
+  Activity, BookOpen, Braces, Database, Dices, FileText, Pencil, RefreshCw, Save, Search, X,
 } from './icons';
 import { api } from '../lib/api';
 import { formatCostUsd, stageColor, stageLabel, summarizeUsage } from '../lib/usage';
 import type {
   CharacterCard, ChatSummary, DiceCheck, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary, WorldBookPreviewEntry,
 } from '../types';
-import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
-import { attrTierLabel, formatAttrPairs, parseAttrPairs, parseBaseAttributes } from '../lib/sheetAttributes';
+import { rowLight, sheetLightState, shortLightLabel, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
+import { attrTierLabel, formatAttrPairs, parseAttrPairs, parseBaseAttributes, parsePairField } from '../lib/sheetAttributes';
 import { StatusLight } from './StatusLight';
 import { Chips } from './Chips';
 import { Switch } from './Switch';
 import { SheetRefillDialog } from './SheetRefillDialog';
+import { useConfirm } from './ConfirmDialog';
 import { VariableEditor } from './VariableEditor';
 import { uia, UIA_IDS } from '../lib/uia';
 
@@ -26,6 +27,7 @@ interface Props {
   onOpenCardStudio: () => void;
   onOpenWorldbooks: () => void;
   onCardUpdated?: () => Promise<void> | void;
+  onFillDraft?: (text: string) => void;
   dialogView?: DialogView | null;
   onCloseDialog?: () => void;
 }
@@ -41,7 +43,10 @@ const DIALOG_TITLES: Record<DialogView, string> = {
 
 type WorldBookFilter = 'all' | 'active' | 'inactive' | 'disabled';
 
-export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated, dialogView = null, onCloseDialog }: Props) {
+export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated, onFillDraft, dialogView = null, onCloseDialog }: Props) {
+  // 宿主可能没有 ConfirmProvider（例如局部渲染或测试），此时退回原生 confirm。
+  let confirm: ReturnType<typeof useConfirm> | null = null;
+  try { confirm = useConfirm(); } catch { confirm = null; }
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
   const [variables, setVariables] = useState('');
@@ -55,6 +60,8 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const [sheetDesc, setSheetDesc] = useState(false);
   const [rollResults, setRollResults] = useState<Record<string, DiceCheck>>({});
   const [rollingKey, setRollingKey] = useState('');
+  const [editingTable, setEditingTable] = useState<string | null>(null);
+  const [tableSnapshot, setTableSnapshot] = useState<TableData | null>(null);
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
   const [sql, setSql] = useState('');
   const [tableNotice, setTableNotice] = useState('');
@@ -112,10 +119,33 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     } catch (reason) { setNotice(String(reason)); }
     finally { setSettling(false); }
   };
-  const saveTables = async () => {
+  const startTableEdit = (key: string) => {
+    setTableSnapshot(JSON.parse(JSON.stringify(tableData)) as TableData);
+    setEditingTable(key);
+  };
+  const cancelTableEdit = () => {
+    if (tableSnapshot) setTableData(tableSnapshot);
+    setTableSnapshot(null);
+    setEditingTable(null);
+  };
+  const commitTableEdit = async (sheetName: string) => {
     if (!chat) return;
-    try { await api.saveTableData(chat.id, tableData); setTableNotice('已保存当前对话表数据'); }
-    catch (reason) { setTableNotice(String(reason)); }
+    const ok = confirm
+      ? await confirm({
+        title: `保存「${sheetName}」修改`,
+        message: '确认把这张表的改动写入当前对话？写入后模型下一轮就会读到新内容。',
+        confirmLabel: '确认保存',
+      })
+      : (typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(`确认保存「${sheetName}」的修改？`)
+        : true);
+    if (!ok) return;
+    try {
+      await api.saveTableData(chat.id, tableData);
+      setTableNotice(`已保存「${sheetName}」`);
+      setTableSnapshot(null);
+      setEditingTable(null);
+    } catch (reason) { setTableNotice(String(reason)); }
   };
   const runSql = async () => {
     if (!chat || !sql.trim()) return;
@@ -141,6 +171,8 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     try {
       const result = await api.diceCheck(chat.id, '1d100', Math.round(target), '普通');
       setRollResults((prev) => ({ ...prev, [rowKey]: result }));
+      const tierLabel = result.tier ?? (result.success ? '成功' : '失败');
+      onFillDraft?.(`检定｜${attribute} 1d100 = ${result.total}${result.target != null ? ` / ${result.target}` : ''} → ${tierLabel}`);
     } catch (reason) { setTableNotice(String(reason)); }
     finally { setRollingKey(''); }
   };
@@ -252,9 +284,10 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
           .map((row, index) => ({ row, index }))
           .filter(({ row }) => !needle || Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle)));
         const ordered = sheetDesc ? [...matched].reverse() : matched;
-        return <div className="inspector-table-block" key={key}><div className="panel-heading"><span>{sheet.name}</span><span className="panel-heading-actions"><button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={12} />重填</button><span>{rows.length} 行</span></span></div>
+        const editing = editingTable === key;
+        return <div className={`inspector-table-block${editing ? ' is-editing' : ''}`} key={key}><div className="panel-heading"><span>{sheet.name}</span><span className="panel-heading-actions">{!editing && <button className="text-button" onClick={() => startTableEdit(key)}><Pencil size={12} />编辑</button>}<button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={12} />重填</button><span>{rows.length} 行</span></span></div>
           <div className="sheet-light-head">
-            <StatusLight light={light.light} label={light.label} detail={light.detail}
+            <StatusLight light={light.light} label={shortLightLabel(light.light)}
               onClick={enabled ? () => void saveLight(sheet, toggleSheetLight(sheet)) : undefined}
               title={enabled ? `点击切换为${light.light === 'blue' ? '关键词触发' : '常驻'}` : '该表按 Kotlin 规则不进入世界书'} />
             {(sheet.frequency && sheet.frequency > 1)
@@ -271,7 +304,13 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
               const rowState = enabled ? rowLight(sheet, row) : 'off';
               const next = toggleRowLight(sheet, rows, index);
               return (
-                <article key={index} className="sheet-row-card">
+                <article key={index} className={`sheet-row-card${editing ? ' is-editing' : ''}`}
+                  onClick={editing ? undefined : (event) => {
+                    const hit = (event.target as HTMLElement | null)?.closest?.('button, input, textarea, a');
+                    if (hit) return;
+                    startTableEdit(key);
+                  }}
+                  title={editing ? undefined : '点击进入编辑'}>
                   <header className="sheet-row-head">
                     <strong className="sheet-row-title">{cardTitle}</strong>
                     <span className="sheet-row-meta">
@@ -316,17 +355,21 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                                           ><Dices size={11} /></button>
                                         </span>
                                       </span>
-                                      <input
-                                        type={numeric ? 'number' : 'text'}
-                                        min={numeric ? 5 : undefined}
-                                        max={numeric ? 95 : undefined}
-                                        value={pair.value}
-                                        placeholder={numeric ? '50' : '—'}
-                                        onChange={(event) => {
-                                          const nextPairs = pairs.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
-                                          setCell(key, index, column.name, formatAttrPairs(nextPairs));
-                                        }}
-                                      />
+                                      {editing ? (
+                                        <input
+                                          type={numeric ? 'number' : 'text'}
+                                          min={numeric ? 5 : undefined}
+                                          max={numeric ? 95 : undefined}
+                                          value={pair.value}
+                                          placeholder={numeric ? '50' : '—'}
+                                          onChange={(event) => {
+                                            const nextPairs = pairs.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
+                                            setCell(key, index, column.name, formatAttrPairs(nextPairs));
+                                          }}
+                                        />
+                                      ) : (
+                                        <span className="sheet-stat-value">{pair.value || '—'}</span>
+                                      )}
                                       {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total} / {rolled.target ?? ''} · {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
                                     </label>
                                   );
@@ -336,12 +379,60 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                           );
                         }
                       }
+                      const shortEnoughForPairs = cellValue.length > 0 && cellValue.length <= 80 && !cellValue.includes('\n');
+                      const pairField = shortEnoughForPairs ? parsePairField(cellValue) : null;
                       const isLong = cellValue.length > 40 || cellValue.includes('\n')
                         || /外貌|描述|经历|纪要|详情|事件|背景|性格|备注|摘要|关系|外观|特有属性|special_attributes|summary|desc|note|detail/i.test(column.label + column.name);
+                      if (pairField) {
+                        return (
+                          <div key={column.name} className="sheet-field-item sheet-field-full">
+                            <span className="sheet-field-label">{column.label}</span>
+                            <div className="sheet-stat-grid">
+                              {pairField.map((pair, pairIdx) => {
+                                const tier = attrTierLabel(pair.value);
+                                const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
+                                const rolled = rollResults[rollKey];
+                                return (
+                                  <label key={pair.key} className="sheet-stat-cell">
+                                    <span className="sheet-stat-head">
+                                      <span>{pair.key}</span>
+                                      <span className="sheet-stat-head-right">
+                                        {tier && <em className={`sheet-stat-tier${tier === '破格' || tier === '极限' ? ' is-high' : ''}`}>{tier}</em>}
+                                        {Number(pair.value) > 0 && (
+                                          <button
+                                            type="button"
+                                            className="sheet-stat-dice"
+                                            disabled={rollingKey === rollKey}
+                                            title={`按「${pair.key}」${pair.value} 掷 1d100`}
+                                            onClick={(event) => { event.preventDefault(); event.stopPropagation(); void rollAttribute(rollKey, pair.key, pair.value); }}
+                                          ><Dices size={11} /></button>
+                                        )}
+                                      </span>
+                                    </span>
+                                    {editing ? (
+                                      <input
+                                        value={pair.value}
+                                        placeholder="—"
+                                        onChange={(event) => {
+                                          const nextPairs = pairField.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
+                                          setCell(key, index, column.name, formatAttrPairs(nextPairs));
+                                        }}
+                                      />
+                                    ) : (
+                                      <span className="sheet-stat-value">{pair.value || '—'}</span>
+                                    )}
+                                    {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total} / {rolled.target ?? ''} · {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
                       return (
                         <label key={column.name} className={`sheet-field-item${isLong ? ' sheet-field-full' : ''}`}>
                           <span className="sheet-field-label">{column.label}</span>
-                          {isLong ? (
+                          {editing ? (isLong ? (
                             <textarea
                               rows={Math.min(5, Math.max(2, Math.ceil(Math.max(cellValue.length, 28) / 28)))}
                               value={cellValue}
@@ -354,6 +445,8 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                               placeholder="—"
                               onChange={(event) => setCell(key, index, column.name, event.target.value)}
                             />
+                          )) : (
+                            <span className={`sheet-field-value${isLong ? ' is-long' : ''}`}>{cellValue || '—'}</span>
                           )}
                         </label>
                       );
@@ -363,13 +456,16 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
               );
             })}
           </div>
+          {editing && <div className="sheet-edit-bar">
+            <button className="primary" onClick={() => void commitTableEdit(sheet.name)}><Save size={13} />保存修改</button>
+            <button className="secondary" onClick={cancelTableEdit}>取消</button>
+          </div>}
         </div>;
       })}
-      {tables.length > 0 && <><button className="secondary full" onClick={() => void saveTables()}><Save size={14} />保存表数据</button>
-        <details className="sql-details">
+      {tables.length > 0 && <details className="sql-details">
           <summary>高级：手动执行 SQL</summary>
           <div className="sql-box"><label>执行 SQL（INSERT / UPDATE / DELETE）<textarea rows={3} value={sql} onChange={(event) => setSql(event.target.value)} placeholder="UPDATE actors SET 姓名 = '艾拉' WHERE row_id = 1;" spellCheck={false} /></label><button className="secondary" onClick={() => void runSql()}><Search size={14} />执行</button></div>
-        </details></>}
+        </details>}
       {tableNotice && <p className="muted small pre">{tableNotice}</p>}
     </div>}
     {tab === 'prompt' && <div className="inspector-content">

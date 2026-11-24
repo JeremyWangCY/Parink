@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attrTierLabel, formatAttrPairs, parseBaseAttributes } from './sheetAttributes';
+import { attrTierLabel, formatAttrPairs, parseBaseAttributes, parsePairField } from './sheetAttributes';
 
 describe('sheetAttributes', () => {
   it('parses standard 6 COC base attributes and preserves order + extras', () => {
@@ -20,5 +20,18 @@ describe('sheetAttributes', () => {
     expect(attrTierLabel('82')).toBe('极限');
     expect(attrTierLabel('95')).toBe('破格');
     expect(attrTierLabel('')).toBe('');
+  });
+
+  it('parses key:value short fields but rejects timestamps, dates and long text', () => {
+    expect(parsePairField('沈砚:旧识兼债主')).toEqual([{ key: '沈砚', value: '旧识兼债主' }]);
+    expect(parsePairField('黄铜怀表:1；缺口齿轮:2')).toEqual([
+      { key: '黄铜怀表', value: '1' },
+      { key: '缺口齿轮', value: '2' },
+    ]);
+    expect(parsePairField('2024-10-02 16:30 ~ 16:42')).toBeNull();
+    expect(parsePairField('16:30')).toBeNull();
+    expect(parsePairField('他走进来，看了看表：没有说话')).not.toBeNull();
+    expect(parsePairField('')).toBeNull();
+    expect(parsePairField('第一行\n第二行:值')).toBeNull();
   });
 });

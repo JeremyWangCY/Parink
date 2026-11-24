@@ -15,7 +15,7 @@ import type {
   SheetExport, SheetListEntry, Sampling, StoryScriptSummary, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
-import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
+import { rowLight, sheetLightState, shortLightLabel, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { StatusLight } from './StatusLight';
 import {
   familyFromString, filterImagePresets, joinPositive, paramSetForFamily, splitPositive,
@@ -646,7 +646,7 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
           return <article key={sheet.name} className="sheet-card">
           <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}{sheet.frequency && sheet.frequency > 0 ? ` · 每 ${sheet.frequency} 层` : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
           <div className="sheet-light-head">
-            <StatusLight light={light.light} label={light.label} detail={light.detail}
+            <StatusLight light={light.light} label={shortLightLabel(light.light)}
               onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
               title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '关键词触发' : '常驻'}`} />
             <span className="muted small">{light.light === 'off' ? '不参与注入' : '点击状态灯切换'}</span>

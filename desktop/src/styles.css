@@ -2947,6 +2947,27 @@ button.tiny.danger:hover {
   color: var(--muted);
 }
 .sheet-stat-roll.is-fail { color: var(--danger); }
+.sheet-stat-value {
+  padding: 3px 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  color: var(--text);
+  text-align: center;
+}
+.sheet-field-value {
+  font-size: var(--fs-help);
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.sheet-field-value.is-long { white-space: pre-wrap; }
+.sheet-row-card.is-editing { border-color: var(--accent); }
+.sheet-edit-bar {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sheet-edit-bar button { flex: 1; }
 .panel-dialog-backdrop {
   position: fixed;
   inset: 0;
