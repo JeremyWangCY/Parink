@@ -149,13 +149,14 @@ export function Sidebar(props: Props) {
               </span>
             </> : <>
               <button className="card-main" onClick={() => props.onSelectChat(chat)} style={{ flex: 1, minWidth: 0 }}>
-                <MessageSquare size={15} /><span><strong>{chat.title}</strong><small>{chat.preview?.slice(0, 46) || '暂无消息'}</small></span>
+                <MessageSquare size={15} />
+                <span className="chat-row-copy"><strong>{chat.title}</strong><small>{chat.preview?.slice(0, 46) || '暂无消息'}</small></span>
               </button>
-              <span style={{ display: 'flex', gap: 2 }}>
+              <div className="chat-row-actions">
                 <button className="row-action edit" style={{ display: 'grid' }} title="重命名对话" onClick={() => startRename(chat)}><Pencil size={14} /></button>
                 <button className="row-action" style={{ display: 'grid' }} title="删除对话及其全部消息" onClick={() => void removeChat(chat)}><Trash2 size={14} /></button>
-              </span>
-              <em>{chat.floors}</em>
+              </div>
+              <em className="chat-row-count">{chat.floors}</em>
             </>}
           </div>;
         })}</div>

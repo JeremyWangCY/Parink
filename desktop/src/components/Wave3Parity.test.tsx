@@ -502,8 +502,8 @@ describe('Wave 3 parity UI surfaces', () => {
       results: [],
     });
     apiMocks.acuDiceCall
-      .mockResolvedValueOnce('【COC检定】敏捷（困难，目标≤34）：1d100=28 → 困难成功')
-      .mockResolvedValueOnce('【COC检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
+      .mockResolvedValueOnce('【检定】敏捷（困难，目标≤34）：1d100=28 → 困难成功')
+      .mockResolvedValueOnce('【检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
 
     const onSend = vi.fn().mockResolvedValue(undefined);
     const container = document.createElement('div');
@@ -583,7 +583,7 @@ describe('Wave 3 parity UI surfaces', () => {
     act(() => { sendBtn.click(); });
     await flush();
 
-    expect(onSend).toHaveBeenCalledWith('翻越矮墙窥探\n\n【COC检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
+    expect(onSend).toHaveBeenCalledWith('翻越矮墙窥探\n\n【检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
     act(() => { root.unmount(); });
   });
 });

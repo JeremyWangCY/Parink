@@ -109,7 +109,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .card-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 7px; text-align: left; background: none; border: 0; }
 .card-avatar { width: 34px; height: 40px; flex: 0 0 auto; display: grid; place-items: center; overflow: hidden; border-radius: 6px; color: #f3e7d6; background: linear-gradient(150deg, #3b2b20, #342b22); border: 1px solid #6d5340; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: var(--fs-title); }
 .card-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.card-copy, .chat-row > span { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.card-copy, .chat-row-copy { min-width: 0; flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 3px; }
+.chat-row .card-main { overflow: hidden; padding: 2px 0; }
+.chat-row .card-main > svg { flex: 0 0 auto; }
+.chat-row-actions { flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: 2px; }
+.chat-row-actions .row-action { width: 24px; height: 24px; margin-right: 0; }
+.chat-row-count { flex: 0 0 auto; min-width: 14px; text-align: right; }
 .card-copy strong, .chat-row strong { overflow: hidden; color: #f3e7d6; font-size: var(--fs-body); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .card-copy small, .chat-row small { overflow: hidden; color: var(--faint); font-size: var(--fs-help); text-overflow: ellipsis; white-space: nowrap; }
 .row-action { width: 28px; height: 30px; display: none; place-items: center; margin-right: 4px; padding: 0; color: var(--muted); background: transparent; border: 0; }

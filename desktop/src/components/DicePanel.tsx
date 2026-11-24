@@ -25,7 +25,7 @@ const TIE_RULE_OPTIONS = [
   { value: 'tie', label: '平局' },
 ];
 const RULE_OPTIONS = [
-  { value: 'coc', label: 'COC (1d100 ≤ 目标)' },
+  { value: 'coc', label: '百分骰 (1d100 ≤ 目标)' },
   { value: 'dnd', label: 'DND (1d20 ≥ DC)' },
 ];
 

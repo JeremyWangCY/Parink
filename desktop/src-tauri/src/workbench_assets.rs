@@ -965,21 +965,24 @@ pub async fn workbench_create_from_source(
     let is_card = kind == "card";
     let prompt = if is_card {
         format!(
-            "请根据以下外部素材/OC设定/世界观主题，创建一张结构完整的 GoRP 角色卡「{trimmed_name}」：\n\
-            - 保留原作或 OC 的核心设定、性格、口癖与关系，不要空洞套话。\n\
-            - first_mes 应为可直接开局的沉浸式开场白（200-500字），可配合核心设定拆出 2-6 条内置世界书条目（1 条常驻总览 + 其余按关键词触发）。\n\n\
-            【外部素材 / 主题】\n{source_block}{web_block}{extra_block}\n\n\
+            "请依据以下素材构建一张结构清晰的 GoRP 角色卡「{trimmed_name}」，遵循以下工程原则：\n\
+            1. 保护素材事实与知识边界：忠实保留设定事实、性格底线、口癖与核心矛盾，不编造与素材冲突的设定。\n\
+            2. 模块职责分离：description 写静态外貌/背景/能力；personality 写性格特征、行为准则与语言风格；scenario 写当前开局时空与关系起点；外围势力/地点/机制拆进 entries 内置世界书按关键词触发，不与主卡重复堆砌。\n\
+            3. First Playable 开场白（first_mes）：250-500字，直接落入具体感官画面与即时张力，给玩家留出明确互动抓手，绝不代替玩家做决定或抢写玩家台词。\n\
+            4. 内置世界书条目（2-6条）：第 1 条常驻精炼总览（constant=true），其余按人物/势力/地点/规则拆为关键词触发条目（constant=false，keys 精准不含泛化单字）。\n\n\
+            【输入素材】\n{source_block}{web_block}{extra_block}\n\n\
             只输出单个合法 JSON：\n\
-            {{\"analysis\":\"100-250字构建说明\",\"name\":\"{trimmed_name}\",\"description\":\"角色设定与外貌背景\",\"personality\":\"性格与行为特征\",\"scenario\":\"开局舞台与世界背景\",\"first_mes\":\"沉浸式开场白\",\"mes_example\":\"\",\"system_prompt\":\"\",\"tags\":[\"标签1\",\"标签2\"],\"entries\":[{{\"comment\":\"世界观总览\",\"constant\":true,\"keys\":[],\"content\":\"条目正文\",\"position\":\"before_char\",\"insertionOrder\":100}}]}}"
+            {{\"analysis\":\"100-250字构建说明（含目标、红线与模块分工）\",\"name\":\"{trimmed_name}\",\"description\":\"角色设定与外貌背景\",\"personality\":\"性格、行为准则与说话风格\",\"scenario\":\"开局舞台与当前冲突\",\"first_mes\":\"可立即开玩的沉浸式开场白\",\"mes_example\":\"\",\"system_prompt\":\"\",\"tags\":[\"标签1\",\"标签2\"],\"entries\":[{{\"comment\":\"世界观总览\",\"constant\":true,\"keys\":[],\"content\":\"条目正文\",\"position\":\"before_char\",\"insertionOrder\":100}}]}}"
         )
     } else {
         format!(
-            "请根据以下外部素材/OC设定/世界观主题，生成一套结构化 GoRP 世界书「{trimmed_name}」：\n\
-            - 拆分为 4-10 条高质量条目：第 1 条为常驻总览（constant=true），其余按人物、势力、地点、规则/机制拆为关键词触发条目（constant=false，keys 精准且避免单字泛化）。\n\
-            - 内容详实可用，直接服务于互动小说/跑团演绎。\n\n\
-            【外部素材 / 主题】\n{source_block}{web_block}{extra_block}\n\n\
+            "请依据以下素材构建一套高可用的分层 GoRP 世界书「{trimmed_name}」，遵循以下工程原则：\n\
+            1. 保护素材事实与知识边界：单条只聚焦一个实体或机制（人物/势力/地点/规则/历史事件），避免跨条重复堆砌，不擅自篡改已有事实。\n\
+            2. 分层控制预算：常驻层（constant=true，1-2 条）仅放每轮必读的舞台总纲、核心基调与通用机制；其余拆为按需触发层（constant=false，共 4-10 条）。\n\
+            3. 精准触发与落位：keys 使用实体全称、常用简称与专有术语，严禁单字或高频日常词误触发；背景设定放 before_char，动态规则/局势放 after_char，按重要度设 insertionOrder。\n\n\
+            【输入素材】\n{source_block}{web_block}{extra_block}\n\n\
             只输出单个合法 JSON：\n\
-            {{\"analysis\":\"100-250字结构说明\",\"entries\":[{{\"comment\":\"总览\",\"constant\":true,\"keys\":[],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":100}},{{\"comment\":\"关键人物/势力\",\"constant\":false,\"keys\":[\"关键词1\",\"关键词2\"],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":110}}]}}"
+            {{\"analysis\":\"100-250字分层结构与边界说明\",\"entries\":[{{\"comment\":\"总览\",\"constant\":true,\"keys\":[],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":100}},{{\"comment\":\"关键实体\",\"constant\":false,\"keys\":[\"关键词1\",\"关键词2\"],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":110}}]}}"
         )
     };
 

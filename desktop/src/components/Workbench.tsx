@@ -26,13 +26,13 @@ const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
     id: 'builtin:standard',
     name: '标准规范（内置）',
     builtin: true,
-    prompt: '按 GoRP 标准多阶段规范改造：统一核心标签（<contents>/<thinkings>/<plans>/<summarys>/<status>/<options>），保留小众标签，保持原设定与文风。',
+    prompt: '按 GoRP 标准规范执行无损改造：1）明确边界与红线，严格保留原作/素材核心事实、人物口癖与叙事文风，不擅自删改设定；2）统一核心标签（<contents>/<thinkings>/<plans>/<summarys>/<status>/<options>），小众自定义标签保持原样；3）检查并清理过宽单字触发词与冗余重复段落。',
   },
   {
     id: 'builtin:worldbookize',
     name: '世界书化（内置）',
     builtin: true,
-    prompt: '将外部素材、OC 设定或世界观（如历史/架空/原作设定）整理为结构化世界书条目：1 条蓝灯常驻总览 + 按关键词触发的绿灯人物/势力/地点/规则条目，关键词精准不泛化。',
+    prompt: '将输入素材拆解为高可用分层世界书，严格保护知识边界：1）常驻层（1-2 条精炼总览）仅保留每轮必读的舞台总纲与核心机制，控制篇幅不堆砌细节；2）按需触发层按单一实体（人物/势力/地点/规则/事件）拆条，不跨条重复；3）触发关键词精准覆盖实体名与专有别名，禁用泛化单字或高频日常词。',
   },
   {
     id: 'builtin:none',
@@ -370,7 +370,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           rows={3}
           value={request}
           onChange={(event) => setRequest(event.target.value)}
-          placeholder="例如：粘贴 OC/三国世界观素材转为世界书，或补充文风要求。"
+          placeholder="粘贴素材或补充要求"
         />
       </label>
       <div style={{ display: 'flex', gap: 6 }}>
@@ -783,17 +783,17 @@ function ExternalSourcePanel({
             <input
               value={name}
               onChange={(e) => onNameChange(e.target.value)}
-              placeholder={isCard ? '例如：陆沉（OC）' : '例如：三国世界观'}
+              placeholder={isCard ? '输入角色卡名称' : '输入世界书名称'}
             />
           </label>
           <label>
-            外部素材 / 主题
+            粘贴素材
             <textarea
               className="workbench-editor"
               rows={7}
               value={source}
               onChange={(e) => onSourceChange(e.target.value)}
-              placeholder={isCard ? '粘贴 OC 设定、人设文档、背景故事，或直接输入角色概念…' : '粘贴世界观设定、历史/原作素材，或直接输入主题（开启联网检索可自动查证资料）…'}
+              placeholder="粘贴素材，或点击右上角导入文件"
             />
           </label>
         </div>

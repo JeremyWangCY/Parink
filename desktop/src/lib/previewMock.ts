@@ -379,7 +379,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       const pass = roll <= target;
       const label = cmd.includes('感知') ? '感知' : '敏捷';
       const diff = isExtreme ? '极难' : isHard ? '困难' : '常规';
-      return `【COC检定】${label}（${diff}，目标≤${target}）：1d100=${roll} → ${pass ? tier : (roll >= 96 ? '大失败' : '失败')}` as unknown as T;
+      return `【检定】${label}（${diff}，目标≤${target}）：1d100=${roll} → ${pass ? tier : (roll >= 96 ? '大失败' : '失败')}` as unknown as T;
     }
     case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
     default:
