@@ -876,7 +876,7 @@ fn build_full_card_chunks(
     (chunks, total_entries, total_chars)
 }
 
-fn resolve_model_config(
+pub(crate) fn resolve_model_config(
     store: &gorp_core::Store,
     profile_id: &str,
     max_tokens: i64,

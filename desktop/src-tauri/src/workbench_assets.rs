@@ -10,7 +10,7 @@ use tauri::State;
 
 use crate::workbench::{
     call_model, leftover_old_tags, parse_json_reply, parse_profile_book_edits,
-    strip_base64_data_uris, truncate_chars_with_note, ReviewItem, BENCH,
+    resolve_model_config, strip_base64_data_uris, truncate_chars_with_note, ReviewItem, BENCH,
 };
 use crate::AppState;
 
@@ -778,8 +778,232 @@ pub struct WorkbenchExternalDraft {
     pub name: String,
     pub analysis: String,
     pub web_used: bool,
+    #[serde(default)]
+    pub used_skills: Vec<String>,
     pub entries: Vec<WorldEntry>,
     pub card_raw: Option<Value>,
+}
+
+// ---- 工作台内置按需 Skill（由工作台 Agent 像 web_search 一样自主调用 read_skill） ----
+
+struct WorkbenchSkillDoc {
+    name: &'static str,
+    summary: &'static str,
+    body: &'static str,
+}
+
+const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
+    WorkbenchSkillDoc {
+        name: "worldbook-design",
+        summary: "分层世界书规范：常驻预算、单一实体边界、精准主词与次关键词（selective）防误触、落位策略",
+        body: "【Skill: worldbook-design】\n\
+1. 知识边界：单条只聚焦单一实体或机制（人物/势力/地点/规则/事件），严禁跨条重复堆砌，严禁篡改素材已有事实。\n\
+2. 分层预算：常驻层（constant=true）保持 1-2 条精炼总览（只放每轮必读的舞台总纲与核心机制）；其余拆为按需触发层（constant=false，共 4-10 条）。\n\
+3. 精准触发：keys 用实体全称、常用简称与专有术语，严禁单字或高频日常词误触发；宽泛概念或子设定必须设 selective=true 并搭配 secondaryKeys 精确命中。\n\
+4. 落位：静态背景/势力放 before_char，动态规则/危机局势放 after_char，按重要度分配 insertionOrder。",
+    },
+    WorkbenchSkillDoc {
+        name: "card-design",
+        summary: "角色卡四段结构分工、原设红线保护与内置世界书边界",
+        body: "【Skill: card-design】\n\
+1. 先立边界：在 analysis 中用 3 行写清「目标」「红线」「验收」，忠实保留素材身份、性格底线与口癖，绝不擅自加戏或编造未提及的身世/超能力。\n\
+2. 职责分离：description 只写静态外貌/背景/能力；personality 只写性格特征、行为准则与语言风格；scenario 只写开局时空与关系起点；外围势力/地点/规则拆入 entries 内置世界书，不与主卡重复堆砌。\n\
+3. 内置世界书：2-6 条（第 1 条常驻精炼总览 + 其余关键词触发，易误触条目启用 selective + secondaryKeys）。",
+    },
+    WorkbenchSkillDoc {
+        name: "opening-craft",
+        summary: "First Playable 开场白写法：感官落点、口癖张力、互动抓手与严禁替玩家抢话",
+        body: "【Skill: opening-craft】\n\
+1. 篇幅 250-500 字，直接落入具体感官画面与当下张力，不写旁白式设定介绍。\n\
+2. 严禁替玩家（{{user}}）做决定、写动作、写心理或抢写台词。\n\
+3. 结尾落在未完成的动作、未回答的问句或具体物件上，给玩家留出自然可回应的互动抓手。",
+    },
+    WorkbenchSkillDoc {
+        name: "tags-regex",
+        summary: "GoRP 统一核心标签规范与无损兼容旧标签的正则改造原则",
+        body: "【Skill: tags-regex】\n\
+1. GoRP 统一核心标签：<contents> 正文、<thinkings> 思考、<plans> 构思、<summarys> 总结、<status> 状态栏、<options> 选项；小众自定义标签保持原样。\n\
+2. 改造已有卡/预设/世界书时只改有旧标签冲突或过宽触发词的条目，未改动条目原样保留。\n\
+3. 正则适配采用新旧并存写法，避免破坏原卡历史楼层显示。",
+    },
+];
+
+pub fn workbench_skill_catalog_prompt() -> String {
+    let mut out = String::from(
+        "【工作台按需 Skill】你可调用 read_skill(name) 按需读取以下专项规范，无需猜测；只在本次任务需要时调用：\n",
+    );
+    for s in WORKBENCH_SKILLS {
+        out.push_str(&format!("- {}: {}\n", s.name, s.summary));
+    }
+    out
+}
+
+pub fn lookup_workbench_skill(name: &str) -> Option<&'static str> {
+    let key = name.trim().to_lowercase();
+    WORKBENCH_SKILLS
+        .iter()
+        .find(|s| s.name == key)
+        .map(|s| s.body)
+}
+
+struct WorkbenchAgentDispatcher {
+    web_runtime: crate::webtools::WebSearchRuntime,
+    used_skills: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::agent::ToolDispatcher for WorkbenchAgentDispatcher {
+    fn plugin_tool<'a>(
+        &'a self,
+        _plugin_id: &str,
+        _tool_name: &str,
+        _args: &Value,
+        _chat_id: &str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
+        Box::pin(async { "工作台不支持插件工具".into() })
+    }
+    fn roll_dice(&self, _expression: &str) -> String {
+        "工作台不支持掷骰".into()
+    }
+    fn list_book(&self, _args: &Value) -> String {
+        "工作台不支持查书".into()
+    }
+    fn read_entries(&self, _args: &Value) -> String {
+        "工作台不支持查书".into()
+    }
+    fn search_book(&self, _args: &Value) -> String {
+        "工作台不支持查书".into()
+    }
+    fn read_variables(&self, _args: &Value) -> String {
+        "工作台不支持查变量".into()
+    }
+    fn recall_history(&self, _args: &Value) -> String {
+        "工作台不支持查历史".into()
+    }
+    fn web_search_runtime(&self) -> crate::webtools::WebSearchRuntime {
+        self.web_runtime.clone()
+    }
+    fn read_skill(&self, args: &Value) -> String {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if let Some(body) = lookup_workbench_skill(name) {
+            if let Ok(mut list) = self.used_skills.lock() {
+                if !list.iter().any(|s| s == name) {
+                    list.push(name.to_owned());
+                }
+            }
+            body.to_owned()
+        } else {
+            let names: Vec<&str> = WORKBENCH_SKILLS.iter().map(|s| s.name).collect();
+            format!("未找到 Skill「{name}」，可用 Skill：{}", names.join(", "))
+        }
+    }
+}
+
+async fn call_workbench_agent(
+    store: &Store,
+    profile_id: &str,
+    system: &str,
+    user: &str,
+    web_search: bool,
+    max_tokens: i64,
+) -> Result<(String, Vec<String>, bool), String> {
+    let config = resolve_model_config(store, profile_id, max_tokens)?;
+    let full_system = format!(
+        "{system}\n\n{}{}",
+        workbench_skill_catalog_prompt(),
+        if web_search {
+            "\n【联网工具已开放】如需核对原作、历史或百科细节，可直接调用 web_search / fetch_url 查证，不要凭空编造。"
+        } else {
+            ""
+        }
+    );
+    let mut tools = vec![crate::agent::AgentTool {
+        spec: gorp_core::model::ToolSpec {
+            name: "read_skill".into(),
+            description: "按名称读取工作台内置专项 Skill 规范（card-design / worldbook-design / opening-craft / tags-regex）。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "enum": ["card-design", "worldbook-design", "opening-craft", "tags-regex"],
+                        "description": "要查阅的 Skill 名称"
+                    }
+                },
+                "required": ["name"]
+            }),
+        },
+        kind: crate::agent::ToolKind::ReadSkill,
+        flags: gorp_core::toolbudget::ToolFlags::other(),
+    }];
+    if web_search {
+        tools.push(crate::agent::AgentTool {
+            spec: gorp_core::model::ToolSpec {
+                name: "web_search".into(),
+                description: "联网搜索原作设定、历史背景或百科资料。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": { "query": { "type": "string", "description": "搜索关键词" } },
+                    "required": ["query"]
+                }),
+            },
+            kind: crate::agent::ToolKind::WebSearch,
+            flags: gorp_core::toolbudget::ToolFlags::other(),
+        });
+        tools.push(crate::agent::AgentTool {
+            spec: gorp_core::model::ToolSpec {
+                name: "fetch_url".into(),
+                description: "读取指定公开网页正文内容。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": { "url": { "type": "string", "description": "网页 URL" } },
+                    "required": ["url"]
+                }),
+            },
+            kind: crate::agent::ToolKind::FetchUrl,
+            flags: gorp_core::toolbudget::ToolFlags::other(),
+        });
+    }
+    let dispatcher = WorkbenchAgentDispatcher {
+        web_runtime: crate::webtools::WebSearchRuntime::load(store),
+        used_skills: std::sync::Mutex::new(Vec::new()),
+    };
+    let messages = vec![
+        gorp_core::model::PromptMessage::system(full_system),
+        gorp_core::model::PromptMessage::user(user.to_owned()),
+    ];
+    let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    match crate::agent::run(
+        &config,
+        &messages,
+        &tools,
+        budget,
+        cancel,
+        &dispatcher,
+        "workbench",
+        |_| {},
+    )
+    .await
+    {
+        Ok(outcome) if !outcome.text.trim().is_empty() => {
+            let skills = dispatcher
+                .used_skills
+                .lock()
+                .map(|v| v.clone())
+                .unwrap_or_default();
+            let web_used = web_search && outcome.tool_calls > skills.len() as u64;
+            Ok((outcome.text, skills, web_used))
+        }
+        _ => {
+            // 不支持工具调用的模型优雅回退到单轮调用
+            let fallback = call_model(store, profile_id, system, user, max_tokens).await?;
+            Ok((fallback, Vec::new(), false))
+        }
+    }
 }
 
 pub fn parse_external_worldbook_entries(val: &Value) -> Vec<WorldEntry> {
@@ -965,59 +1189,49 @@ pub async fn create_from_source_inner(
     if trimmed_source.is_empty() && request.unwrap_or_default().trim().is_empty() {
         return Err("请粘贴外部素材、导入文件，或在额外要求中说明主题".into());
     }
-    let web_ctx = if web_search {
-        let hint = if trimmed_source.is_empty() {
-            request.unwrap_or_default()
-        } else {
-            trimmed_source
-        };
-        gather_web_context(store, trimmed_name, hint).await
-    } else {
-        None
-    };
-    let web_used = web_ctx.is_some();
-    let web_block = web_ctx
-        .map(|ctx| format!("\n\n{ctx}"))
-        .unwrap_or_default();
     let extra_block = request
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("\n\n【改造要求】\n{s}"))
+        .map(|s| format!("\n\n【补充要求】\n{s}"))
         .unwrap_or_default();
     let source_block = truncate_chars_with_note(&strip_base64_data_uris(trimmed_source), 14000);
 
     let is_card = kind == "card";
     let prompt = if is_card {
         format!(
-            "请依据以下素材构建一张结构清晰的 GoRP 角色卡「{trimmed_name}」，遵循以下工程原则：\n\
-            1. 先立边界再生成（防膨胀）：在 analysis 中用 3 行明确写清「目标」「红线」「验收」，忠实保留素材事实、人物底线与口癖，不擅自加戏或篡改原设。\n\
-            2. 模块职责分离：description 写静态外貌/背景/能力；personality 写性格特征、行为准则与语言风格；scenario 写当前开局时空与关系起点；外围势力/地点/机制拆进 entries 内置世界书按关键词触发，不与主卡重复堆砌。\n\
-            3. First Playable 开场白（first_mes）：250-500字，直接落入具体感官画面与即时张力，留出明确互动抓手，严禁替玩家（{{{{user}}}}）做决定或抢写玩家动作台词。\n\
-            4. 内置世界书条目（2-6条）：第 1 条常驻精炼总览（constant=true，控制篇幅），其余按人物/势力/地点/规则拆为关键词触发条目（constant=false，keys 精准禁用单字；易误触条目设置 selective=true 并给 secondaryKeys）。\n\n\
-            【输入素材】\n{source_block}{web_block}{extra_block}\n\n\
-            只输出单个合法 JSON：\n\
+            "请依据以下素材构建一张 GoRP 角色卡「{trimmed_name}」。\n\
+            动手前请先按需调用 read_skill 查阅 card-design 与 opening-craft 规范（如需联网查证原作或背景也可自主调用 web_search）。\n\n\
+            【输入素材】\n{source_block}{extra_block}\n\n\
+            最终只输出单个合法 JSON：\n\
             {{\"analysis\":\"目标：...\\n红线：...\\n验收：...\",\"name\":\"{trimmed_name}\",\"description\":\"角色设定与外貌背景\",\"personality\":\"性格、行为准则与说话风格\",\"scenario\":\"开局舞台与当前冲突\",\"first_mes\":\"可立即开玩的沉浸式开场白\",\"mes_example\":\"\",\"system_prompt\":\"\",\"tags\":[\"标签1\",\"标签2\"],\"entries\":[{{\"comment\":\"世界观总览\",\"constant\":true,\"selective\":false,\"keys\":[],\"secondaryKeys\":[],\"content\":\"条目正文\",\"position\":\"before_char\",\"insertionOrder\":100}}]}}"
         )
     } else {
         format!(
-            "请依据以下素材构建一套高可用的分层 GoRP 世界书「{trimmed_name}」，遵循以下工程原则：\n\
-            1. 先立边界再生成（防膨胀）：在 analysis 中用 3 行明确写清「目标」「红线」「验收」；单条只聚焦单一实体或机制，保护知识边界，避免跨条重复堆砌，不篡改素材事实。\n\
-            2. 分层控制预算：常驻层（constant=true，1-2 条，总字数精炼）仅放每轮必读的舞台总纲与核心机制；其余拆为按需触发层（constant=false，共 4-10 条）。\n\
-            3. 精准触发与防误触：keys 使用实体全称、常用简称与专有术语，严禁单字或高频日常词误触发；对宽泛概念或子设定启用 selective=true 并搭配 secondaryKeys 精确命中；背景设定放 before_char，动态规则/局势放 after_char。\n\n\
-            【输入素材】\n{source_block}{web_block}{extra_block}\n\n\
-            只输出单个合法 JSON：\n\
+            "请依据以下素材构建一套 GoRP 分层世界书「{trimmed_name}」。\n\
+            动手前请先按需调用 read_skill 查阅 worldbook-design 规范（如需联网查证原作或背景也可自主调用 web_search）。\n\n\
+            【输入素材】\n{source_block}{extra_block}\n\n\
+            最终只输出单个合法 JSON：\n\
             {{\"analysis\":\"目标：...\\n红线：...\\n验收：...\",\"entries\":[{{\"comment\":\"总览\",\"constant\":true,\"selective\":false,\"keys\":[],\"secondaryKeys\":[],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":100}},{{\"comment\":\"关键实体\",\"constant\":false,\"selective\":true,\"keys\":[\"主词1\"],\"secondaryKeys\":[\"次词1\"],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":110}}]}}"
         )
     };
 
     let mut val = Value::Null;
+    let mut used_skills: Vec<String> = Vec::new();
+    let mut web_used = false;
     for attempt in 0..2 {
         let req_prompt = if attempt == 0 {
             prompt.clone()
         } else {
             format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出一个完整的合法 JSON 对象，不要包含多余解释。")
         };
-        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
+        let (reply, skills, used_web_now) =
+            call_workbench_agent(store, profile_id, BENCH, &req_prompt, web_search, 6144).await?;
+        for s in skills {
+            if !used_skills.contains(&s) {
+                used_skills.push(s);
+            }
+        }
+        web_used |= used_web_now;
         let parsed = parse_json_reply(&reply);
         if parsed.get("text").is_none() && parsed.is_object() {
             val = parsed;
@@ -1047,6 +1261,7 @@ pub async fn create_from_source_inner(
         name: trimmed_name.to_owned(),
         analysis,
         web_used,
+        used_skills,
         entries,
         card_raw,
     })
@@ -1260,7 +1475,7 @@ mod tests {
         .await
         .expect("live worldbook creation failed");
 
-        println!("\n--- [LIVE WORLDBOOK] web_used={} entries={} ---", wb.web_used, wb.entries.len());
+        println!("\n--- [LIVE WORLDBOOK] web_used={} used_skills={:?} entries={} ---", wb.web_used, wb.used_skills, wb.entries.len());
         println!("ANALYSIS:\n{}", wb.analysis);
         let constant_count = wb.entries.iter().filter(|e| e.constant).count();
         let selective_count = wb.entries.iter().filter(|e| e.selective && !e.secondary_keys.is_empty()).count();
@@ -1295,7 +1510,7 @@ mod tests {
         .await
         .expect("live card creation failed");
 
-        println!("\n--- [LIVE CARD] entries={} ---", card_draft.entries.len());
+        println!("\n--- [LIVE CARD] used_skills={:?} entries={} ---", card_draft.used_skills, card_draft.entries.len());
         println!("ANALYSIS:\n{}", card_draft.analysis);
         let raw = card_draft.card_raw.expect("card_raw missing");
         let first_mes = raw["data"]["first_mes"].as_str().unwrap_or_default();

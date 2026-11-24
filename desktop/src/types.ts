@@ -179,6 +179,7 @@ export interface WorkbenchExternalDraft {
   name: string;
   analysis: string;
   webUsed: boolean;
+  usedSkills?: string[];
   entries: WorldEntry[];
   cardRaw?: Record<string, unknown> | null;
 }

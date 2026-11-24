@@ -895,7 +895,10 @@ function ExternalSourcePanel({
           <header>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h3>生成预览：{draft.name}</h3>
-              {draft.webUsed && <span className="pill">已结合联网检索</span>}
+              {draft.webUsed && <span className="pill">已联网</span>}
+              {draft.usedSkills && draft.usedSkills.length > 0 && (
+                <span className="pill">Skill: {draft.usedSkills.join(', ')}</span>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {isCard && onTrial && (

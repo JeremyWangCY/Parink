@@ -348,6 +348,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
         name,
         analysis: `目标：将输入素材拆分为分层世界书（1 条常驻总览 + 2 条按需触发）。\n红线：不篡改原素材事实，不跨条重复堆砌，不使用单字泛化关键词。\n验收：常驻预算受控、次关键词防误触生效、全部条目可逐条勾选采纳。`,
         webUsed,
+        usedSkills: kind === 'card' ? ['card-design', 'opening-craft'] : ['worldbook-design'],
         entries,
         cardRaw: kind === 'card' ? { spec: 'chara_card_v2', spec_version: '2.0', data: { name, description: `${name} 角色设定`, personality: '冷静克制', scenario: '初遇舞台', first_mes: '雨幕低垂，远处的铜钟敲响第三声。他将半枚旧徽章推过木桌，停在灯光边缘，静静等待着来人的回应。', tags: ['工作台新建'] } } : null,
       } as unknown as T;

@@ -47,6 +47,7 @@ pub enum ToolKind {
     RecallHistory,
     ThreadOpen,
     ThreadClose,
+    ReadSkill,
 }
 
 pub struct AgentTool {
@@ -98,6 +99,11 @@ pub trait ToolDispatcher: Send + Sync {
     /// 剧情伏笔：按编号收掉已埋伏笔（`thread_close`，无去重缓存）。
     fn thread_close(&self, _args: &Value) -> String {
         "当前上下文不支持关闭伏笔".into()
+    }
+
+    /// 工作台按需查阅内置 Skill（`read_skill`）。
+    fn read_skill(&self, _args: &Value) -> String {
+        "当前上下文没有可用的工作台 Skill".into()
     }
 
     /// 联网插件运行时配置：检索地址/Key/条数/区域/超时，由命令面从 Store + 凭据库注入。
@@ -281,5 +287,6 @@ async fn execute<D: ToolDispatcher>(
         ToolKind::RecallHistory => dispatcher.recall_history(&call.arguments),
         ToolKind::ThreadOpen => dispatcher.thread_open(&call.arguments),
         ToolKind::ThreadClose => dispatcher.thread_close(&call.arguments),
+        ToolKind::ReadSkill => dispatcher.read_skill(&call.arguments),
     }
 }
