@@ -12,7 +12,7 @@ import type {
   ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, PanelNode, PlotThread, PluginSourcePreview, Preset, PresetListEntry, PromptPreview, ReviewRecord,
   Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
-  WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorldbookBinding, WorldbookDetail,
+  WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
   PresetProfile, PresetWorkbenchState, WorldbookProfile, WorldbookWorkbenchState,
 } from '../types';
@@ -84,6 +84,8 @@ export const api = {
   workbenchBookSave: (name: string, profile: WorldbookProfile) => invoke<WorldbookWorkbenchState>('workbench_book_save', { name, profile }),
   workbenchCreateFromSource: (kind: 'worldbook' | 'card', name: string, sourceText: string, profileId: string, request?: string, webSearch?: boolean) =>
     invoke<WorkbenchExternalDraft>('workbench_create_from_source', { kind, name, sourceText, profileId, request, webSearch }),
+  workbenchTrialRun: (profileId: string, opts: { cardId?: string; cardRaw?: Record<string, unknown> | null; userInput?: string }) =>
+    invoke<WorkbenchTrialResult>('workbench_trial_run', { profileId, cardId: opts.cardId, cardRaw: opts.cardRaw, userInput: opts.userInput }),
   storyGet: (chatId: string) => invoke<StoryState>('story_get', { chatId }),
   storySave: (chatId: string, story: StoryState) => invoke<StoryState>('story_save', { chatId, story }),
   diceCheck: (chatId: string, expression: string, dc: number, mode: string) => invoke<DiceCheck>('dice_check', { chatId, expression, dc, mode }),

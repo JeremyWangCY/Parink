@@ -182,6 +182,16 @@ export interface WorkbenchExternalDraft {
   entries: WorldEntry[];
   cardRaw?: Record<string, unknown> | null;
 }
+export interface WorkbenchTrialCheck {
+  id: string;
+  label: string;
+  pass: boolean;
+}
+export interface WorkbenchTrialResult {
+  reply: string;
+  checks: WorkbenchTrialCheck[];
+  elapsedMs: number;
+}
 export interface Inventory { kind: string; facts: string[]; markers: string[]; entries: number; openings: number; regex: number }
 export interface Illustration {
   id: string; prompt: string; negative: string; model: string; floor: number | null;

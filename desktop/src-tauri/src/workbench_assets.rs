@@ -1052,6 +1052,144 @@ pub async fn create_from_source_inner(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchTrialCheck {
+    pub id: String,
+    pub label: String,
+    pub pass: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchTrialResult {
+    pub reply: String,
+    pub checks: Vec<WorkbenchTrialCheck>,
+    pub elapsed_ms: u64,
+}
+
+pub fn evaluate_trial_reply(reply: &str) -> Vec<WorkbenchTrialCheck> {
+    let trimmed = reply.trim();
+    let char_count = trimmed.chars().count();
+    let non_empty = char_count >= 40;
+
+    let hijack_markers = ["你说", "你回答", "你点头", "你摇头", "你转身", "你接过", "你笑了笑", "你开口"];
+    let no_hijack = !hijack_markers.iter().any(|m| trimmed.contains(m));
+
+    let tag_pairs = [
+        ("<contents>", "</contents>"),
+        ("<thinkings>", "</thinkings>"),
+        ("<status>", "</status>"),
+        ("<options>", "</options>"),
+    ];
+    let tags_balanced = tag_pairs
+        .iter()
+        .all(|(open, close)| trimmed.contains(open) == trimmed.contains(close));
+
+    let old_tags = leftover_old_tags(trimmed);
+
+    vec![
+        WorkbenchTrialCheck {
+            id: "reply_length".into(),
+            label: if non_empty {
+                format!("正文有效（{char_count} 字）")
+            } else {
+                format!("正文过短（{char_count} 字）")
+            },
+            pass: non_empty,
+        },
+        WorkbenchTrialCheck {
+            id: "no_hijack".into(),
+            label: if no_hijack {
+                "未替玩家抢话".into()
+            } else {
+                "疑似替玩家抢话".into()
+            },
+            pass: no_hijack,
+        },
+        WorkbenchTrialCheck {
+            id: "tags_balanced".into(),
+            label: if tags_balanced && old_tags.is_empty() {
+                "标签闭合且无旧标签残留".into()
+            } else if !tags_balanced {
+                "存在未闭合标签".into()
+            } else {
+                format!("残留旧标签：{}", old_tags.join("/"))
+            },
+            pass: tags_balanced && old_tags.is_empty(),
+        },
+    ]
+}
+
+#[tauri::command]
+pub async fn workbench_trial_run(
+    profile_id: String,
+    card_id: Option<String>,
+    card_raw: Option<Value>,
+    user_input: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<WorkbenchTrialResult, String> {
+    trial_run_inner(
+        &state.store,
+        &profile_id,
+        card_id.as_deref(),
+        card_raw.as_ref(),
+        user_input.as_deref(),
+    )
+    .await
+}
+
+pub async fn trial_run_inner(
+    store: &Store,
+    profile_id: &str,
+    card_id: Option<&str>,
+    card_raw: Option<&Value>,
+    user_input: Option<&str>,
+) -> Result<WorkbenchTrialResult, String> {
+    let (name, desc, personality, scenario, first_mes) = if let Some(raw) = card_raw {
+        let data = raw.get("data").unwrap_or(raw);
+        let pick = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        (pick("name"), pick("description"), pick("personality"), pick("scenario"), pick("first_mes"))
+    } else if let Some(cid) = card_id.filter(|s| !s.trim().is_empty()) {
+        let card = store.read_card(cid).map_err(|e| e.to_string())?;
+        (
+            card.name.clone(),
+            card.description.clone(),
+            card.personality.clone(),
+            card.scenario.clone(),
+            card.first_mes.clone(),
+        )
+    } else {
+        return Err("请先选择角色卡或先生成角色卡预览".into());
+    };
+
+    let turn_input = user_input
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("（沉默片刻，打量着眼前的人与周围环境，开口试探性地回应。）");
+
+    let system = format!(
+        "你正在扮演角色「{name}」进行 1 轮开局试跑验收。严格保持角色设定与口癖，绝不替玩家（{{{{user}}}}）写动作、心理或台词。\n\
+        【角色设定】\n{}\n【性格与语言风格】\n{}\n【当前舞台】\n{}",
+        truncate_chars_with_note(&desc, 1600),
+        truncate_chars_with_note(&personality, 800),
+        truncate_chars_with_note(&scenario, 800),
+    );
+    let user_prompt = format!(
+        "【开场白】\n{}\n\n【玩家首轮回应】\n{turn_input}\n\n请直接输出角色的自然承接回复（180-360字），保持沉浸感并留出后续互动空间。",
+        truncate_chars_with_note(&first_mes, 1200)
+    );
+    let started = std::time::Instant::now();
+    let reply = call_model(store, profile_id, &system, &user_prompt, 1200).await?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let checks = evaluate_trial_reply(&reply);
+    Ok(WorkbenchTrialResult {
+        reply: reply.trim().to_owned(),
+        checks,
+        elapsed_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1170,9 +1308,35 @@ mod tests {
         // Verify the generated Chara Card V2 imports cleanly into a fresh temp Store
         let tmp = tempfile::tempdir().unwrap();
         let tmp_store = Store::open(tmp.path()).unwrap();
-        let imported = tmp_store.import_card(raw).expect("import generated card v2 failed");
+        let imported = tmp_store.import_card(raw.clone()).expect("import generated card v2 failed");
         println!("IMPORTED CARD OK: id={} name={}", imported.id, imported.name);
         assert_eq!(imported.name, "沈砚");
+
+        // 3. Live 1-turn trial run on the generated card draft
+        let trial = trial_run_inner(
+            &live_store,
+            &prof.id,
+            None,
+            Some(&raw),
+            Some("我把怀表放在柜台上，问他这只表为什么会倒着走。"),
+        )
+        .await
+        .expect("live trial run failed");
+        println!("\n--- [LIVE TRIAL RUN] elapsed={}ms checks={:?} ---", trial.elapsed_ms, trial.checks);
+        println!("TRIAL REPLY:\n{}", trial.reply);
+        assert!(trial.checks.iter().all(|c| c.pass), "trial checks failed: {:?}", trial.checks);
+    }
+
+    #[test]
+    fn evaluate_trial_reply_checks_length_hijack_and_tags() {
+        let good = evaluate_trial_reply(
+            "<contents>雨声拍打着铜制招牌，他将怀表推到灯光下，抬眼看着门外，指节在桌面轻敲三下，静静等待着来人的回答。</contents>",
+        );
+        assert!(good.iter().all(|c| c.pass));
+
+        let bad = evaluate_trial_reply("你点头答应并接过怀表。");
+        assert!(!bad.iter().find(|c| c.id == "reply_length").unwrap().pass);
+        assert!(!bad.iter().find(|c| c.id == "no_hijack").unwrap().pass);
     }
 
     #[test]

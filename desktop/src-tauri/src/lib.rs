@@ -182,6 +182,7 @@ pub fn run() {
                     workbench_assets::workbench_book_run,
                     workbench_assets::workbench_book_save,
                     workbench_assets::workbench_create_from_source,
+                    workbench_assets::workbench_trial_run,
                     features::update_card_book,
                     worldbooks::list_worldbooks,
                     worldbooks::read_worldbook,

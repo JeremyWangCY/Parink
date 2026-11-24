@@ -354,6 +354,16 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     }
     case 'import_card':
       return { id: `demo-${Date.now()}`, name: String((args?.raw as { data?: { name?: string } })?.data?.name ?? '新角色卡'), creator: 'GoRP 工作台', tags: ['工作台新建'], version: '1.0', hasCover: false, updatedAt: Date.now() } as unknown as T;
+    case 'workbench_trial_run':
+      return {
+        reply: '油灯在雨夜里微微晃动，他将半枚怀表往前推了半寸，指节在桌面轻敲三下，抬眼打量着门口的来人：“先坐，把伞靠在门外，再说你带着这只表来找我的理由。”',
+        checks: [
+          { id: 'reply_length', label: '正文有效（76 字）', pass: true },
+          { id: 'no_hijack', label: '未替玩家抢话', pass: true },
+          { id: 'tags_balanced', label: '标签闭合且无旧标签残留', pass: true },
+        ],
+        elapsedMs: 1420,
+      } as unknown as T;
     case 'web_search_config': return { enabled: true, endpoint: '', maxResults: 8, region: 'zh-CN', timeoutSecs: 20, keyPresent: false } as unknown as T;
     case 'render_floors': return {} as unknown as T;
     case 'frame_context': return { data: {}, scripts: [] } as unknown as T;
