@@ -44,8 +44,8 @@ export function WorldEntryFields({ entry, onPatch }: Props) {
         onChange={(value) => onPatch({ constant: value === 'constant' })}
         ariaLabel="触发方式"
         options={[
-          { value: 'constant', label: <span className="seg-light seg-light-blue"><span className="light-dot" aria-hidden="true" />蓝灯 · 常驻</span> },
-          { value: 'keyword', label: <span className="seg-light seg-light-green"><span className="light-dot" aria-hidden="true" />绿灯 · 关键词</span> },
+          { value: 'constant', label: <span className="seg-light seg-light-blue"><span className="light-dot" aria-hidden="true" />常驻</span> },
+          { value: 'keyword', label: <span className="seg-light seg-light-green"><span className="light-dot" aria-hidden="true" />关键词</span> },
         ]}
       />
     </label>

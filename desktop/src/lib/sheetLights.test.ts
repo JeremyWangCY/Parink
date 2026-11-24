@@ -46,17 +46,17 @@ const rows: TableRow[] = [
 ];
 
 describe('蓝绿灯状态语义', () => {
-  it('文案与 Kotlin 一致', () => {
-    expect(lightLabel('blue')).toBe('蓝灯·常驻');
-    expect(lightLabel('green')).toBe('绿灯·触发');
+  it('文案清晰且不重复写蓝灯绿灯字样', () => {
+    expect(lightLabel('blue')).toBe('常驻');
+    expect(lightLabel('green')).toBe('触发');
     expect(lightLabel('off')).toBe('不注入世界书');
-    expect(shortLightLabel('blue')).toBe('蓝灯');
-    expect(shortLightLabel('green')).toBe('绿灯');
+    expect(shortLightLabel('blue')).toBe('常驻');
+    expect(shortLightLabel('green')).toBe('触发');
   });
 
   it('不拆行 = 整表蓝灯，拆行 = 行绿灯，inject=false = 关闭', () => {
-    expect(sheetLightState(sheet(blue), rows).label).toBe('蓝灯·常驻');
-    expect(sheetLightState(sheet(green), rows).label).toBe('绿灯·触发');
+    expect(sheetLightState(sheet(blue), rows).label).toBe('常驻');
+    expect(sheetLightState(sheet(green), rows).label).toBe('触发');
     const off = sheet({ ...green, inject: false });
     expect(sheetLightState(off, rows).light).toBe('off');
     expect(rowLight(off, rows[0])).toBe('off');
@@ -77,8 +77,8 @@ describe('蓝绿灯状态语义', () => {
     const before = sheet(blue);
     const next = toggleSheetLight(before);
     expect(next.split).toBe(true);
-    expect(sheetLightState({ ...before, export: next }, rows).label).toBe('绿灯·触发');
-    expect(sheetLightState({ ...before, export: toggleSheetLight({ ...before, export: next }) }, rows).label).toBe('蓝灯·常驻');
+    expect(sheetLightState({ ...before, export: next }, rows).label).toBe('触发');
+    expect(sheetLightState({ ...before, export: toggleSheetLight({ ...before, export: next }) }, rows).label).toBe('常驻');
   });
 
   it('点击某行：整表蓝灯 → 只把该行变绿（其余行蓝灯常驻）', () => {
@@ -99,7 +99,7 @@ describe('蓝绿灯状态语义', () => {
     const twice = toggleRowLight(sheet(once), rows, 0)!;
     expect(twice.activeValues).toEqual([]);
     expect(rowLight(sheet(twice), rows[0])).toBe('green');
-    expect(sheetLightState(sheet(twice), rows).label).toBe('绿灯·触发');
+    expect(sheetLightState(sheet(twice), rows).label).toBe('触发');
   });
 
   it('按状态标签的蓝灯行，点击后固定成 row_id 选择，不改写表数据', () => {

@@ -1105,6 +1105,8 @@ button.light-toggle:hover { background: var(--hover); border-color: var(--contro
 .light-green .light-text { color: #a9d0ba; }
 .light-compact { padding: 1px 6px; gap: 5px; }
 .light-compact .light-dot { width: 7px; height: 7px; }
+.light-toggle.light-icon-only, html[data-theme="light"] .light-toggle.light-icon-only { padding: 0; background: transparent; border-color: transparent; gap: 0; }
+.light-toggle.light-icon-only .light-dot { width: 9px; height: 9px; }
 .light-detail { color: var(--faint); font-size: var(--fs-help); }
 .light-toggle:not(button) { cursor: default; }
 .sheet-light-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; flex-wrap: wrap; }

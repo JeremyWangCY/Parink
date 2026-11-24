@@ -253,7 +253,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={enabled ? () => void saveLight(sheet, toggleSheetLight(sheet)) : undefined}
-              title={enabled ? `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表按 Kotlin 规则不进入世界书'} />
+              title={enabled ? `点击切换为${light.light === 'blue' ? '关键词触发' : '常驻'}` : '该表按 Kotlin 规则不进入世界书'} />
             {(sheet.frequency && sheet.frequency > 1)
               ? <span className="muted small">每 {sheet.frequency} 层随填表更新</span>
               : sheet.periodic ? <span className="muted small">定期随填表更新</span> : null}
@@ -277,7 +277,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                         compact
                         light={rowState}
                         onClick={next ? () => void saveLight(sheet, next) : undefined}
-                        title={next ? `点击把第 ${index + 1} 行切换为${rowState === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'}
+                        title={next ? `点击把第 ${index + 1} 行切换为${rowState === 'blue' ? '关键词触发' : '常驻'}` : '该表不进入世界书'}
                       />
                     </span>
                   </header>

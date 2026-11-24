@@ -647,7 +647,7 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
           <div className="sheet-light-head">
             <StatusLight light={light.light} label={light.label} detail={light.detail}
               onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
-              title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}`} />
+              title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '关键词触发' : '常驻'}`} />
             <span className="muted small">{light.light === 'off' ? '不参与注入' : '点击状态灯切换'}</span>
             <label className="muted small" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               更新频率（层）
@@ -711,7 +711,7 @@ function TablePreview({ sheet, data, onLight }: {
                   compact
                   light={light}
                   onClick={next ? () => onLight(next) : undefined}
-                  title={next ? `点击把第 ${index + 1} 行切换为${light === 'blue' ? '绿灯·触发' : '蓝灯·常驻'}` : '该表不进入世界书'}
+                  title={next ? `点击把第 ${index + 1} 行切换为${light === 'blue' ? '关键词触发' : '常驻'}` : '该表不进入世界书'}
                 />
               </span>
             </header>

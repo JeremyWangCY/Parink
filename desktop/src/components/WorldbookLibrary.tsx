@@ -333,9 +333,9 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
                       style={item.enabled ? undefined : { opacity: 0.55 }}
                       onClick={() => { setSelectedEntry(index); if (isMobile) setMobileStep('detail'); }}
                     >
-                      <StatusLight compact light={!item.enabled ? 'off' : item.constant ? 'blue' : 'green'} />
+                      <StatusLight iconOnly light={!item.enabled ? 'off' : item.constant ? 'blue' : 'green'} />
                       <strong>{item.comment || `条目 ${index + 1}`}</strong>
-                      <small>{!item.enabled ? '已禁用' : item.constant ? '蓝灯 · 常驻' : `绿灯 · ${item.keys.join(', ') || '无关键词'}`}</small>
+                      <small>{!item.enabled ? '已禁用' : item.constant ? '常驻' : item.keys.join(', ') || '无关键词'}</small>
                     </button>
                   ))}
                   {filtered.length === 0 && <p className="muted small" style={{ padding: 12 }}>没有匹配的条目</p>}

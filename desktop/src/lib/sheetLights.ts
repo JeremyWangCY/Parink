@@ -5,17 +5,17 @@ export type LightState = Light | 'off';
 
 export const ROW_ID = 'row_id';
 
-/** 完整状态文案与 Kotlin `RoundStats` 一致。 */
+/** 状态文案（配合蓝/绿图标点展示，不再重复写“蓝灯/绿灯”）。 */
 export function lightLabel(light: LightState): string {
-  if (light === 'blue') return '蓝灯·常驻';
-  if (light === 'green') return '绿灯·触发';
+  if (light === 'blue') return '常驻';
+  if (light === 'green') return '触发';
   return '不注入世界书';
 }
 
-/** 表格行内空间小，仍保留文字，不只靠颜色。 */
+/** 表格行内空间小，保留短语义词配合颜色圆点。 */
 export function shortLightLabel(light: LightState): string {
-  if (light === 'blue') return '蓝灯';
-  if (light === 'green') return '绿灯';
+  if (light === 'blue') return '常驻';
+  if (light === 'green') return '触发';
   return '关闭';
 }
 
@@ -80,10 +80,10 @@ export function sheetLightState(sheet: Sheet, rows: TableRow[] = []): SheetLight
   const greenRows = Math.max(0, rows.length - blueRows);
   const active = exportConfig.activeColumn;
   const detail = active === ROW_ID
-    ? `${blueRows} 行蓝灯常驻，${greenRows} 行绿灯触发；索引常驻蓝灯`
+    ? `${blueRows} 行常驻，${greenRows} 行关键词触发；索引常驻`
     : active
-      ? `「${active} = ${exportConfig.activeValues.join(' / ')}」的行蓝灯常驻；其余行关键词触发；索引常驻蓝灯`
-      : `关键词命中的行注入全文（绿灯）；索引常驻蓝灯`;
+      ? `「${active} = ${exportConfig.activeValues.join(' / ')}」的行常驻；其余行关键词触发；索引常驻`
+      : `关键词命中的行注入全文；索引常驻`;
   return { light: 'green', label: lightLabel('green'), detail, blueRows, greenRows };
 }
 

@@ -41,10 +41,10 @@ describe('状态灯 Tauri 命令接线', () => {
     });
     expect(returned[0].export).toEqual(next);
     expect(returned[0].keyed).toBe(true);
-    expect(sheetLightState(returned[0]).label).toBe('绿灯·触发');
+    expect(sheetLightState(returned[0]).label).toBe('触发');
 
     const reread = await api.sheetDetail('默认表格');
     expect(reread[0].export).toEqual(next);
-    expect(sheetLightState(reread[0]).label).toBe('绿灯·触发');
+    expect(sheetLightState(reread[0]).label).toBe('触发');
   });
 });
