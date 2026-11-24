@@ -10,6 +10,8 @@ import type {
   StepStatus, WorkbenchExternalDraft, WorkbenchResult, WorldbookSummary, WorldbookWorkbenchState,
 } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
+import { auditExternalCard, auditExternalWorldbook } from '../lib/workbenchAudit';
+import { splitKeys } from '../lib/worldbook';
 import { uia, UIA_IDS } from '../lib/uia';
 
 type TargetKind = 'card' | 'preset' | 'worldbook';
@@ -112,6 +114,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
   const [extName, setExtName] = useState('');
   const [extSource, setExtSource] = useState('');
   const [extDraft, setExtDraft] = useState<WorkbenchExternalDraft | null>(null);
+  const [extSelected, setExtSelected] = useState<boolean[]>([]);
   const extFileRef = useRef<HTMLInputElement | null>(null);
   const isNewCard = targetKind === 'card' && activeCardId === '__new__';
   const isNewBook = targetKind === 'worldbook' && bookName === '__new__';
@@ -300,6 +303,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     try {
       const draft = await api.workbenchCreateFromSource(kind, extName.trim(), extSource, profileId, effectiveRequest(), webSearch);
       setExtDraft(draft);
+      setExtSelected(draft.entries.map(() => true));
       notify(`已生成${kind === 'card' ? '角色卡' : '世界书'}预览${draft.webUsed ? '（已结合联网检索）' : ''}`);
     } catch (error) {
       setLastError(String(error));
@@ -309,25 +313,60 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     }
   };
 
+  const patchExtEntry = (index: number, patchObj: Partial<WorkbenchExternalDraft['entries'][number]>) => {
+    setExtDraft((cur) => {
+      if (!cur) return cur;
+      const entries = cur.entries.map((item, idx) => (idx === index ? { ...item, ...patchObj } : item));
+      return { ...cur, entries };
+    });
+  };
+
   const saveExternalDraft = async () => {
     if (!extDraft) return;
+    const adoptedEntries = extDraft.entries.filter((_, idx) => extSelected[idx] !== false);
+    if (extDraft.kind === 'worldbook' && adoptedEntries.length === 0) {
+      notify('请至少勾选 1 条要采纳的世界书条目');
+      return;
+    }
     setBusy('external_save');
     try {
       if (extDraft.kind === 'worldbook') {
-        await api.writeWorldbook(extDraft.name, extDraft.entries);
+        await api.writeWorldbook(extDraft.name, adoptedEntries);
         const list = await api.listWorldbooks();
         setWorldbooks(list);
         setBookName(extDraft.name);
         setExtDraft(null);
+        setExtSelected([]);
         setExtName('');
         setExtSource('');
         await onSaved();
-        notify(`已保存新世界书「${extDraft.name}」（${extDraft.entries.length} 条）`);
+        notify(`已保存新世界书「${extDraft.name}」（${adoptedEntries.length} 条）`);
       } else if (extDraft.cardRaw) {
-        const created = await api.importCard(extDraft.cardRaw);
+        const rawClone = structuredClone(extDraft.cardRaw) as { data?: Record<string, unknown> };
+        if (rawClone.data) {
+          rawClone.data.character_book = adoptedEntries.length > 0
+            ? {
+                name: `${extDraft.name} 世界书`,
+                entries: adoptedEntries.map((entry, idx) => ({
+                  id: entry.id ?? idx + 1,
+                  keys: entry.keys,
+                  secondary_keys: entry.secondaryKeys,
+                  comment: entry.comment,
+                  content: entry.content,
+                  constant: entry.constant,
+                  selective: entry.selective,
+                  enabled: entry.enabled,
+                  position: entry.position,
+                  insertion_order: entry.insertionOrder,
+                })),
+              }
+            : null;
+        }
+        const created = await api.importCard(rawClone);
         await onSaved();
         setActiveCardId(created.id);
         setExtDraft(null);
+        setExtSelected([]);
         setExtName('');
         setExtSource('');
         notify(`已保存新角色卡「${created.name}」`);
@@ -464,10 +503,13 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
                 name={extName}
                 source={extSource}
                 draft={extDraft?.kind === 'card' ? extDraft : null}
+                selected={extSelected}
                 busy={busy}
                 fileRef={extFileRef}
                 onNameChange={setExtName}
                 onSourceChange={setExtSource}
+                onToggleEntry={(idx, checked) => setExtSelected((cur) => cur.map((v, i) => (i === idx ? checked : v)))}
+                onPatchEntry={patchExtEntry}
                 onImportFile={importExternalFile}
                 onGenerate={() => void runExternalCreate()}
                 onSave={() => void saveExternalDraft()}
@@ -596,10 +638,13 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
                 name={extName}
                 source={extSource}
                 draft={extDraft?.kind === 'worldbook' ? extDraft : null}
+                selected={extSelected}
                 busy={busy}
                 fileRef={extFileRef}
                 onNameChange={setExtName}
                 onSourceChange={setExtSource}
+                onToggleEntry={(idx, checked) => setExtSelected((cur) => cur.map((v, i) => (i === idx ? checked : v)))}
+                onPatchEntry={patchExtEntry}
                 onImportFile={importExternalFile}
                 onGenerate={() => void runExternalCreate()}
                 onSave={() => void saveExternalDraft()}
@@ -744,23 +789,31 @@ function VerifyList({ profile, onRun, busy }: { profile: CardProfile | null; onR
 }
 
 function ExternalSourcePanel({
-  kind, name, source, draft, busy, fileRef,
-  onNameChange, onSourceChange, onImportFile, onGenerate, onSave,
+  kind, name, source, draft, selected, busy, fileRef,
+  onNameChange, onSourceChange, onToggleEntry, onPatchEntry, onImportFile, onGenerate, onSave,
 }: {
   kind: 'worldbook' | 'card';
   name: string;
   source: string;
   draft: WorkbenchExternalDraft | null;
+  selected: boolean[];
   busy: string;
   fileRef: React.RefObject<HTMLInputElement | null>;
   onNameChange: (v: string) => void;
   onSourceChange: (v: string) => void;
+  onToggleEntry: (index: number, checked: boolean) => void;
+  onPatchEntry: (index: number, patch: Partial<WorkbenchExternalDraft['entries'][number]>) => void;
   onImportFile: (e: ChangeEvent<HTMLInputElement>) => void;
   onGenerate: () => void;
   onSave: () => void;
 }) {
+  const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const isCard = kind === 'card';
   const cardData = (draft?.cardRaw as { data?: Record<string, unknown> } | null | undefined)?.data;
+  const adoptedEntries = draft ? draft.entries.filter((_, idx) => selected[idx] !== false) : [];
+  const audits = draft
+    ? (isCard ? auditExternalCard(draft.cardRaw, adoptedEntries) : auditExternalWorldbook(adoptedEntries))
+    : [];
   return (
     <>
       <input
@@ -811,12 +864,22 @@ function ExternalSourcePanel({
               <h3>生成预览：{draft.name}</h3>
               {draft.webUsed && <span className="pill">已结合联网检索</span>}
             </div>
-            <button type="button" className="primary" disabled={Boolean(busy)} onClick={onSave}>
+            <button type="button" className="primary" disabled={Boolean(busy) || (!isCard && adoptedEntries.length === 0)} onClick={onSave}>
               {busy === 'external_save' ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
-              保存为新{isCard ? '角色卡' : '世界书'}
+              保存{draft.entries.length > 0 ? `（${adoptedEntries.length}/${draft.entries.length} 条）` : ''}
             </button>
           </header>
-          {draft.analysis && <p className="muted" style={{ marginBottom: 10 }}>{draft.analysis}</p>}
+          {audits.length > 0 && (
+            <div className="workbench-audit-strip" aria-label="程序自动体检">
+              {audits.map((item) => (
+                <span key={item.id} className={`audit-pill ${item.status}`} title={item.detail ?? item.label}>
+                  {item.status === 'pass' ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                  {item.label}
+                </span>
+              ))}
+            </div>
+          )}
+          {draft.analysis && <pre className="workbench-analysis-box">{draft.analysis}</pre>}
           {isCard && cardData && (
             <div className="sheet-plan-list" style={{ marginBottom: 10 }}>
               <article>
@@ -828,16 +891,55 @@ function ExternalSourcePanel({
           )}
           {draft.entries.length > 0 && (
             <div className="sheet-plan-list">
-              {draft.entries.map((entry, idx) => (
-                <article key={`${entry.id ?? idx}-${entry.comment}`}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <StatusLight iconOnly light={entry.constant ? 'blue' : 'green'} />
-                    <strong>{entry.comment}</strong>
-                    <small className="muted">{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'}</small>
-                  </div>
-                  <p>{entry.content}</p>
-                </article>
-              ))}
+              {draft.entries.map((entry, idx) => {
+                const kept = selected[idx] !== false;
+                const isEditing = editingIdx === idx;
+                return (
+                  <article key={`${entry.id ?? idx}-${entry.comment}`} style={kept ? undefined : { opacity: 0.48 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Switch label={`采纳 ${entry.comment}`} checked={kept} onChange={(checked) => onToggleEntry(idx, checked)} />
+                      <StatusLight iconOnly light={entry.constant ? 'blue' : 'green'} />
+                      <strong style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.comment}</strong>
+                      <button type="button" className="text-button" onClick={() => setEditingIdx(isEditing ? null : idx)}>
+                        {isEditing ? '收起' : '微调'}
+                      </button>
+                    </div>
+                    <small className="muted" style={{ display: 'block', marginTop: 4 }}>
+                      {entry.constant
+                        ? '常驻'
+                        : `${entry.keys.join(', ') || '无主关键词'}${entry.selective && entry.secondaryKeys.length ? ` ＋ 次词：${entry.secondaryKeys.join(', ')}` : ''}`}
+                    </small>
+                    {isEditing ? (
+                      <div className="form-grid" style={{ gap: 6, marginTop: 8 }}>
+                        {!entry.constant && (
+                          <label>
+                            主关键词
+                            <input value={entry.keys.join(', ')} onChange={(e) => onPatchEntry(idx, { keys: splitKeys(e.target.value) })} />
+                          </label>
+                        )}
+                        {!entry.constant && (
+                          <label>
+                            次关键词（逗号分隔，填后自动启用防误触）
+                            <input
+                              value={entry.secondaryKeys.join(', ')}
+                              onChange={(e) => {
+                                const nextSec = splitKeys(e.target.value);
+                                onPatchEntry(idx, { secondaryKeys: nextSec, selective: nextSec.length > 0 });
+                              }}
+                            />
+                          </label>
+                        )}
+                        <label>
+                          条目正文
+                          <textarea rows={3} value={entry.content} onChange={(e) => onPatchEntry(idx, { content: e.target.value })} />
+                        </label>
+                      </div>
+                    ) : (
+                      <p style={{ marginTop: 4 }}>{entry.content}</p>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

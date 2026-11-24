@@ -2930,6 +2930,45 @@ button.tiny.danger:hover {
   height: 22px;
   flex: 0 0 auto;
 }
+.workbench-audit-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.audit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-help);
+  border: 1px solid var(--soft-line);
+  background: var(--raised);
+  color: var(--muted);
+}
+.audit-pill.pass {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.audit-pill.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.workbench-analysis-box {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  border: 1px solid var(--soft-line);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-help);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
 .sheet-field-label {
   font-size: var(--fs-help);
   color: var(--faint);
