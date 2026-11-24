@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, FileJson, Globe, Layers3, LoaderCircle, Plus, RotateCcw, RefreshCw, Save, Sparkles, Trash2, X, XCircle } from './icons';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { BookOpen, CheckCircle2, FileJson, Globe, Layers3, LoaderCircle, Plus, RotateCcw, RefreshCw, Save, Sparkles, Trash2, Upload, X, XCircle } from './icons';
 import { Segmented } from './Segmented';
 import { Select } from './Select';
+import { StatusLight } from './StatusLight';
 import { Switch } from './Switch';
 import { api } from '../lib/api';
 import type {
   CardProfile, CardSummary, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
-  StepStatus, WorkbenchResult, WorldbookSummary, WorldbookWorkbenchState,
+  StepStatus, WorkbenchExternalDraft, WorkbenchResult, WorldbookSummary, WorldbookWorkbenchState,
 } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
 import { uia, UIA_IDS } from '../lib/uia';
@@ -108,6 +109,13 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
   const [lastOutput, setLastOutput] = useState('');
   const [lastError, setLastError] = useState('');
   const [tab, setTab] = useState(WORKBENCH_STEPS[0].id);
+  const [extName, setExtName] = useState('');
+  const [extSource, setExtSource] = useState('');
+  const [extDraft, setExtDraft] = useState<WorkbenchExternalDraft | null>(null);
+  const extFileRef = useRef<HTMLInputElement | null>(null);
+  const isNewCard = targetKind === 'card' && activeCardId === '__new__';
+  const isNewBook = targetKind === 'worldbook' && bookName === '__new__';
+  const isExternalNew = isNewCard || isNewBook;
 
   const allWbPresets = useMemo(() => [...BUILTIN_WB_PRESETS, ...customWbPresets], [customWbPresets]);
   const activeWbPreset = useMemo(() => allWbPresets.find((p) => p.id === wbPresetId) ?? BUILTIN_WB_PRESETS[0], [allWbPresets, wbPresetId]);
@@ -159,7 +167,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
   }, [open, cardId, cards, notify]);
 
   useEffect(() => {
-    if (!open || targetKind !== 'card' || !activeCardId) return;
+    if (!open || targetKind !== 'card' || !activeCardId || activeCardId === '__new__') return;
     void Promise.all([api.workbenchProfile(activeCardId), api.workbenchInventory(activeCardId)])
       .then(([nextProfile, nextInventory]) => { setProfile(nextProfile); setInventory(nextInventory); })
       .catch((error) => notify(String(error)));
@@ -173,7 +181,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
   }, [open, targetKind, presetName, notify]);
 
   useEffect(() => {
-    if (!open || targetKind !== 'worldbook' || !bookName) return;
+    if (!open || targetKind !== 'worldbook' || !bookName || bookName === '__new__') return;
     void api.workbenchBookProfile(bookName)
       .then(setBookState)
       .catch((error) => notify(String(error)));
@@ -189,8 +197,8 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     try {
       const combinedReq = effectiveRequest();
       const result: WorkbenchResult = step === 'init'
-        ? await api.workbenchInit(activeCardId, profileId, combinedReq, force)
-        : await api.workbenchRun(activeCardId, profileId, step, combinedReq);
+        ? await api.workbenchInit(activeCardId, profileId, combinedReq, force, webSearch)
+        : await api.workbenchRun(activeCardId, profileId, step, combinedReq, webSearch);
       setProfile(result.profile); setLastOutput(result.output);
       setTab(step === 'init' ? 'review_fix' : step);
       const degraded = result.degraded ?? [];
@@ -211,7 +219,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy('preset_run'); setLastError('');
     try {
-      const next = await api.workbenchPresetRun(presetName, profileId, effectiveRequest());
+      const next = await api.workbenchPresetRun(presetName, profileId, effectiveRequest(), webSearch);
       setPresetState(next);
       await onSaved();
       notify(`预设「${presetName}」改造完成`);
@@ -237,7 +245,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     if (!profileId) { notify('请先选择工作台模型'); return; }
     setBusy('book_run'); setLastError('');
     try {
-      const next = await api.workbenchBookRun(bookName, profileId, effectiveRequest());
+      const next = await api.workbenchBookRun(bookName, profileId, effectiveRequest(), webSearch);
       setBookState(next);
       await onSaved();
       notify(`世界书「${bookName}」改造完成`);
@@ -265,6 +273,70 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     try { setProfile(await api.workbenchSave(activeCardId, profile)); await onSaved(); notify('工作台结果已保存，后续生成将应用阶段要求'); }
     catch (error) { notify(`保存失败：${String(error)}`); }
     finally { setBusy(''); }
+  };
+
+  const importExternalFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setExtSource(text);
+      if (!extName.trim()) {
+        setExtName(file.name.replace(/\.[^.]+$/, ''));
+      }
+      notify(`已载入外部素材「${file.name}」`);
+    } catch (error) {
+      notify(`读取文件失败：${String(error)}`);
+    }
+  };
+
+  const runExternalCreate = async () => {
+    const kind = targetKind === 'card' ? 'card' : 'worldbook';
+    if (!profileId) { notify('请先选择工作台模型'); return; }
+    if (!extName.trim()) { notify(`请填写新${kind === 'card' ? '角色卡' : '世界书'}名称`); return; }
+    if (!extSource.trim() && !request.trim()) { notify('请粘贴外部素材、导入文件，或在额外要求中说明主题'); return; }
+    setBusy('external_create'); setLastError('');
+    try {
+      const draft = await api.workbenchCreateFromSource(kind, extName.trim(), extSource, profileId, effectiveRequest(), webSearch);
+      setExtDraft(draft);
+      notify(`已生成${kind === 'card' ? '角色卡' : '世界书'}预览${draft.webUsed ? '（已结合联网检索）' : ''}`);
+    } catch (error) {
+      setLastError(String(error));
+      notify(`生成失败：${String(error)}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveExternalDraft = async () => {
+    if (!extDraft) return;
+    setBusy('external_save');
+    try {
+      if (extDraft.kind === 'worldbook') {
+        await api.writeWorldbook(extDraft.name, extDraft.entries);
+        const list = await api.listWorldbooks();
+        setWorldbooks(list);
+        setBookName(extDraft.name);
+        setExtDraft(null);
+        setExtName('');
+        setExtSource('');
+        await onSaved();
+        notify(`已保存新世界书「${extDraft.name}」（${extDraft.entries.length} 条）`);
+      } else if (extDraft.cardRaw) {
+        const created = await api.importCard(extDraft.cardRaw);
+        await onSaved();
+        setActiveCardId(created.id);
+        setExtDraft(null);
+        setExtName('');
+        setExtSource('');
+        notify(`已保存新角色卡「${created.name}」`);
+      }
+    } catch (error) {
+      notify(`保存失败：${String(error)}`);
+    } finally {
+      setBusy('');
+    }
   };
   const passed = (profile?.review ?? []).filter((item) => item.pass).length;
   const statusesList = profile?.stepStatuses ?? [];
@@ -340,9 +412,15 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
               ...profiles.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` })),
             ]}
           />
-          {targetKind === 'card' && (
+          {isExternalNew && (
+            <button className="workbench-init" disabled={Boolean(busy) || !profileId || !extName.trim()} onClick={() => void runExternalCreate()}>
+              {busy === 'external_create' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+              生成{targetKind === 'card' ? '角色卡' : '世界书'}预览
+            </button>
+          )}
+          {targetKind === 'card' && !isNewCard && (
             <>
-              <button className="workbench-init" {...uia(UIA_IDS.workbench.init, '一键初始化')} disabled={Boolean(busy) || !profileId || !cardId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
+              <button className="workbench-init" {...uia(UIA_IDS.workbench.init, '一键初始化')} disabled={Boolean(busy) || !profileId || !activeCardId} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键初始化</button>
               {canResume && <button className="workbench-resume" {...uia(UIA_IDS.workbench.resume, '续跑未完成步骤')} disabled={Boolean(busy) || !profileId} title={`待完成：${resumePending.map((id) => WORKBENCH_STEPS.find((step) => step.id === id)?.label ?? id).join('、')}`} onClick={() => void run('init')}>{busy === 'init' ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}续跑（{resumePending.length} 步）</button>}
               {canResume && <button className="workbench-restart" {...uia(UIA_IDS.workbench.restart, '重跑全部步骤')} disabled={Boolean(busy) || !profileId} title="忽略已完成步骤，从头重跑全部步骤" onClick={() => void run('init', true)}><RefreshCw size={14} />重跑全部</button>}
             </>
@@ -350,7 +428,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           {targetKind === 'preset' && (
             <button className="workbench-init" disabled={Boolean(busy) || !profileId || !presetName} onClick={() => void runPreset()}>{busy === 'preset_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造预设</button>
           )}
-          {targetKind === 'worldbook' && (
+          {targetKind === 'worldbook' && !isNewBook && (
             <button className="workbench-init" disabled={Boolean(busy) || !profileId || !bookName} onClick={() => void runBook()}>{busy === 'book_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造世界书</button>
           )}
         </div>
@@ -360,34 +438,53 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>上一步执行失败，已降级保留旧值</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
           {!lastError && failedIds.length > 0 && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>{failedIds.length} 个步骤降级，已保留旧值</strong><p>{failureSummary(statusesList, failedIds)}</p></div></div>}
           <aside className="workbench-rail">
-            {cards.length > 0 && (
-              <Select
-                value={activeCardId}
-                onChange={setActiveCardId}
-                ariaLabel="选择角色卡"
-                options={cards.map((c) => ({ value: c.id, label: c.name }))}
-              />
-            )}
-            {inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
-            <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
+            <Select
+              value={activeCardId}
+              onChange={(val) => { setActiveCardId(val); setExtDraft(null); }}
+              ariaLabel="选择角色卡"
+              options={[
+                { value: '__new__', label: '＋ 从外部素材新建角色卡' },
+                ...cards.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+            />
+            {!isNewCard && inventory && <article className="inventory-card"><strong>盘点 · {inventory.kind}</strong><p>{inventory.facts.slice(1, 5).join(' · ')}</p><div>{inventory.entries} 世界书条目 · {inventory.openings} 开场白 · {inventory.regex} 正则</div>{inventory.markers.length > 0 && <small>协议：{inventory.markers.join(' / ')}</small>}</article>}
+            {!isNewCard && <div className="workbench-steps" role="tablist" {...uia(UIA_IDS.workbench.steps, '工作台步骤')}>{WORKBENCH_STEPS.map((item) => {
               const status = statuses[item.id];
               return <button key={item.id} role="tab" aria-selected={tab === item.id} {...uia(`${UIA_IDS.workbench.stepPrefix}${item.id}`, item.label)} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
                 <span>{item.label} {statusBadge(status, busy === item.id)}</span>
                 <small>{item.hint}{statusText(status) ? ` · ${statusText(status)}` : ''}{status?.reason ? `：${status.reason}` : ''}</small>
               </button>;
-            })}</div>
+            })}</div>}
             {sharedExtraControls}
           </aside>
           <main className="workbench-main">
-            {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
-            {tab === 'inventory' && <InventoryPanel inventory={inventory} />}
-            {tab === 'read_analyze' && profile && <ReadAnalyzePanel profile={profile} onChange={patch} onRun={() => void run('read_analyze')} busy={busy === 'read_analyze'} />}
-            {tab === 'sheets_guide' && profile && <SheetsGuidePanel profile={profile} onChange={patch} onRun={() => void run('sheets_guide')} busy={busy === 'sheets_guide'} />}
-            {tab === 'book' && <BookPanel profile={profile} onRun={() => void run('book')} busy={busy === 'book'} />}
-            {tab === 'regex_opening' && <RegexOpeningPanel profile={profile} onRun={() => void run('regex_opening')} busy={busy === 'regex_opening'} />}
-            {tab === 'review_fix' && <VerifyList profile={profile} onRun={() => void run('review_fix')} busy={busy === 'review_fix'} />}
-            {tab === 'save' && <section className="workbench-panel"><h3>保存</h3><div className="section-actions"><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />保存工作台结果</button></div></section>}
-            {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
+            {isNewCard ? (
+              <ExternalSourcePanel
+                kind="card"
+                name={extName}
+                source={extSource}
+                draft={extDraft?.kind === 'card' ? extDraft : null}
+                busy={busy}
+                fileRef={extFileRef}
+                onNameChange={setExtName}
+                onSourceChange={setExtSource}
+                onImportFile={importExternalFile}
+                onGenerate={() => void runExternalCreate()}
+                onSave={() => void saveExternalDraft()}
+              />
+            ) : (
+              <>
+                {profile?.review.length ? <div className={`review-banner ${profile.review.every((item) => item.pass) ? 'pass' : 'fail'}`}>{profile.review.every((item) => item.pass) ? <CheckCircle2 size={16} /> : <XCircle size={16} />}<span>{passed}/{profile.review.length} 项通过</span><button onClick={() => setTab('review_fix')}>查看验收</button></div> : null}
+                {tab === 'inventory' && <InventoryPanel inventory={inventory} />}
+                {tab === 'read_analyze' && profile && <ReadAnalyzePanel profile={profile} onChange={patch} onRun={() => void run('read_analyze')} busy={busy === 'read_analyze'} />}
+                {tab === 'sheets_guide' && profile && <SheetsGuidePanel profile={profile} onChange={patch} onRun={() => void run('sheets_guide')} busy={busy === 'sheets_guide'} />}
+                {tab === 'book' && <BookPanel profile={profile} onRun={() => void run('book')} busy={busy === 'book'} />}
+                {tab === 'regex_opening' && <RegexOpeningPanel profile={profile} onRun={() => void run('regex_opening')} busy={busy === 'regex_opening'} />}
+                {tab === 'review_fix' && <VerifyList profile={profile} onRun={() => void run('review_fix')} busy={busy === 'review_fix'} />}
+                {tab === 'save' && <section className="workbench-panel"><h3>保存</h3><div className="section-actions"><button className="primary" disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />保存工作台结果</button></div></section>}
+                {lastOutput && <details className="workbench-output"><summary>本步原始输出</summary><pre>{lastOutput}</pre></details>}
+              </>
+            )}
           </main>
         </div>
       )}
@@ -464,11 +561,20 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           <aside className="workbench-rail">
             <Select
               value={bookName}
-              onChange={setBookName}
+              onChange={(val) => {
+                setBookName(val);
+                setExtDraft(null);
+                if (val === '__new__' && wbPresetId === 'builtin:standard') {
+                  setWbPresetId('builtin:worldbookize');
+                }
+              }}
               ariaLabel="选择世界书"
-              options={worldbooks.length ? worldbooks.map((w) => ({ value: w.name, label: `${w.name}（${w.entries}）` })) : [{ value: '', label: '暂无独立世界书' }]}
+              options={[
+                { value: '__new__', label: '＋ 从外部素材新建世界书' },
+                ...worldbooks.map((w) => ({ value: w.name, label: `${w.name}（${w.entries}）` })),
+              ]}
             />
-            {bookState && (
+            {!isNewBook && bookState && (
               <article className="inventory-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong>启用改造叠加</strong>
@@ -484,7 +590,21 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
             {sharedExtraControls}
           </aside>
           <main className="workbench-main">
-            {!bookState ? <div className="empty-state"><h3>暂无独立世界书</h3></div> : (
+            {isNewBook ? (
+              <ExternalSourcePanel
+                kind="worldbook"
+                name={extName}
+                source={extSource}
+                draft={extDraft?.kind === 'worldbook' ? extDraft : null}
+                busy={busy}
+                fileRef={extFileRef}
+                onNameChange={setExtName}
+                onSourceChange={setExtSource}
+                onImportFile={importExternalFile}
+                onGenerate={() => void runExternalCreate()}
+                onSave={() => void saveExternalDraft()}
+              />
+            ) : !bookState ? <div className="empty-state"><h3>暂无独立世界书</h3></div> : (
               <>
                 {bookState.profile.review.length > 0 && (
                   <div className={`review-banner ${bookState.profile.review.every((r) => r.pass) ? 'pass' : 'fail'}`}>
@@ -621,4 +741,107 @@ function VerifyList({ profile, onRun, busy }: { profile: CardProfile | null; onR
       <div className="verify-list">{grouped.rejected.length ? grouped.rejected.map(renderRow) : <p className="muted">暂无被拒项。</p>}</div>
     </> : <div className="empty-state"><h3>暂无验收结果</h3><p>先完成读卡分析、记录表与阶段要求，再运行验收修正。</p></div>}
   </section>;
+}
+
+function ExternalSourcePanel({
+  kind, name, source, draft, busy, fileRef,
+  onNameChange, onSourceChange, onImportFile, onGenerate, onSave,
+}: {
+  kind: 'worldbook' | 'card';
+  name: string;
+  source: string;
+  draft: WorkbenchExternalDraft | null;
+  busy: string;
+  fileRef: React.RefObject<HTMLInputElement | null>;
+  onNameChange: (v: string) => void;
+  onSourceChange: (v: string) => void;
+  onImportFile: (e: ChangeEvent<HTMLInputElement>) => void;
+  onGenerate: () => void;
+  onSave: () => void;
+}) {
+  const isCard = kind === 'card';
+  const cardData = (draft?.cardRaw as { data?: Record<string, unknown> } | null | undefined)?.data;
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".txt,.md,.json,text/plain,text/markdown,application/json"
+        style={{ display: 'none' }}
+        onChange={onImportFile}
+      />
+      <section className="workbench-panel">
+        <header>
+          <h3>从外部素材新建{isCard ? '角色卡' : '世界书'}</h3>
+          <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>
+            <Upload size={14} />导入文件
+          </button>
+        </header>
+        <div className="form-grid" style={{ gap: 10 }}>
+          <label>
+            名称
+            <input
+              value={name}
+              onChange={(e) => onNameChange(e.target.value)}
+              placeholder={isCard ? '例如：陆沉（OC）' : '例如：三国世界观'}
+            />
+          </label>
+          <label>
+            外部素材 / 主题
+            <textarea
+              className="workbench-editor"
+              rows={7}
+              value={source}
+              onChange={(e) => onSourceChange(e.target.value)}
+              placeholder={isCard ? '粘贴 OC 设定、人设文档、背景故事，或直接输入角色概念…' : '粘贴世界观设定、历史/原作素材，或直接输入主题（开启联网检索可自动查证资料）…'}
+            />
+          </label>
+        </div>
+        <div className="section-actions" style={{ marginTop: 10 }}>
+          <button type="button" className="primary" disabled={Boolean(busy) || !name.trim()} onClick={onGenerate}>
+            {busy === 'external_create' ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+            生成预览
+          </button>
+        </div>
+      </section>
+      {draft && (
+        <section className="workbench-panel">
+          <header>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h3>生成预览：{draft.name}</h3>
+              {draft.webUsed && <span className="pill">已结合联网检索</span>}
+            </div>
+            <button type="button" className="primary" disabled={Boolean(busy)} onClick={onSave}>
+              {busy === 'external_save' ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
+              保存为新{isCard ? '角色卡' : '世界书'}
+            </button>
+          </header>
+          {draft.analysis && <p className="muted" style={{ marginBottom: 10 }}>{draft.analysis}</p>}
+          {isCard && cardData && (
+            <div className="sheet-plan-list" style={{ marginBottom: 10 }}>
+              <article>
+                <strong>{String(cardData.name ?? draft.name)}</strong>
+                {Boolean(cardData.description) && <p>{String(cardData.description)}</p>}
+                {Boolean(cardData.first_mes) && <small>开场白：{String(cardData.first_mes).slice(0, 140)}</small>}
+              </article>
+            </div>
+          )}
+          {draft.entries.length > 0 && (
+            <div className="sheet-plan-list">
+              {draft.entries.map((entry, idx) => (
+                <article key={`${entry.id ?? idx}-${entry.comment}`}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <StatusLight iconOnly light={entry.constant ? 'blue' : 'green'} />
+                    <strong>{entry.comment}</strong>
+                    <small className="muted">{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'}</small>
+                  </div>
+                  <p>{entry.content}</p>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
 }

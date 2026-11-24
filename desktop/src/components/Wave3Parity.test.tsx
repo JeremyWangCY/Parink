@@ -492,7 +492,7 @@ describe('Wave 3 parity UI surfaces', () => {
   it('3. ChatView COC 选项检定：填入选项正文、下方小字显示结果、再点重掷、设置可开关显示且发送附带结果', async () => {
     const { ChatView } = await import('./ChatView');
     const { ConfirmProvider } = await import('./ConfirmDialog');
-    apiMocks.settings.mockResolvedValue({ show_dice_outcome: 'true' });
+    apiMocks.settingsBundle.mockResolvedValue({ show_dice_outcome: 'true' });
     apiMocks.acuDiceState.mockResolvedValue({
       characters: [],
       suggestions: [
@@ -514,47 +514,46 @@ describe('Wave 3 parity UI surfaces', () => {
       root.render(
         <ConfirmProvider>
         <ChatView
-          card={{ id: 'card-1', name: '林雾', creator: 'tester', tags: [], version: '1', hasCover: false, updatedAt: 1 }}
-          chat={{ id: 'chat-1', cardId: 'card-1', title: '雨夜茶馆', updatedAt: 1, messages: 1 }}
-          messages={[{ id: 1, chatId: 'chat-1', seq: 1, role: 'assistant', content: '雨声拍打着木窗。', createdAt: 1, variables: null, swipes: null, swipeId: 0 }]}
-          memoryOptions={[]}
-          illustrations={[]}
-          generation={null}
-          profileId="prof-1"
-          busy={false}
-          reading={{ fontSize: 16, lineHeight: 1.7, serif: true }}
-          hasMore={false}
-          loadingOlder={false}
-          galleryOpen={false}
-          onGalleryClose={() => undefined}
-          onSend={onSend}
-          onStop={async () => undefined}
-          onRegenerate={async () => undefined}
-          onContinue={async () => undefined}
-          onSwitchSwipe={async () => undefined}
-          onEditMessage={async () => undefined}
-          onDeleteAfter={async () => undefined}
-          onFork={async () => undefined}
-          onIllustrate={async () => undefined}
-          onSelectIllustration={async () => undefined}
-          onRerollIllustration={async () => undefined}
-          onDeleteIllustration={async () => undefined}
-          onSpeak={async () => ''}
-          onSearch={async () => []}
-          searchOpen={false}
-          onSearchClose={() => undefined}
-          onLoadOlder={async () => undefined}
-          onLoadOlderUpTo={async () => undefined}
-          onOpenSettings={() => undefined}
-          onPluginDraftConsumed={() => undefined}
-          notify={() => undefined}
+          {...({
+            card: { name: '林雾', description: '', personality: '', scenario: '', firstMes: '', systemPrompt: '', alternateGreetings: [], tags: [], creator: 'tester', version: '1', book: null, regex: [], raw: {} },
+            chat: { id: 'chat-1', cardId: 'card-1', title: '雨夜茶馆', updatedAt: 1 },
+            messages: [{ id: 1, chatId: 'chat-1', seq: 1, role: 'assistant', content: '雨声拍打着木窗。', createdAt: 1, variables: null, swipes: null, swipeId: 0 }],
+            memoryOptions: [],
+            illustrations: [],
+            generation: null,
+            profileId: 'prof-1',
+            busy: false,
+            reading: { fontSize: 16, lineHeight: 1.7, serif: true },
+            galleryOpen: false,
+            onGalleryClose: () => undefined,
+            onSend,
+            onStop: async () => undefined,
+            onRegenerate: async () => undefined,
+            onSwitchSwipe: async () => undefined,
+            onEditMessage: async () => undefined,
+            onDeleteAfter: async () => undefined,
+            onFork: async () => undefined,
+            onIllustrate: async () => undefined,
+            onSelectIllustration: async () => undefined,
+            onRerollIllustration: async () => undefined,
+            onDeleteIllustration: async () => undefined,
+            onSpeak: async () => '',
+            onSearch: async () => [],
+            searchOpen: false,
+            onSearchClose: () => undefined,
+            onLoadOlder: async () => undefined,
+            onLoadOlderUpTo: async () => undefined,
+            onOpenSettings: () => undefined,
+            onPluginDraftConsumed: () => undefined,
+            notify: () => undefined,
+          } as any)}
         />
         </ConfirmProvider>,
       );
     });
     await flush();
 
-    const optBtn = container.querySelectorAll('button').find((b: any) => b.textContent.includes('翻越矮墙窥探'));
+    const optBtn = Array.from(container.querySelectorAll('button')).find((b: any) => b.textContent.includes('翻越矮墙窥探')) as any;
     expect(optBtn).toBeTruthy();
 
     act(() => { optBtn.click(); });
@@ -580,7 +579,7 @@ describe('Wave 3 parity UI surfaces', () => {
     await flush();
     expect(container.querySelectorAll('.composer-dice-note').length).toBe(0);
 
-    const sendBtn = container.querySelectorAll('button').find((b: any) => b.getAttribute('class')?.includes('send-button'));
+    const sendBtn = Array.from(container.querySelectorAll('button')).find((b: any) => b.getAttribute('class')?.includes('send-button')) as any;
     act(() => { sendBtn.click(); });
     await flush();
 

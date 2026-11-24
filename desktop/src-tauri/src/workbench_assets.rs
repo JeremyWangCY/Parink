@@ -242,9 +242,11 @@ pub async fn workbench_preset_run(
     name: String,
     profile_id: String,
     request: Option<String>,
+    web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<PresetWorkbenchState, String> {
-    run_preset_workbench_inner(&state.store, &name, &profile_id, request.as_deref()).await
+    let enriched = enrich_request_with_web(&state.store, &name, request.as_deref(), web_search.unwrap_or(false)).await;
+    run_preset_workbench_inner(&state.store, &name, &profile_id, enriched.as_deref()).await
 }
 
 pub async fn run_preset_workbench_inner(
@@ -568,9 +570,11 @@ pub async fn workbench_book_run(
     name: String,
     profile_id: String,
     request: Option<String>,
+    web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorldbookWorkbenchState, String> {
-    run_book_workbench_inner(&state.store, &name, &profile_id, request.as_deref()).await
+    let enriched = enrich_request_with_web(&state.store, &name, request.as_deref(), web_search.unwrap_or(false)).await;
+    run_book_workbench_inner(&state.store, &name, &profile_id, enriched.as_deref()).await
 }
 
 pub async fn run_book_workbench_inner(
@@ -700,6 +704,327 @@ pub fn workbench_book_save(
     })
 }
 
+// ---- 工作台联网检索与外部素材新建 ----
+
+pub fn extract_search_query(name: &str, hint: &str) -> String {
+    let cleaned_hint = hint
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with("【允许联网检索】")
+                && !line.starts_with("按 GoRP 标准")
+                && !line.starts_with("将外部素材")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let base = if !name.trim().is_empty() && !cleaned_hint.is_empty() {
+        format!("{} {}", name.trim(), cleaned_hint)
+    } else if !name.trim().is_empty() {
+        name.trim().to_owned()
+    } else {
+        cleaned_hint
+    };
+    base.chars().take(80).collect::<String>().trim().to_owned()
+}
+
+pub async fn gather_web_context(store: &Store, name: &str, hint: &str) -> Option<String> {
+    let query = extract_search_query(name, hint);
+    if query.is_empty() {
+        return None;
+    }
+    let runtime = crate::webtools::WebSearchRuntime::load(store);
+    let hits = crate::webtools::web_search(&query, &runtime).await.ok()?;
+    if hits.is_empty() {
+        return None;
+    }
+    let mut out = format!("【联网检索参考资料（关键词：{query}）】\n");
+    for (idx, hit) in hits.iter().take(6).enumerate() {
+        out.push_str(&format!(
+            "{}. {}\n   摘要：{}\n   来源：{}\n",
+            idx + 1,
+            hit.title.trim(),
+            hit.snippet.trim(),
+            hit.url.trim()
+        ));
+    }
+    Some(out)
+}
+
+pub async fn enrich_request_with_web(
+    store: &Store,
+    name: &str,
+    request: Option<&str>,
+    web_search: bool,
+) -> Option<String> {
+    let base = request.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if !web_search {
+        return base;
+    }
+    let hint = base.as_deref().unwrap_or_default();
+    let Some(web_ctx) = gather_web_context(store, name, hint).await else {
+        return base;
+    };
+    Some(match base {
+        Some(prev) => format!("{prev}\n\n{web_ctx}"),
+        None => web_ctx,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchExternalDraft {
+    pub kind: String,
+    pub name: String,
+    pub analysis: String,
+    pub web_used: bool,
+    pub entries: Vec<WorldEntry>,
+    pub card_raw: Option<Value>,
+}
+
+pub fn parse_external_worldbook_entries(val: &Value) -> Vec<WorldEntry> {
+    let Some(arr) = val.get("entries").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            let content = item
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if content.is_empty() {
+                return None;
+            }
+            let comment = item
+                .get("comment")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let constant = item.get("constant").and_then(Value::as_bool).unwrap_or(idx == 0);
+            let keys = item
+                .get("keys")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let secondary_keys = item
+                .get("secondaryKeys")
+                .or_else(|| item.get("secondary_keys"))
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let position = item
+                .get("position")
+                .and_then(Value::as_str)
+                .filter(|p| matches!(*p, "before_char" | "after_char" | "depth"))
+                .unwrap_or("before_char")
+                .to_owned();
+            let insertion_order = item
+                .get("insertionOrder")
+                .or_else(|| item.get("insertion_order"))
+                .and_then(Value::as_i64)
+                .unwrap_or(100 + idx as i64 * 10);
+            Some(WorldEntry {
+                id: Some(idx as i64 + 1),
+                keys,
+                secondary_keys,
+                comment: if comment.is_empty() {
+                    format!("条目 {}", idx + 1)
+                } else {
+                    comment
+                },
+                content,
+                constant,
+                selective: false,
+                enabled: true,
+                position,
+                insertion_order,
+                raw: json!({}),
+            })
+        })
+        .collect()
+}
+
+pub fn build_external_card_v2(fallback_name: &str, val: &Value, entries: &[WorldEntry]) -> Value {
+    let pick_str = |key: &str| {
+        val.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let card_name = {
+        let n = pick_str("name");
+        if n.is_empty() {
+            fallback_name.trim().to_owned()
+        } else {
+            n
+        }
+    };
+    let tags = val
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let book_entries = entries
+        .iter()
+        .map(entry_to_raw)
+        .collect::<Vec<_>>();
+    let character_book = if book_entries.is_empty() {
+        Value::Null
+    } else {
+        json!({
+            "name": format!("{card_name} 世界书"),
+            "entries": book_entries,
+        })
+    };
+    json!({
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": {
+            "name": card_name,
+            "description": pick_str("description"),
+            "personality": pick_str("personality"),
+            "scenario": pick_str("scenario"),
+            "first_mes": pick_str("first_mes"),
+            "mes_example": pick_str("mes_example"),
+            "creator_notes": pick_str("analysis"),
+            "system_prompt": pick_str("system_prompt"),
+            "post_history_instructions": "",
+            "alternate_greetings": [],
+            "tags": tags,
+            "creator": "GoRP 工作台",
+            "character_version": "1.0",
+            "character_book": character_book,
+            "extensions": {}
+        }
+    })
+}
+
+#[tauri::command]
+pub async fn workbench_create_from_source(
+    kind: String,
+    name: String,
+    source_text: String,
+    profile_id: String,
+    request: Option<String>,
+    web_search: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<WorkbenchExternalDraft, String> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err("请填写要创建的名称".into());
+    }
+    let trimmed_source = source_text.trim();
+    if trimmed_source.is_empty() && request.as_deref().unwrap_or_default().trim().is_empty() {
+        return Err("请粘贴外部素材、导入文件，或在额外要求中说明主题".into());
+    }
+    let web_ctx = if web_search.unwrap_or(false) {
+        let hint = if trimmed_source.is_empty() {
+            request.as_deref().unwrap_or_default()
+        } else {
+            trimmed_source
+        };
+        gather_web_context(&state.store, trimmed_name, hint).await
+    } else {
+        None
+    };
+    let web_used = web_ctx.is_some();
+    let web_block = web_ctx
+        .map(|ctx| format!("\n\n{ctx}"))
+        .unwrap_or_default();
+    let extra_block = request
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\n【改造要求】\n{s}"))
+        .unwrap_or_default();
+    let source_block = truncate_chars_with_note(&strip_base64_data_uris(trimmed_source), 14000);
+
+    let is_card = kind == "card";
+    let prompt = if is_card {
+        format!(
+            "请根据以下外部素材/OC设定/世界观主题，创建一张结构完整的 GoRP 角色卡「{trimmed_name}」：\n\
+            - 保留原作或 OC 的核心设定、性格、口癖与关系，不要空洞套话。\n\
+            - first_mes 应为可直接开局的沉浸式开场白（200-500字），可配合核心设定拆出 2-6 条内置世界书条目（1 条常驻总览 + 其余按关键词触发）。\n\n\
+            【外部素材 / 主题】\n{source_block}{web_block}{extra_block}\n\n\
+            只输出单个合法 JSON：\n\
+            {{\"analysis\":\"100-250字构建说明\",\"name\":\"{trimmed_name}\",\"description\":\"角色设定与外貌背景\",\"personality\":\"性格与行为特征\",\"scenario\":\"开局舞台与世界背景\",\"first_mes\":\"沉浸式开场白\",\"mes_example\":\"\",\"system_prompt\":\"\",\"tags\":[\"标签1\",\"标签2\"],\"entries\":[{{\"comment\":\"世界观总览\",\"constant\":true,\"keys\":[],\"content\":\"条目正文\",\"position\":\"before_char\",\"insertionOrder\":100}}]}}"
+        )
+    } else {
+        format!(
+            "请根据以下外部素材/OC设定/世界观主题，生成一套结构化 GoRP 世界书「{trimmed_name}」：\n\
+            - 拆分为 4-10 条高质量条目：第 1 条为常驻总览（constant=true），其余按人物、势力、地点、规则/机制拆为关键词触发条目（constant=false，keys 精准且避免单字泛化）。\n\
+            - 内容详实可用，直接服务于互动小说/跑团演绎。\n\n\
+            【外部素材 / 主题】\n{source_block}{web_block}{extra_block}\n\n\
+            只输出单个合法 JSON：\n\
+            {{\"analysis\":\"100-250字结构说明\",\"entries\":[{{\"comment\":\"总览\",\"constant\":true,\"keys\":[],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":100}},{{\"comment\":\"关键人物/势力\",\"constant\":false,\"keys\":[\"关键词1\",\"关键词2\"],\"content\":\"完整条目内容\",\"position\":\"before_char\",\"insertionOrder\":110}}]}}"
+        )
+    };
+
+    let mut val = Value::Null;
+    for attempt in 0..2 {
+        let req_prompt = if attempt == 0 {
+            prompt.clone()
+        } else {
+            format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出一个完整的合法 JSON 对象，不要包含多余解释。")
+        };
+        let reply = call_model(&state.store, &profile_id, BENCH, &req_prompt, 6144).await?;
+        let parsed = parse_json_reply(&reply);
+        if parsed.get("text").is_none() && parsed.is_object() {
+            val = parsed;
+            break;
+        }
+    }
+    if !val.is_object() {
+        return Err("工作台生成的 JSON 无法解析，请重试或精简输入素材".into());
+    }
+    let analysis = val
+        .get("analysis")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let entries = parse_external_worldbook_entries(&val);
+    if !is_card && entries.is_empty() {
+        return Err("未能从模型回复中解析出有效世界书条目，请重试".into());
+    }
+    let card_raw = if is_card {
+        Some(build_external_card_v2(trimmed_name, &val, &entries))
+    } else {
+        None
+    };
+    Ok(WorkbenchExternalDraft {
+        kind: if is_card { "card".into() } else { "worldbook".into() },
+        name: trimmed_name.to_owned(),
+        analysis,
+        web_used,
+        entries,
+        card_raw,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,6 +1067,41 @@ mod tests {
         let disabled = apply_preset_profile(&store, "Reborn", raw_preset.clone());
         assert_eq!(disabled["prompts"][0]["content"], "正文包在 <game> 里");
         assert_eq!(disabled["prompts"][1]["enabled"], true);
+    }
+
+    #[test]
+    fn external_source_helpers_extract_query_and_build_worldbook_and_card() {
+        let q = extract_search_query(
+            "三国世界观",
+            "将外部素材整理为世界书\n【允许联网检索】...\n东汉末年赤壁之战群雄割据",
+        );
+        assert!(q.contains("三国世界观"));
+        assert!(q.contains("赤壁之战"));
+        assert!(!q.contains("允许联网检索"));
+
+        let parsed = json!({
+            "analysis": "已拆出总览与人物条目",
+            "name": "陆沉",
+            "description": "雨夜旧城侦探",
+            "personality": "冷静克制",
+            "scenario": "雾都茶馆",
+            "first_mes": "雨点敲打着铜制招牌。",
+            "tags": ["OC", "悬疑"],
+            "entries": [
+                { "comment": "世界观总览", "constant": true, "keys": [], "content": "旧城常年多雨" },
+                { "comment": "赤壁人物", "constant": false, "keys": ["周瑜", "赤壁"], "content": "东吴水师都督" }
+            ]
+        });
+        let entries = parse_external_worldbook_entries(&parsed);
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].constant);
+        assert!(!entries[1].constant);
+        assert_eq!(entries[1].keys, vec!["周瑜", "赤壁"]);
+
+        let v2 = build_external_card_v2("备用名", &parsed, &entries);
+        assert_eq!(v2["spec"], "chara_card_v2");
+        assert_eq!(v2["data"]["name"], "陆沉");
+        assert_eq!(v2["data"]["character_book"]["entries"].as_array().unwrap().len(), 2);
     }
 
     #[test]

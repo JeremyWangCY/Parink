@@ -321,7 +321,39 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_story_scripts': return [] as unknown as T;
     case 'list_worldbooks': return [{ name: '旧城雨夜设定集', entries: 3 }] as unknown as T;
     case 'read_worldbook': return { name: '旧城雨夜设定集', entries: DEMO_CARD_DETAIL.book?.entries ?? [] } as unknown as T;
+    case 'write_worldbook': {
+      const name = String(args?.name ?? '新世界书');
+      const entries = Array.isArray(args?.entries) ? args.entries : [];
+      return { name, entries } as unknown as T;
+    }
     case 'worldbook_usage': return { name: '旧城雨夜设定集', primaryCards: ['demo-linwu'], extraCards: [] } as unknown as T;
+    case 'workbench_book_profile':
+      return {
+        profile: { name: String(args?.name ?? '旧城雨夜设定集'), enabled: true, model: 'DeepSeek', updatedAt: Date.now(), analysis: '', bookEdits: [], review: [] },
+        entriesCount: 3,
+        constantCount: 1,
+        oldTags: [],
+      } as unknown as T;
+    case 'workbench_create_from_source': {
+      const kind = String(args?.kind ?? 'worldbook');
+      const name = String(args?.name ?? '三国世界观');
+      const webUsed = Boolean(args?.webSearch);
+      const entries = [
+        { id: 1, comment: `${name} · 总览`, constant: true, selective: false, enabled: true, keys: [], secondaryKeys: [], position: 'before_char', insertionOrder: 100, content: `基于「${name}」整理的核心时代背景、势力格局与叙事基调。`, raw: {} },
+        { id: 2, comment: '核心人物与关系', constant: false, selective: false, enabled: true, keys: [name, '主角', '势力'], secondaryKeys: [], position: 'before_char', insertionOrder: 110, content: '关键人物立场、目标与隐藏矛盾，触发后注入上下文。', raw: {} },
+        { id: 3, comment: '地理与风物规则', constant: false, selective: false, enabled: true, keys: ['城池', '地理', '规则'], secondaryKeys: [], position: 'before_char', insertionOrder: 120, content: '主要舞台、交通要道与世界运转法则。', raw: {} },
+      ];
+      return {
+        kind,
+        name,
+        analysis: `已将外部素材结构化拆分为 ${entries.length} 条条目（1 条常驻总览 + 2 条关键词触发）。`,
+        webUsed,
+        entries,
+        cardRaw: kind === 'card' ? { spec: 'chara_card_v2', spec_version: '2.0', data: { name, description: `${name} 角色设定`, personality: '冷静克制', scenario: '初遇舞台', first_mes: '雨幕低垂，故事由此展开。', tags: ['工作台新建'] } } : null,
+      } as unknown as T;
+    }
+    case 'import_card':
+      return { id: `demo-${Date.now()}`, name: String((args?.raw as { data?: { name?: string } })?.data?.name ?? '新角色卡'), creator: 'GoRP 工作台', tags: ['工作台新建'], version: '1.0', hasCover: false, updatedAt: Date.now() } as unknown as T;
     case 'web_search_config': return { enabled: true, endpoint: '', maxResults: 8, region: 'zh-CN', timeoutSecs: 20, keyPresent: false } as unknown as T;
     case 'render_floors': return {} as unknown as T;
     case 'frame_context': return { data: {}, scripts: [] } as unknown as T;

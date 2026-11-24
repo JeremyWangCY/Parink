@@ -284,8 +284,8 @@ export function ChatView(props: Props) {
   const [showDiceOutcome, setShowDiceOutcome] = useState(true);
   useEffect(() => {
     let alive = true;
-    if (typeof api.settings === 'function') {
-      void api.settings()
+    if (typeof api.settingsBundle === 'function') {
+      void api.settingsBundle()
         .then((s) => { if (alive) setShowDiceOutcome(s?.show_dice_outcome !== 'false'); })
         .catch(() => undefined);
     }

@@ -174,6 +174,14 @@ export interface WorkbenchResult {
   /** 本轮实际跑过的步骤 id；续跑时已完成的步骤不在其中。 */
   ran?: string[];
 }
+export interface WorkbenchExternalDraft {
+  kind: 'worldbook' | 'card';
+  name: string;
+  analysis: string;
+  webUsed: boolean;
+  entries: WorldEntry[];
+  cardRaw?: Record<string, unknown> | null;
+}
 export interface Inventory { kind: string; facts: string[]; markers: string[]; entries: number; openings: number; regex: number }
 export interface Illustration {
   id: string; prompt: string; negative: string; model: string; floor: number | null;

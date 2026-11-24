@@ -3049,6 +3049,7 @@ pub async fn workbench_run(
     profile_id: String,
     step: String,
     request: Option<String>,
+    web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorkbenchResult, String> {
     let card = state
@@ -3058,7 +3059,14 @@ pub async fn workbench_run(
     let mut profile = load_profile(&state.store, &card_id)?;
     let sheets = features::active_sheets(&state.store)?;
     let context = card_context(&card, &sheets);
-    let extra = request
+    let enriched = crate::workbench_assets::enrich_request_with_web(
+        &state.store,
+        &card.name,
+        request.as_deref(),
+        web_search.unwrap_or(false),
+    )
+    .await;
+    let extra = enriched
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .map(|value| format!("\n\n【用户要求】\n{}", value.trim()))
@@ -3202,13 +3210,26 @@ pub async fn workbench_init(
     profile_id: String,
     request: Option<String>,
     force: Option<bool>,
+    web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorkbenchResult, String> {
+    let card_name = state
+        .store
+        .read_card(&card_id)
+        .map(|c| c.name)
+        .unwrap_or_default();
+    let enriched = crate::workbench_assets::enrich_request_with_web(
+        &state.store,
+        &card_name,
+        request.as_deref(),
+        web_search.unwrap_or(false),
+    )
+    .await;
     workbench_init_inner(
         &state.store,
         &card_id,
         &profile_id,
-        request.as_deref(),
+        enriched.as_deref(),
         force.unwrap_or(false),
     )
     .await
