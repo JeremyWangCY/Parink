@@ -936,21 +936,42 @@ pub async fn workbench_create_from_source(
     web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorkbenchExternalDraft, String> {
+    create_from_source_inner(
+        &state.store,
+        &kind,
+        &name,
+        &source_text,
+        &profile_id,
+        request.as_deref(),
+        web_search.unwrap_or(false),
+    )
+    .await
+}
+
+pub async fn create_from_source_inner(
+    store: &Store,
+    kind: &str,
+    name: &str,
+    source_text: &str,
+    profile_id: &str,
+    request: Option<&str>,
+    web_search: bool,
+) -> Result<WorkbenchExternalDraft, String> {
     let trimmed_name = name.trim();
     if trimmed_name.is_empty() {
         return Err("请填写要创建的名称".into());
     }
     let trimmed_source = source_text.trim();
-    if trimmed_source.is_empty() && request.as_deref().unwrap_or_default().trim().is_empty() {
+    if trimmed_source.is_empty() && request.unwrap_or_default().trim().is_empty() {
         return Err("请粘贴外部素材、导入文件，或在额外要求中说明主题".into());
     }
-    let web_ctx = if web_search.unwrap_or(false) {
+    let web_ctx = if web_search {
         let hint = if trimmed_source.is_empty() {
-            request.as_deref().unwrap_or_default()
+            request.unwrap_or_default()
         } else {
             trimmed_source
         };
-        gather_web_context(&state.store, trimmed_name, hint).await
+        gather_web_context(store, trimmed_name, hint).await
     } else {
         None
     };
@@ -959,7 +980,6 @@ pub async fn workbench_create_from_source(
         .map(|ctx| format!("\n\n{ctx}"))
         .unwrap_or_default();
     let extra_block = request
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("\n\n【改造要求】\n{s}"))
@@ -997,7 +1017,7 @@ pub async fn workbench_create_from_source(
         } else {
             format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出一个完整的合法 JSON 对象，不要包含多余解释。")
         };
-        let reply = call_model(&state.store, &profile_id, BENCH, &req_prompt, 6144).await?;
+        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
         let parsed = parse_json_reply(&reply);
         if parsed.get("text").is_none() && parsed.is_object() {
             val = parsed;
@@ -1074,6 +1094,85 @@ mod tests {
         let disabled = apply_preset_profile(&store, "Reborn", raw_preset.clone());
         assert_eq!(disabled["prompts"][0]["content"], "正文包在 <game> 里");
         assert_eq!(disabled["prompts"][1]["enabled"], true);
+    }
+
+    #[tokio::test]
+    #[ignore = "live API e2e test for create_from_source worldbook + card"]
+    async fn live_api_workbench_create_worldbook_and_card() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+        let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+        let live_store = Store::open(live_dir).expect("open live store");
+        let profiles = live_store.profiles().expect("list profiles");
+        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        println!("=== Using live profile: {} ({}) ===", prof.name, prof.model);
+
+        // 1. Live Worldbook creation + real web_search=true
+        let wb_source = "架空蒸汽港城「潮汐港」：城市建在巨型潮汐闸门之上，每六小时涨落一次。\
+            两大势力：掌控水闸与钟表能源的「镀铜商会」，以及在退潮泥滩打捞旧纪元遗物的「拾潮人行会」。\
+            城中流传着关于「零号钟楼」停摆后会引发黑潮的禁忌。";
+        let wb = create_from_source_inner(
+            &live_store,
+            "worldbook",
+            "潮汐港世界书",
+            wb_source,
+            &prof.id,
+            None,
+            true,
+        )
+        .await
+        .expect("live worldbook creation failed");
+
+        println!("\n--- [LIVE WORLDBOOK] web_used={} entries={} ---", wb.web_used, wb.entries.len());
+        println!("ANALYSIS:\n{}", wb.analysis);
+        let constant_count = wb.entries.iter().filter(|e| e.constant).count();
+        let selective_count = wb.entries.iter().filter(|e| e.selective && !e.secondary_keys.is_empty()).count();
+        let single_char_keys: Vec<String> = wb.entries.iter()
+            .filter(|e| !e.constant)
+            .flat_map(|e| e.keys.iter().filter(|k| k.chars().count() == 1).cloned())
+            .collect();
+        for (i, e) in wb.entries.iter().enumerate() {
+            println!(
+                "  #{i} [{}] const={} sel={} keys={:?} sec={:?} pos={} len={}",
+                e.comment, e.constant, e.selective, e.keys, e.secondary_keys, e.position, e.content.chars().count()
+            );
+        }
+        println!("AUDIT: constant={constant_count}, selective={selective_count}, single_char_keys={single_char_keys:?}");
+        assert!(wb.entries.len() >= 3, "expected >=3 entries");
+        assert!(constant_count >= 1, "expected >=1 constant entry");
+        assert!(single_char_keys.is_empty(), "single-char keys found: {single_char_keys:?}");
+
+        // 2. Live Card creation + verify importable into an isolated temp Store
+        let card_source = "角色：沈砚，潮汐港的旧钟表修复师，左眼戴着带刻度的黄铜单镜，习惯在思考时用指节轻敲表壳三下。\
+            性格表面冷淡毒舌、实则重诺护短，绝不替镀铜商会修造武器。\
+            开局场景：黑潮前夜的大雨里，他在漏水的修表铺门后听见有人急促敲门，怀里抱着一只正在倒走的古铜怀表。";
+        let card_draft = create_from_source_inner(
+            &live_store,
+            "card",
+            "沈砚",
+            card_source,
+            &prof.id,
+            None,
+            false,
+        )
+        .await
+        .expect("live card creation failed");
+
+        println!("\n--- [LIVE CARD] entries={} ---", card_draft.entries.len());
+        println!("ANALYSIS:\n{}", card_draft.analysis);
+        let raw = card_draft.card_raw.expect("card_raw missing");
+        let first_mes = raw["data"]["first_mes"].as_str().unwrap_or_default();
+        println!("FIRST_MES ({} chars):\n{}", first_mes.chars().count(), first_mes);
+        assert!(!raw["data"]["description"].as_str().unwrap_or_default().is_empty());
+        assert!(!raw["data"]["personality"].as_str().unwrap_or_default().is_empty());
+        assert!(!raw["data"]["scenario"].as_str().unwrap_or_default().is_empty());
+        assert!(first_mes.chars().count() >= 80, "first_mes too short");
+
+        // Verify the generated Chara Card V2 imports cleanly into a fresh temp Store
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_store = Store::open(tmp.path()).unwrap();
+        let imported = tmp_store.import_card(raw).expect("import generated card v2 failed");
+        println!("IMPORTED CARD OK: id={} name={}", imported.id, imported.name);
+        assert_eq!(imported.name, "沈砚");
     }
 
     #[test]
