@@ -23,6 +23,9 @@ const apiMocks = vi.hoisted(() => ({
   listWritingSkills: vi.fn(),
   listImageStyles: vi.fn(),
   settingsBundle: vi.fn(),
+  settings: vi.fn(async () => ({ show_dice_outcome: 'true' })),
+  webSearchConfig: vi.fn(async () => ({ enabled: false })),
+  renderFloors: vi.fn(async () => ({})),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -256,6 +259,15 @@ function installMiniDom() {
     removeEventListener(type: string, fn: EventListener, capture = false) {
       winListeners.get(type)?.get(Boolean(capture))?.delete(fn);
     },
+    dispatchEvent(event: Event) {
+      const buckets = winListeners.get(event.type);
+      if (buckets) {
+        for (const set of buckets.values()) {
+          for (const fn of set) fn(event);
+        }
+      }
+      return true;
+    },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     getComputedStyle: () => ({}),
   };
@@ -474,6 +486,105 @@ describe('Wave 3 parity UI surfaces', () => {
       }),
     );
 
+    act(() => { root.unmount(); });
+  });
+
+  it('3. ChatView COC 选项检定：填入选项正文、下方小字显示结果、再点重掷、设置可开关显示且发送附带结果', async () => {
+    const { ChatView } = await import('./ChatView');
+    const { ConfirmProvider } = await import('./ConfirmDialog');
+    apiMocks.settings.mockResolvedValue({ show_dice_outcome: 'true' });
+    apiMocks.acuDiceState.mockResolvedValue({
+      characters: [],
+      suggestions: [
+        { label: '翻越矮墙窥探', command: '检定 敏捷 难度=困难', caption: '敏捷 · 困难', fixed: '' },
+        { label: '直接推门落座', command: '无', caption: '无', fixed: '无' },
+      ],
+      results: [],
+    });
+    apiMocks.acuDiceCall
+      .mockResolvedValueOnce('【COC检定】敏捷（困难，目标≤34）：1d100=28 → 困难成功')
+      .mockResolvedValueOnce('【COC检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
+
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+        <ChatView
+          card={{ id: 'card-1', name: '林雾', creator: 'tester', tags: [], version: '1', hasCover: false, updatedAt: 1 }}
+          chat={{ id: 'chat-1', cardId: 'card-1', title: '雨夜茶馆', updatedAt: 1, messages: 1 }}
+          messages={[{ id: 1, chatId: 'chat-1', seq: 1, role: 'assistant', content: '雨声拍打着木窗。', createdAt: 1, variables: null, swipes: null, swipeId: 0 }]}
+          memoryOptions={[]}
+          illustrations={[]}
+          generation={null}
+          profileId="prof-1"
+          busy={false}
+          reading={{ fontSize: 16, lineHeight: 1.7, serif: true }}
+          hasMore={false}
+          loadingOlder={false}
+          galleryOpen={false}
+          onGalleryClose={() => undefined}
+          onSend={onSend}
+          onStop={async () => undefined}
+          onRegenerate={async () => undefined}
+          onContinue={async () => undefined}
+          onSwitchSwipe={async () => undefined}
+          onEditMessage={async () => undefined}
+          onDeleteAfter={async () => undefined}
+          onFork={async () => undefined}
+          onIllustrate={async () => undefined}
+          onSelectIllustration={async () => undefined}
+          onRerollIllustration={async () => undefined}
+          onDeleteIllustration={async () => undefined}
+          onSpeak={async () => ''}
+          onSearch={async () => []}
+          searchOpen={false}
+          onSearchClose={() => undefined}
+          onLoadOlder={async () => undefined}
+          onLoadOlderUpTo={async () => undefined}
+          onOpenSettings={() => undefined}
+          onPluginDraftConsumed={() => undefined}
+          notify={() => undefined}
+        />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+
+    const optBtn = container.querySelectorAll('button').find((b: any) => b.textContent.includes('翻越矮墙窥探'));
+    expect(optBtn).toBeTruthy();
+
+    act(() => { optBtn.click(); });
+    await flush();
+
+    const textarea = container.querySelectorAll('textarea')[0];
+    expect(textarea.value).toBe('翻越矮墙窥探');
+    expect(textarea.value).not.toContain('1d100');
+    const diceNote1 = container.querySelectorAll('.composer-dice-note')[0];
+    expect(diceNote1?.textContent).toContain('1d100=28 → 困难成功');
+
+    // 再点同一选项即重掷
+    act(() => { optBtn.click(); });
+    await flush();
+    expect(apiMocks.acuDiceCall).toHaveBeenCalledTimes(2);
+    const diceNote2 = container.querySelectorAll('.composer-dice-note')[0];
+    expect(diceNote2?.textContent).toContain('1d100=12 → 极难成功');
+
+    // 关闭「显示掷骰结果」开关：隐藏小字，但发送仍附带结果
+    act(() => {
+      window.dispatchEvent(new CustomEvent('gorp:setting-changed', { detail: { key: 'show_dice_outcome', value: 'false' } }));
+    });
+    await flush();
+    expect(container.querySelectorAll('.composer-dice-note').length).toBe(0);
+
+    const sendBtn = container.querySelectorAll('button').find((b: any) => b.getAttribute('class')?.includes('send-button'));
+    act(() => { sendBtn.click(); });
+    await flush();
+
+    expect(onSend).toHaveBeenCalledWith('翻越矮墙窥探\n\n【COC检定】敏捷（困难，目标≤34）：1d100=12 → 极难成功');
     act(() => { root.unmount(); });
   });
 });

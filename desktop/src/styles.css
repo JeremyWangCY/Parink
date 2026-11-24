@@ -2895,22 +2895,35 @@ button.tiny.danger:hover {
   background: color-mix(in srgb, var(--warn) 14%, transparent);
   border-color: color-mix(in srgb, var(--warn) 38%, transparent);
 }
-.dice-outcome-banner {
+.option-chip-check.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.composer-dice-note {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 0 0 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--text);
+  gap: 6px;
+  padding: 4px 2px 6px;
+  border-top: 1px dashed var(--soft-line);
+  color: var(--muted);
   font-size: var(--fs-help);
+  line-height: 1.4;
 }
-.dice-outcome-banner > span {
+.composer-dice-note > svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.composer-dice-note > span {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
+  word-break: break-word;
+}
+.composer-dice-note > .icon-button {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
 }
 .sheet-field-label {
   font-size: var(--fs-help);

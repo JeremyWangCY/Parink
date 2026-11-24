@@ -279,10 +279,35 @@ export function ChatView(props: Props) {
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
   const [diceSuggestions, setDiceSuggestions] = useState<AcuDiceSuggestion[]>([]);
   const [rollingSuggestionIdx, setRollingSuggestionIdx] = useState<number | null>(null);
-  const [lastDiceOutcome, setLastDiceOutcome] = useState('');
+  const [selectedSuggestionIdx, setSelectedSuggestionIdx] = useState<number | null>(null);
+  const [pendingDiceOutcome, setPendingDiceOutcome] = useState('');
+  const [showDiceOutcome, setShowDiceOutcome] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    if (typeof api.settings === 'function') {
+      void api.settings()
+        .then((s) => { if (alive) setShowDiceOutcome(s?.show_dice_outcome !== 'false'); })
+        .catch(() => undefined);
+    }
+    const onSettingChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string; value?: string | null }>).detail;
+      if (detail?.key === 'show_dice_outcome') {
+        setShowDiceOutcome(detail.value !== 'false');
+      }
+    };
+    window.addEventListener('gorp:setting-changed', onSettingChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener('gorp:setting-changed', onSettingChanged);
+    };
+  }, []);
   useEffect(() => {
     if (!props.chat?.id || props.busy || typeof api.acuDiceState !== 'function') {
-      if (!props.chat?.id) { setDiceSuggestions([]); setLastDiceOutcome(''); }
+      if (!props.chat?.id) {
+        setDiceSuggestions([]);
+        setPendingDiceOutcome('');
+        setSelectedSuggestionIdx(null);
+      }
       return;
     }
     let alive = true;
@@ -442,8 +467,11 @@ export function ChatView(props: Props) {
   const submit = () => {
     const text = draft.trim();
     if (!text || props.busy) return;
+    const payload = pendingDiceOutcome ? `${text}\n\n${pendingDiceOutcome}` : text;
     setDraft('');
-    void props.onSend(text).catch(() => undefined);
+    setPendingDiceOutcome('');
+    setSelectedSuggestionIdx(null);
+    void props.onSend(payload).catch(() => undefined);
   };
   const runSearch = async () => { if (query.trim()) setResults(await props.onSearch(query.trim())); };
   const lastAssistant = [...props.messages].reverse().find((message) => message.role === 'assistant');
@@ -457,18 +485,18 @@ export function ChatView(props: Props) {
   const pickSuggestion = async (item: AcuDiceSuggestion, index: number) => {
     const cmd = item.command?.trim() ?? '';
     const skipRoll = !cmd || cmd === '无' || item.fixed === '无' || typeof api.acuDiceCall !== 'function' || Boolean(item.error);
+    setSelectedSuggestionIdx(index);
+    fillDraft(item.label);
     if (skipRoll) {
-      setLastDiceOutcome('');
-      fillDraft(item.label);
+      setPendingDiceOutcome('');
       return;
     }
     setRollingSuggestionIdx(index);
     try {
       const result = String((await api.acuDiceCall(props.chat!.id, 'runCommand', { command: cmd })) ?? '').trim();
-      setLastDiceOutcome(result);
-      fillDraft(result ? `${item.label}\n${result}` : item.label);
+      setPendingDiceOutcome(result);
     } catch {
-      fillDraft(item.label);
+      setPendingDiceOutcome('');
     } finally {
       setRollingSuggestionIdx(null);
     }
@@ -627,24 +655,18 @@ export function ChatView(props: Props) {
     <div className="composer-wrap">
       {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
       {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
-      {lastDiceOutcome && !props.busy && (
-        <div className="dice-outcome-banner">
-          <Dices size={13} />
-          <span>{lastDiceOutcome}</span>
-          <button type="button" className="icon-button" aria-label="关闭判定条" onClick={() => setLastDiceOutcome('')}><X size={12} /></button>
-        </div>
-      )}
       {(diceSuggestions.length > 0 || chipOptions.length > 0) && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
         <div className="option-chips">
           <span className="option-chips-label">候选行动</span>
           {diceSuggestions.map((item, index) => {
             const hasRoll = Boolean(item.command?.trim() && item.command.trim() !== '无' && item.fixed !== '无' && !item.error);
             const isHard = /困难|极难|极限/.test(`${item.caption} ${item.command}`);
+            const isSelected = selectedSuggestionIdx === index;
             return (
               <button
                 key={`sug-${index}-${item.label}`}
                 type="button"
-                className={`option-chip option-chip-check${hasRoll ? ' has-check' : ''}`}
+                className={`option-chip option-chip-check${hasRoll ? ' has-check' : ''}${isSelected ? ' active' : ''}`}
                 disabled={rollingSuggestionIdx !== null}
                 onClick={() => void pickSuggestion(item, index)}
               >
@@ -658,7 +680,7 @@ export function ChatView(props: Props) {
               </button>
             );
           })}
-          {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => fillDraft(option)}>{option}</button>)}
+          {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => { setSelectedSuggestionIdx(null); setPendingDiceOutcome(''); fillDraft(option); }}>{option}</button>)}
         </div>
       )}
       {scriptButtons.length > 0 && !props.busy && (
@@ -678,6 +700,13 @@ export function ChatView(props: Props) {
       )}
       <div className="composer">
         <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
+        {pendingDiceOutcome && showDiceOutcome && !props.busy && (
+          <div className="composer-dice-note" role="status" aria-live="polite">
+            <Dices size={12} />
+            <span>{pendingDiceOutcome}</span>
+            <button type="button" className="icon-button" aria-label="清除掷骰结果" onClick={() => { setPendingDiceOutcome(''); setSelectedSuggestionIdx(null); }}><X size={12} /></button>
+          </div>
+        )}
         <div className="composer-bottom">{shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}<span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>{props.busy ? <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button> : <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>}</div>
       </div>
     </div>

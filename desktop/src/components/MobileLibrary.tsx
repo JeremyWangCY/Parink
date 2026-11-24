@@ -49,8 +49,9 @@ export function MobileLibrary(props: Props) {
       : homeTab === 'books'
         ? '世界书'
         : '角色卡';
+  const recentChats = props.recentChats ?? [];
   const countBadge = homeTab === 'chats'
-    ? (props.recentChats.length ? `${props.recentChats.length}` : '')
+    ? (recentChats.length ? `${recentChats.length}` : '')
     : (props.cards.length ? `${props.cards.length}` : '');
 
   return (

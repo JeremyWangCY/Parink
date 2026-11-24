@@ -291,6 +291,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'card_cover': return null as unknown as T;
     case 'read_card': return DEMO_CARD_DETAIL as unknown as T;
     case 'list_chats': return DEMO_CHATS as unknown as T;
+    case 'list_recent_chats': return DEMO_CHATS.map((c) => ({ ...c, cardName: DEMO_CARDS[0].name, preview: DEMO_MESSAGES.at(-1)?.content.slice(0, 60) ?? '' })) as unknown as T;
     case 'list_messages': return DEMO_MESSAGES as unknown as T;
     case 'list_profiles': return DEMO_PROFILES as unknown as T;
     case 'profile_key_present': return true as unknown as T;
@@ -324,7 +325,30 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'web_search_config': return { enabled: true, endpoint: '', maxResults: 8, region: 'zh-CN', timeoutSecs: 20, keyPresent: false } as unknown as T;
     case 'render_floors': return {} as unknown as T;
     case 'frame_context': return { data: {}, scripts: [] } as unknown as T;
-    case 'acu_dice_state': return null as unknown as T;
+    case 'acu_dice_state':
+      return {
+        characters: [{ name: '主角', stats: { 力量: 52, 敏捷: 68, 体质: 49, 智力: 74, 感知: 82, 魅力: 91 } }],
+        suggestions: [
+          { label: '借雨幕翻越后院矮墙，绕到茶馆侧窗窥探', command: '检定 敏捷 难度=困难', caption: '敏捷 · 困难', fixed: '' },
+          { label: '不动声色细察柜台暗格与算盘刻痕', command: '检定 感知 难度=极难', caption: '感知 · 极难', fixed: '' },
+          { label: '直接推门落座，点一壶陈年普洱试探掌柜', command: '无', caption: '无', fixed: '无' },
+        ],
+        results: [],
+      } as unknown as T;
+    case 'acu_dice_call': {
+      const callArgs = (args?.args as Record<string, unknown> | undefined) ?? {};
+      const cmd = String(callArgs.command ?? '检定 敏捷 难度=困难');
+      const isExtreme = cmd.includes('极难');
+      const isHard = cmd.includes('困难');
+      const base = cmd.includes('感知') ? 82 : 68;
+      const target = isExtreme ? Math.floor(base / 5) : isHard ? Math.floor(base / 2) : base;
+      const roll = Math.floor(Math.random() * 100) + 1;
+      const tier = roll <= 5 ? '大成功' : roll >= 96 ? '大失败' : roll <= Math.floor(base / 5) ? '极难成功' : roll <= Math.floor(base / 2) ? '困难成功' : roll <= base ? '普通成功' : '失败';
+      const pass = roll <= target;
+      const label = cmd.includes('感知') ? '感知' : '敏捷';
+      const diff = isExtreme ? '极难' : isHard ? '困难' : '常规';
+      return `【COC检定】${label}（${diff}，目标≤${target}）：1d100=${roll} → ${pass ? tier : (roll >= 96 ? '大失败' : '失败')}` as unknown as T;
+    }
     case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
     default:
       return null as unknown as T;
