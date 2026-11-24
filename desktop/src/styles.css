@@ -2876,6 +2876,77 @@ button.tiny.danger:hover {
   text-align: center;
   padding: 3px 4px;
 }
+.sheet-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.sheet-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--faint);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.sheet-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  font-size: var(--fs-help);
+}
+.sheet-search input:focus { outline: none; }
+.sheet-sort {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 9px;
+  color: var(--muted);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-help);
+}
+.sheet-sort.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.sheet-stat-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sheet-stat-dice {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--faint);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+}
+.sheet-stat-dice:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--soft-line);
+}
+.sheet-stat-dice:disabled { opacity: 0.35; }
+.sheet-stat-roll {
+  font-family: var(--font-mono);
+  font-size: var(--fs-help);
+  color: var(--muted);
+}
+.sheet-stat-roll.is-fail { color: var(--danger); }
 .option-chip-check {
   display: inline-flex;
   align-items: center;

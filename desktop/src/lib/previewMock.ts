@@ -4,10 +4,13 @@ import type {
   ChatMemory,
   ChatSummary,
   DocumentSummary,
+  DiceCheck,
   Illustration,
   Message,
   ModelProfile,
   PromptPreview,
+  Sheet,
+  TableData,
   UsageSummary,
 } from '../types';
 
@@ -278,6 +281,110 @@ const DEMO_PLUGINS: DocumentSummary[] = [
   { kind: 'plugin', id: 'z-illustration', name: '插图导演', updatedAt: Date.now() },
 ];
 
+const DEMO_SHEETS: Sheet[] = [
+  {
+    name: '主角信息',
+    ddl: '',
+    note: '',
+    examples: '',
+    periodic: false,
+    keyed: false,
+    index: ['姓名'],
+    export: null,
+    schema: {
+      table: 'actors',
+      label: '主角信息',
+      maxRows: 1,
+      columns: [
+        { name: 'row_id', label: '行号', notNull: true, unique: true, integer: true },
+        { name: '姓名', label: '姓名', notNull: true, unique: false, integer: false },
+        { name: '身份', label: '身份', notNull: false, unique: false, integer: false },
+        { name: 'base_attributes', label: '基础属性', notNull: false, unique: false, integer: false },
+        { name: 'special_attributes', label: '特有属性', notNull: false, unique: false, integer: false },
+        { name: '随身物品', label: '随身物品', notNull: false, unique: false, integer: false },
+      ],
+    },
+  },
+  {
+    name: '重要角色',
+    ddl: '',
+    note: '',
+    examples: '',
+    periodic: false,
+    keyed: true,
+    index: ['姓名'],
+    export: null,
+    schema: {
+      table: 'important_npc',
+      label: '重要角色',
+      maxRows: null,
+      columns: [
+        { name: 'row_id', label: '行号', notNull: true, unique: true, integer: true },
+        { name: '姓名', label: '姓名', notNull: true, unique: false, integer: false },
+        { name: '性别', label: '性别', notNull: false, unique: false, integer: false },
+        { name: '所在地点', label: '所在地点', notNull: false, unique: false, integer: false },
+        { name: '在场状态', label: '在场状态', notNull: false, unique: false, integer: false },
+        { name: 'base_attributes', label: '基础属性', notNull: false, unique: false, integer: false },
+        { name: 'special_attributes', label: '特有属性', notNull: false, unique: false, integer: false },
+        { name: '人际关系', label: '人际关系', notNull: false, unique: false, integer: false },
+      ],
+    },
+  },
+  {
+    name: '纪要表',
+    ddl: '',
+    note: '',
+    examples: '',
+    periodic: true,
+    frequency: 5,
+    keyed: true,
+    index: ['编码索引'],
+    export: null,
+    schema: {
+      table: 'chronicle',
+      label: '纪要表',
+      maxRows: null,
+      columns: [
+        { name: 'row_id', label: '行号', notNull: true, unique: true, integer: true },
+        { name: '编码索引', label: '编码索引', notNull: true, unique: true, integer: false },
+        { name: '时间跨度', label: '时间跨度', notNull: false, unique: false, integer: false },
+        { name: '概览', label: '概览', notNull: false, unique: false, integer: false },
+        { name: '纪要', label: '纪要', notNull: false, unique: false, integer: false },
+      ],
+    },
+  },
+];
+
+const DEMO_TABLE_DATA: TableData = {
+  actors: [{
+    row_id: '1',
+    姓名: '沈砚',
+    身份: '旧城钟表匠',
+    base_attributes: '力量:42; 敏捷:58; 体质:47; 智力:71; 感知:66; 魅力:38',
+    special_attributes: '精密修复:78; 旧城人脉:61; 撒谎:23',
+    随身物品: '黄铜放大镜、缺一枚齿轮的怀表',
+  }],
+  important_npc: [
+    {
+      row_id: '1', 姓名: '温迟', 性别: '女', 所在地点: '旧城档案馆地下二层', 在场状态: '在场',
+      base_attributes: '力量:31; 敏捷:44; 体质:39; 智力:76; 感知:72; 魅力:55',
+      special_attributes: '古文字辨识:81; 记忆回溯:47',
+      人际关系: '沈砚:旧识兼债主',
+    },
+    {
+      row_id: '2', 姓名: '林晚', 性别: '女', 所在地点: '钟楼顶层', 在场状态: '离场',
+      base_attributes: '力量:22; 敏捷:69; 体质:35; 智力:53; 感知:80; 魅力:64',
+      special_attributes: '潜行:74; 撬锁:58',
+      人际关系: '沈砚:互相试探',
+    },
+  ],
+  chronicle: [
+    { row_id: '1', 编码索引: 'AM0001', 时间跨度: '2024-10-02 16:30 ~ 16:42', 概览: '雨夜进店委托修表', 纪要: '沈砚在闭市前接待一名湿透的客人，对方拿出一只倒着走的怀表。' },
+    { row_id: '2', 编码索引: 'AM0002', 时间跨度: '2024-10-02 16:42 ~ 17:05', 概览: '拆表发现缺齿', 纪要: '拆开后盖发现缺一枚齿轮，内部刻有档案馆编号。' },
+    { row_id: '3', 编码索引: 'AM0003', 时间跨度: '2024-10-02 17:05 ~ 17:20', 概览: '决定下档案馆', 纪要: '沈砚与温迟约定次日下档案馆地下二层核对编号。' },
+  ],
+};
+
 export function isBrowserPreview(): boolean {
   if (typeof window === 'undefined') return false;
   const hasTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
@@ -310,8 +417,20 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_illustrations': return ([] as Illustration[]) as unknown as T;
     case 'list_all_illustrations': return [] as unknown as T;
     case 'list_gallery': return [] as unknown as T;
-    case 'list_sheets': return [] as unknown as T;
-    case 'get_table_data': return {} as unknown as T;
+    case 'list_sheets': return [{ name: '默认表格', active: true, sheets: DEMO_SHEETS.length, labels: DEMO_SHEETS.map((s) => s.name), updatedAt: Date.now() }] as unknown as T;
+    case 'sheet_detail': return DEMO_SHEETS as unknown as T;
+    case 'get_table_data': return DEMO_TABLE_DATA as unknown as T;
+    case 'dice_check': {
+      const target = Number(args?.dc ?? 50);
+      const roll = 1 + Math.floor(Math.random() * 100);
+      const success = roll <= target;
+      const tier = roll <= 5 ? '大成功' : roll >= 96 ? '大失败' : success ? '成功' : '失败';
+      return {
+        expression: '1d100', total: roll, rolls: [roll], kept: [roll], modifier: 0,
+        dc: target, success, margin: target - roll, mode: String(args?.mode ?? '普通'), candidates: [],
+        target, threshold: target, difficulty: String(args?.mode ?? '普通'), tier, grade: null, attribute: '', text: '',
+      } as DiceCheck as unknown as T;
+    }
     case 'list_presets': return [] as unknown as T;
     case 'list_plugins': return DEMO_PLUGINS as unknown as T;
     case 'list_ui_plugins': return [] as unknown as T;

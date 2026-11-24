@@ -73,7 +73,7 @@ export function MobileLibrary(props: Props) {
 
       <div className="mobile-library-body">
         {homeTab === 'chats' && (
-          props.recentChats.length === 0 ? (
+          recentChats.length === 0 ? (
             <div className="mobile-empty-home">
               <MessageSquare size={34} />
               <strong>暂无对话</strong>
@@ -85,7 +85,7 @@ export function MobileLibrary(props: Props) {
             </div>
           ) : (
             <div className="mobile-chat-list">
-              {props.recentChats.map((item) => {
+              {recentChats.map((item) => {
                 const owner = cardById.get(item.cardId);
                 return (
                   <button key={item.id} type="button" className="mobile-chat-row" onClick={() => props.onSelectChat(item)}>
