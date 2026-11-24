@@ -165,14 +165,14 @@ impl CardSettings {
         (min, max)
     }
 
-    /// 人称对应的提示词片段，缺省视为第二人称（Kotlin 默认叙事视角）。
+    /// 人称对应的提示词片段，缺省视为第二人称（最高优先级，显式覆盖卡与预设默认视角）。
     pub fn person_note(&self) -> Option<String> {
-        let label = match self.person.as_deref().unwrap_or("second") {
-            "first" => "第一人称",
-            "third" => "第三人称",
-            _ => "第二人称",
+        let directive = match self.person.as_deref().unwrap_or("second") {
+            "first" => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第一人称「我」作为主角视角叙述，正文旁白禁止用「你」或第三人称代指主角（角色对话引号内除外）。",
+            "third" => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第三人称（以主角名字或「他/她」）叙述主角行为与心理，正文旁白禁止用「我」或「你」指代主角（角色对话引号内除外）。",
+            _ => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第二人称「你」作为主角视角叙述，正文旁白禁止用「我」指代主角（角色对话引号内除外）。",
         };
-        Some(format!("叙述人称：{label}。"))
+        Some(directive.to_owned())
     }
 
     pub fn stage_model(&self, stage: &str) -> Option<String> {
@@ -436,9 +436,11 @@ mod tests {
         assert_eq!(parsed.stage_model("plan").as_deref(), Some("profile-plan"));
         assert!(parsed.stage_model("write").is_none());
         assert_eq!(raw["extensions"]["other"], serde_json::json!(1));
-        assert_eq!(
-            parsed.person_note().as_deref(),
-            Some("叙述人称：第三人称。")
+        assert!(
+            parsed
+                .person_note()
+                .as_deref()
+                .is_some_and(|s| s.contains("第三人称") && s.contains("最高优先级"))
         );
     }
 

@@ -1031,16 +1031,15 @@ pub(crate) fn agent_dispatch_context(
     Ok((feature.memory, feature.stat, feature.user_name))
 }
 
-/// 检定开启时写进正文 note 的规则段（对齐 Kotlin `Checks.kt` writeNote 语义，COC 1d100）。
+/// 检定开启时写进正文 note 的规则段（COC 1d100：优先调用 roll_dice 工具即时判定影响本轮，无工具时写 <check> 由程序回填）。
 fn check_note(sheets: &[Sheet]) -> String {
     let attrs = crate::extras::check_attributes(sheets);
     let attr_list = attrs.join("、");
     format!(
-        "【检定】本轮检定已开启。需要判定成败时，在正文对应位置单独写一行：<check 属性=力量 DC=60 难度=普通>\n\
-         - 属性从下列里选，不要臆造：{attr_list}\n\
-         - DC 是该属性的目标值（掷 1d100，点数 ≤ 门槛即成功）；难度普通 ≤目标值，困难 ≤目标值/2，极难 ≤目标值/5。\n\
-         - 只有结果有悬念、有风险或与人对抗时才检定；稳稳能做到的日常举动不要写 <check>。\n\
-         程序会在落楼前解析这些行并真实掷骰，把结果替换进正文；你不要自己报骰点或成败。"
+        "【检定】本轮检定已开启（COC 1d100：普通 ≤目标值，困难 ≤目标值/2，极难 ≤目标值/5；属性：{attr_list}）。\n\
+         - 只有结果有悬念、有风险或与人对抗时才检定；稳稳能做到的日常举动不要检定。\n\
+         - 若当前工具列表包含 `roll_dice`，写到需要判定成败的关键动作前**优先调用 `roll_dice(expression=\"1d100\")` 获取真实骰点**，再严格按真实成败结果书写本轮后续剧情（大失败必须落实严重受挫，绝不强行圆成成功）。\n\
+         - 若无掷骰工具，则在对应位置单独写一行 `<check 属性=力量 DC=60 难度=普通>`，由程序落楼前真实掷骰并替换进正文，不要自报骰点。"
     )
 }
 
@@ -1819,7 +1818,7 @@ pub async fn generate(
     }
     let (words_min, words_max) = settings.words();
     note.push_str(&format!(
-        "\n\n【篇幅】本轮回复 {words_min}–{words_max} 字。"
+        "\n\n【正文篇幅硬约束（最高优先级，覆盖预设默认字数）】本轮 <contents> 正文字数严格控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）；若与前文长度或预设默认字数冲突，一律以本区间为准。"
     ));
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
@@ -2027,12 +2026,24 @@ pub async fn generate(
                 review_config.max_tokens = 1800;
                 let review_skills =
                     crate::extras::skills_for_card_stage(&store, &settings, "review");
+                let mut review_rules = String::new();
+                if let Some(person) = settings.person_note() {
+                    review_rules.push_str(person.trim());
+                    review_rules.push('\n');
+                }
+                let (rw_min, rw_max) = settings.words();
+                review_rules.push_str(&format!(
+                    "【正文篇幅硬约束】<contents> 正文字数控制在 {rw_min}–{rw_max} 字之间。\n"
+                ));
+                if !feature.profile.guidance.write.trim().is_empty() {
+                    review_rules.push_str(feature.profile.guidance.write.trim());
+                }
                 match auto_review(
                     &card,
                     &text,
                     &history,
                     request.plan.as_deref(),
-                    &feature.profile.guidance.write,
+                    &review_rules,
                     &review_skills,
                     &review_config,
                 )

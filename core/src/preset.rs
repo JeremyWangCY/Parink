@@ -808,7 +808,7 @@ fn preset_assemble(
                     injections.push(Injection {
                         depth: 0,
                         role: "system".into(),
-                        order: 0,
+                        order: i64::MAX,
                         text: note.clone(),
                     });
                 }

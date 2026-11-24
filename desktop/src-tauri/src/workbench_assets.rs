@@ -2154,4 +2154,784 @@ mod tests {
         drop(store);
         let _ = std::fs::remove_dir_all(temp_root);
     }
+
+    #[tokio::test]
+    #[ignore = "live assembled playtest: refactored card (怪谈社) + refactored preset (Reborn2.3) using local profile"]
+    async fn live_assembled_card_preset_playtest() {
+        use std::collections::HashMap;
+        use std::time::Instant;
+
+        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+        let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+        let live_store = Store::open(live_dir).expect("open live store");
+        let profiles = live_store.profiles().expect("list profiles");
+        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+
+        let out_path = std::env::var("GORP_ASSEMBLY_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-assembly-playtest.md"));
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-assembled-playtest-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(temp_root.clone()).expect("open temp store");
+        store.save_profile(prof).expect("save profile metadata to temp store");
+
+        let mut md = format!(
+            "# 改造后角色卡 + 改造后预设 真实组装试跑报告\n\n- 模型配置: `{} ({})`\n- 预设: `Reborn2.3.json`\n- 角色卡: `怪谈社 (微信图片_20261104084728_180_7.png)`\n\n",
+            prof.name, prof.model
+        );
+
+        // 1) 预设工作台改造 Reborn2.3.json
+        let preset_name = "Reborn2.3.json";
+        let preset_raw_text =
+            std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
+        let preset_raw_val: Value =
+            serde_json::from_str(&preset_raw_text).expect("parse preset json");
+        let (_, _, old_preset_tags) = inspect_preset_raw(&preset_raw_val);
+        store
+            .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
+            .expect("store preset");
+        store
+            .set_setting("active_preset", Some(preset_name))
+            .expect("set active_preset");
+
+        let t0 = Instant::now();
+        let preset_wb = run_preset_workbench_inner(&store, preset_name, &prof.id, None)
+            .await
+            .expect("preset workbench failed");
+        let preset_sec = t0.elapsed().as_secs_f64();
+        println!(
+            "[1/3 PRESET] {:.1}s | old_tags: {:?} -> {:?} | prompt_edits={} | regex_edits={}",
+            preset_sec,
+            old_preset_tags,
+            preset_wb.old_tags,
+            preset_wb.profile.prompt_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb.profile.regex_edits.as_array().map(Vec::len).unwrap_or(0),
+        );
+        md.push_str(&format!(
+            "## 1. 预设工作台改造（Reborn2.3，{:.1}s）\n- 旧核心标签: `{:?}` → `{:?}`\n- 提示词改动: {} 项 | 正则改动: {} 项\n\n### 结构分析\n{}\n\n",
+            preset_sec,
+            old_preset_tags,
+            preset_wb.old_tags,
+            preset_wb.profile.prompt_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb.profile.regex_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb.profile.analysis,
+        ));
+
+        // 2) 角色卡工作台 5 步改造 怪谈社
+        let card_bytes =
+            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+        let imported = store.import_card(raw_card).expect("import card");
+        let t1 = Instant::now();
+        let card_wb = crate::workbench::workbench_init_inner(
+            &store,
+            &imported.id,
+            &prof.id,
+            None,
+            true,
+        )
+        .await
+        .expect("card workbench failed");
+        let card_sec = t1.elapsed().as_secs_f64();
+        println!(
+            "[2/3 CARD (怪谈社)] {:.1}s | degraded={:?} | book_edits={} | regex_edits={} | openings={} | sheets={}",
+            card_sec,
+            card_wb.degraded,
+            card_wb.profile.book.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.openings.len(),
+            card_wb.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+        );
+        md.push_str(&format!(
+            "## 2. 角色卡工作台改造（{}，{:.1}s）\n- 降级步骤: `{:?}`\n- 世界书改动: {} 项 | 正则改动: {} 项 | 开场白改写: {} 条 | 表格: {} 张\n- 正文阶段指导摘录: {}\n\n",
+            imported.name,
+            card_sec,
+            card_wb.degraded,
+            card_wb.profile.book.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.regex.as_array().map(Vec::len).unwrap_or(0),
+            card_wb.profile.openings.len(),
+            card_wb.profile.sheets.as_ref().map(Vec::len).unwrap_or(0),
+            truncate_chars_with_note(&card_wb.profile.guidance.write, 300),
+        ));
+
+        // 3) 真实组装（改造后角色卡 + 改造后预设 + 合并正则）并实跑 2 轮对话
+        let eff_preset = crate::features::active_preset(&store)
+            .expect("active_preset")
+            .expect("preset present");
+        let raw_loaded = store.read_card(&imported.id).expect("read_card");
+        let eff_card = crate::workbench::apply_profile_to_card(&store, &imported.id, raw_loaded);
+        let chat = store.create_chat(&imported.id, None).expect("create_chat");
+        let chat_cfg = resolve_model_config(&store, &prof.id, 4096).expect("resolve chat_cfg");
+
+        let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+        if let Some(preset_rx) = eff_preset
+            .raw
+            .get("extensions")
+            .and_then(|e| e.get("regex_scripts"))
+            .and_then(Value::as_array)
+        {
+            combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+                "regex_scripts": preset_rx
+            }))));
+        }
+
+        md.push_str(&format!(
+            "## 3. 组装后实机对话（合并正则共 {} 条）\n",
+            combined_rx.len()
+        ));
+
+        let turns = [
+            "我推开旧校舍三楼怪谈社活动室的门，向白川绮罗香打招呼，问她今晚的社团活动准备讲什么怪谈。",
+            "我在旧沙发上坐下，表示愿意听她讲第一个怪谈，同时留意桌上的老旧笔记本。",
+        ];
+        for (i, user_msg) in turns.iter().enumerate() {
+            store.append_user(&chat.id, user_msg).expect("append_user");
+            let history = store.all_messages(&chat.id).expect("history");
+            let mut built = gorp_core::preset::build_prompt(
+                &eff_card,
+                &history,
+                &gorp_core::preset::BuildOptions {
+                    user_name: "新社员".into(),
+                    extra_macros: HashMap::new(),
+                    ..Default::default()
+                },
+                Some(&eff_preset),
+            );
+            if !card_wb.profile.guidance.write.trim().is_empty() {
+                built
+                    .messages
+                    .push(gorp_core::PromptMessage::system(format!(
+                        "【正文阶段要求】\n{}",
+                        card_wb.profile.guidance.write
+                    )));
+            }
+            let total_prompt_chars: usize =
+                built.messages.iter().map(|m| m.content.chars().count()).sum();
+            let t_turn = Instant::now();
+            let raw_reply = gorp_core::llm::stream_model(
+                &chat_cfg,
+                &built.messages,
+                tokio_util::sync::CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .expect("live turn failed");
+            let turn_sec = t_turn.elapsed().as_secs_f64();
+
+            let stripped =
+                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+            // placement=2 (AI 输出显示渲染)
+            let rendered_display =
+                gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            // placement=2 prompt_only=true (回传 AI 历史清理)
+            let rendered_prompt =
+                gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+
+            let leftover = leftover_old_tags(&raw_reply);
+            let has_contents = raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
+            let has_thinkings =
+                raw_reply.contains("<thinkings>") && raw_reply.contains("</thinkings>");
+            let has_summarys = raw_reply.contains("<summarys>") && raw_reply.contains("</summarys>");
+            let has_options = raw_reply.contains("<options>") && raw_reply.contains("</options>");
+            let has_plans = raw_reply.contains("<plans>");
+            let raw_think_leaked_in_display = rendered_display.contains("<thinkings>")
+                || rendered_display.contains("<think_nya~>");
+            let think_stripped_for_prompt = !rendered_prompt.contains("<thinkings>")
+                && !rendered_prompt.contains("<think_nya~>");
+
+            println!(
+                "[TURN {}] {:.1}s | prompt={}字({}条) | raw={}字 | <contents>={} <thinkings>={} <summarys>={} <options>={} <plans>={} | old={:?} | display_think_leak={} | prompt_think_clean={}",
+                i + 1,
+                turn_sec,
+                total_prompt_chars,
+                built.messages.len(),
+                raw_reply.chars().count(),
+                has_contents,
+                has_thinkings,
+                has_summarys,
+                has_options,
+                has_plans,
+                leftover,
+                raw_think_leaked_in_display,
+                think_stripped_for_prompt,
+            );
+
+            md.push_str(&format!(
+                "\n### Turn {}（{:.1}s，组装 Prompt {} 条 / {} 字）\n\
+                - 玩家输入：{user_msg}\n\
+                - 标签闭合：`<contents>`={} | `<thinkings>`={} | `<summarys>`={} | `<options>`={} | 凭空`<plans>`={}\n\
+                - 残留旧标签：`{:?}`\n\
+                - 正则链路检查：前端显示裸露思考标签={} | 回传历史已清理思考标签={}\n\n\
+                #### 原始模型输出（{} 字）\n```text\n{}\n```\n\n\
+                #### 合并正则前端显示渲染后（{} 字）\n```html\n{}\n```\n",
+                i + 1,
+                turn_sec,
+                built.messages.len(),
+                total_prompt_chars,
+                has_contents,
+                has_thinkings,
+                has_summarys,
+                has_options,
+                has_plans,
+                leftover,
+                raw_think_leaked_in_display,
+                think_stripped_for_prompt,
+                raw_reply.chars().count(),
+                raw_reply,
+                rendered_display.chars().count(),
+                rendered_display,
+            ));
+
+            store
+                .commit_assistant(&chat.id, &stripped, None)
+                .expect("commit_assistant");
+        }
+
+        std::fs::write(&out_path, &md).expect("write playtest report");
+        println!("PLAYTEST REPORT WRITTEN TO: {}", out_path.display());
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore = "live 10-floor realistic user playtest: RP, POV switching, word-length control, dice/checks, MVU, regex rendering"]
+    async fn live_10_turn_real_user_playtest() {
+        use std::sync::Mutex;
+        use std::time::Instant;
+
+        struct PlaytestDispatcher {
+            dice_calls: Mutex<Vec<String>>,
+        }
+        impl crate::agent::ToolDispatcher for PlaytestDispatcher {
+            fn plugin_tool<'a>(
+                &'a self,
+                _plugin_id: &str,
+                _tool_name: &str,
+                _args: &Value,
+                _chat_id: &str,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
+                Box::pin(async { "不可用".into() })
+            }
+            fn roll_dice(&self, expression: &str) -> String {
+                let expr = if expression.trim().is_empty() { "1d100" } else { expression.trim() };
+                let out = match gorp_core::dice::roll(expr) {
+                    Ok(r) => format!("{expr} = {}", r.total),
+                    Err(e) => format!("掷骰失败：{e}"),
+                };
+                if let Ok(mut list) = self.dice_calls.lock() {
+                    list.push(out.clone());
+                }
+                out
+            }
+            fn list_book(&self, _args: &Value) -> String { "不可用".into() }
+            fn read_entries(&self, _args: &Value) -> String { "不可用".into() }
+            fn search_book(&self, _args: &Value) -> String { "不可用".into() }
+            fn read_variables(&self, _args: &Value) -> String { "不可用".into() }
+            fn recall_history(&self, _args: &Value) -> String { "不可用".into() }
+            fn web_search_runtime(&self) -> crate::webtools::WebSearchRuntime {
+                crate::webtools::WebSearchRuntime::default()
+            }
+            fn read_skill(&self, _args: &Value) -> String { "不可用".into() }
+        }
+
+        fn extract_contents(raw: &str) -> String {
+            if let Some(s) = raw.find("<contents>") {
+                let rest = &raw[s + "<contents>".len()..];
+                if let Some(e) = rest.find("</contents>") {
+                    return rest[..e].trim().to_owned();
+                }
+            }
+            raw.trim().to_owned()
+        }
+
+        fn count_substr(haystack: &str, needle: &str) -> usize {
+            haystack.matches(needle).count()
+        }
+
+        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+        let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+        let live_store = Store::open(live_dir).expect("open live store");
+        let profiles = live_store.profiles().expect("list profiles");
+        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+
+        let out_path = std::env::var("GORP_PLAYTEST_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-playtest.md"));
+        let cache_dir = std::env::var("GORP_PLAYTEST_CACHE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-cache"));
+        let _ = std::fs::create_dir_all(&cache_dir);
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-10floor-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(temp_root.clone()).expect("open temp store");
+        store.save_profile(prof).expect("save profile metadata");
+
+        // 1) 加载或生成缓存的改造预设 Reborn2.3
+        let preset_name = "Reborn2.3.json";
+        let preset_raw_text =
+            std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
+        store
+            .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
+            .expect("store preset");
+        store
+            .set_setting("active_preset", Some(preset_name))
+            .expect("set active_preset");
+
+        let preset_cache = cache_dir.join("reborn23_preset_profile.json");
+        if preset_cache.exists() {
+            let cached = std::fs::read_to_string(&preset_cache).unwrap();
+            store.doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached).unwrap();
+            println!("[CACHE] Loaded refactored Reborn2.3 preset profile");
+        } else {
+            let t0 = Instant::now();
+            let pwb = run_preset_workbench_inner(&store, preset_name, &prof.id, None)
+                .await
+                .expect("preset workbench failed");
+            std::fs::write(&preset_cache, serde_json::to_string_pretty(&pwb.profile).unwrap()).unwrap();
+            println!("[PRESET] Refactored Reborn2.3 in {:.1}s", t0.elapsed().as_secs_f64());
+        }
+
+        // 2) 加载或生成缓存的改造角色卡 怪谈社
+        let card_bytes =
+            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+        let imported = store.import_card(raw_card).expect("import card");
+
+        let card_cache = cache_dir.join("guaitanshe_card_profile.json");
+        let card_profile: crate::workbench::CardProfile = if card_cache.exists() {
+            let cached = std::fs::read_to_string(&card_cache).unwrap();
+            let cp: crate::workbench::CardProfile = serde_json::from_str(&cached).unwrap();
+            store
+                .doc_put(
+                    "workbench_profile",
+                    &imported.id,
+                    &imported.id,
+                    &serde_json::to_string(&cp).unwrap(),
+                )
+                .unwrap();
+            println!("[CACHE] Loaded refactored 怪谈社 card profile");
+            cp
+        } else {
+            let t1 = Instant::now();
+            let cwb = crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true)
+                .await
+                .expect("card workbench failed");
+            std::fs::write(&card_cache, serde_json::to_string_pretty(&cwb.profile).unwrap()).unwrap();
+            println!("[CARD] Refactored 怪谈社 in {:.1}s", t1.elapsed().as_secs_f64());
+            cwb.profile
+        };
+
+        let eff_preset = crate::features::active_preset(&store)
+            .expect("active_preset")
+            .expect("preset present");
+        let raw_loaded = store.read_card(&imported.id).expect("read_card");
+        let eff_card = crate::workbench::apply_profile_to_card(&store, &imported.id, raw_loaded);
+        let chat = store.create_chat(&imported.id, None).expect("create_chat");
+        let chat_cfg = resolve_model_config(&store, &prof.id, 4096).expect("resolve chat_cfg");
+
+        let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+        if let Some(preset_rx) = eff_preset
+            .raw
+            .get("extensions")
+            .and_then(|e| e.get("regex_scripts"))
+            .and_then(Value::as_array)
+        {
+            combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+                "regex_scripts": preset_rx
+            }))));
+        }
+
+        // 初始化 MVU stat_data（若卡内有 InitVar）
+        let mut stat_data: Value = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
+            .unwrap_or_else(|| json!({}));
+
+        let mvu_rules_vec = gorp_core::mvu::rules(eff_card.book.as_ref());
+        let mvu_rules = (!mvu_rules_vec.is_empty()).then(|| mvu_rules_vec.join("\n"));
+
+        struct FloorSpec {
+            floor: usize,
+            label: &'static str,
+            person: &'static str,
+            words_min: u32,
+            words_max: u32,
+            checks_on: bool,
+            player_dice: Option<&'static str>,
+            user_input: &'static str,
+        }
+
+        let plan = [
+            FloorSpec {
+                floor: 1,
+                label: "基线：第二人称 + 默认篇幅 800-1400",
+                person: "second",
+                words_min: 800,
+                words_max: 1400,
+                checks_on: true,
+                player_dice: None,
+                user_input: "我推开旧校舍三楼怪谈社活动室的门，向白川绮罗香打招呼，问她今晚社团活动准备讲什么怪谈。",
+            },
+            FloorSpec {
+                floor: 2,
+                label: "改短篇幅：300-500 字 + 第二人称",
+                person: "second",
+                words_min: 300,
+                words_max: 500,
+                checks_on: true,
+                player_dice: None,
+                user_input: "我在旧沙发旁坐下，顺手多看了两眼窗台那只磕了口子的猫咪马克杯，问她社团以前是不是人很多。",
+            },
+            FloorSpec {
+                floor: 3,
+                label: "改长篇幅：1800-2500 字 + 第二人称",
+                person: "second",
+                words_min: 1800,
+                words_max: 2500,
+                checks_on: true,
+                player_dice: None,
+                user_input: "我对她提到的改写怪谈很感兴趣，请她详细讲一个最近正在旧校舍四楼发酵的真实怪谈，并带我去四楼走廊看看现场。",
+            },
+            FloorSpec {
+                floor: 4,
+                label: "切换人称：第一人称「我」 + 700-1100 字",
+                person: "first",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: None,
+                user_input: "跟着她走上四楼阴冷的走廊，我停在尽头女厕所门外，试探着伸手去推那扇半掩的门。",
+            },
+            FloorSpec {
+                floor: 5,
+                label: "切换人称：第三人称「新社员/他」 + 700-1100 字",
+                person: "third",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: None,
+                user_input: "走廊顶灯忽然闪了两下，洗手池那边漫出潮湿的水汽，我看向镜面想确认里面是不是多了一个人影。",
+            },
+            FloorSpec {
+                floor: 6,
+                label: "掷骰实效（困难成功）：感知 1d100=18 ≤ 70",
+                person: "second",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: Some("【本轮检定结果】感知检定 1d100 = 18 / 70（困难成功，余量 +52）。请让这次困难成功在剧情中产生明确收益：玩家清晰看清了镜中黑影手里攥着的物品细节与异常破绽。"),
+                user_input: "我屏住呼吸凑近洗手池，趁水汽还没糊满镜面，死死盯住镜子里那道人影的双手，想看清它到底攥着什么东西！",
+            },
+            FloorSpec {
+                floor: 7,
+                label: "掷骰实效（大失败）：力量 1d100=98 > 50",
+                person: "second",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: Some("【本轮检定结果】力量检定 1d100 = 98 / 50（大失败！）。严禁把大失败强行圆成成功，必须落实严重受挫与狼狈后果（如门闩彻底卡死、手腕挫伤或滑倒，局面恶化）。"),
+                user_input: "见最里侧隔间门猛地合上并把绮罗香的旧笔记本夹在了门缝里，我立刻冲上去使出全力去硬掰那道锈死的门闩！",
+            },
+            FloorSpec {
+                floor: 8,
+                label: "AI 自主检定：高风险对抗（允许 roll_dice 工具与 <check>）",
+                person: "second",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: None,
+                user_input: "隔间门缝里的黑影猛地探出湿冷的手抓向绮罗香的脚踝！我顾不上疼痛，立刻大喊改写词『不是鬼手，只是漏水发胀的旧拖把！』同时伸手去拽绮罗香往后撤，看能不能硬生生打断怪谈具现！",
+            },
+            FloorSpec {
+                floor: 9,
+                label: "长上下文记忆召回 + MVU 连续性测试",
+                person: "second",
+                words_min: 700,
+                words_max: 1100,
+                checks_on: true,
+                player_dice: None,
+                user_input: "稳住呼吸后，我看着惊魂未定的绮罗香，轻声问她：刚才2楼时我在三楼活动室窗台看到的那个磕了口子的猫咪马克杯，和今天这个四楼镜子怪谈是不是有关联？还有你那本贴着简笔画猫咪的笔记本还好吗？",
+            },
+            FloorSpec {
+                floor: 10,
+                label: "再次改短篇幅：350-550 字 + 收尾回活动室",
+                person: "second",
+                words_min: 350,
+                words_max: 550,
+                checks_on: true,
+                player_dice: None,
+                user_input: "我们一起退回三楼怪谈社活动室，我帮她把门反锁好，烧上那壶电水壶热水，问她今晚的记录还要不要补写完。",
+            },
+        ];
+
+        let mut md = format!(
+            "# 10 楼真人模拟游玩深度实测报告（改造后 怪谈社 + Reborn2.3）\n\n\
+            - 模型: `{} ({})`\n\
+            - 合并正则数: `{}` 条\n\n\
+            ## 汇总指标表\n\n\
+            | 楼层 | 测试目标 | 设定人称 | 设定篇幅 | 正文实际字数 | 篇幅达标 | 代词统计 (我/你/新社员) | 掷骰/检定 | 旧标签 | 显示/回传思考干净 |\n\
+            |---:|---|---|---|---:|:---:|---|---|---|:---:|\n",
+            prof.name, prof.model, combined_rx.len()
+        );
+        let mut details_md = String::new();
+
+        let tools = vec![crate::agent::AgentTool {
+            spec: gorp_core::model::ToolSpec {
+                name: "roll_dice".into(),
+                description: "按标准掷骰表达式真实掷骰，如 1d100、1d20、2d6+3。高风险或对抗检定时可直接调用。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "expression": { "type": "string", "description": "骰子表达式，如 1d100" }
+                    },
+                    "required": ["expression"]
+                }),
+            },
+            kind: crate::agent::ToolKind::RollDice,
+            flags: gorp_core::toolbudget::ToolFlags::other(),
+        }];
+
+        for spec in &plan {
+            let mut settings = gorp_core::cardsetup::CardSettings::default();
+            settings.person = Some(spec.person.to_owned());
+            settings.words_min = Some(spec.words_min);
+            settings.words_max = Some(spec.words_max);
+            settings.checks = Some(spec.checks_on);
+
+            store.append_user(&chat.id, spec.user_input).expect("append_user");
+            let history = store.all_messages(&chat.id).expect("history");
+
+            let mut note = String::new();
+            if let Some(person) = settings.person_note() {
+                note.push_str(person.trim());
+            }
+            let (wmin, wmax) = settings.words();
+            note.push_str(&format!(
+                "\n\n【正文篇幅硬约束（最高优先级，覆盖预设默认字数）】本轮 <contents> 正文字数严格控制在 {wmin}–{wmax} 字之间（不含标签、总结与选项）；若与前文长度或预设默认字数冲突，一律以本区间为准。"
+            ));
+            if !card_profile.guidance.write.trim().is_empty() {
+                note.push_str("\n\n【本卡正文要求】\n");
+                note.push_str(card_profile.guidance.write.trim());
+            }
+            if let Some(pd) = spec.player_dice {
+                note.push_str("\n\n");
+                note.push_str(pd);
+            }
+            if spec.checks_on {
+                note.push_str("\n\n【检定】本轮检定已开启（COC 1d100：普通 ≤目标值，困难 ≤目标值/2，极难 ≤目标值/5；属性：力量、敏捷、体质、智力、感知、魅力）。\n- 只有结果有悬念、有风险或与人对抗时才检定；稳稳能做到的日常举动不要检定。\n- 若当前工具列表包含 `roll_dice`，写到需要判定成败的关键动作前**优先调用 `roll_dice(expression=\"1d100\")` 获取真实骰点**，再严格按真实成败结果书写本轮后续剧情（大失败必须落实严重受挫，绝不强行圆成成功）。\n- 若无掷骰工具，则在对应位置单独写一行 `<check 属性=力量 DC=60 难度=普通>`，由程序落楼前真实掷骰并替换进正文，不要自报骰点。");
+            }
+
+            let options = gorp_core::preset::BuildOptions {
+                user_name: "新社员".into(),
+                note: Some(note),
+                mvu_rules: mvu_rules.clone(),
+                extra_macros: gorp_core::mvu::macro_values(Some(&stat_data))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let built = gorp_core::preset::build_prompt(
+                &eff_card,
+                &history,
+                &options,
+                Some(&eff_preset),
+            );
+
+            let dispatcher = PlaytestDispatcher {
+                dice_calls: Mutex::new(Vec::new()),
+            };
+            let t_turn = Instant::now();
+            let mut outcome_opt = None;
+            let mut last_err = String::new();
+            for attempt in 0..3 {
+                let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
+                match crate::agent::run(
+                    &chat_cfg,
+                    &built.messages,
+                    &tools,
+                    budget,
+                    tokio_util::sync::CancellationToken::new(),
+                    &dispatcher,
+                    &chat.id,
+                    |_| {},
+                )
+                .await
+                {
+                    Ok(o) => {
+                        outcome_opt = Some(o);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = format!("{e:?}");
+                        println!("  [FLOOR {:02} RETRY {}] {last_err}", spec.floor, attempt + 1);
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+            }
+            let outcome = outcome_opt.unwrap_or_else(|| panic!("agent turn failed after 3 attempts: {last_err}"));
+            let turn_sec = t_turn.elapsed().as_secs_f64();
+            let raw_reply = outcome.text;
+
+            // 解析 <check> 标签并真实掷骰替换
+            let check_tags = crate::extras::parse_check_tags(&raw_reply);
+            let mut rolled_checks = Vec::new();
+            let mut processed = raw_reply.clone();
+            for tag in &check_tags {
+                if tag.error.is_none() {
+                    if let Ok(r) = gorp_core::dice::roll("1d100") {
+                        if let Ok(co) = gorp_core::dice::check_outcome(
+                            &tag.attribute,
+                            r.total,
+                            r.modifier,
+                            tag.target.unwrap_or(50),
+                            &tag.difficulty,
+                        ) {
+                            rolled_checks.push(co.text.clone());
+                            processed = processed.replacen(&tag.raw, &co.text, 1);
+                        }
+                    }
+                }
+            }
+
+            // 应用 MVU 变量更新
+            let mut mvu_changed = false;
+            if let Some(ops) = gorp_core::mvu::inline_operations(&processed) {
+                let applied = gorp_core::mvu::apply(&stat_data, &ops);
+                if applied.stat != stat_data {
+                    stat_data = applied.stat;
+                    mvu_changed = true;
+                }
+            }
+
+            let stripped =
+                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&processed));
+            let rendered_display =
+                gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            let rendered_prompt =
+                gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+
+            let contents = extract_contents(&processed);
+            let content_chars = contents.chars().count();
+            // 允许 ±25% 合理浮动评估篇幅达标
+            let lo = (wmin as f64 * 0.75) as usize;
+            let hi = (wmax as f64 * 1.25) as usize;
+            let len_ok = content_chars >= lo && content_chars <= hi;
+
+            let c_wo = count_substr(&contents, "我");
+            let c_ni = count_substr(&contents, "你");
+            let c_third = count_substr(&contents, "新社员");
+
+            let tool_dices = dispatcher.dice_calls.lock().unwrap().clone();
+            let dice_summary = if spec.player_dice.is_some() {
+                "玩家注入".to_owned()
+            } else if !tool_dices.is_empty() || !rolled_checks.is_empty() {
+                format!("tool:{} check:{}", tool_dices.len(), rolled_checks.len())
+            } else {
+                "-".to_owned()
+            };
+
+            let leftover = leftover_old_tags(&raw_reply);
+            let think_clean = !rendered_display.contains("<thinkings>")
+                && !rendered_display.contains("<think_nya~>")
+                && !rendered_prompt.contains("<thinkings>")
+                && !rendered_prompt.contains("<think_nya~>");
+            let has_options_html = rendered_display.contains("oracle-panel") || rendered_display.contains("<!DOCTYPE html>");
+            let has_cat_note = rendered_display.contains("<details><summary>");
+
+            println!(
+                "[FLOOR {:02}] {:.1}s | person={} (我:{}/你:{}/新社员:{}) | words={}-{} -> {}字 (ok={}) | dice={} (tool={:?}, check={:?}) | mvu={} | old={:?} | think_clean={} | opt_html={}",
+                spec.floor,
+                turn_sec,
+                spec.person,
+                c_wo, c_ni, c_third,
+                wmin, wmax, content_chars, len_ok,
+                dice_summary, tool_dices, rolled_checks,
+                mvu_changed,
+                leftover,
+                think_clean,
+                has_options_html,
+            );
+
+            md.push_str(&format!(
+                "| {} | {} | `{}` | {}–{} | **{}** | {} | {}/{}/{} | {} | `{:?}` | {} |\n",
+                spec.floor,
+                spec.label,
+                spec.person,
+                wmin,
+                wmax,
+                content_chars,
+                if len_ok { "✅" } else { "⚠️" },
+                c_wo,
+                c_ni,
+                c_third,
+                dice_summary,
+                leftover,
+                if think_clean { "✅" } else { "❌" },
+            ));
+
+            details_md.push_str(&format!(
+                "\n---\n\n## {}楼：{}（{:.1}s）\n\
+                - 设定：人称=`{}` | 篇幅=`{}–{}` 字 | 检定=`{}`\n\
+                - 实测：正文 **{} 字**（原始全输出 {} 字）| 代词 `我={}` `你={}` `新社员={}`\n\
+                - 掷骰：`roll_dice`工具=`{:?}` | `<check>`标签=`{:?}` | MVU更新=`{}`\n\
+                - 渲染检查：残留旧标签=`{:?}` | 思考清理=`{}` | 选项HTML卡片=`{}` | 留言`<details>`保留=`{}`\n\n\
+                ### 玩家输入\n{}\n\n\
+                ### 正文 `<contents>`（{} 字）\n{}\n\n\
+                ### 原始尾部标签（`<contents>` 之后）\n```text\n{}\n```\n",
+                spec.floor,
+                spec.label,
+                turn_sec,
+                spec.person,
+                wmin,
+                wmax,
+                spec.checks_on,
+                content_chars,
+                raw_reply.chars().count(),
+                c_wo,
+                c_ni,
+                c_third,
+                tool_dices,
+                rolled_checks,
+                mvu_changed,
+                leftover,
+                think_clean,
+                has_options_html,
+                has_cat_note,
+                spec.user_input,
+                content_chars,
+                contents,
+                raw_reply
+                    .find("</contents>")
+                    .map(|idx| raw_reply[idx + "</contents>".len()..].trim())
+                    .unwrap_or(""),
+            ));
+
+            store
+                .commit_assistant(&chat.id, &stripped, None)
+                .expect("commit_assistant");
+        }
+
+        md.push_str(&format!(
+            "\n## 10 楼结束时 MVU 最终状态\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(&stat_data).unwrap_or_default()
+        ));
+        md.push_str(&details_md);
+
+        std::fs::write(&out_path, &md).expect("write 10-floor report");
+        println!("10-FLOOR PLAYTEST REPORT: {}", out_path.display());
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
 }

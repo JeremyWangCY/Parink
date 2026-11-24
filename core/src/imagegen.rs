@@ -134,6 +134,13 @@ pub fn image_api_of(endpoint: &str, model: &str, vendor: &str) -> ImageApi {
     }
     let endpoint = endpoint.trim().to_ascii_lowercase();
     let model = model.trim().to_ascii_lowercase();
+    let is_openai_relay = !endpoint.contains("novelai.net")
+        && (endpoint.ends_with("/v1")
+            || endpoint.ends_with("/v1/")
+            || endpoint.contains("/images/generations"));
+    if is_openai_relay {
+        return ImageApi::OpenAi;
+    }
     if model.starts_with("nai")
         || endpoint.contains("novelai.net")
         || endpoint.contains("generate-image")
@@ -292,11 +299,16 @@ fn sd_body(
     })
 }
 
-/// 自然语言系（OpenAI 兼容）请求体：句子描述 + 尺寸；可选 style。不带 negative_prompt/steps/cfg/sampler 等标签系键。
+/// 自然语言系（OpenAI 兼容）请求体：句子描述 + 尺寸；可选 style。若模型名是中转 NAI（nai-*），保留逗号标签语法。
 fn natural_body(model: &str, prompt: &str, size: &str, style: &str) -> Value {
+    let final_prompt = if model.trim().to_ascii_lowercase().starts_with("nai") {
+        prompt.trim().to_owned()
+    } else {
+        strip_tag_weights(prompt)
+    };
     let mut body = json!({
         "model": model,
-        "prompt": strip_tag_weights(prompt),
+        "prompt": final_prompt,
         "n": 1,
         "size": size,
         "response_format": "b64_json"
