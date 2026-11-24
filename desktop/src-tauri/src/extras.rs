@@ -845,10 +845,32 @@ pub(crate) async fn update_tables_with_config(
         .ok_or_else(|| "还没有可填表的正文".to_owned())?;
     let memory = features::load_memory(store, chat_id)?;
     let data = memory.latest_tables();
-    let (sql, applied, usage) = fill_sheet_sql_with_config(
+    let (mut sql, mut applied, usage) = fill_sheet_sql_with_config(
         store, card_id, config, sheets, &data, target, &messages, settings, None,
     )
     .await?;
+    if !applied.failures.is_empty() {
+        let repair_hint = format!(
+            "上一次填表 SQL 执行失败，请修正后重新输出完整合法 SQL（只输出 SQL）。\n失败详情：\n{}\n修正要点：若报 UNIQUE constraint failed，把重复 INSERT 改为 UPDATE 既有行；若报 CHECK constraint failed，严格对齐字段字数与时间格式约束。",
+            applied.failures.join("\n")
+        );
+        if let Ok((retry_sql, retry_applied, _)) = fill_sheet_sql_with_config(
+            store,
+            card_id,
+            config,
+            sheets,
+            &data,
+            target,
+            &messages,
+            settings,
+            Some(&repair_hint),
+        )
+        .await
+        {
+            sql = retry_sql;
+            applied = retry_applied;
+        }
+    }
     if !applied.failures.is_empty() {
         return Ok((
             json!({
