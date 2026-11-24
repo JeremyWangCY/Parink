@@ -165,12 +165,11 @@ impl CardSettings {
         (min, max)
     }
 
-    /// 人称对应的提示词片段，缺省视为第二人称（最高优先级，显式覆盖卡与预设默认视角）。
+    /// 人称对应的提示词片段，仅区分第一/第三人称（默认第三人称；与预设人称条目统一切换而非对撞）。
     pub fn person_note(&self) -> Option<String> {
-        let directive = match self.person.as_deref().unwrap_or("second") {
-            "first" => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第一人称「我」作为主角视角叙述，正文旁白禁止用「你」或第三人称代指主角（角色对话引号内除外）。",
-            "third" => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第三人称（以主角名字或「他/她」）叙述主角行为与心理，正文旁白禁止用「我」或「你」指代主角（角色对话引号内除外）。",
-            _ => "【叙事人称（最高优先级，覆盖卡与预设默认视角）】本轮正文必须严格使用第二人称「你」作为主角视角叙述，正文旁白禁止用「我」指代主角（角色对话引号内除外）。",
+        let directive = match self.person.as_deref().unwrap_or("third") {
+            "first" => "叙事人称：第一人称（以「我」为主角视角叙述）。",
+            _ => "叙事人称：第三人称（以主角名字或「他/她」叙述，旁白不用「我」指代主角）。",
         };
         Some(directive.to_owned())
     }
@@ -440,7 +439,7 @@ mod tests {
             parsed
                 .person_note()
                 .as_deref()
-                .is_some_and(|s| s.contains("第三人称") && s.contains("最高优先级"))
+                .is_some_and(|s| s.contains("第三人称"))
         );
     }
 

@@ -342,6 +342,7 @@ impl From<&Message> for Turn {
 pub struct BuildOptions {
     pub user_name: String,
     pub persona: String,
+    pub person: Option<String>,
     pub note: Option<String>,
     pub memory: Option<String>,
     pub table_context: Option<String>,
@@ -731,6 +732,21 @@ fn preset_segments(
     texts
 }
 
+fn is_pov_lock_item(item: &PromptItem) -> bool {
+    if item.marker {
+        return false;
+    }
+    let name_l = item.name.to_ascii_lowercase();
+    if item.name.contains("人称") || name_l.contains("pov") {
+        return true;
+    }
+    let trimmed = item.content.trim();
+    trimmed.chars().count() <= 120
+        && (trimmed.contains("第一人称")
+            || trimmed.contains("第二人称")
+            || trimmed.contains("第三人称"))
+}
+
 fn preset_assemble(
     card: &CharacterCard,
     activation: &Activation,
@@ -749,9 +765,16 @@ fn preset_assemble(
             .filter(|body| !body.is_empty())
             .collect::<Vec<_>>()
     };
+    let override_pov = options
+        .person
+        .as_deref()
+        .is_some_and(|p| !p.trim().is_empty());
     let mut out = Vec::new();
     for item in preset.enabled() {
         if !item.marker {
+            if override_pov && is_pov_lock_item(item) {
+                continue;
+            }
             if item.position == 0 {
                 push(
                     &mut out,
@@ -782,6 +805,9 @@ fn preset_assemble(
                 let mut injections = Vec::new();
                 for item in preset.enabled() {
                     if !item.marker && item.position == 1 {
+                        if override_pov && is_pov_lock_item(item) {
+                            continue;
+                        }
                         injections.push(Injection {
                             depth: item.depth,
                             role: item.role.clone(),

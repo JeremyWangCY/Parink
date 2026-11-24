@@ -1602,7 +1602,7 @@ pub(crate) const GENERATION_STAGES: [&str; 5] = ["plan", "write", "review", "upd
 
 /// 填表执行核心（供测试直接注入配置验证到期表逻辑；生产路径通过 `run_due_fill` 调用）。
 #[cfg_attr(not(test), allow(dead_code))]
-async fn run_due_fill_with_config(
+pub(crate) async fn run_due_fill_with_config(
     store: &gorp_core::Store,
     chat: &ChatSummary,
     message: &Message,
@@ -1897,8 +1897,13 @@ pub async fn generate(
     let options = BuildOptions {
         user_name: feature.user_name.clone(),
         persona: feature.persona.clone(),
+        person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         note: Some(note).filter(|value| !value.trim().is_empty()),
-        memory: Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty()),
+        memory: if feature.table_context.is_some() {
+            None
+        } else {
+            Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty())
+        },
         table_context: feature.table_context.clone(),
         table_rules: feature.table_rules.clone(),
         mvu_rules: feature.mvu_rules.clone(),
@@ -3275,11 +3280,17 @@ pub(crate) async fn build_preview_prompt(
     let history = state.store.all_messages(chat_id).map_err(stringify)?;
     let feature =
         load_generation_features(&state.store, &card, &chat.card_id, chat_id, &history, None)?;
+    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
     let options = BuildOptions {
         user_name: feature.user_name,
         persona: feature.persona,
+        person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         note: None,
-        memory: Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty()),
+        memory: if feature.table_context.is_some() {
+            None
+        } else {
+            Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty())
+        },
         table_context: feature.table_context,
         table_rules: feature.table_rules,
         mvu_rules: feature.mvu_rules,

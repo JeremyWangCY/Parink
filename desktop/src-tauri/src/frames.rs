@@ -774,8 +774,13 @@ async fn run_frame_generate(
         let options = BuildOptions {
             user_name: feature.user_name.clone(),
             persona: feature.persona.clone(),
+            person: None,
             note: None,
-            memory: Some(feature.memory.summary_context(12_000)).filter(|v| !v.is_empty()),
+            memory: if feature.table_context.is_some() {
+                None
+            } else {
+                Some(feature.memory.summary_context(12_000)).filter(|v| !v.is_empty())
+            },
             table_context: feature.table_context.clone(),
             table_rules: feature.table_rules.clone(),
             mvu_rules: feature.mvu_rules.clone(),

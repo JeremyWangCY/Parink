@@ -889,7 +889,7 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
         name: "lossless-refactor",
         summary: "已有角色卡/预设/世界书的无损局部改造、开关解耦与原协议保护原则",
         body: "【Skill: lossless-refactor】\n\
-1. 最小改动与开关解耦：只输出确实存在旧核心语义标签冲突或格式错误的条目；未改动条目不输出。与本次改动无关的自定义标签关联正则一律不顺手“美化”。严禁把单一职责的可开关条目扩写成全局格式总纲；与新体系根本冲突的旧防截断条目优先输出 action=\"disable\"。\n\
+1. 最小改动与开关解耦：只输出确实存在旧核心语义标签冲突或格式错误的条目；未改动条目不输出。与本次改动无关的自定义标签关联正则一律不顺手“美化”。严禁把单一职责的可开关条目扩写成全局格式总纲；与新体系根本冲突的旧防截断条目或专门写死叙事人称的可开关条目优先输出 action=\"disable\"（人称交由 GoRP 统一设置切换）。\n\
 2. 机制保护：EJS 模板、HTML 状态栏、脚本钩子、变量协议与原文口癖必须原样保留。\n\
 3. 透明可审计：在 analysis 中逐条列出全部未改正则的编号、用途与无需改动原因；每条改动 reason 写清改前问题与改后变化，并与实际 findRegex 字面量严格一致。",
     },
@@ -2930,6 +2930,268 @@ mod tests {
 
         std::fs::write(&out_path, &md).expect("write 10-floor report");
         println!("10-FLOOR PLAYTEST REPORT: {}", out_path.display());
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore = "live 10-floor playtest with full production sheet filling (主角/重要角色/纪要表) + clean POV switching + Floor 10 context audit"]
+    async fn live_10_floor_sheets_and_pov_test() {
+        use std::time::Instant;
+
+        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+        let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+        let live_store = Store::open(live_dir).expect("open live store");
+        let profiles = live_store.profiles().expect("list profiles");
+        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+
+        let out_path = std::env::var("GORP_SHEETS_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-sheets.md"));
+        let cache_dir = std::env::var("GORP_PLAYTEST_CACHE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-cache"));
+        let _ = std::fs::create_dir_all(&cache_dir);
+        if let Some(parent) = out_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let fixture_dir =
+            std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-10sheets-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(temp_root.clone()).expect("open temp store");
+        store.save_profile(prof).expect("save profile metadata");
+
+        // 开启默认表格与填表插件
+        store.ensure_default_sheets().expect("seed default sheets");
+        store.set_setting("active_sheet", Some("默认表格")).unwrap();
+        store.set_setting("plugin_sheets", Some("true")).unwrap();
+        store.set_setting("user_name", Some("林默")).unwrap();
+
+        // 加载缓存的改造预设 Reborn2.3 与改造卡 怪谈社
+        let preset_name = "Reborn2.3.json";
+        let preset_raw_text =
+            std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
+        store.doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text).unwrap();
+        store.set_setting("active_preset", Some(preset_name)).unwrap();
+        let preset_cache = cache_dir.join("reborn23_preset_profile.json");
+        if preset_cache.exists() {
+            let cached = std::fs::read_to_string(&preset_cache).unwrap();
+            store.doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached).unwrap();
+        } else {
+            let pwb = run_preset_workbench_inner(&store, preset_name, &prof.id, None).await.unwrap();
+            std::fs::write(&preset_cache, serde_json::to_string_pretty(&pwb.profile).unwrap()).unwrap();
+        }
+
+        let card_bytes =
+            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+        let imported = store.import_card(raw_card).expect("import card");
+        let card_cache = cache_dir.join("guaitanshe_card_profile.json");
+        if card_cache.exists() {
+            let cached = std::fs::read_to_string(&card_cache).unwrap();
+            let cp: crate::workbench::CardProfile = serde_json::from_str(&cached).unwrap();
+            store
+                .doc_put("workbench_profile", &imported.id, &imported.id, &serde_json::to_string(&cp).unwrap())
+                .unwrap();
+        } else {
+            let cwb = crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true).await.unwrap();
+            std::fs::write(&card_cache, serde_json::to_string_pretty(&cwb.profile).unwrap()).unwrap();
+        }
+
+        let raw_loaded = store.read_card(&imported.id).expect("read_card");
+        let eff_card = crate::workbench::apply_profile_to_card(&store, &imported.id, raw_loaded);
+        let chat = store.create_chat(&imported.id, None).expect("create_chat");
+        let write_cfg = resolve_model_config(&store, &prof.id, 3072).expect("write_cfg");
+        let fill_cfg = resolve_model_config(&store, &prof.id, 3072).expect("fill_cfg");
+
+        let floors: [(&str, &str); 10] = [
+            ("third", "林默推开旧校舍三楼怪谈社活动室的门，向白川绮罗香打招呼，说明自己是刚转学来的一年级新生，想加入怪谈社。"),
+            ("third", "林默在深色丝绒沙发旁坐下，注意到了窗台那只磕破瓷边的猫咪马克杯，请白川绮罗香介绍社团怎么改写怪谈。"),
+            ("third", "林默接过传单，问白川绮罗香最近旧校舍四楼是不是有正在成形的怪谈，愿意陪她上去看一眼。"),
+            ("first", "我跟着绮罗香走上阴冷的四楼走廊，在尽头女厕所门口停下，伸手推开那扇半掩的木门。"),
+            ("third", "走廊顶灯忽然闪了两下，洗手池那边漫出潮湿水汽，林默凑近镜子观察镜面里的倒影变化。"),
+            ("third", "林默抬手抹开镜面水汽，发现镜中门是关着的，他立刻拉住绮罗香的手腕提醒她注意异常。"),
+            ("third", "最里侧隔间门忽然合上，林默试图检查隔间门缝里的异常水渍，同时让绮罗香拿出旧笔记本核对记录。"),
+            ("third", "隔间门缝探出湿冷黑影，林默当场高声喊出改写词：『不是鬼手，只是漏水发胀的旧拖把！』并护着绮罗香后退。"),
+            ("third", "黑影被改写打散后，林默陪着惊魂未定的绮罗香退回三楼怪谈社活动室，帮她插上门闩并烧上电水壶。"),
+            ("third", "林默端起热水递给白川绮罗香，问她今晚从一楼见面、上四楼女厕所探查到刚才改写成功的经过，要不要一起补写进社团记录本。"),
+        ];
+
+        let mut md = format!(
+            "# 10 楼全量填表（主角/重要角色/纪要表）+ 洁净人称切换实测报告\n\n\
+            - 模型: `{} ({})`\n\
+            - 玩家名: `林默` | 表格模板: `默认表格`（含主角信息、重要角色、物品、任务、势力、纪要表[每5层]）\n\n\
+            ## 逐楼实测总表\n\n\
+            | 楼层 | 设定人称 | Prompt含旧第一人称冲突 | Prompt含【记录表】 | Prompt含重复【长期记忆】 | 代词(我/林默) | 填表耗时 | 填表后有数据的表 |\n\
+            |---:|:---:|:---:|:---:|:---:|---|---:|---|\n",
+            prof.name, prof.model
+        );
+
+        let mut floor10_table_ctx = String::new();
+
+        for (idx, (person, user_input)) in floors.iter().enumerate() {
+            let floor_no = idx + 1;
+            let mut settings = gorp_core::cardsetup::CardSettings::default();
+            settings.person = Some((*person).to_owned());
+            settings.words_min = Some(500);
+            settings.words_max = Some(900);
+            settings.checks = Some(false);
+
+            store.append_user(&chat.id, user_input).expect("append_user");
+            let history = store.all_messages(&chat.id).expect("history");
+            let feature = crate::commands::load_generation_features(
+                &store,
+                &eff_card,
+                &imported.id,
+                &chat.id,
+                &history,
+                None,
+            )
+            .expect("load_generation_features");
+
+            let mut note = settings.person_note().unwrap_or_default();
+            note.push_str("\n\n【正文篇幅硬约束】本轮 <contents> 正文字数控制在 500–900 字之间。");
+
+            let options = gorp_core::preset::BuildOptions {
+                user_name: feature.user_name.clone(),
+                persona: feature.persona.clone(),
+                person: Some((*person).to_owned()),
+                note: Some(note),
+                memory: if feature.table_context.is_some() {
+                    None
+                } else {
+                    Some(feature.memory.summary_context(12_000)).filter(|v| !v.is_empty())
+                },
+                table_context: feature.table_context.clone(),
+                table_rules: feature.table_rules.clone(),
+                mvu_rules: feature.mvu_rules.clone(),
+                ..Default::default()
+            };
+            let built = gorp_core::preset::build_prompt(
+                &eff_card,
+                &history,
+                &options,
+                feature.preset.as_ref(),
+            );
+
+            let joined_prompt: String = built
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let has_pov_conflict = *person == "third" && joined_prompt.contains("人称方面：第一人称");
+            let has_table_ctx = joined_prompt.contains("【记录表】");
+            let has_dup_memory = joined_prompt.contains("【长期记忆】");
+            if floor_no == 10 {
+                floor10_table_ctx = feature.table_context.clone().unwrap_or_default();
+            }
+
+            // 生成本楼回复（带 3 次瞬时重试）
+            let mut reply = String::new();
+            for attempt in 0..3 {
+                match gorp_core::llm::stream_model(
+                    &write_cfg,
+                    &built.messages,
+                    tokio_util::sync::CancellationToken::new(),
+                    |_| {},
+                )
+                .await
+                {
+                    Ok(r) => {
+                        reply = r;
+                        break;
+                    }
+                    Err(e) => {
+                        println!("  [F{floor_no} WRITE RETRY {}] {e:?}", attempt + 1);
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+            }
+            assert!(!reply.is_empty(), "Floor {floor_no} reply empty");
+
+            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&reply));
+            let msg = store
+                .commit_assistant(&chat.id, &stripped, None)
+                .expect("commit_assistant");
+
+            // 运行生产级填表（含到期纪要表！）
+            let t_fill = Instant::now();
+            let mut fill_ok = false;
+            for attempt in 0..2 {
+                match crate::commands::run_due_fill_with_config(
+                    &store, &chat, &msg, &settings, &fill_cfg,
+                )
+                .await
+                {
+                    Ok(_) => {
+                        fill_ok = true;
+                        break;
+                    }
+                    Err(e) => {
+                        println!("  [F{floor_no} FILL RETRY {}] {e}", attempt + 1);
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+            }
+            let fill_sec = t_fill.elapsed().as_secs_f64();
+
+            // 统计当前已填充的表格行数
+            let tbl_json = store.doc_get("table_data", &chat.id).ok().flatten().unwrap_or_default();
+            let tbl_data: gorp_core::sheets::TableData =
+                serde_json::from_str(&tbl_json).unwrap_or_default();
+            let mut non_empty_tables: Vec<String> = tbl_data
+                .iter()
+                .filter(|(_, rows)| !rows.is_empty())
+                .map(|(k, rows)| format!("{k}({}行)", rows.len()))
+                .collect();
+            non_empty_tables.sort();
+
+            let contents = if let Some(s) = reply.find("<contents>") {
+                let rest = &reply[s + "<contents>".len()..];
+                rest.find("</contents>").map(|e| &rest[..e]).unwrap_or(rest)
+            } else {
+                reply.as_str()
+            };
+            let c_wo = contents.matches('我').count();
+            let c_name = contents.matches("林默").count();
+
+            println!(
+                "[F{:02}] person={} | pov_conflict={} | table_ctx={} | dup_mem={} | 我:{}/林默:{} | fill={}({:.1}s) | tables={:?}",
+                floor_no, person, has_pov_conflict, has_table_ctx, has_dup_memory, c_wo, c_name, fill_ok, fill_sec, non_empty_tables
+            );
+
+            md.push_str(&format!(
+                "| {} | `{}` | {} | {} | {} | {}/{} | {:.1}s | {} |\n",
+                floor_no,
+                person,
+                if has_pov_conflict { "❌" } else { "✅ 无" },
+                if has_table_ctx { "✅" } else { "—" },
+                if has_dup_memory { "❌ 重复" } else { "✅ 无" },
+                c_wo,
+                c_name,
+                fill_sec,
+                non_empty_tables.join("、"),
+            ));
+        }
+
+        // 输出第 10 楼结束后全量表格数据与第 10 楼实际注入的【记录表】上下文
+        let final_tbl_json = store.doc_get("table_data", &chat.id).ok().flatten().unwrap_or_default();
+        md.push_str(&format!(
+            "\n## 第 10 楼发给 AI 的实际 `【记录表】` 上下文（{} 字）\n```text\n{}\n```\n\n## 第 10 楼结束后数据库全量表格内容\n```json\n{}\n```\n",
+            floor10_table_ctx.chars().count(),
+            floor10_table_ctx,
+            serde_json::from_str::<Value>(&final_tbl_json)
+                .ok()
+                .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                .unwrap_or(final_tbl_json),
+        ));
+
+        std::fs::write(&out_path, &md).expect("write sheets playtest report");
+        println!("10-FLOOR SHEETS & POV REPORT: {}", out_path.display());
 
         drop(store);
         let _ = std::fs::remove_dir_all(temp_root);

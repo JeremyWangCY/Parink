@@ -474,9 +474,8 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               ariaLabel="叙述人称"
               onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
               options={[
-                { value: '', label: '默认' },
+                { value: '', label: '默认（第三人称）' },
                 { value: 'first', label: '第一人称' },
-                { value: 'second', label: '第二人称' },
                 { value: 'third', label: '第三人称' },
               ]}
             /></label>
