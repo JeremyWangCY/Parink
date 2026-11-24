@@ -1318,6 +1318,21 @@ fn workbench_tool_specs() -> Vec<ToolSpec> {
                 "required": ["field"]
             }),
         },
+        ToolSpec {
+            name: "read_skill".into(),
+            description: "按名称读取工作台内置专项 Skill 规范，按当前任务自主选择 1-3 个查阅。".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "enum": crate::workbench_assets::workbench_skill_names(),
+                        "description": "要查阅的 Skill 名称"
+                    }
+                },
+                "required": ["name"]
+            }),
+        },
     ]
 }
 
@@ -1554,6 +1569,21 @@ fn execute_workbench_tool(
             };
             truncate_chars_with_note(&strip_base64_data_uris(raw.trim()), 8_000)
         }
+        "read_skill" => {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            crate::workbench_assets::lookup_workbench_skill(name)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!(
+                        "未找到 Skill「{name}」，可用 Skill：{}",
+                        crate::workbench_assets::workbench_skill_names().join(", ")
+                    )
+                })
+        }
         other => format!("未知工作台工具：{other}"),
     }
 }
@@ -1570,8 +1600,12 @@ async fn run_workbench_agent(
     read_indices: &mut HashSet<usize>,
 ) -> Result<(String, usize), String> {
     let tools = workbench_tool_specs();
+    let full_system = format!(
+        "{system}\n\n{}",
+        crate::workbench_assets::workbench_skill_catalog_prompt()
+    );
     let mut messages = vec![
-        PromptMessage::system(system.to_owned()),
+        PromptMessage::system(full_system),
         PromptMessage::user(user.to_owned()),
     ];
     let mut rounds_used = 0usize;

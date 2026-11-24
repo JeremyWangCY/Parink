@@ -30,11 +30,20 @@ describe('workbenchAudit 程序级体检', () => {
 
     const issues = auditExternalWorldbook([
       entry({ comment: '无词条', constant: false, keys: [] }),
-      entry({ comment: '单字条', constant: false, keys: ['剑'] }),
+      entry({ comment: '单字条', constant: false, keys: ['剑'], content: '细节素材未给，留待剧情展开。' }),
     ]);
     expect(issues.find((c) => c.id === 'constant_budget')?.status).toBe('warn');
     expect(issues.find((c) => c.id === 'trigger_keys')?.status).toBe('warn');
     expect(issues.find((c) => c.id === 'broad_keys')?.status).toBe('warn');
+    expect(issues.find((c) => c.id === 'ooc_leak')?.status).toBe('warn');
+
+    const overSelective = auditExternalWorldbook([
+      entry({ comment: '总览', constant: true, keys: [] }),
+      entry({ comment: 'A', selective: true, keys: ['势力A'], secondaryKeys: ['词1'] }),
+      entry({ comment: 'B', selective: true, keys: ['势力B'], secondaryKeys: ['词2'] }),
+      entry({ comment: 'C', selective: true, keys: ['势力C'], secondaryKeys: ['词3'] }),
+    ]);
+    expect(overSelective.find((c) => c.id === 'selective_overuse')?.status).toBe('warn');
   });
 
   it('角色卡：校验核心四项与 First Playable 开场白防抢话', () => {

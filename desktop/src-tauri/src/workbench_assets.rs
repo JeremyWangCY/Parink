@@ -294,7 +294,7 @@ pub async fn run_preset_workbench_inner(
         } else {
             format!(" [旧标签:{}]", old.join(","))
         };
-        let body = truncate_chars_with_note(&strip_base64_data_uris(content), 900);
+        let body = truncate_chars_with_note(&strip_base64_data_uris(content), 1200);
         prompt_summary.push_str(&format!(
             "\n--- identifier={id} | name={title} | enabled={enabled}{flag} ---\n{body}\n"
         ));
@@ -328,13 +328,15 @@ pub async fn run_preset_workbench_inner(
         .unwrap_or_default();
 
     let prompt = format!(
-        "请对预设「{name}」做独立工作台改造，使其适配 GoRP 多阶段生成与统一标签规范：\n\
-        - 核心统一标签：正文 <contents>…</contents>、思维链 <thinkings>…</thinkings>、构思 <plans>…</plans>、总结 <summarys>…</summarys>、状态栏 <status>…</status>、选项 <options>…</options>；小众自定义标签保持原样。\n\
-        - 只修改包含旧标签或与 GoRP 构思/填表冲突的条目，保留预设的文风、人设与破限/防重复能力；无需改动的条目不要输出。\n\
-        - 若预设自带正则匹配旧标签（如 <game>/<game_content>/<thinking>），在 regexEdits 里用 edit 扩展为同时兼容新旧标签，不要整条 drop。\n\n\
+        "请对预设「{name}」做无损独立工作台改造，使其适配 GoRP 多阶段生成与统一标签规范。动手前请先调用 read_skill 查阅 lossless-refactor 与 tags-regex。\n\
+        核心硬约束：\n\
+        - 仅将原预设实际存在的旧核心标签改写为 GoRP 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
+        - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 GoRP 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
+        - 修改或删除任意标签/子标签（如 <option>）前，必须同步核对并适配全部关联正则；同族正则（如全部思考链正则）统一开闭容错子模式，reason 必须严格与最终 findRegex 字面量一致。\n\
+        - 保留小众自定义标签、HTML <details><summary> 负向后顾保护与原设文风；无需改动的条目不要输出。\n\n\
         【预设提示词条目】\n{prompt_summary}\n\
         【预设正则脚本】\n{regex_summary}{extra}\n\n\
-        只输出 JSON：{{\"analysis\":\"200-500字结构与冲突分析\",\"promptEdits\":[{{\"identifier\":\"id\",\"action\":\"edit\",\"content\":\"改写后完整内容\",\"reason\":\"原因\"}},{{\"identifier\":\"id\",\"action\":\"disable\",\"reason\":\"原因\"}}],\"regexEdits\":[{{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/.../g\",\"reason\":\"原因\"}}]}}"
+        只输出单个合法 JSON：{{\"analysis\":\"200-500字结构与冲突分析（含未改正则的核查说明）\",\"promptEdits\":[{{\"identifier\":\"id\",\"action\":\"edit\",\"content\":\"改写后完整内容\",\"reason\":\"改前问题与改后变化\"}},{{\"identifier\":\"id\",\"action\":\"disable\",\"reason\":\"原因\"}}],\"regexEdits\":[{{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/.../g\",\"reason\":\"改前问题与改后变化\"}}]}}"
     );
 
     let mut val = Value::Null;
@@ -797,90 +799,119 @@ struct WorkbenchSkillDoc {
 const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
     WorkbenchSkillDoc {
         name: "worldbook-design",
-        summary: "分层世界书规范：常驻预算、单一实体边界、精准主词与次关键词（selective）防误触、落位策略",
+        summary: "分层世界书规范：按信息密度拆条、零元文本、精准触发防自爆与禁写瞬时状态",
         body: "【Skill: worldbook-design】\n\
-1. 知识边界：单条只聚焦单一实体或机制（人物/势力/地点/规则/事件），严禁跨条重复堆砌，严禁篡改素材已有事实。\n\
-2. 分层预算：常驻层（constant=true）保持 1-2 条精炼总览（只放每轮必读的舞台总纲与核心机制）；其余拆为按需触发层（constant=false，共 4-10 条）。\n\
-3. 精准触发：keys 用实体全称、常用简称与专有术语，严禁单字或高频日常词误触发；宽泛概念或子设定必须设 selective=true 并搭配 secondaryKeys 精确命中。\n\
-4. 落位：静态背景/势力放 before_char，动态规则/危机局势放 after_char，按重要度分配 insertionOrder。",
+1. 绝对红线（零 OOC / 零瞬时状态 / 零编造）：\n\
+   - 世界书正文直接注入扮演上下文，严禁出现任何元注释、留白说明或设计备注（备注只许写在 analysis）；素材未写明的细节直接不写，严禁编造未提及的专有名词或引发设定矛盾。\n\
+   - 世界书只写跨回合恒成立的背景、规矩与机制，严禁写入开局瞬时状态、一次性进度或倒计时数值。\n\
+2. 信息密度驱动拆条与去复读：\n\
+   - 常驻层（constant=true）保持 1 条精炼总纲（≤ 350 字，只写舞台基调与核心运转底盘）；若有系统/检定/变量规则，另设 1 条常驻机制条。\n\
+   - 按需触发层按独立信息单元拆条，严禁为凑条数拆分同一主题；同一设定只在 1 条中展开，其余条目至多一句指代，且总览与分条口径必须自洽。\n\
+3. 触发词精准分级（防误触且防漏触）：\n\
+   - 系统/机制规则条必须设 constant=true，不用元词触发。\n\
+   - 严禁把全局主舞台名或每轮固定出现在状态栏中的标签词设为按需条目主词，否则按需条目会每轮自爆误触、退化为常驻。\n\
+   - 专有名词与高区分度复合词必须设 selective=false，覆盖 3-6 个玩家自然口语词，禁止无效子串堆砌。\n\
+   - 仅当主词全为极易误触的高频普通名词时才允许设 selective=true，且 secondaryKeys 必须是玩家自然口语的高频短词；严禁单字泛化词。\n\
+4. 写法与落位：\n\
+   - 用客观具体的现场规程、行事手腕与触碰后果写成可直接入戏的正文，禁用策划大纲腔与抒情总结句。\n\
+   - 静态背景/地理/组织放 before_char（100-140）；动态规则/禁忌/局势放 after_char（150-200）。",
     },
     WorkbenchSkillDoc {
         name: "card-design",
-        summary: "角色卡四段结构分工、原设红线保护与内置世界书边界",
+        summary: "角色卡四段职责互斥表（SSOT）、原设红线保护与内置世界书边界",
         body: "【Skill: card-design】\n\
-1. 先立边界：在 analysis 中用 3 行写清「目标」「红线」「验收」，忠实保留素材身份、性格底线与口癖，绝不擅自加戏或编造未提及的身世/超能力。\n\
-2. 职责分离：description 只写静态外貌/背景/能力；personality 只写性格特征、行为准则与语言风格；scenario 只写开局时空与关系起点；外围势力/地点/规则拆入 entries 内置世界书，不与主卡重复堆砌。\n\
-3. 内置世界书：2-6 条（第 1 条常驻精炼总览 + 其余关键词触发，易误触条目启用 selective + secondaryKeys）。",
+1. 先立边界：analysis 分 3 行写清「目标」「红线」「验收」，锁死原设身份、外貌、口癖与铁律；禁止擅自增设豁免条款或超规设定去消解核心戏剧冲突，确保物理空间与规章逻辑自洽。\n\
+2. 信息归属互斥（单一数据源，严禁跨区复读与元注释泄漏）：\n\
+   - description：静态外貌、体貌特征、能力边界、随身物件与基础属性（若含数值，仅放此处，世界书绝不复读）；正文中严禁夹带“不做数值化处理”等设计说明。\n\
+   - personality：表层态度与内在底线、说话节奏与口癖、面对试探/冲突/求助的具体行为反应（角色底线仅放此处，与 description 保持自洽）。\n\
+   - scenario：当前开局的宏观时空锚点、环境压力、瞬时局势与开放式入场锚点；严禁写具体瞬时动作，必须与 first_mes 保持同一时间与空间锚点。\n\
+   - first_mes：沉浸式开场白（详见 opening-craft）。\n\
+3. 内置世界书边界：主卡已写的随身物/外貌/底线不拆成独立条目；entries 只放跨回合恒成立的外围势力、地点、器物规程或常驻机制条（3-5 条为宜，宁精勿滥）。",
     },
     WorkbenchSkillDoc {
         name: "opening-craft",
-        summary: "开场白与首轮可玩性：感官落点、口癖张力、互动抓手与严禁替玩家抢话",
+        summary: "首轮可玩开场白：感官落点、多分支抓手、身份开放、叙事状态自洽与零抢话",
         body: "【Skill: opening-craft】\n\
-1. 篇幅 250-500 字，直接落入具体感官画面与当下张力，不写旁白式设定介绍。\n\
-2. 严禁替玩家（{{user}}）做决定、写动作、写心理或抢写台词。\n\
-3. 结尾落在未完成的动作、未回答的问句或具体物件上，给玩家留出自然可回应的互动抓手。",
+1. 篇幅与质感：260-460 字，直接落入具体感官画面与当下张力；禁止旁白式设定介绍、禁止末尾切换成机械场景说明书报道具清单、禁止段末抒情总结句与高频 AI 套话。\n\
+2. 零抢话与身份开放：严禁替 {{user}} 写任何动作、心理、表情、穿着、台词或隐含服从；当 scenario 未锁定玩家身份时，台词不得默认特定职级或身份。\n\
+3. 抓手与自洽：结尾紧扣核心冲突，自然敞开 2 个以上可切入的应对方向；开场白已揭示的事实、时间倒计时与物件状态必须与 scenario 及首轮状态栏完全自洽。",
     },
     WorkbenchSkillDoc {
         name: "tags-regex",
-        summary: "GoRP 统一核心标签规范与新旧兼容正则无损改造原则",
+        summary: "GoRP 核心统一标签语义归类（零凭空新增）与正则闭环兼容原则",
         body: "【Skill: tags-regex】\n\
-1. GoRP 统一核心标签：<contents> 正文、<thinkings> 思考、<plans> 构思、<summarys> 总结、<status> 状态栏、<options> 选项；小众自定义标签保持原样。\n\
-2. 改造已有卡/预设/世界书时只改有旧标签冲突或过宽触发词的条目，未改动条目原样保留。\n\
-3. 正则适配采用新旧并存写法（如同时匹配旧标签与 <contents>），避免破坏原卡历史楼层显示。",
+1. 按语义功能归类 GoRP 六类核心标签（由语义判断，不拘泥于原标签字面长相）：\n\
+   - 叙事正文 → <contents>\n\
+   - 思考链/推理过程 → <thinkings>\n\
+   - 剧情构思/规划 → <plans>\n\
+   - 回合总结/纪要 → <summarys>\n\
+   - 状态栏/面板 → <status>\n\
+   - 玩家选项 → <options>\n\
+   - 不属于以上六类核心语义的自定义扩展标签原样保留。\n\
+2. 零凭空新增：只统一原设中实际存在的语义角色，严禁凭空新增原设没有的标签类型。\n\
+3. 正则闭环兼容：凡统一了任意核心标签，必须同步在 regexEdits 中将对应正则扩展为新旧兼容写法，不引入无意义的冗余转义，保留捕获组编号与 HTML 标签保护逻辑，且每条 reason 与最终 findRegex 字面量严格一致。",
     },
     WorkbenchSkillDoc {
         name: "mvu-variables",
-        summary: "变量与状态追踪规范：初始值定义、只记确凿变化与防脏写边界",
+        summary: "变量与状态栏闭环规范：常驻声明、边界后果、防触发碰撞与首轮对齐",
         body: "【Skill: mvu-variables】\n\
-1. 变量职责与记录表互补：高频数值/开关/阶段标记走变量，结构化人物与事件台账走记录表，避免同一状态双处冲突。\n\
-2. 初始化条目清晰给出字段类型、合理默认值与上下限范围；更新规则限定为仅在正文明确发生对应事件时改动，禁止凭空推测或跨轮漂移。\n\
-3. 改造带 MVU 的卡时，严格保留原有变量键名与 JSONPatch/UpdateVariable 协议块，不随意重命名破坏脚本兼容。",
+1. 机制闭环：凡需追踪的变量或资源，必须在 1 条 constant=true 的常驻机制条中定义完整变量表（名称、初值、上下限、确凿增减条件、归零/阈值后果与 <status> 输出模板），并在 first_mes 末尾附带与开场叙事事实一致的初始 <status>。\n\
+2. 零幽灵变量与零触发碰撞：机制正文中提到的任何资源消耗、时间推进粒度或惩罚条件都必须在变量表落地；<status> 固定输出的标签词不得与按需世界书的触发词重合，避免每轮自爆触发。\n\
+3. 无损兼容：改造已有变量卡时，完整保留原有变量路径、初始化与更新协议块。",
     },
     WorkbenchSkillDoc {
         name: "sheets-mechanics",
-        summary: "记录表、六维基础属性、百分骰检定与 5-95 破格数值阶梯",
+        summary: "GoRP 六维 5-95 阶梯与 1d100 检定接口规范（严禁自编公式）",
         body: "【Skill: sheets-mechanics】\n\
-1. 基础属性统一采用六维结构（力量/敏捷/体质/智力/感知/魅力），取值 5-95：5-14 缺失、15-41 弱项、42-59 平均、60-77 精英、78-86 极限、87-95 破格，禁止泛滥高数值。\n\
-2. 候选行动需区分无需检定的日常动作与需要检定的高风险动作，明确标出属性与难度（常规/困难/极难），由程序掷骰判定。\n\
-3. 记录表填表坚持只记确凿事实、按需更新、已存在行只改不重插。",
+1. 六维基础属性（力量/敏捷/体质/智力/感知/魅力）严格落在 5-95 阶梯：5-14 缺失、15-41 弱项、42-59 平均、60-77 精英、78-86 极限、87-95 破格；强弱项须转化为具体玩法约束，避免全员高数值。\n\
+2. GoRP 1d100 检定规则与接口（必须放 constant=true 常驻机制条，严禁自编折算倍率）：\n\
+   - 掷 1d100：常规 ≤ 目标值、困难 ≤ 目标值/2、极难 ≤ 目标值/5。\n\
+   - 触发接口：需判定时单独输出 `<check 属性=<名> DC=<原始目标值> 难度=<常规|困难|极难>>`（DC 统一填未折算的原始目标值），并立即停笔等待程序掷骰回填，模型不自报骰点。\n\
+   - 主体清晰：明确区分 NPC 与玩家检定时的属性来源与执行主体；只对有风险或对抗的行动检定，叙事描述不得与真实成功率矛盾。",
     },
     WorkbenchSkillDoc {
         name: "status-ui",
         summary: "状态栏与轻量 HTML/CSS 视觉规范：主题自适应、移动端零溢出与去冗余",
         body: "【Skill: status-ui】\n\
-1. 样式优先使用语义化中性色与宿主变量，避免硬编码刺眼纯色或发光特效，兼容浅色/深色主题。\n\
-2. 移动端适配：容器 max-width: 100%、box-sizing: border-box，禁止固定超宽像素导致横向溢出，保持一屏紧凑。\n\
-3. 保留核心状态字段与必要标签，去除无意义的装饰文案与多层卡片嵌套。",
+1. 主题自适应：优先采用宿主/中性语义变量，禁止硬编码刺眼荧光色、重度玻璃拟态或卡片套卡片。\n\
+2. 移动端零溢出：根容器 max-width: 100%、box-sizing: border-box，禁止固定超宽像素宽度；长文本允许换行或省略截断，保证一屏紧凑。\n\
+3. 信息克制：只展示玩家需要一眼扫到的关键状态与标签，去掉无意义的装饰口号与冗余副标题。",
     },
     WorkbenchSkillDoc {
         name: "memory-cot",
-        summary: "长期记忆、纪要因果伏笔与构思（thinkings/plans）隔离边界",
+        summary: "长期记忆、纪要因果伏笔与构思（thinkings/plans）知识边界",
         body: "【Skill: memory-cot】\n\
-1. <thinkings> 与 <plans> 仅承载逻辑推演、在场角色动机与伏笔核对，不泄露到可见正文，不替代叙事描写。\n\
-2. 纪要与长期记忆按时间顺序保留起因/经过/结果及未回收伏笔，不写空洞评价或未经证实的心理臆测。\n\
-3. 严格维护角色知识边界：未在场或未获知情报的角色，不得在正文或构思中“读心”或凭空知晓隐秘信息。",
+1. 阶段隔离：<thinkings> 与 <plans> 仅做局势推演、在场角色动机与伏笔核对，不泄露到正文，不写空洞元评论。\n\
+2. 角色知识边界：严格区分「客观事实」「玩家已知」与「各 NPC 各自已知」；未在场或未听闻情报的角色，严禁读心或凭空知晓隐秘信息。\n\
+3. 纪要与伏笔：按时间顺序记清起因/经过/结果及未回收的承诺/线索，不评价、不替后续剧透。",
     },
     WorkbenchSkillDoc {
         name: "lossless-refactor",
-        summary: "已有角色卡/预设/世界书的无损局部改造与原协议保护原则",
+        summary: "已有角色卡/预设/世界书的无损局部改造、开关解耦与原协议保护原则",
         body: "【Skill: lossless-refactor】\n\
-1. 最小改动：仅输出确实存在标签冲突、触发词过宽或格式错误的条目，未改动条目一律不输出、不静默覆写。\n\
-2. 保留小众扩展：EJS 模板、自定义前端面板、原有脚本钩子与角色口癖原样保留，不得为“规范化”粗暴删除。\n\
-3. 每次改动在 reason 中写清改前问题与改后收益，便于人工逐条审核采纳。",
+1. 最小改动与开关解耦：只输出确实存在旧核心语义标签冲突或格式错误的条目；未改动条目不输出。与本次改动无关的自定义标签关联正则一律不顺手“美化”。严禁把单一职责的可开关条目扩写成全局格式总纲；与新体系根本冲突的旧防截断条目优先输出 action=\"disable\"。\n\
+2. 机制保护：EJS 模板、HTML 状态栏、脚本钩子、变量协议与原文口癖必须原样保留。\n\
+3. 透明可审计：在 analysis 中逐条列出全部未改正则的编号、用途与无需改动原因；每条改动 reason 写清改前问题与改后变化，并与实际 findRegex 字面量严格一致。",
     },
     WorkbenchSkillDoc {
         name: "qa-acceptance",
-        summary: "发布前自检清单：设定冲突、单字误触、抢话与标签闭合门控",
+        summary: "发布前自检门控：防 OOC 泄漏、防触发失效或自爆、防复读与逻辑自洽",
         body: "【Skill: qa-acceptance】\n\
-1. 事实自洽：核对主卡、开场白与世界书之间是否存在时间线、称谓、立场或数值矛盾。\n\
-2. 触发安全：检查所有非常驻条目是否存在空 keys 或 1 字泛化关键词，宽泛词是否已配 secondaryKeys。\n\
-3. 首轮可玩：核对开场白是否具备具体画面与互动抓手、是否 0 抢话、核心尖括号标签是否完整闭合。",
+输出最终 JSON 前必须逐项自检，任何一项不通过立即自修后再输出：\n\
+1. 零 OOC 泄漏：角色卡各字段与世界书正文均不含元注释、留白说明或设计备注。\n\
+2. 触发精准性：核对每条按需条目——专有名词已设 selective=false、系统机制条已设 constant=true、主词不含全局舞台名或状态栏固定词、无生硬次词与无效子串堆砌。\n\
+3. 零复读与自洽：世界书不含开局瞬时状态；主卡四段与世界书不复读同一信息；scenario、first_mes 与初始 <status> 的事实、时间与物理状态完全一致。\n\
+4. 机制闭环与零抢话：analysis 承诺的标签/变量/检定接口在正文中全部落地；first_mes 零抢话、不锁死玩家身份。",
     },
 ];
 
-pub fn workbench_skill_catalog_prompt() -> String {
+pub(crate) fn workbench_skill_names() -> Vec<&'static str> {
+    WORKBENCH_SKILLS.iter().map(|s| s.name).collect()
+}
+
+pub(crate) fn workbench_skill_catalog_prompt() -> String {
     let mut out = String::from(
-        "【工作台按需 Skill】你可调用 read_skill(name) 按需读取以下专项规范，无需猜测；只在本次任务需要时调用：\n",
+        "【工作台按需 Skill】你可调用 read_skill(name) 按需读取以下专项规范，无需猜测；只在本次任务需要时调用 1-3 个：\n",
     );
     for s in WORKBENCH_SKILLS {
         out.push_str(&format!("- {}: {}\n", s.name, s.summary));
@@ -888,7 +919,7 @@ pub fn workbench_skill_catalog_prompt() -> String {
     out
 }
 
-pub fn lookup_workbench_skill(name: &str) -> Option<&'static str> {
+pub(crate) fn lookup_workbench_skill(name: &str) -> Option<&'static str> {
     let key = name.trim().to_lowercase();
     WORKBENCH_SKILLS
         .iter()
@@ -1026,34 +1057,51 @@ async fn call_workbench_agent(
         gorp_core::model::PromptMessage::system(full_system),
         gorp_core::model::PromptMessage::user(user.to_owned()),
     ];
-    let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
-    let cancel = tokio_util::sync::CancellationToken::new();
-    match crate::agent::run(
-        &config,
-        &messages,
-        &tools,
-        budget,
-        cancel,
-        &dispatcher,
-        "workbench",
-        |_| {},
-    )
-    .await
-    {
-        Ok(outcome) if !outcome.text.trim().is_empty() => {
-            let skills = dispatcher
-                .used_skills
-                .lock()
-                .map(|v| v.clone())
-                .unwrap_or_default();
-            let web_used = web_search && outcome.tool_calls > skills.len() as u64;
-            Ok((outcome.text, skills, web_used))
+    let mut last_agent_ok = None;
+    for _retry in 0..2 {
+        let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        if let Ok(outcome) = crate::agent::run(
+            &config,
+            &messages,
+            &tools,
+            budget,
+            cancel,
+            &dispatcher,
+            "workbench",
+            |_| {},
+        )
+        .await
+        {
+            if !outcome.text.trim().is_empty() {
+                last_agent_ok = Some(outcome);
+                break;
+            }
         }
-        _ => {
-            // 不支持工具调用的模型优雅回退到单轮调用
-            let fallback = call_model(store, profile_id, system, user, max_tokens).await?;
-            Ok((fallback, Vec::new(), false))
+    }
+    if let Some(outcome) = last_agent_ok {
+        let skills = dispatcher
+            .used_skills
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default();
+        let web_used = web_search && outcome.tool_calls > skills.len() as u64;
+        Ok((outcome.text, skills, web_used))
+    } else {
+        // 不支持工具调用或上游偶发失败时优雅回退，并自动内联最核心 Skill 防止裸奔
+        let mut fallback_system = system.to_owned();
+        let mut inlined = Vec::new();
+        for name in ["worldbook-design", "card-design", "opening-craft", "sheets-mechanics", "mvu-variables", "lossless-refactor", "tags-regex"] {
+            if user.contains(name) {
+                if let Some(body) = lookup_workbench_skill(name) {
+                    fallback_system.push_str("\n\n");
+                    fallback_system.push_str(body);
+                    inlined.push(name.to_owned());
+                }
+            }
         }
+        let fallback = call_model(store, profile_id, &fallback_system, user, max_tokens).await?;
+        Ok((fallback, inlined, false))
     }
 }
 
@@ -1118,10 +1166,14 @@ pub fn parse_external_worldbook_entries(val: &Value) -> Vec<WorldEntry> {
                 .get("selective")
                 .and_then(Value::as_bool)
                 .unwrap_or(!secondary_keys.is_empty());
+            let clean_keys = if constant { Vec::new() } else { keys };
+            let clean_sec = if constant { Vec::new() } else { secondary_keys };
+            // 严禁无次关键词却开启 selective=true（会导致解析器漏触或失效）
+            let clean_selective = selective && !constant && !clean_sec.is_empty();
             Some(WorldEntry {
                 id: Some(idx as i64 + 1),
-                keys,
-                secondary_keys,
+                keys: clean_keys,
+                secondary_keys: clean_sec,
                 comment: if comment.is_empty() {
                     format!("条目 {}", idx + 1)
                 } else {
@@ -1129,7 +1181,7 @@ pub fn parse_external_worldbook_entries(val: &Value) -> Vec<WorldEntry> {
                 },
                 content,
                 constant,
-                selective: selective && !constant,
+                selective: clean_selective,
                 enabled: true,
                 position,
                 insertion_order,
@@ -1339,7 +1391,10 @@ pub fn evaluate_trial_reply(reply: &str) -> Vec<WorkbenchTrialCheck> {
     let char_count = trimmed.chars().count();
     let non_empty = char_count >= 40;
 
-    let hijack_markers = ["你说", "你回答", "你点头", "你摇头", "你转身", "你接过", "你笑了笑", "你开口"];
+    let hijack_markers = [
+        "你说", "你回答", "你点头", "你摇头", "你转身", "你接过", "你笑了笑", "你开口",
+        "等你把", "你连忙", "你顺从", "你照做",
+    ];
     let no_hijack = !hijack_markers.iter().any(|m| trimmed.contains(m));
 
     let tag_pairs = [
@@ -1435,7 +1490,10 @@ pub async fn trial_run_inner(
         .unwrap_or("（沉默片刻，打量着眼前的人与周围环境，开口试探性地回应。）");
 
     let system = format!(
-        "你正在扮演角色「{name}」进行 1 轮开局试跑验收。严格保持角色设定与口癖，绝不替玩家（{{{{user}}}}）写动作、心理或台词。\n\
+        "你正在扮演角色「{name}」进行 1 轮开局试跑验收。严格遵守：\n\
+        1. 保持角色设定、口癖与性格底线，绝不替玩家（{{{{user}}}}）写动作、心理、台词或隐含服从；\n\
+        2. 严守物理状态与时间逻辑连续性：开场白中已完成的动作不得重复执行，物件位置不得瞬移，倒计时与规程数字须前后自洽；\n\
+        3. 避免高频套话，直接给出现场感强的自然承接。\n\
         【角色设定】\n{}\n【性格与语言风格】\n{}\n【当前舞台】\n{}",
         truncate_chars_with_note(&desc, 1600),
         truncate_chars_with_note(&personality, 800),
@@ -1591,6 +1649,160 @@ mod tests {
         println!("\n--- [LIVE TRIAL RUN] elapsed={}ms checks={:?} ---", trial.elapsed_ms, trial.checks);
         println!("TRIAL REPLY:\n{}", trial.reply);
         assert!(trial.checks.iter().all(|c| c.pass), "trial checks failed: {:?}", trial.checks);
+    }
+
+    #[tokio::test]
+    #[ignore = "live API 4-scenario prompt benchmark exporting artifacts for blind subagent review"]
+    async fn live_api_prompt_benchmark() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+        let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+        let live_store = Store::open(live_dir).expect("open live store");
+        let profiles = live_store.profiles().expect("list profiles");
+        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+
+        let out_dir = std::env::var("GORP_BENCH_OUT_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("gorp-prompt-bench"));
+        std::fs::create_dir_all(&out_dir).expect("create bench out dir");
+        println!("=== Benchmark profile: {} ({}) | out_dir={} ===", prof.name, prof.model, out_dir.display());
+
+        // 场景 A：复杂多势力分层世界书新建
+        let path_a = out_dir.join("scene_a_worldbook.md");
+        if !path_a.exists() {
+        let src_a = "架空高原铁道城邦「霜轨站」：建在海拔四千米的永冻山口，靠地热锅炉与高压蒸汽铁轨维系生命线。\
+            三大势力：垄断燃料配额与铁道通行的「寒炉铁路局」、在雪线外护送商队并私藏旧地图的「踏雪驿盟」、\
+            以及主张拆毁旧地热井的底层技工组织「停汽派」。\
+            核心禁忌：每逢暴风雪警报拉响，所有列车必须在三十分钟内驶入避雪洞，否则车厢气压阀会冻裂引发全车失温。";
+        let res_a = create_from_source_inner(&live_store, "worldbook", "霜轨站世界书", src_a, &prof.id, None, false)
+            .await
+            .expect("Scene A failed");
+        let mut md_a = format!(
+            "# 场景 A：复杂分层世界书新建（霜轨站世界书）\n\n## 原始输入素材\n{src_a}\n\n## 模型自主调用 Skill\n{:?}\n\n## 构建分析\n{}\n\n## 生成条目（共 {} 条）\n",
+            res_a.used_skills, res_a.analysis, res_a.entries.len()
+        );
+        for (i, e) in res_a.entries.iter().enumerate() {
+            md_a.push_str(&format!(
+                "\n### #{i} {}\n- constant: `{}` | selective: `{}` | position: `{}` | order: `{}`\n- keys: `{:?}` | secondaryKeys: `{:?}`\n\n{}\n",
+                e.comment, e.constant, e.selective, e.position, e.insertion_order, e.keys, e.secondary_keys, e.content
+            ));
+        }
+        std::fs::write(&path_a, &md_a).unwrap();
+        println!("Scene A OK: skills={:?} entries={}", res_a.used_skills, res_a.entries.len());
+        } else { println!("Scene A skipped (already exists)"); }
+
+        // 场景 B：强个性角色卡新建 + 试跑 1 轮
+        let path_b = out_dir.join("scene_b_card_trial.md");
+        if !path_b.exists() {
+        let src_b = "角色：顾青衡，霜轨站三号调度塔的值班总调度员，右手缺了半截小指，总习惯把怀表链绕在手腕上听咔哒声。\
+            性格表面死板较真、开口就挑流程毛病，实则把每趟车上活人的命看得比铁路局规章重，绝不为了省煤抛弃滞留车厢。\
+            开局场景：暴风雪警报还有十二分钟就截止封洞，调度台红灯狂闪，一列本该停运的货客混编车正顶着黑雪强行进站，无线电里只传来断断续续的求救杂音。";
+        let res_b = create_from_source_inner(&live_store, "card", "顾青衡", src_b, &prof.id, None, false)
+            .await
+            .expect("Scene B create failed");
+        let raw_b = res_b.card_raw.clone().expect("Scene B card_raw missing");
+        let trial_b = trial_run_inner(
+            &live_store,
+            &prof.id,
+            None,
+            Some(&raw_b),
+            Some("我推开调度塔铁门，浑身带雪地拍在控制台边上，盯着那盏狂闪的红灯问他要不要放三号岔道。"),
+        )
+        .await
+        .expect("Scene B trial failed");
+        let data_b = &raw_b["data"];
+        let mut md_b = format!(
+            "# 场景 B：强个性角色卡新建 + 试跑 1 轮（顾青衡）\n\n## 原始输入素材\n{src_b}\n\n## 模型自主调用 Skill\n{:?}\n\n## 构建分析\n{}\n\n## 主卡四段\n- **description**:\n{}\n\n- **personality**:\n{}\n\n- **scenario**:\n{}\n\n- **first_mes** ({} 字):\n{}\n\n## 内置世界书（{} 条）\n",
+            res_b.used_skills,
+            res_b.analysis,
+            data_b["description"].as_str().unwrap_or_default(),
+            data_b["personality"].as_str().unwrap_or_default(),
+            data_b["scenario"].as_str().unwrap_or_default(),
+            data_b["first_mes"].as_str().unwrap_or_default().chars().count(),
+            data_b["first_mes"].as_str().unwrap_or_default(),
+            res_b.entries.len()
+        );
+        for (i, e) in res_b.entries.iter().enumerate() {
+            md_b.push_str(&format!(
+                "\n### #{i} {}\n- constant: `{}` | selective: `{}` | keys: `{:?}` | sec: `{:?}`\n\n{}\n",
+                e.comment, e.constant, e.selective, e.keys, e.secondary_keys, e.content
+            ));
+        }
+        md_b.push_str(&format!(
+            "\n## 试跑 1 轮结果（{}ms）\n- 程序体检: `{:?}`\n\n{}\n",
+            trial_b.elapsed_ms, trial_b.checks, trial_b.reply
+        ));
+        std::fs::write(&path_b, &md_b).unwrap();
+        println!("Scene B OK: skills={:?} entries={} trial_checks={:?}", res_b.used_skills, res_b.entries.len(), trial_b.checks);
+        } else { println!("Scene B skipped (already exists)"); }
+
+        // 场景 C：真实老预设无损改造（从测试目录读 Reborn2.3.json 到临时 Store，绝不碰生产库）
+        let fixture_preset = std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json");
+        if fixture_preset.exists() {
+            let tmp = tempfile::tempdir().unwrap();
+            let tmp_store = Store::open(tmp.path()).unwrap();
+            // 把模型 profile 元数据写入临时 store（key 从系统凭据库按 profile.id 读取）
+            tmp_store.save_profile(prof).unwrap();
+            let preset_raw = std::fs::read_to_string(&fixture_preset).unwrap();
+            tmp_store.doc_put(PRESET_KIND, "Reborn2.3", "Reborn2.3", &preset_raw).unwrap();
+            let res_c = run_preset_workbench_inner(
+                &tmp_store,
+                "Reborn2.3",
+                &prof.id,
+                Some("请先按需调用 read_skill 查阅 lossless-refactor 与 tags-regex，做无损标签统一与冲突清理，保留小众自定义标签与原设文风。"),
+            )
+            .await
+            .expect("Scene C preset refactor failed");
+            let md_c = format!(
+                "# 场景 C：真实老预设无损改造（Reborn2.3）\n\n## 原始统计\n- 提示词条目数: {}\n- 正则条目数: {}\n- 改造后残留旧核心标签: {:?}\n\n## 结构分析\n{}\n\n## 提示词改动清单（{} 项）\n```json\n{}\n```\n\n## 正则改动清单（{} 项）\n```json\n{}\n```\n",
+                res_c.prompts_count,
+                res_c.regex_count,
+                res_c.old_tags,
+                res_c.profile.analysis,
+                res_c.profile.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                serde_json::to_string_pretty(&res_c.profile.prompt_edits).unwrap_or_default(),
+                res_c.profile.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                serde_json::to_string_pretty(&res_c.profile.regex_edits).unwrap_or_default(),
+            );
+            std::fs::write(out_dir.join("scene_c_preset_refactor.md"), &md_c).unwrap();
+            println!("Scene C OK: old_tags={:?}", res_c.old_tags);
+        }
+
+        // 场景 D：带数值/检定/悬疑机制的复杂角色卡新建
+        let src_d = "角色：白鸦，雾港黑市法医兼解剖学讲师，擅长从尸检细节倒推案发时间与凶器特征（推理与感知极强，但体格偏弱、不擅长正面搏斗）。\
+            核心玩法：带有六维属性与风险检定（调查取证、尸检推理、黑市交涉），需要追踪线索进度与势力信任度。\
+            开局场景：凌晨两点的解剖室停电，备用油灯下躺着一具口袋里塞着半张铁路局通行证的无名尸体，窗外传来重靴踩碎积水的脚步声。";
+        let res_d = create_from_source_inner(
+            &live_store,
+            "card",
+            "白鸦",
+            src_d,
+            &prof.id,
+            Some("请重点体现六维属性克制、检定玩法与悬疑张力，可按需查阅 sheets-mechanics / mvu-variables / card-design / opening-craft。"),
+            false,
+        )
+        .await
+        .expect("Scene D failed");
+        let raw_d = res_d.card_raw.clone().expect("Scene D card_raw missing");
+        let data_d = &raw_d["data"];
+        let mut md_d = format!(
+            "# 场景 D：带数值/检定机制的复杂角色卡新建（白鸦）\n\n## 原始输入素材\n{src_d}\n\n## 模型自主调用 Skill\n{:?}\n\n## 构建分析\n{}\n\n## 主卡四段\n- **description**:\n{}\n\n- **personality**:\n{}\n\n- **scenario**:\n{}\n\n- **first_mes** ({} 字):\n{}\n\n## 内置世界书（{} 条）\n",
+            res_d.used_skills,
+            res_d.analysis,
+            data_d["description"].as_str().unwrap_or_default(),
+            data_d["personality"].as_str().unwrap_or_default(),
+            data_d["scenario"].as_str().unwrap_or_default(),
+            data_d["first_mes"].as_str().unwrap_or_default().chars().count(),
+            data_d["first_mes"].as_str().unwrap_or_default(),
+            res_d.entries.len()
+        );
+        for (i, e) in res_d.entries.iter().enumerate() {
+            md_d.push_str(&format!(
+                "\n### #{i} {}\n- constant: `{}` | selective: `{}` | keys: `{:?}` | sec: `{:?}`\n\n{}\n",
+                e.comment, e.constant, e.selective, e.keys, e.secondary_keys, e.content
+            ));
+        }
+        std::fs::write(out_dir.join("scene_d_mechanics_card.md"), &md_d).unwrap();
+        println!("Scene D OK: skills={:?} entries={}", res_d.used_skills, res_d.entries.len());
     }
 
     #[test]

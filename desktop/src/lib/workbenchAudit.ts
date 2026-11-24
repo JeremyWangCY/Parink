@@ -9,6 +9,7 @@ export interface AuditCheck {
 
 const CONSTANT_CHARS_WARN = 1800;
 const USER_HIJACK_RE = /(?:你(?:说|回答|点头|摇头|笑了笑|转身|接过|沉默了|开口道)|\{\{user\}\}\s*(?:说|点头|转身|接过))/;
+const OOC_LEAK_RE = /(?:素材未给|素材未载明|素材未提及|留待剧情展开|由剧情决定|待剧情补充)/;
 
 /** 对世界书条目列表做程序级体检：常驻预算、空关键词、单字过宽关键词、次关键词精确触发。 */
 export function auditExternalWorldbook(entries: WorldEntry[]): AuditCheck[] {
@@ -50,8 +51,25 @@ export function auditExternalWorldbook(entries: WorldEntry[]): AuditCheck[] {
     detail: broadKeys.length > 0 ? broadKeys.slice(0, 4).join('、') : undefined,
   });
 
+  const oocLeaks = entries.filter((e) => OOC_LEAK_RE.test(e.content));
+  if (oocLeaks.length > 0) {
+    checks.push({
+      id: 'ooc_leak',
+      label: `${oocLeaks.length} 条含元文本备注`,
+      status: 'warn',
+      detail: oocLeaks.map((e) => e.comment).join('、'),
+    });
+  }
+
   const selectiveCount = triggerEntries.filter((e) => e.selective && e.secondaryKeys.length > 0).length;
-  if (selectiveCount > 0) {
+  if (triggerEntries.length >= 3 && selectiveCount === triggerEntries.length) {
+    checks.push({
+      id: 'selective_overuse',
+      label: '全部触发条均开次词（易漏触）',
+      status: 'warn',
+      detail: '专有名词条目建议关闭次关键词',
+    });
+  } else if (selectiveCount > 0) {
     checks.push({
       id: 'selective_guard',
       label: `${selectiveCount} 条启用次关键词防误触`,

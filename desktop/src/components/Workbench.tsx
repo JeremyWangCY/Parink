@@ -28,7 +28,7 @@ const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
     id: 'builtin:default',
     name: '默认规范（内置）',
     builtin: true,
-    prompt: '按 GoRP 严审工程规范执行：1）先立目标/红线/验收边界，严守原素材事实、人物底线与口癖，绝不擅自加戏或替玩家抢话；2）统一核心标签（<contents>/<thinkings>/<plans>/<summarys>/<status>/<options>），小众自定义标签保持原样；3）世界书按常驻精炼总览 + 按需触发实体分层，不跨条重复，禁用单字泛化关键词，易误触条目启用次关键词精确命中。',
+    prompt: '遵循 GoRP 工作台内置规范：先立目标/红线/验收，严守原素材事实与零抢话底线，按任务按需调用 read_skill 查阅对应专项规范并执行无损改造。',
   },
   {
     id: 'builtin:none',
