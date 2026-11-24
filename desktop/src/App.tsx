@@ -65,6 +65,7 @@ function AppContent() {
   const [diceOpen, setDiceOpen] = useState(false);
   const [pluginSheetOpen, setPluginSheetOpen] = useState(false);
   const [uiPlugins, setUiPlugins] = useState<DocumentSummary[]>([]);
+  const [inspectorDialog, setInspectorDialog] = useState<'card' | 'prompt' | 'run' | null>(null);
   const [debugMessageId, setDebugMessageId] = useState<number | null>(null);
   const [reviewRecord, setReviewRecord] = useState<ReviewRecord | null>(null);
   const [illustrations, setIllustrations] = useState<Illustration[]>([]);
@@ -609,6 +610,7 @@ function AppContent() {
         searchOpen={searchOpen} onToggleSearch={() => setSearchOpen((value) => !value)}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)}
         hasUiPlugins={uiPlugins.length > 0} onOpenPlugins={() => setPluginSheetOpen(true)}
+        onOpenCardSettings={() => setInspectorDialog('card')} onOpenPromptView={() => setInspectorDialog('prompt')} onOpenRunView={() => setInspectorDialog('run')}
         onFork={() => void fork()} onExport={exportChat} onExportNovel={exportNovel} />
       <div className="app-body">
       <Sidebar cards={cards} covers={covers} chats={chats} selectedCardId={selectedCard?.id ?? null} currentChatId={chat?.id ?? null}
@@ -652,6 +654,7 @@ function AppContent() {
         notify={setNotice}
       />
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => setWorldbookOpen(true)} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} />
+      {inspectorDialog && chat && <Inspector dialogView={inspectorDialog} onCloseDialog={() => setInspectorDialog(null)} chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setInspectorDialog(null); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setInspectorDialog(null); setWorldbookOpen(true); }} />}
       </div>
     </div>
     )}

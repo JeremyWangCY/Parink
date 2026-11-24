@@ -1526,7 +1526,6 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <label className="switch-row"><strong>流式输出</strong><Switch label="流式输出" checked={settings.streaming !== 'false'} onChange={(checked) => void saveSetting('streaming', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>发送时自动滚动到底部</strong><Switch label="发送时自动滚动到底部" checked={settings.auto_scroll !== 'false'} onChange={(checked) => void saveSetting('auto_scroll', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>MVU 变量</strong><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><strong>长期记忆</strong><Switch label="长期记忆" checked={settings.memory_enabled !== 'false'} onChange={(checked) => void saveSetting('memory_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>记录表</strong><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>显示掷骰结果</strong><Switch label="显示掷骰结果" checked={settings.show_dice_outcome !== 'false'} onChange={(checked) => void saveSetting('show_dice_outcome', checked ? 'true' : 'false')} /></label>
     </div>

@@ -776,11 +776,8 @@ async fn run_frame_generate(
             persona: feature.persona.clone(),
             person: None,
             note: None,
-            memory: if feature.table_context.is_some() {
-                None
-            } else {
-                Some(feature.memory.summary_context(12_000)).filter(|v| !v.is_empty())
-            },
+            // 长期记忆已并入记录表的纪要表。
+            memory: None,
             table_context: feature.table_context.clone(),
             table_rules: feature.table_rules.clone(),
             mvu_rules: feature.mvu_rules.clone(),

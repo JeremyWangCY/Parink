@@ -53,7 +53,6 @@ import { Inspector } from './Inspector';
 import { SettingsCenter } from './SettingsCenter';
 import { CardStudio } from './CardStudio';
 import { Workbench } from './Workbench';
-import { api } from '../lib/api';
 
 function installMiniDom() {
   const docListeners = new Map<string, Set<EventListener>>();
@@ -334,21 +333,14 @@ describe('#18 前端清理与填表周期入口回归', () => {
     delete (globalThis as any).document;
   });
 
-  it('Inspector 记忆页无独立模型总结按钮，保留 memory.summaries 手动查看与编辑', async () => {
+  it('Inspector 已移除记忆页，长期记忆统一由记录表纪要表承担', async () => {
     const { doc, body } = installMiniDom();
     const container = doc.createElement('div');
     body.appendChild(container);
     const root = createRoot(container);
 
-    expect((api as Record<string, unknown>).summarizeMemory).toBeUndefined();
     apiMocks.getMemory.mockResolvedValue({
       summaries: [{ from: 1, to: 3, text: '初到酒馆' }],
-      tables: [],
-      options: null,
-      script: [],
-    });
-    apiMocks.saveMemorySummary.mockResolvedValue({
-      summaries: [{ from: 1, to: 3, text: '初到酒馆（手动修订）' }],
       tables: [],
       options: null,
       script: [],
@@ -369,29 +361,12 @@ describe('#18 前端清理与填表周期入口回归', () => {
     });
     await flush();
 
-    const memoryTab = container.querySelectorAll('.inspector-tabs button').find((b: any) => b.textContent.includes('记忆'));
-    act(() => { memoryTab.click(); });
-    await flush();
-
-    expect(container.textContent).not.toContain('用模型总结所选楼层');
-    expect(container.textContent).toContain('第 1–3 楼');
-    expect(container.textContent).toContain('初到酒馆');
-
-    const editBtn = container.querySelectorAll('.memory-item button').find((b: any) => b.textContent === '编辑');
-    expect(editBtn).toBeTruthy();
-    act(() => { editBtn.click(); });
-    await flush();
-
-    const textarea = container.querySelector('.memory-form textarea');
-    setControlValue(textarea, '初到酒馆（手动修订）');
-    await flush();
-
-    const saveBtn = container.querySelectorAll('.memory-form button').find((b: any) => b.textContent.includes('保存纪要'));
-    act(() => { saveBtn.click(); });
-    await flush();
-
-    expect(apiMocks.saveMemorySummary).toHaveBeenCalledWith('c1', 1, 3, '初到酒馆（手动修订）');
-    expect(container.textContent).toContain('初到酒馆（手动修订）');
+    const tabs = [...container.querySelectorAll('.inspector-tabs button')].map((b: any) => b.textContent ?? '');
+    expect(tabs.some((t) => t.includes('记忆'))).toBe(false);
+    expect(tabs.some((t) => t.includes('状态'))).toBe(true);
+    expect(tabs.some((t) => t.includes('表格'))).toBe(true);
+    expect(container.textContent).not.toContain('长期记忆');
+    expect(apiMocks.saveMemorySummary).not.toHaveBeenCalled();
 
     act(() => { root.unmount(); });
   });
@@ -444,7 +419,8 @@ describe('#18 前端清理与填表周期入口回归', () => {
     await flush();
 
     expect(container.textContent).not.toContain('自动纪要间隔');
-    expect(container.textContent).toContain('长期记忆');
+    expect(container.textContent).toContain('记录表');
+    expect(container.textContent).not.toContain('长期记忆');
     expect(container.textContent).toContain('记录表');
 
     const sheetsTab = container.querySelectorAll('.settings-rail nav button').find((b: any) => b.textContent.includes('表格'));

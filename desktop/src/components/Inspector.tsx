@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
-  Activity, BookOpen, Braces, Database, Dices, FileText, Layers, RefreshCw, Save, Search,
+  Activity, BookOpen, Braces, Database, Dices, FileText, RefreshCw, Save, Search, X,
 } from './icons';
 import { api } from '../lib/api';
 import { formatCostUsd, stageColor, stageLabel, summarizeUsage } from '../lib/usage';
 import type {
-  CharacterCard, ChatMemory, ChatSummary, DiceCheck, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary, WorldBookPreviewEntry,
+  CharacterCard, ChatSummary, DiceCheck, GenerationEvent, Message, PromptPreview, Sheet, SheetExport, TableData, UsageSummary, WorldBookPreviewEntry,
 } from '../types';
 import { rowLight, sheetLightState, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
 import { attrTierLabel, formatAttrPairs, parseAttrPairs, parseBaseAttributes } from '../lib/sheetAttributes';
@@ -26,13 +26,22 @@ interface Props {
   onOpenCardStudio: () => void;
   onOpenWorldbooks: () => void;
   onCardUpdated?: () => Promise<void> | void;
+  dialogView?: DialogView | null;
+  onCloseDialog?: () => void;
 }
 
-type Tab = 'state' | 'table' | 'memory' | 'prompt' | 'card' | 'run';
+type Tab = 'state' | 'table' | 'prompt' | 'card' | 'run';
+type DialogView = 'prompt' | 'card' | 'run';
+
+const DIALOG_TITLES: Record<DialogView, string> = {
+  prompt: '最终提示词',
+  card: '卡片设置',
+  run: '运行与用量',
+};
 
 type WorldBookFilter = 'all' | 'active' | 'inactive' | 'disabled';
 
-export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated }: Props) {
+export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated, dialogView = null, onCloseDialog }: Props) {
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
   const [variables, setVariables] = useState('');
@@ -49,21 +58,18 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
   const [sql, setSql] = useState('');
   const [tableNotice, setTableNotice] = useState('');
-  const [memory, setMemory] = useState<ChatMemory | null>(null);
-  const [summaryFrom, setSummaryFrom] = useState(1);
-  const [summaryTo, setSummaryTo] = useState(4);
-  const [summaryText, setSummaryText] = useState('');
-  const [memoryNotice, setMemoryNotice] = useState('');
   const [preview, setPreview] = useState<PromptPreview | null>(null);
   const [promptNotice, setPromptNotice] = useState('');
   const [wbFilter, setWbFilter] = useState<WorldBookFilter>('all');
   const [wbQuery, setWbQuery] = useState('');
   const [usage, setUsage] = useState<UsageSummary | null>(null);
 
+  useEffect(() => { if (dialogView) setTab(dialogView); }, [dialogView]);
+
   useEffect(() => { setVariables(last?.variables ?? '{\n  \n}'); setNotice(''); }, [last?.id, last?.variables]);
   useEffect(() => { setRefillSheet(null); }, [chat?.id]);
   useEffect(() => {
-    if (!chat) { setTables([]); setSheetTemplate(''); setTableData({}); setMemory(null); setPreview(null); return; }
+    if (!chat) { setTables([]); setSheetTemplate(''); setTableData({}); setPreview(null); return; }
     if (tab !== 'table') return;
     let alive = true;
     void Promise.all([api.listSheets(), api.getTableData(chat.id)]).then(async ([list, data]) => {
@@ -79,18 +85,6 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       }
       if (alive) { setTableData(data); setTableNotice(''); }
     }).catch((reason) => { if (alive) setTableNotice(String(reason)); });
-    return () => { alive = false; };
-  }, [tab, chat?.id, messages]);
-  useEffect(() => {
-    if (!chat || tab !== 'memory') return;
-    let alive = true;
-    const lastSeq = messages.at(-1)?.seq ?? 1;
-    setSummaryTo(lastSeq);
-    void api.getMemory(chat.id).then((loaded) => {
-      if (!alive) return;
-      setMemory(loaded);
-      setSummaryFrom(Math.max(1, (loaded.summaries.at(-1)?.to ?? 0) + 1));
-    }).catch((reason) => { if (alive) setMemoryNotice(String(reason)); });
     return () => { alive = false; };
   }, [tab, chat?.id, messages]);
   useEffect(() => {
@@ -120,7 +114,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   };
   const saveTables = async () => {
     if (!chat) return;
-    try { setMemory(await api.saveTableData(chat.id, tableData)); setTableNotice('已保存当前对话表数据'); }
+    try { await api.saveTableData(chat.id, tableData); setTableNotice('已保存当前对话表数据'); }
     catch (reason) { setTableNotice(String(reason)); }
   };
   const runSql = async () => {
@@ -130,17 +124,6 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       setTableData(result.data); setSql('');
       setTableNotice(result.failures.length ? result.failures.join('\n') : `已执行 ${result.changed} 条 SQL`);
     } catch (reason) { setTableNotice(String(reason)); }
-  };
-  const saveSummary = async () => {
-    if (!chat) return;
-    try {
-      setMemory(await api.saveMemorySummary(chat.id, summaryFrom, summaryTo, summaryText));
-      setSummaryText(''); setMemoryNotice('纪要已保存');
-    } catch (reason) { setMemoryNotice(String(reason)); }
-  };
-  const deleteSummary = async (from: number) => {
-    if (!chat) return;
-    setMemory(await api.deleteMemorySummary(chat.id, from));
   };
   const saveLight = async (sheet: Sheet, exportConfig: SheetExport) => {
     if (!sheetTemplate) return;
@@ -222,15 +205,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   const usageSummaryStats = usage ? summarizeUsage(usage) : null;
   const formattedUsageCost = usageSummaryStats ? formatCostUsd(usageSummaryStats.estimatedCostUsd) : '';
 
-  return <aside className="inspector" {...uia(UIA_IDS.inspector.root, '检查器')}>
-    <div className="inspector-tabs" role="tablist" {...uia(UIA_IDS.inspector.tabs, '检查器标签')}>
-      <button role="tab" aria-selected={tab === 'state'} {...uia(`${UIA_IDS.inspector.tabPrefix}state`, '状态')} className={tab === 'state' ? 'active' : ''} onClick={() => setTab('state')}><Braces size={14} />状态</button>
-      <button role="tab" aria-selected={tab === 'table'} {...uia(`${UIA_IDS.inspector.tabPrefix}table`, '表格')} className={tab === 'table' ? 'active' : ''} onClick={() => setTab('table')}><Database size={14} />表格</button>
-      <button role="tab" aria-selected={tab === 'memory'} {...uia(`${UIA_IDS.inspector.tabPrefix}memory`, '记忆')} className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}><Layers size={14} />记忆</button>
-      <button role="tab" aria-selected={tab === 'prompt'} {...uia(`${UIA_IDS.inspector.tabPrefix}prompt`, '提示')} className={tab === 'prompt' ? 'active' : ''} onClick={() => setTab('prompt')}><FileText size={14} />提示</button>
-      <button role="tab" aria-selected={tab === 'card'} {...uia(`${UIA_IDS.inspector.tabPrefix}card`, '卡片')} className={tab === 'card' ? 'active' : ''} onClick={() => setTab('card')}><BookOpen size={14} />卡片</button>
-      <button role="tab" aria-selected={tab === 'run'} {...uia(`${UIA_IDS.inspector.tabPrefix}run`, '运行')} className={tab === 'run' ? 'active' : ''} onClick={() => setTab('run')}><Activity size={14} />运行</button>
-    </div>
+  const content = <>
     {tab === 'state' && <div className="inspector-content" {...uia(UIA_IDS.inspector.content, '检查器内容')}>
       <div className="metric-grid"><div><strong>{chat?.floors ?? 0}</strong><span>楼层</span></div><div><strong>{card?.book?.entries.length ?? 0}</strong><span>世界书</span></div></div>
       <div className="panel-heading"><span>当前楼变量快照</span><span>{last ? `#${last.seq}` : '—'}</span></div>
@@ -397,14 +372,6 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
         </details></>}
       {tableNotice && <p className="muted small pre">{tableNotice}</p>}
     </div>}
-    {tab === 'memory' && <div className="inspector-content">
-      <div className="panel-heading"><span>长期记忆纪要</span><span>{memory?.summaries.length ?? 0} 条</span></div>
-      {!memory?.summaries.length && <div className="empty-panel"><Layers size={20} /><p>暂无纪要，可手动添加。</p></div>}
-      {memory?.summaries.map((summary) => <article className="memory-item" key={summary.from}><header><strong>第 {summary.from}–{summary.to} 楼</strong><span><button type="button" style={{ color: 'var(--muted)', marginRight: 8 }} onClick={() => { setSummaryFrom(summary.from); setSummaryTo(summary.to); setSummaryText(summary.text); }}>编辑</button><button type="button" onClick={() => void deleteSummary(summary.from)}>删除</button></span></header><p>{summary.text}</p></article>)}
-      <div className="memory-form"><div className="form-grid two"><label>起始楼<input type="number" min="1" value={summaryFrom} onChange={(event) => setSummaryFrom(Number(event.target.value))} /></label><label>结束楼<input type="number" min="1" value={summaryTo} onChange={(event) => setSummaryTo(Number(event.target.value))} /></label></div><label>纪要<textarea rows={5} value={summaryText} onChange={(event) => setSummaryText(event.target.value)} placeholder="概括这段楼层里的人物、地点、目标、关系变化与未解决冲突。" /></label><button className="secondary full" disabled={!summaryText.trim()} onClick={() => void saveSummary()}><Save size={14} />保存纪要</button></div>
-      {memoryNotice && <p className="muted small">{memoryNotice}</p>}
-      <div className="info-note">后续生成将把纪要注入 system 上下文；对应楼层被删除后纪要自动失效。</div>
-    </div>}
     {tab === 'prompt' && <div className="inspector-content">
       <div className="panel-heading"><span>最终提示词</span><span>{preview?.tokens ?? 0} tokens</span></div>
       {!preview && <div className="empty-panel"><FileText size={20} /><p>选择对话后可预览最终发送内容。</p></div>}
@@ -505,5 +472,25 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       rows={tableData[refillSheet.schema?.table ?? refillSheet.name] ?? []}
       onClose={() => setRefillSheet(null)}
       onSaved={(data) => { setTableData(data); setTableNotice(`已重填「${refillSheet.name}」；其他表未改动`); }} />}
+  </>;
+
+  if (dialogView) {
+    return <div className="panel-dialog-backdrop" role="presentation" onClick={onCloseDialog}>
+      <section className={`panel-dialog${dialogView === 'prompt' ? ' is-wide' : ''}`} role="dialog" aria-label={DIALOG_TITLES[dialogView]} onClick={(event) => event.stopPropagation()}>
+        <header className="panel-dialog-head">
+          <strong>{DIALOG_TITLES[dialogView]}</strong>
+          <button type="button" className="icon-button" aria-label="关闭" onClick={onCloseDialog}><X size={16} /></button>
+        </header>
+        <div className="panel-dialog-body">{content}</div>
+      </section>
+    </div>;
+  }
+
+  return <aside className="inspector" {...uia(UIA_IDS.inspector.root, '检查器')}>
+    <div className="inspector-tabs" role="tablist" {...uia(UIA_IDS.inspector.tabs, '检查器标签')}>
+      <button role="tab" aria-selected={tab === 'state'} {...uia(`${UIA_IDS.inspector.tabPrefix}state`, '状态')} className={tab === 'state' ? 'active' : ''} onClick={() => setTab('state')}><Braces size={14} />状态</button>
+      <button role="tab" aria-selected={tab === 'table'} {...uia(`${UIA_IDS.inspector.tabPrefix}table`, '表格')} className={tab === 'table' ? 'active' : ''} onClick={() => setTab('table')}><Database size={14} />表格</button>
+    </div>
+    {content}
   </aside>;
 }

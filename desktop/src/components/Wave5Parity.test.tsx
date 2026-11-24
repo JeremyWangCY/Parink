@@ -347,10 +347,27 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
     });
     await flush();
 
-    // 切到 运行 标签：缓存命中率、平均首字、估算费用与阶段比例条
-    const runTab = container.querySelectorAll('[role="tab"]').find((b: any) => b.textContent.includes('运行'));
-    act(() => { runTab.click(); });
+    // 运行与用量：从顶栏溢出菜单以浮层打开，不占检查器标签
+    const renderDialog = (view: 'run' | 'prompt') => {
+      act(() => {
+        root.render(
+          <Inspector
+            dialogView={view}
+            onCloseDialog={() => undefined}
+            chat={chat}
+            card={card}
+            messages={messages}
+            generation={null}
+            onSaveVariables={async () => undefined}
+            onOpenCardStudio={() => undefined}
+            onOpenWorldbooks={() => undefined}
+          />,
+        );
+      });
+    };
+    renderDialog('run');
     await flush();
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(container.textContent).toContain('命中 50%');
     expect(container.textContent).toContain('300ms');
     expect(container.textContent).toContain('约 $');
@@ -358,10 +375,10 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
     expect(container.textContent).toContain('构思 25%');
     expect(container.textContent).toContain('正文 75%');
 
-    // 切到 提示 标签：字数统计 + 世界书过滤 + 开关切换
-    const promptTab = container.querySelectorAll('[role="tab"]').find((b: any) => b.textContent.includes('提示'));
-    act(() => { promptTab.click(); });
+    // 最终提示词：同为浮层，含字数统计 + 世界书过滤 + 开关切换
+    renderDialog('prompt');
     await flush();
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(container.textContent).toContain('玩家 3 字 · 助手 4 字');
     const toggleBtn = container.querySelectorAll('.wb-entry-row button').find((b: any) => b.getAttribute('aria-label') === '切换 常驻背景');
     expect(toggleBtn).toBeDefined();

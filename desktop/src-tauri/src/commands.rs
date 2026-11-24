@@ -1899,11 +1899,8 @@ pub async fn generate(
         persona: feature.persona.clone(),
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         note: Some(note).filter(|value| !value.trim().is_empty()),
-        memory: if feature.table_context.is_some() {
-            None
-        } else {
-            Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty())
-        },
+        // 长期记忆已并入记录表的纪要表，不再单独注入 summary 段落。
+        memory: None,
         table_context: feature.table_context.clone(),
         table_rules: feature.table_rules.clone(),
         mvu_rules: feature.mvu_rules.clone(),
@@ -3286,11 +3283,8 @@ pub(crate) async fn build_preview_prompt(
         persona: feature.persona,
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         note: None,
-        memory: if feature.table_context.is_some() {
-            None
-        } else {
-            Some(feature.memory.summary_context(12_000)).filter(|value| !value.is_empty())
-        },
+        // 长期记忆已并入记录表的纪要表。
+        memory: None,
         table_context: feature.table_context,
         table_rules: feature.table_rules,
         mvu_rules: feature.mvu_rules,

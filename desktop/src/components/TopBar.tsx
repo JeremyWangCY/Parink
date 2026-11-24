@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
-  BookOpen, Check, ChevronDown, Clapperboard, Dices, Download, FileText, GitBranch,
+  Activity, BookOpen, Check, ChevronDown, Clapperboard, Dices, Download, FileText, GitBranch,
   Images, Maximize2, Minimize2, Minus, Plug, Search, Settings2, SlidersHorizontal, Square, Type, X,
 } from './icons';
 import type { CharacterCard, ChatSummary, ModelProfile } from '../types';
@@ -37,6 +37,9 @@ interface Props {
   onOpenDice: () => void;
   hasUiPlugins?: boolean;
   onOpenPlugins?: () => void;
+  onOpenCardSettings?: () => void;
+  onOpenPromptView?: () => void;
+  onOpenRunView?: () => void;
   onFork: () => void;
   onExport: () => void;
   onExportNovel: () => void;
@@ -149,6 +152,9 @@ export function TopBar(props: Props) {
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenStory(); }} disabled={!hasChat}><Clapperboard size={15} /><span>剧情工具</span><small>分镜与梗概</small></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenDice(); }} disabled={!hasChat}><Dices size={15} /><span>骰盘</span><small>检定记录</small></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPlugins?.(); }} disabled={!hasChat || !props.hasUiPlugins}><Plug size={15} /><span>插件面板</span><small>交互扩展</small></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenCardSettings?.(); }} disabled={!props.card}><BookOpen size={15} /><span>卡片设置</span><small>篇幅与人称</small></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPromptView?.(); }} disabled={!hasChat}><FileText size={15} /><span>最终提示词</span><small>完整上下文</small></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenRunView?.(); }} disabled={!hasChat}><Activity size={15} /><span>运行与用量</span><small>阶段耗时</small></button>
           <div className="topbar-menu-sep" />
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleImmersed(); }}><ImmersedIcon size={15} /><span>{props.immersed ? '退出阅读模式' : '阅读模式'}</span><small>隐藏左右栏</small></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onFork(); }} disabled={!hasChat}><GitBranch size={15} /><span>创建分支</span><small>复制楼层</small></button>
