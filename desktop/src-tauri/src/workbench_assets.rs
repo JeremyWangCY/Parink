@@ -344,7 +344,8 @@ pub async fn run_preset_workbench_inner(
         } else {
             format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
         };
-        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
+        let (reply, _, _) =
+            call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 6144).await?;
         let parsed = parse_json_reply(&reply);
         if parsed.get("text").is_none() && parsed.is_object() {
             val = parsed;
@@ -626,7 +627,8 @@ pub async fn run_book_workbench_inner(
         } else {
             format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
         };
-        let reply = call_model(store, profile_id, BENCH, &req_prompt, 6144).await?;
+        let (reply, _, _) =
+            call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 6144).await?;
         let parsed = parse_json_reply(&reply);
         if parsed.get("text").is_none() && parsed.is_object() {
             val = parsed;
@@ -812,7 +814,7 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
     },
     WorkbenchSkillDoc {
         name: "opening-craft",
-        summary: "First Playable 开场白写法：感官落点、口癖张力、互动抓手与严禁替玩家抢话",
+        summary: "开场白与首轮可玩性：感官落点、口癖张力、互动抓手与严禁替玩家抢话",
         body: "【Skill: opening-craft】\n\
 1. 篇幅 250-500 字，直接落入具体感官画面与当下张力，不写旁白式设定介绍。\n\
 2. 严禁替玩家（{{user}}）做决定、写动作、写心理或抢写台词。\n\
@@ -820,11 +822,59 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
     },
     WorkbenchSkillDoc {
         name: "tags-regex",
-        summary: "GoRP 统一核心标签规范与无损兼容旧标签的正则改造原则",
+        summary: "GoRP 统一核心标签规范与新旧兼容正则无损改造原则",
         body: "【Skill: tags-regex】\n\
 1. GoRP 统一核心标签：<contents> 正文、<thinkings> 思考、<plans> 构思、<summarys> 总结、<status> 状态栏、<options> 选项；小众自定义标签保持原样。\n\
 2. 改造已有卡/预设/世界书时只改有旧标签冲突或过宽触发词的条目，未改动条目原样保留。\n\
-3. 正则适配采用新旧并存写法，避免破坏原卡历史楼层显示。",
+3. 正则适配采用新旧并存写法（如同时匹配旧标签与 <contents>），避免破坏原卡历史楼层显示。",
+    },
+    WorkbenchSkillDoc {
+        name: "mvu-variables",
+        summary: "变量与状态追踪规范：初始值定义、只记确凿变化与防脏写边界",
+        body: "【Skill: mvu-variables】\n\
+1. 变量职责与记录表互补：高频数值/开关/阶段标记走变量，结构化人物与事件台账走记录表，避免同一状态双处冲突。\n\
+2. 初始化条目清晰给出字段类型、合理默认值与上下限范围；更新规则限定为仅在正文明确发生对应事件时改动，禁止凭空推测或跨轮漂移。\n\
+3. 改造带 MVU 的卡时，严格保留原有变量键名与 JSONPatch/UpdateVariable 协议块，不随意重命名破坏脚本兼容。",
+    },
+    WorkbenchSkillDoc {
+        name: "sheets-mechanics",
+        summary: "记录表、六维基础属性、百分骰检定与 5-95 破格数值阶梯",
+        body: "【Skill: sheets-mechanics】\n\
+1. 基础属性统一采用六维结构（力量/敏捷/体质/智力/感知/魅力），取值 5-95：5-14 缺失、15-41 弱项、42-59 平均、60-77 精英、78-86 极限、87-95 破格，禁止泛滥高数值。\n\
+2. 候选行动需区分无需检定的日常动作与需要检定的高风险动作，明确标出属性与难度（常规/困难/极难），由程序掷骰判定。\n\
+3. 记录表填表坚持只记确凿事实、按需更新、已存在行只改不重插。",
+    },
+    WorkbenchSkillDoc {
+        name: "status-ui",
+        summary: "状态栏与轻量 HTML/CSS 视觉规范：主题自适应、移动端零溢出与去冗余",
+        body: "【Skill: status-ui】\n\
+1. 样式优先使用语义化中性色与宿主变量，避免硬编码刺眼纯色或发光特效，兼容浅色/深色主题。\n\
+2. 移动端适配：容器 max-width: 100%、box-sizing: border-box，禁止固定超宽像素导致横向溢出，保持一屏紧凑。\n\
+3. 保留核心状态字段与必要标签，去除无意义的装饰文案与多层卡片嵌套。",
+    },
+    WorkbenchSkillDoc {
+        name: "memory-cot",
+        summary: "长期记忆、纪要因果伏笔与构思（thinkings/plans）隔离边界",
+        body: "【Skill: memory-cot】\n\
+1. <thinkings> 与 <plans> 仅承载逻辑推演、在场角色动机与伏笔核对，不泄露到可见正文，不替代叙事描写。\n\
+2. 纪要与长期记忆按时间顺序保留起因/经过/结果及未回收伏笔，不写空洞评价或未经证实的心理臆测。\n\
+3. 严格维护角色知识边界：未在场或未获知情报的角色，不得在正文或构思中“读心”或凭空知晓隐秘信息。",
+    },
+    WorkbenchSkillDoc {
+        name: "lossless-refactor",
+        summary: "已有角色卡/预设/世界书的无损局部改造与原协议保护原则",
+        body: "【Skill: lossless-refactor】\n\
+1. 最小改动：仅输出确实存在标签冲突、触发词过宽或格式错误的条目，未改动条目一律不输出、不静默覆写。\n\
+2. 保留小众扩展：EJS 模板、自定义前端面板、原有脚本钩子与角色口癖原样保留，不得为“规范化”粗暴删除。\n\
+3. 每次改动在 reason 中写清改前问题与改后收益，便于人工逐条审核采纳。",
+    },
+    WorkbenchSkillDoc {
+        name: "qa-acceptance",
+        summary: "发布前自检清单：设定冲突、单字误触、抢话与标签闭合门控",
+        body: "【Skill: qa-acceptance】\n\
+1. 事实自洽：核对主卡、开场白与世界书之间是否存在时间线、称谓、立场或数值矛盾。\n\
+2. 触发安全：检查所有非常驻条目是否存在空 keys 或 1 字泛化关键词，宽泛词是否已配 secondaryKeys。\n\
+3. 首轮可玩：核对开场白是否具备具体画面与互动抓手、是否 0 抢话、核心尖括号标签是否完整闭合。",
     },
 ];
 
@@ -920,16 +970,17 @@ async fn call_workbench_agent(
             ""
         }
     );
+    let skill_names: Vec<&str> = WORKBENCH_SKILLS.iter().map(|s| s.name).collect();
     let mut tools = vec![crate::agent::AgentTool {
         spec: gorp_core::model::ToolSpec {
             name: "read_skill".into(),
-            description: "按名称读取工作台内置专项 Skill 规范（card-design / worldbook-design / opening-craft / tags-regex）。".into(),
+            description: "按名称读取工作台内置专项 Skill 规范，按当前任务需要自主选择 1-3 个查阅。".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "enum": ["card-design", "worldbook-design", "opening-craft", "tags-regex"],
+                        "enum": skill_names,
                         "description": "要查阅的 Skill 名称"
                     }
                 },
@@ -1540,6 +1591,19 @@ mod tests {
         println!("\n--- [LIVE TRIAL RUN] elapsed={}ms checks={:?} ---", trial.elapsed_ms, trial.checks);
         println!("TRIAL REPLY:\n{}", trial.reply);
         assert!(trial.checks.iter().all(|c| c.pass), "trial checks failed: {:?}", trial.checks);
+    }
+
+    #[test]
+    fn workbench_skill_router_has_ten_unique_skills() {
+        assert_eq!(WORKBENCH_SKILLS.len(), 10);
+        let mut names = std::collections::HashSet::new();
+        let catalog = workbench_skill_catalog_prompt();
+        for skill in WORKBENCH_SKILLS {
+            assert!(names.insert(skill.name), "duplicate skill: {}", skill.name);
+            assert!(catalog.contains(skill.name));
+            assert!(lookup_workbench_skill(skill.name).is_some());
+        }
+        assert!(lookup_workbench_skill("nonexistent").is_none());
     }
 
     #[test]
