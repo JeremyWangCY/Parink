@@ -1292,6 +1292,104 @@ pub(crate) fn daily_budget_left(
 }
 
 /// 自动配图 / 手动配图共用的内部生成函数，不重复实现生成逻辑。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IllustrationQueuePolicy {
+    pub queue_delay_secs: u64,
+    pub timeout_secs: u64,
+    pub retry_count: u32,
+}
+
+impl Default for IllustrationQueuePolicy {
+    fn default() -> Self {
+        Self {
+            queue_delay_secs: 2,
+            timeout_secs: 90,
+            retry_count: 1,
+        }
+    }
+}
+
+pub fn read_queue_policy(store: &gorp_core::Store) -> IllustrationQueuePolicy {
+    let parse_u64 = |key: &str, fallback: u64, min: u64, max: u64| {
+        store
+            .setting(key)
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|v| v.clamp(min, max))
+            .unwrap_or(fallback)
+    };
+    IllustrationQueuePolicy {
+        queue_delay_secs: parse_u64("illustration_queue_delay", 2, 0, 30),
+        timeout_secs: parse_u64("illustration_timeout", 90, 15, 300),
+        retry_count: parse_u64("illustration_retry", 1, 0, 5) as u32,
+    }
+}
+
+static IMAGE_QUEUE_LAST_RUN: std::sync::OnceLock<tokio::sync::Mutex<Option<std::time::Instant>>> =
+    std::sync::OnceLock::new();
+
+async fn wait_queue_slot(delay_secs: u64) {
+    if delay_secs == 0 {
+        return;
+    }
+    let lock = IMAGE_QUEUE_LAST_RUN.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = lock.lock().await;
+    if let Some(last) = *guard {
+        let elapsed = last.elapsed();
+        let target = std::time::Duration::from_secs(delay_secs);
+        if elapsed < target {
+            tokio::time::sleep(target - elapsed).await;
+        }
+    }
+    *guard = Some(std::time::Instant::now());
+}
+
+async fn run_with_retry_policy<T, F, Fut>(
+    policy: IllustrationQueuePolicy,
+    mut op: F,
+) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let attempts = policy.retry_count.saturating_add(1);
+    let mut last_err = String::new();
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            let backoff = policy.queue_delay_secs.max(1);
+            tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+        } else {
+            wait_queue_slot(policy.queue_delay_secs).await;
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(policy.timeout_secs), op()).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(err)) => last_err = err,
+            Err(_) => last_err = format!("生图超时（超过 {} 秒）", policy.timeout_secs),
+        }
+    }
+    Err(if last_err.is_empty() {
+        "生图失败".to_owned()
+    } else {
+        last_err
+    })
+}
+
+async fn generate_ex_with_policy(
+    config: &ImageConfig,
+    prompt: &str,
+    size: &str,
+    options: &imagegen::ImageOptions,
+    policy: IllustrationQueuePolicy,
+) -> Result<Vec<u8>, String> {
+    run_with_retry_policy(policy, || async {
+        imagegen::generate_ex(config, prompt, size, options)
+            .await
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
 pub(crate) async fn illustrate_message(
     state: &AppState,
     chat_id: &str,
@@ -1313,6 +1411,7 @@ pub(crate) async fn illustrate_message(
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
     }
     let size = resolve_illustration_size(&state.store, &media);
+    let policy = read_queue_policy(&state.store);
     let image_config = ImageConfig {
         endpoint: media.endpoint.clone(),
         model: media.model.clone(),
@@ -1330,9 +1429,7 @@ pub(crate) async fn illustrate_message(
             call_storyboard_planner(store, &card_id, fallback_profile_id, &messages).await
         },
         |image_prompt, options| async move {
-            imagegen::generate_ex(&image_config, &image_prompt, &size, &options)
-                .await
-                .map_err(|error| error.to_string())
+            generate_ex_with_policy(&image_config, &image_prompt, &size, &options, policy).await
         },
     )
     .await
@@ -1399,9 +1496,8 @@ async fn regenerate_existing_illustration(
         .collect();
     options.seed = next_seed;
 
-    let bytes = imagegen::generate_ex(&image_config, &final_prompt, &size, &options)
-        .await
-        .map_err(|error| error.to_string())?;
+    let policy = read_queue_policy(&state.store);
+    let bytes = generate_ex_with_policy(&image_config, &final_prompt, &size, &options, policy).await?;
 
     let new_id = uuid::Uuid::new_v4().to_string();
     let mut updated: Vec<Illustration> = records
@@ -1465,6 +1561,40 @@ mod tests {
     fn temp_store(tag: &str) -> gorp_core::Store {
         let dir = std::env::temp_dir().join(format!("gorp-illust-{tag}-{}", uuid::Uuid::new_v4()));
         gorp_core::Store::open(dir).expect("临时 Store 打开失败")
+    }
+
+    #[test]
+    fn queue_policy_reads_and_clamps_settings() {
+        let store = temp_store("policy");
+        let defaults = read_queue_policy(&store);
+        assert_eq!(defaults, IllustrationQueuePolicy { queue_delay_secs: 2, timeout_secs: 90, retry_count: 1 });
+
+        store.set_setting("illustration_queue_delay", Some("99")).unwrap();
+        store.set_setting("illustration_timeout", Some("5")).unwrap();
+        store.set_setting("illustration_retry", Some("9")).unwrap();
+        let clamped = read_queue_policy(&store);
+        assert_eq!(clamped, IllustrationQueuePolicy { queue_delay_secs: 30, timeout_secs: 15, retry_count: 5 });
+    }
+
+    #[tokio::test]
+    async fn retry_policy_retries_transient_failure_and_succeeds() {
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = attempts.clone();
+        let policy = IllustrationQueuePolicy { queue_delay_secs: 0, timeout_secs: 5, retry_count: 2 };
+        let res = run_with_retry_policy(policy, || {
+            let counter = counter.clone();
+            async move {
+                let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    Err("temporary 429".into())
+                } else {
+                    Ok(vec![1u8, 2, 3])
+                }
+            }
+        })
+        .await;
+        assert_eq!(res.unwrap(), vec![1u8, 2, 3]);
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

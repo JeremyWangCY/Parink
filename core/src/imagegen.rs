@@ -977,7 +977,13 @@ pub fn compose_style_prompts(
             if !characters.trim().is_empty() {
                 parts.push(characters.trim().to_owned());
             }
-            parts.join(" ")
+            let base_scene = parts.join(" ");
+            let trimmed_style = style_positive.trim();
+            if trimmed_style.contains("{{scene}}") && !trimmed_style.contains("{{characters}}") {
+                apply_style_template(trimmed_style, &base_scene, "")
+            } else {
+                base_scene
+            }
         }
         ImageFamily::NovelAi => apply_style_template(style_positive, scene, ""),
         ImageFamily::SdTags => apply_style_template(style_positive, scene, characters),
@@ -2331,5 +2337,32 @@ mod tests {
             body["parameters"]["v4_negative_prompt"]["caption"]["char_captions"][0]["char_caption"],
             "hat"
         );
+    }
+
+    #[test]
+    fn compose_style_prompts_supports_front_and_back_positive_across_families() {
+        let (nat_pos, nat_neg) = compose_style_prompts(
+            ImageFamily::NaturalLanguage,
+            "rainy alley at night",
+            "cinematic watercolor, {{scene}}, soft lantern glow",
+            "blurry",
+            "watermark",
+            "girl in coat",
+        );
+        assert_eq!(
+            nat_pos,
+            "cinematic watercolor, rainy alley at night girl in coat, soft lantern glow"
+        );
+        assert_eq!(nat_neg, "blurry, watermark");
+
+        let (nai_pos, _) = compose_style_prompts(
+            ImageFamily::NovelAi,
+            "1girl, rainy alley",
+            "masterpiece, {{scene}}, dramatic lighting",
+            "",
+            "",
+            "",
+        );
+        assert_eq!(nai_pos, "masterpiece, 1girl, rainy alley, dramatic lighting");
     }
 }
