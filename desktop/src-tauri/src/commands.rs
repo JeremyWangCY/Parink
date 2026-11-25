@@ -1817,6 +1817,10 @@ pub async fn generate(
         .preset
         .as_ref()
         .is_some_and(|p| p.uses_macro("gorp_words"));
+    let preset_maps_hijack = feature
+        .preset
+        .as_ref()
+        .is_some_and(|p| p.uses_macro("gorp_hijack"));
     let mut note = request.note.clone().unwrap_or_default();
     if !preset_maps_person {
         if let Some(person) = settings.person_note() {
@@ -1831,6 +1835,10 @@ pub async fn generate(
         note.push_str(&format!(
             "\n\n【正文篇幅】本轮 <contents> 正文字数控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）。"
         ));
+    }
+    if !preset_maps_hijack {
+        note.push_str("\n\n");
+        note.push_str(&settings.hijack_note());
     }
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
@@ -1925,6 +1933,7 @@ pub async fn generate(
         "gorp_words".into(),
         format!("{words_min}–{words_max} 字"),
     );
+    extra_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
     extra_macros.insert(
         "gorp_style".into(),
         write_skills_note.unwrap_or_default(),
@@ -1934,6 +1943,7 @@ pub async fn generate(
         persona: feature.persona.clone(),
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         override_words: true,
+        override_hijack: true,
         note: Some(note).filter(|value| !value.trim().is_empty()),
         // 长期记忆已并入记录表的纪要表，不再单独注入 summary 段落。
         memory: None,
@@ -2069,7 +2079,8 @@ pub async fn generate(
                 }
                 let (rw_min, rw_max) = settings.words();
                 review_rules.push_str(&format!(
-                    "【正文篇幅硬约束】<contents> 正文字数控制在 {rw_min}–{rw_max} 字之间。\n"
+                    "【正文篇幅】<contents> 正文字数控制在 {rw_min}–{rw_max} 字之间。\n{}\n",
+                    settings.hijack_note()
                 ));
                 if !feature.profile.guidance.write.trim().is_empty() {
                     review_rules.push_str(feature.profile.guidance.write.trim());
@@ -3332,12 +3343,14 @@ pub(crate) async fn build_preview_prompt(
         write_stage_skills_prompt(&feature.skills).unwrap_or_default()
     };
     preview_macros.insert("gorp_words".into(), format!("{pw_min}–{pw_max} 字"));
+    preview_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
     preview_macros.insert("gorp_style".into(), preview_style);
     let options = BuildOptions {
         user_name: feature.user_name,
         persona: feature.persona,
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
         override_words: true,
+        override_hijack: true,
         note: None,
         // 长期记忆已并入记录表的纪要表。
         memory: None,

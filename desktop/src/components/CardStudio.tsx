@@ -11,7 +11,7 @@ import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { duplicateWorldEntry, filterWorldEntries, parseBinding, primaryName, toggleAdditional, type WorldEntryFilter } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, ModelProfile, Person, Sheet, StageModels, StageSkills, StoryScriptSummary, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, HijackMode, ModelProfile, Person, Sheet, StageModels, StageSkills, StoryScriptSummary, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
   open: boolean;
@@ -477,6 +477,15 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 { value: '', label: '默认（第三人称）' },
                 { value: 'first', label: '第一人称' },
                 { value: 'third', label: '第三人称' },
+              ]}
+            /></label>
+            <label>抢话与转述<Segmented
+              value={settings.hijack ?? 'forbid'}
+              ariaLabel="抢话与转述"
+              onChange={(val) => setSettings({ ...settings, hijack: (val === 'forbid' ? null : val) as HijackMode | null })}
+              options={[
+                { value: 'forbid', label: '严禁抢话（默认）' },
+                { value: 'allow', label: '允许衔接补全' },
               ]}
             /></label>
             <label className="switch-row"><strong>检定规则注入</strong><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>

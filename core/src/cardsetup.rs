@@ -82,8 +82,11 @@ pub struct CardSettings {
     /// 单楼篇幅区间（字符）。
     pub words_min: Option<u32>,
     pub words_max: Option<u32>,
-    /// 人称：`first` / `second` / `third`。
+    /// 人称：`first` / `third`（默认 `third`）。
     pub person: Option<String>,
+    /// 抢话与转述：`forbid`（默认，严禁抢话与机械复述）/ `allow`（允许自然衔接补全）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hijack: Option<String>,
     /// 是否把检定规则注入正文提示词。
     pub checks: Option<bool>,
     pub temperature: Option<f64>,
@@ -172,6 +175,19 @@ impl CardSettings {
             _ => "叙事人称：第三人称（以主角名字或「他/她」叙述，旁白不用「我」指代主角）。",
         };
         Some(directive.to_owned())
+    }
+
+    /// 抢话与转述对应的内联宏文本（用于 `{{gorp_hijack}}`）。
+    pub fn hijack_macro(&self) -> &'static str {
+        match self.hijack.as_deref() {
+            Some("allow") => "允许自然衔接并适度补全玩家行动细节与简短应答，但不得违背玩家意图",
+            _ => "严禁替玩家抢话、代写额外动作或心理，不机械复述玩家输入，直接从玩家行动之后推进",
+        }
+    }
+
+    /// 抢话与转述对应的提示词段（预设未使用 `{{gorp_hijack}}` 时兜底注入）。
+    pub fn hijack_note(&self) -> String {
+        format!("【抢话与转述】{}。", self.hijack_macro())
     }
 
     pub fn stage_model(&self, stage: &str) -> Option<String> {

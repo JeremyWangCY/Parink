@@ -222,6 +222,7 @@ export interface WritingSkill {
 }
 // ---- Round B 冻结契约（编排者维护，勿改）----
 export type Person = 'first' | 'second' | 'third';
+export type HijackMode = 'forbid' | 'allow';
 
 export interface StageModels {
   plan?: string | null;
@@ -244,6 +245,7 @@ export interface CardSettings {
   wordsMin?: number | null;
   wordsMax?: number | null;
   person?: Person | null;
+  hijack?: HijackMode | null;
   checks?: boolean | null;
   temperature?: number | null;
   maxTokens?: number | null;

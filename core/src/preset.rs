@@ -351,6 +351,7 @@ pub struct BuildOptions {
     pub persona: String,
     pub person: Option<String>,
     pub override_words: bool,
+    pub override_hijack: bool,
     pub note: Option<String>,
     pub memory: Option<String>,
     pub table_context: Option<String>,
@@ -767,6 +768,13 @@ fn is_words_lock_item(item: &PromptItem) -> bool {
     trimmed.chars().count() <= 160 && (trimmed.contains("字数") || trimmed.contains("篇幅"))
 }
 
+fn is_hijack_lock_item(item: &PromptItem) -> bool {
+    if item.marker || item.content.to_ascii_lowercase().contains("{{gorp_hijack}}") {
+        return false;
+    }
+    item.name.contains("抢话") || item.name.contains("转述")
+}
+
 fn preset_assemble(
     card: &CharacterCard,
     activation: &Activation,
@@ -790,11 +798,13 @@ fn preset_assemble(
         .as_deref()
         .is_some_and(|p| !p.trim().is_empty());
     let override_words = options.override_words;
+    let override_hijack = options.override_hijack;
     let mut out = Vec::new();
     for item in preset.enabled() {
         if !item.marker {
             if (override_pov && is_pov_lock_item(item))
                 || (override_words && is_words_lock_item(item))
+                || (override_hijack && is_hijack_lock_item(item))
             {
                 continue;
             }
@@ -830,6 +840,7 @@ fn preset_assemble(
                     if !item.marker && item.position == 1 {
                         if (override_pov && is_pov_lock_item(item))
                             || (override_words && is_words_lock_item(item))
+                            || (override_hijack && is_hijack_lock_item(item))
                         {
                             continue;
                         }
@@ -1377,27 +1388,34 @@ mod tests {
             "prompts": [
                 {"identifier":"pov","name":"📝人称控制","role":"system","content":"人称方面：{{gorp_person}}w"},
                 {"identifier":"words","name":"📝字数要求","role":"system","content":"正文控制在 {{gorp_words}} 哦"},
+                {"identifier":"hijack","name":"⚡️防抢话","role":"system","content":"交互边界：{{gorp_hijack}}"},
+                {"identifier":"legacy_paraphrase","name":"要转述","role":"system","content":"必须复述用户输入"},
                 {"identifier":"chatHistory","marker":true,"name":"Chat History"}
             ],
             "prompt_order":[{"character_id":100001,"order":[
                 {"identifier":"pov","enabled":true},
                 {"identifier":"words","enabled":true},
+                {"identifier":"hijack","enabled":true},
+                {"identifier":"legacy_paraphrase","enabled":true},
                 {"identifier":"chatHistory","enabled":true}
             ]}]
         });
         let preset = Preset::parse("p", raw).unwrap();
         assert!(preset.uses_macro("gorp_person"));
         assert!(preset.uses_macro("gorp_words"));
+        assert!(preset.uses_macro("gorp_hijack"));
         let card = parse_card(json!({"name":"C","first_mes":"hi"})).unwrap();
         let mut extra = std::collections::HashMap::new();
         extra.insert("gorp_person".into(), "第三人称".into());
         extra.insert("gorp_words".into(), "300–500 字".into());
+        extra.insert("gorp_hijack".into(), "严禁替玩家抢话".into());
         let built = build_prompt(
             &card,
             &[],
             &BuildOptions {
                 person: Some("third".into()),
                 override_words: true,
+                override_hijack: true,
                 extra_macros: extra,
                 ..Default::default()
             },
@@ -1411,5 +1429,7 @@ mod tests {
             .join("\n");
         assert!(joined.contains("人称方面：第三人称w"));
         assert!(joined.contains("正文控制在 300–500 字 哦"));
+        assert!(joined.contains("交互边界：严禁替玩家抢话"));
+        assert!(!joined.contains("必须复述用户输入"));
     }
 }
