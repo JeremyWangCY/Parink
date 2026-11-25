@@ -775,6 +775,7 @@ async fn run_frame_generate(
             user_name: feature.user_name.clone(),
             persona: feature.persona.clone(),
             person: None,
+            override_words: false,
             note: None,
             // 长期记忆已并入记录表的纪要表。
             memory: None,

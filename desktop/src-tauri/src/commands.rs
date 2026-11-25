@@ -1818,7 +1818,7 @@ pub async fn generate(
     }
     let (words_min, words_max) = settings.words();
     note.push_str(&format!(
-        "\n\n【正文篇幅硬约束（最高优先级，覆盖预设默认字数）】本轮 <contents> 正文字数严格控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）；若与前文长度或预设默认字数冲突，一律以本区间为准。"
+        "\n\n【正文篇幅】本轮 <contents> 正文字数控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）。"
     ));
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
@@ -1898,6 +1898,7 @@ pub async fn generate(
         user_name: feature.user_name.clone(),
         persona: feature.persona.clone(),
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
+        override_words: true,
         note: Some(note).filter(|value| !value.trim().is_empty()),
         // 长期记忆已并入记录表的纪要表，不再单独注入 summary 段落。
         memory: None,
@@ -3282,6 +3283,7 @@ pub(crate) async fn build_preview_prompt(
         user_name: feature.user_name,
         persona: feature.persona,
         person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
+        override_words: true,
         note: None,
         // 长期记忆已并入记录表的纪要表。
         memory: None,

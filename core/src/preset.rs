@@ -343,6 +343,7 @@ pub struct BuildOptions {
     pub user_name: String,
     pub persona: String,
     pub person: Option<String>,
+    pub override_words: bool,
     pub note: Option<String>,
     pub memory: Option<String>,
     pub table_context: Option<String>,
@@ -747,6 +748,18 @@ fn is_pov_lock_item(item: &PromptItem) -> bool {
             || trimmed.contains("第三人称"))
 }
 
+fn is_words_lock_item(item: &PromptItem) -> bool {
+    if item.marker {
+        return false;
+    }
+    let name_l = item.name.to_ascii_lowercase();
+    if item.name.contains("字数") || item.name.contains("篇幅") || name_l.contains("word count") {
+        return true;
+    }
+    let trimmed = item.content.trim();
+    trimmed.chars().count() <= 160 && (trimmed.contains("字数") || trimmed.contains("篇幅"))
+}
+
 fn preset_assemble(
     card: &CharacterCard,
     activation: &Activation,
@@ -769,10 +782,13 @@ fn preset_assemble(
         .person
         .as_deref()
         .is_some_and(|p| !p.trim().is_empty());
+    let override_words = options.override_words;
     let mut out = Vec::new();
     for item in preset.enabled() {
         if !item.marker {
-            if override_pov && is_pov_lock_item(item) {
+            if (override_pov && is_pov_lock_item(item))
+                || (override_words && is_words_lock_item(item))
+            {
                 continue;
             }
             if item.position == 0 {
@@ -805,7 +821,9 @@ fn preset_assemble(
                 let mut injections = Vec::new();
                 for item in preset.enabled() {
                     if !item.marker && item.position == 1 {
-                        if override_pov && is_pov_lock_item(item) {
+                        if (override_pov && is_pov_lock_item(item))
+                            || (override_words && is_words_lock_item(item))
+                        {
                             continue;
                         }
                         injections.push(Injection {
@@ -1302,5 +1320,47 @@ mod tests {
         assert_eq!(preset.positive, "x");
         assert_eq!(preset.negative, "y");
         assert_eq!(preset.size, "832x1216");
+    }
+
+    #[test]
+    fn skips_preset_pov_and_words_lock_entries_when_overridden() {
+        let raw = json!({
+            "prompts": [
+                {"identifier":"main","name":"Main","role":"system","content":"BASE"},
+                {"identifier":"pov","name":"📝人称控制","role":"system","content":"人称方面：第一人称w"},
+                {"identifier":"words","name":"📝字数要求","role":"system","content":"正文不少于2000字"},
+                {"identifier":"chatHistory","marker":true,"name":"Chat History"}
+            ],
+            "prompt_order":[{"character_id":100001,"order":[
+                {"identifier":"main","enabled":true},
+                {"identifier":"pov","enabled":true},
+                {"identifier":"words","enabled":true},
+                {"identifier":"chatHistory","enabled":true}
+            ]}]
+        });
+        let preset = Preset::parse("p", raw).unwrap();
+        let card = parse_card(json!({"name":"C","first_mes":"hi"})).unwrap();
+        let built = build_prompt(
+            &card,
+            &[],
+            &BuildOptions {
+                person: Some("third".into()),
+                override_words: true,
+                note: Some("叙事人称：第三人称。\n【正文篇幅】300-500字。".into()),
+                ..Default::default()
+            },
+            Some(&preset),
+        );
+        let joined: String = built
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("BASE"));
+        assert!(!joined.contains("第一人称"));
+        assert!(!joined.contains("不少于2000字"));
+        assert!(joined.contains("第三人称"));
+        assert!(joined.contains("300-500字"));
     }
 }
