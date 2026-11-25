@@ -5,11 +5,12 @@ export interface AttrPair {
   value: string;
 }
 
-/** 解析 `"力量:55; 敏捷:31; ..."`（兼容全/半角分号与冒号）。 */
+/** 解析 `"力量:55; 敏捷:31; ..."`（兼容分号、逗号、斜杠、换行及空格分隔的 `键:值`）。 */
 export function parseAttrPairs(raw: string): AttrPair[] {
   if (!raw || !raw.trim()) return [];
-  return raw
-    .split(/[;；\n]+/)
+  const normalized = raw.replace(/\s+(?=[^\s:：;；,，/|\n]+[:：])/g, '; ');
+  return normalized
+    .split(/[;；,，/|\n]+/)
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => {
