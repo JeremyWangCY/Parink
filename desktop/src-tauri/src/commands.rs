@@ -1821,6 +1821,10 @@ pub async fn generate(
         .preset
         .as_ref()
         .is_some_and(|p| p.uses_macro("gorp_hijack"));
+    let preset_maps_paraphrase = feature
+        .preset
+        .as_ref()
+        .is_some_and(|p| p.uses_macro("gorp_paraphrase"));
     let mut note = request.note.clone().unwrap_or_default();
     if !preset_maps_person {
         if let Some(person) = settings.person_note() {
@@ -1839,6 +1843,10 @@ pub async fn generate(
     if !preset_maps_hijack {
         note.push_str("\n\n");
         note.push_str(&settings.hijack_note());
+    }
+    if !preset_maps_paraphrase {
+        note.push_str("\n\n");
+        note.push_str(&settings.paraphrase_note());
     }
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
@@ -1934,6 +1942,7 @@ pub async fn generate(
         format!("{words_min}–{words_max} 字"),
     );
     extra_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
+    extra_macros.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
     extra_macros.insert(
         "gorp_style".into(),
         write_skills_note.unwrap_or_default(),
@@ -3344,6 +3353,7 @@ pub(crate) async fn build_preview_prompt(
     };
     preview_macros.insert("gorp_words".into(), format!("{pw_min}–{pw_max} 字"));
     preview_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
+    preview_macros.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
     preview_macros.insert("gorp_style".into(), preview_style);
     let options = BuildOptions {
         user_name: feature.user_name,

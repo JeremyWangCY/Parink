@@ -769,7 +769,8 @@ fn is_words_lock_item(item: &PromptItem) -> bool {
 }
 
 fn is_hijack_lock_item(item: &PromptItem) -> bool {
-    if item.marker || item.content.to_ascii_lowercase().contains("{{gorp_hijack}}") {
+    let lower = item.content.to_ascii_lowercase();
+    if item.marker || lower.contains("{{gorp_hijack}}") || lower.contains("{{gorp_paraphrase}}") {
         return false;
     }
     item.name.contains("抢话") || item.name.contains("转述")

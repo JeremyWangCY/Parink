@@ -84,9 +84,12 @@ pub struct CardSettings {
     pub words_max: Option<u32>,
     /// 人称：`first` / `third`（默认 `third`）。
     pub person: Option<String>,
-    /// 抢话与转述：`forbid`（默认，严禁抢话与机械复述）/ `allow`（允许自然衔接补全）。
+    /// AI 抢话：`forbid`（默认，不抢话）/ `allow`（允许抢话）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hijack: Option<String>,
+    /// 转述输入：`forbid`（默认，不转述）/ `allow`（允许转述）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paraphrase: Option<String>,
     /// 是否把检定规则注入正文提示词。
     pub checks: Option<bool>,
     pub temperature: Option<f64>,
@@ -177,17 +180,30 @@ impl CardSettings {
         Some(directive.to_owned())
     }
 
-    /// 抢话与转述对应的内联宏文本（用于 `{{gorp_hijack}}`）。
+    /// AI 抢话对应的内联宏文本（用于 `{{gorp_hijack}}`）。
     pub fn hijack_macro(&self) -> &'static str {
         match self.hijack.as_deref() {
             Some("allow") => "允许自然衔接并适度补全玩家行动细节与简短应答，但不得违背玩家意图",
-            _ => "严禁替玩家抢话、代写额外动作或心理，不机械复述玩家输入，直接从玩家行动之后推进",
+            _ => "严禁替玩家抢话、代写额外动作或心理",
         }
     }
 
-    /// 抢话与转述对应的提示词段（预设未使用 `{{gorp_hijack}}` 时兜底注入）。
+    /// AI 抢话对应的提示词段（预设未使用 `{{gorp_hijack}}` 时兜底注入）。
     pub fn hijack_note(&self) -> String {
-        format!("【抢话与转述】{}。", self.hijack_macro())
+        format!("【AI 抢话】{}。", self.hijack_macro())
+    }
+
+    /// 转述输入对应的内联宏文本（用于 `{{gorp_paraphrase}}`）。
+    pub fn paraphrase_macro(&self) -> &'static str {
+        match self.paraphrase.as_deref() {
+            Some("allow") => "可在开头用自然叙事适度转述衔接玩家上一轮的动作与台词，再往下推进",
+            _ => "不复述或转述玩家上一轮的输入内容，直接从玩家行动之后推进",
+        }
+    }
+
+    /// 转述输入对应的提示词段（预设未使用 `{{gorp_paraphrase}}` 时兜底注入）。
+    pub fn paraphrase_note(&self) -> String {
+        format!("【转述输入】{}。", self.paraphrase_macro())
     }
 
     pub fn stage_model(&self, stage: &str) -> Option<String> {

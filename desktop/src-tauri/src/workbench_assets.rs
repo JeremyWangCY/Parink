@@ -332,7 +332,7 @@ pub async fn run_preset_workbench_inner(
         核心硬约束：\n\
         - 仅将原预设实际存在的旧核心标签改写为 GoRP 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
         - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 GoRP 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
-        - 通用可配置项（人称控制、字数/篇幅要求、抢话与转述、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{{gorp_person}} / {{gorp_words}} / {{gorp_hijack}} / {{gorp_style}}），直接映射到 GoRP 设置实时生效。\n\
+        - 通用可配置项（人称控制、字数/篇幅要求、AI 抢话、转述输入、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{{gorp_person}} / {{gorp_words}} / {{gorp_hijack}} / {{gorp_paraphrase}} / {{gorp_style}}），直接映射到 GoRP 设置实时生效。\n\
         - 修改或删除任意标签/子标签（如 <option>）前，必须同步核对并适配全部关联正则；同族正则（如全部思考链正则）统一开闭容错子模式，reason 必须严格与最终 findRegex 字面量一致。\n\
         - 保留小众自定义标签、HTML <details><summary> 负向后顾保护与原设文风；无需改动的条目不要输出。\n\n\
         【预设提示词条目】\n{prompt_summary}\n\

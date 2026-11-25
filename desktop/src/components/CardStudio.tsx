@@ -544,6 +544,18 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
                   ]}
                 />
               </div>
+              <div className="k-row">
+                <span className="k-row-title">转述输入</span>
+                <Segmented
+                  value={settings.paraphrase ?? 'forbid'}
+                  ariaLabel="转述输入"
+                  onChange={(val) => setSettings({ ...settings, paraphrase: (val === 'forbid' ? null : val) as HijackMode | null })}
+                  options={[
+                    { value: 'forbid', label: '不转述' },
+                    { value: 'allow', label: '允许转述' },
+                  ]}
+                />
+              </div>
             </div>
 
             <div className="k-group">
@@ -747,6 +759,15 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
               options={[
                 { value: 'forbid', label: '不抢话' },
                 { value: 'allow', label: '允许抢话' },
+              ]}
+            /></label>
+            <label>转述输入<Segmented
+              value={settings.paraphrase ?? 'forbid'}
+              ariaLabel="转述输入"
+              onChange={(val) => setSettings({ ...settings, paraphrase: (val === 'forbid' ? null : val) as HijackMode | null })}
+              options={[
+                { value: 'forbid', label: '不转述' },
+                { value: 'allow', label: '允许转述' },
               ]}
             /></label>
             <label className="switch-row"><strong>检定</strong><Switch label="检定" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
