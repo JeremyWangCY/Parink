@@ -4594,4 +4594,73 @@ mod tests {
             nonempty, suggestions_count, check_suggestions_count, restored_count, restore_tables_exact
         );
     }
+
+    #[test]
+    #[ignore]
+    fn export_15floor_novel_v2() {
+        let base_scratch = std::path::PathBuf::from(
+            r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
+        );
+        let sandbox = base_scratch.join("e2e_15floor_sandbox");
+        let store = gorp_core::Store::open(&sandbox).expect("open sandbox");
+        let card = store
+            .list_cards()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name.contains("怪谈社"))
+            .expect("怪谈社");
+        let chat = store
+            .list_chats(&card.id)
+            .unwrap()
+            .into_iter()
+            .max_by_key(|c| store.all_messages(&c.id).map(|m| m.len()).unwrap_or(0))
+            .expect("main chat");
+        let messages = store.all_messages(&chat.id).unwrap();
+        let cover_png = store.card_cover(&card.id).ok().flatten();
+        let mem = crate::features::load_memory(&store, &chat.id).unwrap();
+        let tables = mem.latest_tables();
+        let chronicle_titles: Vec<String> = tables
+            .get("chronicle")
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|r| r.get("summary").cloned())
+                    .filter(|s| !s.trim().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let out_dir = std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\exports");
+        let _ = std::fs::create_dir_all(&out_dir);
+        let epub_path = out_dir.join("怪谈社_十五楼实测旅程.epub");
+        let txt_path = out_dir.join("怪谈社_十五楼实测旅程.txt");
+        let opts = gorp_core::novel::ExportOptions {
+            mode: gorp_core::novel::NovelMode::PureNovel,
+            target_chapter_chars: 4500,
+            chronicle_titles: chronicle_titles.clone(),
+            cover_png: cover_png.as_deref(),
+            author: Some("林砚 × DeepSeek（GoRP）"),
+        };
+        let epub_ch = gorp_core::novel::write_epub_with_options(
+            &epub_path,
+            "怪谈社 · 四〇四室与值日的黑板擦",
+            "林砚",
+            &messages,
+            &opts,
+        )
+        .expect("write epub");
+        let txt_ch = gorp_core::novel::write_txt_with_options(
+            &txt_path,
+            "怪谈社 · 四〇四室与值日的黑板擦",
+            "林砚",
+            &messages,
+            &opts,
+        )
+        .expect("write txt");
+        println!(
+            "EXPORT_V2_OK chapters={epub_ch}/{txt_ch} titles={:?} cover_bytes={} epub_bytes={} txt_bytes={}",
+            chronicle_titles,
+            cover_png.as_ref().map(|b| b.len()).unwrap_or(0),
+            std::fs::metadata(&epub_path).unwrap().len(),
+            std::fs::metadata(&txt_path).unwrap().len(),
+        );
+    }
 }

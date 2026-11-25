@@ -7,6 +7,39 @@ use zip::write::SimpleFileOptions;
 
 use crate::model::Message;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NovelMode {
+    /// 纯小说模式（默认）：隐藏玩家指令与检定标签，只保留干净叙事正文。
+    PureNovel,
+    /// 跑团实录模式：保留玩家行动与检定记录，便于复盘。
+    PlayLog,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportOptions<'a> {
+    pub mode: NovelMode,
+    /// 目标单章字数（无纪要表时按该字数合并多楼；默认约 4500 字）。
+    pub target_chapter_chars: usize,
+    /// 来自纪要表的阶段章名；非空时优先按阶段数合章并复用这些章名。
+    pub chronicle_titles: Vec<String>,
+    /// 角色卡封面 PNG 字节；非空时写入 EPUB cover-image 与封面页。
+    pub cover_png: Option<&'a [u8]>,
+    /// 作者/署名（留空则退回 `user_name`）。
+    pub author: Option<&'a str>,
+}
+
+impl Default for ExportOptions<'_> {
+    fn default() -> Self {
+        Self {
+            mode: NovelMode::PureNovel,
+            target_chapter_chars: 4500,
+            chronicle_titles: Vec::new(),
+            cover_png: None,
+            author: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Floor {
     pub user: bool,
@@ -26,42 +59,144 @@ fn now() -> i64 {
         .unwrap_or_default()
 }
 
-/// Visible story text: protocol blocks are removed, the book-keeping tags
-/// themselves are unwrapped so the prose remains readable.
+/// 成对直引号转为中文弯引号（跳过 HTML 属性，仅对纯正文调用）。
+fn normalize_chinese_quotes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut open_double = true;
+    for ch in text.chars() {
+        if ch == '"' {
+            out.push(if open_double { '“' } else { '”' });
+            open_double = !open_double;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Visible story text: protocol blocks, `<details>` easter eggs, empty anchors,
+/// and Markdown residue are removed so the prose reads like a real novel.
 pub fn story_text(raw: &str) -> String {
+    let mut out = raw.to_owned();
+    // 1. 剥离 <details>...</details>（如预设彩蛋留言）与空 <a name="..."> </a> 锚点
+    for pat in [
+        r"(?is)<details\b[^>]*>[\s\S]*?</details\s*>",
+        r#"(?is)<a\s+name=["'][^"']*["'][^>]*>\s*</a\s*>"#,
+        r"(?is)<style\b[^>]*>[\s\S]*?</style\s*>",
+        r"(?is)<script\b[^>]*>[\s\S]*?</script\s*>",
+    ] {
+        if let Ok(re) = Regex::new(pat) {
+            out = re.replace_all(&out, "").into_owned();
+        }
+    }
+    // 2. 剥离全部协议块与思考/总结/选项别名块
     let hidden = [
         "UpdateVariable",
+        "updatevariable",
         "initvar",
+        "Analysis",
         "status",
+        "statuses",
+        "statusbar",
+        "status_bar",
         "options",
+        "choice",
+        "choices",
+        "act_options",
+        "actions",
         "thinkings",
+        "think_nya~",
+        "konatan_planning~",
+        "Chain_of_Thought",
         "thinking",
+        "reasoning",
+        "cot",
         "think",
         "plans",
         "plan",
+        "plot",
         "summarys",
         "summaries",
         "summary",
         "recap",
+        "summarization",
+        "current_event",
         "imgthink",
         "disclaimer",
+        "safety_check",
         "tableEdit",
     ];
-    let mut out = raw.to_owned();
     for tag in hidden {
         if let Ok(pattern) = Regex::new(&format!(
-            r"(?is)<{tag}(?:\s[^<>]*)?>[\s\S]*?(?:</{tag}\s*>|$)"
+            r"(?is)<{}(?:\s[^<>]*)?>[\s\S]*?(?:</{}\s*>|$)",
+            regex::escape(tag),
+            regex::escape(tag)
         )) {
             out = pattern.replace_all(&out, "").into_owned();
         }
     }
-    let content = Regex::new(r"(?is)</?(?:contents|content)(?:\s[^<>]*)?>").unwrap();
-    out = content.replace_all(&out, "").into_owned();
+    // 3. 若存在 <contents> / <content> / <game_content>，优先提取块内正文
+    if let Ok(c_re) = Regex::new(r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>") {
+        let blocks: Vec<String> = c_re
+            .captures_iter(&out)
+            .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !blocks.is_empty() {
+            out = blocks.join("\n\n");
+        }
+    }
+    let content_tags = Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>").unwrap();
+    out = content_tags.replace_all(&out, "").into_owned();
     let image = Regex::new(r"(?is)image###[\s\S]*?###").unwrap();
     out = image.replace_all(&out, "").into_owned();
-    out.trim().to_owned()
+
+    // 4. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记）
+    let dice_prefix = Regex::new(r"^【检定结果：[^】]*】\s*").unwrap();
+    let mut cleaned_lines = Vec::new();
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if matches!(trimmed, "---" | "***" | "___" | "----" | "-----") {
+            continue;
+        }
+        let no_quote = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>')).unwrap_or(trimmed).trim();
+        let no_dice = dice_prefix.replace(no_quote, "");
+        cleaned_lines.push(no_dice.into_owned());
+    }
+    let joined = cleaned_lines.join("\n");
+    let multi_blank = Regex::new(r"\n{3,}").unwrap();
+    let compact = multi_blank.replace_all(&joined, "\n\n");
+    normalize_chinese_quotes(compact.trim())
 }
 
+fn chinese_chapter_number(n: usize) -> String {
+    let digits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+    if n == 0 {
+        return "零".to_owned();
+    }
+    if n < 10 {
+        return digits[n].to_owned();
+    }
+    if n < 20 {
+        return if n == 10 {
+            "十".to_owned()
+        } else {
+            format!("十{}", digits[n % 10])
+        };
+    }
+    if n < 100 {
+        let tens = n / 10;
+        let ones = n % 10;
+        return if ones == 0 {
+            format!("{}十", digits[tens])
+        } else {
+            format!("{}十{}", digits[tens], digits[ones])
+        };
+    }
+    n.to_string()
+}
+
+/// Legacy chapter splitter (1 player turn per chapter, kept for backwards compatibility).
 pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut current: Option<Chapter> = None;
@@ -122,6 +257,120 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
     chapters
 }
 
+/// 智能合章：支持「纯小说模式 / 跑团实录模式」、按纪要表阶段分章或按目标字数合章。
+pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) -> Vec<Chapter> {
+    let mut opening_floors: Vec<Floor> = Vec::new();
+    let mut turns: Vec<Vec<Floor>> = Vec::new();
+    let mut current_turn: Vec<Floor> = Vec::new();
+
+    for message in messages {
+        if message.role == "opening" {
+            let text = story_text(&message.content);
+            // 跳过纯 HTML 封面/无正文开场白
+            let plain = Regex::new(r"<[^>]+>")
+                .unwrap()
+                .replace_all(&text, "")
+                .trim()
+                .to_owned();
+            if plain.chars().count() >= 30 {
+                opening_floors.push(Floor {
+                    user: false,
+                    text: plain,
+                });
+            }
+            continue;
+        }
+        if message.role == "user" {
+            if !current_turn.is_empty() {
+                turns.push(std::mem::take(&mut current_turn));
+            }
+            if options.mode == NovelMode::PlayLog {
+                let raw_user = message.content.trim().to_owned();
+                if !raw_user.is_empty() {
+                    current_turn.push(Floor {
+                        user: true,
+                        text: raw_user,
+                    });
+                }
+            }
+            continue;
+        }
+        let text = story_text(&message.content);
+        if !text.is_empty() {
+            current_turn.push(Floor { user: false, text });
+        }
+    }
+    if !current_turn.is_empty() {
+        turns.push(current_turn);
+    }
+
+    let mut out: Vec<Chapter> = Vec::new();
+    if !opening_floors.is_empty() {
+        out.push(Chapter {
+            title: "序章".into(),
+            floors: opening_floors,
+        });
+    }
+
+    if !options.chronicle_titles.is_empty() && !turns.is_empty() {
+        let count = options.chronicle_titles.len().min(turns.len());
+        let base = turns.len() / count;
+        let rem = turns.len() % count;
+        let mut cursor = 0;
+        for (idx, raw_title) in options.chronicle_titles.iter().take(count).enumerate() {
+            let size = base + usize::from(idx < rem);
+            let mut floors = Vec::new();
+            for turn in &turns[cursor..cursor + size] {
+                floors.extend(turn.iter().cloned());
+            }
+            cursor += size;
+            let num = chinese_chapter_number(idx + 1);
+            let title = if raw_title.trim().is_empty() {
+                format!("第{num}章")
+            } else {
+                format!("第{num}章 {}", raw_title.trim())
+            };
+            if !floors.is_empty() {
+                out.push(Chapter { title, floors });
+            }
+        }
+    } else if !turns.is_empty() {
+        let target = options.target_chapter_chars.max(1200);
+        let mut bucket: Vec<Floor> = Vec::new();
+        let mut bucket_chars = 0usize;
+        let mut ch_idx = 0usize;
+        for turn in turns {
+            let turn_chars: usize = turn.iter().map(|f| f.text.chars().count()).sum();
+            if !bucket.is_empty() && bucket_chars + turn_chars > target && bucket_chars >= target / 2
+            {
+                ch_idx += 1;
+                out.push(Chapter {
+                    title: format!("第{}章", chinese_chapter_number(ch_idx)),
+                    floors: std::mem::take(&mut bucket),
+                });
+                bucket_chars = 0;
+            }
+            bucket.extend(turn);
+            bucket_chars += turn_chars;
+        }
+        if !bucket.is_empty() {
+            ch_idx += 1;
+            out.push(Chapter {
+                title: format!("第{}章", chinese_chapter_number(ch_idx)),
+                floors: bucket,
+            });
+        }
+    }
+
+    if out.is_empty() {
+        out.push(Chapter {
+            title: "正文".into(),
+            floors: Vec::new(),
+        });
+    }
+    out
+}
+
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -143,7 +392,7 @@ fn chapter_xhtml(chapter: &Chapter, speaker: &str) -> String {
         escape(&chapter.title),
         escape(&chapter.title)
     ));
-    for floor in &chapter.floors {
+    for (idx, floor) in chapter.floors.iter().enumerate() {
         if floor.user {
             body.push_str(&format!(
                 "<p class=\"you\">{}：{}</p>\n",
@@ -151,6 +400,9 @@ fn chapter_xhtml(chapter: &Chapter, speaker: &str) -> String {
                 escape(&floor.text.replace('\n', " "))
             ));
         } else {
+            if idx > 0 && !chapter.floors[idx - 1].user {
+                body.push_str("<div class=\"scene-break\">· · ·</div>\n");
+            }
             for paragraph in floor.text.split("\n\n") {
                 let paragraph = paragraph.trim();
                 if !paragraph.is_empty() {
@@ -163,19 +415,72 @@ fn chapter_xhtml(chapter: &Chapter, speaker: &str) -> String {
     body
 }
 
-/// Write a standards-compliant EPUB 3 file. The caller owns the path.
-pub fn write_epub(
+/// Export as clean UTF-8 TXT for plain-text readers.
+pub fn write_txt_with_options(
     path: &Path,
     title: &str,
     user_name: &str,
     messages: &[Message],
+    options: &ExportOptions<'_>,
 ) -> crate::Result<usize> {
-    let book = chapters(messages, 48_000);
+    let book = chapters_with_options(messages, options);
     let speaker = if user_name.trim().is_empty() {
         "我"
     } else {
         user_name.trim()
     };
+    let mut out = String::new();
+    out.push_str(title.trim());
+    out.push('\n');
+    if let Some(author) = options.author.filter(|a| !a.trim().is_empty()) {
+        out.push_str(&format!("作者：{}\n", author.trim()));
+    }
+    out.push_str("\n\n");
+    for chapter in &book {
+        out.push_str(&chapter.title);
+        out.push_str("\n\n");
+        for (idx, floor) in chapter.floors.iter().enumerate() {
+            if floor.user {
+                out.push_str(&format!("【{}】{}\n\n", speaker, floor.text.replace('\n', " ")));
+            } else {
+                if idx > 0 && !chapter.floors[idx - 1].user {
+                    out.push_str("　　· · ·\n\n");
+                }
+                for para in floor.text.split("\n\n") {
+                    let p = para.trim();
+                    if !p.is_empty() {
+                        out.push_str("　　");
+                        out.push_str(p);
+                        out.push_str("\n\n");
+                    }
+                }
+            }
+        }
+        out.push('\n');
+    }
+    std::fs::write(path, out)?;
+    Ok(book.len())
+}
+
+/// Write a standards-compliant EPUB 3 file with full novel options (pure-novel mode,
+/// smart chaptering, Chinese typography normalization, and optional cover image).
+pub fn write_epub_with_options(
+    path: &Path,
+    title: &str,
+    user_name: &str,
+    messages: &[Message],
+    options: &ExportOptions<'_>,
+) -> crate::Result<usize> {
+    let book = chapters_with_options(messages, options);
+    let speaker = if user_name.trim().is_empty() {
+        "我"
+    } else {
+        user_name.trim()
+    };
+    let creator = options
+        .author
+        .filter(|a| !a.trim().is_empty())
+        .unwrap_or(speaker);
     let book_id = format!("urn:uuid:gorp-{}", now());
     let modified = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let file = std::fs::File::create(path)?;
@@ -194,6 +499,14 @@ pub fn write_epub(
 
     let mut manifest = String::new();
     let mut spine = String::new();
+    let has_cover = options.cover_png.is_some_and(|b| !b.is_empty());
+    if has_cover {
+        manifest.push_str(
+            "<item id=\"cover-img\" href=\"cover.png\" media-type=\"image/png\" properties=\"cover-image\"/>\n\
+             <item id=\"cover-page\" href=\"text/cover.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
+        );
+        spine.push_str("<itemref idref=\"cover-page\"/>\n");
+    }
     for index in 0..book.len() {
         manifest.push_str(&format!(
             "<item id=\"ch{}\" href=\"text/ch{}.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
@@ -203,10 +516,10 @@ pub fn write_epub(
         spine.push_str(&format!("<itemref idref=\"ch{}\"/>\n", index + 1));
     }
     let opf = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">{}</dc:identifier><dc:title>{}</dc:title><dc:language>zh</dc:language><dc:creator>{}</dc:creator><meta property=\"dcterms:modified\">{}</meta></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n{}</manifest><spine>\n{}</spine></package>",
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">{}</dc:identifier><dc:title>{}</dc:title><dc:language>zh-CN</dc:language><dc:creator>{}</dc:creator><meta property=\"dcterms:modified\">{}</meta></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n{}</manifest><spine>\n{}</spine></package>",
         escape(&book_id),
         escape(title),
-        escape(speaker),
+        escape(creator),
         modified,
         manifest,
         spine
@@ -229,9 +542,23 @@ pub fn write_epub(
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
 
-    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em}p{text-indent:2em;margin:.4em 0}.you{text-indent:0;color:#666;font-style:italic;margin:1.4em 0}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you{color:#999}}";
+    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.scene-break,.cover .author{color:#999}}";
     zip.start_file("OEBPS/style.css", deflated)?;
     zip.write_all(css.as_bytes())?;
+
+    if let Some(cover_bytes) = options.cover_png.filter(|b| !b.is_empty()) {
+        zip.start_file("OEBPS/cover.png", stored)?;
+        zip.write_all(cover_bytes)?;
+        let cover_html = format!(
+            "{}<head><title>{}</title><link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/></head><body class=\"cover\"><img src=\"../cover.png\" alt=\"封面\"/><h1>{}</h1><p class=\"author\">{}</p></body></html>",
+            xhtml_head(),
+            escape(title),
+            escape(title),
+            escape(creator)
+        );
+        zip.start_file("OEBPS/text/cover.xhtml", deflated)?;
+        zip.write_all(cover_html.as_bytes())?;
+    }
 
     for (index, chapter) in book.iter().enumerate() {
         zip.start_file(format!("OEBPS/text/ch{}.xhtml", index + 1), deflated)?;
@@ -239,6 +566,16 @@ pub fn write_epub(
     }
     zip.finish()?;
     Ok(book.len())
+}
+
+/// Write a standards-compliant EPUB 3 file using default pure-novel options.
+pub fn write_epub(
+    path: &Path,
+    title: &str,
+    user_name: &str,
+    messages: &[Message],
+) -> crate::Result<usize> {
+    write_epub_with_options(path, title, user_name, messages, &ExportOptions::default())
 }
 
 #[cfg(test)]
@@ -268,25 +605,53 @@ mod tests {
             message(
                 2,
                 "assistant",
-                "<content>屋里很暗。</content><UpdateVariable>{}</UpdateVariable>",
+                "<content>\"屋里很暗。\"</content><details><summary>彩蛋</summary>喵</details><UpdateVariable>{}</UpdateVariable>",
             ),
         ];
         let chapters = chapters(&messages, 48_000);
         assert_eq!(chapters.len(), 2);
         assert_eq!(chapters[0].title, "序章");
         assert!(chapters[1].title.starts_with("第 1 章"));
-        assert!(!story_text(&messages[2].content).contains("隐藏"));
+        let cleaned = story_text(&messages[2].content);
+        assert_eq!(cleaned, "“屋里很暗。”");
+        assert!(!cleaned.contains("彩蛋"));
     }
 
     #[test]
-    fn writes_a_valid_epub_container() {
+    fn pure_novel_mode_merges_by_chronicle_and_hides_user_commands() {
+        let messages = vec![
+            message(1, "user", "【检定结果：感知 24/68 → 成功】我走进旧馆"),
+            message(2, "assistant", "<contents>走廊很暗。</contents>"),
+            message(3, "user", "我打开404室"),
+            message(4, "assistant", "<contents>地面有积水。</contents>"),
+        ];
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_titles: vec!["旧馆探查".into(), "四〇四室".into()],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2);
+        assert_eq!(book[0].title, "第一章 旧馆探查");
+        assert_eq!(book[1].title, "第二章 四〇四室");
+        assert!(book[0].floors.iter().all(|f| !f.user));
+    }
+
+    #[test]
+    fn writes_a_valid_epub_container_with_cover() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("book.epub");
         let messages = vec![message(1, "user", "开始"), message(2, "assistant", "故事")];
-        write_epub(&path, "测试书", "旅人", &messages).unwrap();
+        let opts = ExportOptions {
+            cover_png: Some(b"\x89PNG\r\n\x1a\n"),
+            ..Default::default()
+        };
+        write_epub_with_options(&path, "测试书", "旅人", &messages, &opts).unwrap();
         let file = std::fs::File::open(&path).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
         assert!(zip.by_name("mimetype").is_ok());
         assert!(zip.by_name("OEBPS/content.opf").is_ok());
+        assert!(zip.by_name("OEBPS/cover.png").is_ok());
+        assert!(zip.by_name("OEBPS/text/cover.xhtml").is_ok());
     }
 }

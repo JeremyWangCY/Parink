@@ -93,7 +93,7 @@ pub struct CardSettings {
     /// 是否启用表格候选行动（检定建议表/选项表，默认开启）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<bool>,
-    /// 是否启用卡/预设自带的正文选项块（`<options>`，默认开启；关闭后正文不输出且前端隐藏）。
+    /// 是否启用卡/预设自带的正文选项块（`<options>`，默认关闭；开启后保留卡/预设里的选项条目并在前端兜底展示）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prose_options: Option<bool>,
     /// 是否把检定规则注入正文提示词。

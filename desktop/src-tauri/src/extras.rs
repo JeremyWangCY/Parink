@@ -1177,8 +1177,39 @@ pub fn export_novel(
     let title = title
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(chat.title);
-    gorp_core::novel::write_epub(Path::new(&path), &title, &user_name, &messages)
-        .map_err(|error| error.to_string())
+    let cover_png = state.store.card_cover(&chat.card_id).ok().flatten();
+    let chronicle_titles: Vec<String> = crate::features::load_memory(&state.store, &chat_id)
+        .ok()
+        .map(|mem| {
+            let tables = mem.latest_tables();
+            tables
+                .get("chronicle")
+                .or_else(|| tables.get("session_chronicle"))
+                .or_else(|| tables.get("纪要表"))
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|row| row.get("summary").or_else(|| row.get("概览")).cloned())
+                        .filter(|s| !s.trim().is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let options = gorp_core::novel::ExportOptions {
+        mode: gorp_core::novel::NovelMode::PureNovel,
+        target_chapter_chars: 4500,
+        chronicle_titles,
+        cover_png: cover_png.as_deref(),
+        author: Some(&user_name),
+    };
+    gorp_core::novel::write_epub_with_options(
+        Path::new(&path),
+        &title,
+        &user_name,
+        &messages,
+        &options,
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

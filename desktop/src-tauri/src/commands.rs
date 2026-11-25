@@ -1602,6 +1602,61 @@ pub(crate) const GENERATION_STAGES: [&str; 5] = ["plan", "write", "review", "upd
 
 /// 填表执行核心（供测试直接注入配置验证到期表逻辑；生产路径通过 `run_due_fill` 调用）。
 #[cfg_attr(not(test), allow(dead_code))]
+fn is_prose_option_entry(title: &str, content: &str) -> bool {
+    let len = content.chars().count();
+    // 跳过巨型配置脚本（如 SPreset配置）
+    if len > 4000 {
+        return false;
+    }
+    let title_lower = title.to_lowercase();
+    let title_hit = [
+        "行动选项",
+        "剧情选项",
+        "候选行动",
+        "选项输出",
+        "选项格式",
+        "玩家选项",
+        "action options",
+        "action_options",
+    ]
+    .iter()
+    .any(|kw| title_lower.contains(kw))
+        || title_lower.trim() == "options"
+        || title_lower.trim() == "选项";
+    if title_hit {
+        return true;
+    }
+    if len <= 1200 {
+        let c_lower = content.to_lowercase();
+        let has_opt_tag = c_lower.contains("<options>") || c_lower.contains("<option>");
+        let has_main_tag = c_lower.contains("<contents>") || c_lower.contains("<game_content>");
+        if has_opt_tag && !has_main_tag {
+            return true;
+        }
+    }
+    false
+}
+
+fn disable_prose_option_entries(
+    card: &mut gorp_core::CharacterCard,
+    preset: &mut Option<gorp_core::preset::Preset>,
+) {
+    if let Some(p) = preset.as_mut() {
+        for item in &mut p.prompts {
+            if item.enabled && !item.marker && is_prose_option_entry(&item.name, &item.content) {
+                item.enabled = false;
+            }
+        }
+    }
+    if let Some(book) = card.book.as_mut() {
+        for entry in &mut book.entries {
+            if entry.enabled && is_prose_option_entry(&entry.comment, &entry.content) {
+                entry.enabled = false;
+            }
+        }
+    }
+}
+
 pub(crate) async fn run_due_fill_with_config(
     store: &gorp_core::Store,
     chat: &ChatSummary,
@@ -1848,9 +1903,6 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&settings.paraphrase_note());
     }
-    if settings.prose_options == Some(false) {
-        note.push_str("\n\n【禁止正文选项】不要在正文回复末尾输出 <options> / <choice> 或候选行动列表；只输出正文内容。");
-    }
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
         note.push_str(feature.profile.guidance.write.trim());
@@ -1968,7 +2020,17 @@ pub async fn generate(
     };
     let write_profile = resolve_stage_profile(&store, &request.profile_id, "write", &settings)?;
     let mut config = config_for_profile(&write_profile);
-    let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
+    let mut effective_card = card.clone();
+    let mut effective_preset = feature.preset.clone();
+    if settings.prose_options != Some(true) {
+        disable_prose_option_entries(&mut effective_card, &mut effective_preset);
+    }
+    let mut prompt = build_prompt(
+        &effective_card,
+        &history,
+        &options,
+        effective_preset.as_ref(),
+    );
     // setvar 回写：全局变量在 render_prompt 里落库，楼层变量并进这一楼的 variables。
     let floor_vars =
         crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, true)
@@ -3380,7 +3442,17 @@ pub(crate) async fn build_preview_prompt(
         global_vars: Default::default(),
         extra_macros: preview_macros,
     };
-    let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
+    let mut effective_card = card.clone();
+    let mut effective_preset = feature.preset.clone();
+    if settings.prose_options != Some(true) {
+        disable_prose_option_entries(&mut effective_card, &mut effective_preset);
+    }
+    let mut prompt = build_prompt(
+        &effective_card,
+        &history,
+        &options,
+        effective_preset.as_ref(),
+    );
     // 预览只渲染不落盘：setvar 的产物在这里丢弃。
     crate::ejs::render_prompt(app, state, &card, &history, &options, &mut prompt, false).await?;
     let tokens = prompt

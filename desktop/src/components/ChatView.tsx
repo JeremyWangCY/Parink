@@ -666,7 +666,7 @@ export function ChatView(props: Props) {
       {(() => {
         const gorpSettings = (props.card?.extensions as Record<string, Record<string, unknown>> | undefined)?.gorp_settings;
         const tableOptsOn = gorpSettings?.options !== false;
-        const proseOptsOn = gorpSettings?.proseOptions !== false;
+        const proseOptsOn = gorpSettings?.proseOptions === true;
         const visibleTableOpts = tableOptsOn ? diceSuggestions : [];
         const visibleProseOpts = proseOptsOn && visibleTableOpts.length === 0 ? chipOptions : [];
         if ((visibleTableOpts.length === 0 && visibleProseOpts.length === 0) || props.messages.at(-1)?.role !== 'assistant' || props.busy) return null;
