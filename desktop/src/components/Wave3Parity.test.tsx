@@ -449,19 +449,13 @@ describe('Wave 3 parity UI surfaces', () => {
     expect(profileSwitch).toBeTruthy();
     act(() => { profileSwitch.click(); });
 
-    // Toggle 固定角色种子
-    const seedSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '固定角色种子');
-    expect(seedSwitch).toBeTruthy();
-    act(() => { seedSwitch.click(); });
-
-    // 添加角色外貌
-    const addLookBtn = container.querySelectorAll('button').find((b: any) => b.textContent.includes('添加人物'));
-    act(() => { addLookBtn.click(); });
+    // 默认自动配图关闭时不显示插图预设；打开后显示插图预设
+    expect(container.textContent).not.toContain('插图预设');
+    const illuSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '自动配图');
+    expect(illuSwitch).toBeTruthy();
+    act(() => { illuSwitch.click(); });
     await flush();
-    const nameInput = container.querySelectorAll('input').find((el: any) => el.getAttribute('aria-label') === '外貌角色名 1');
-    const lookInput = container.querySelectorAll('input').find((el: any) => el.getAttribute('aria-label') === '外貌提示词 1');
-    setControlValue(nameInput, '林澈');
-    setControlValue(lookInput, 'boy, black hair');
+    expect(container.textContent).toContain('插图预设');
 
     // 选择正文阶段写作 Skill MultiSelect
     const writeSkillBox = container.querySelectorAll('[role="listbox"]').find((el: any) => el.getAttribute('aria-label') === '正文阶段写作 Skill');
@@ -478,8 +472,7 @@ describe('Wave 3 parity UI surfaces', () => {
       'card-1',
       expect.objectContaining({
         profile: false,
-        imageSeed: true,
-        appearances: { 林澈: 'boy, black hair' },
+        autoIllustrate: true,
         stageSkills: expect.objectContaining({
           write: ['文风·克制', '收尾留钩'],
         }),

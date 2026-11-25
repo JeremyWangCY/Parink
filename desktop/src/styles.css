@@ -609,8 +609,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .reply-fold-body { padding: 0 11px 10px; color: var(--muted); font-size: var(--fs-help); line-height: 1.7; white-space: pre-wrap; }
 
 /* ---- Candidate action chips ---- */
-.option-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0 0 8px; }
+.option-chips { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 0 8px; }
+.option-chips.script-buttons { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .option-chips-label { color: var(--faint); font-size: var(--fs-help); letter-spacing: .12em; }
+.option-chips:not(.script-buttons) .option-chip { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 9px; padding: 7px 12px; text-align: left; }
 .option-chip { padding: 7px 11px; color: var(--text); background: transparent; border: 1px solid var(--soft-line); border-radius: 8px; font-size: var(--fs-help); line-height: 1.5; text-align: left; }
 .option-chip:hover { border-color: var(--line); color: var(--text); background: var(--soft-line); }
 
@@ -2906,6 +2908,49 @@ button.tiny.danger:hover {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
+}
+.settings-title-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mobile-drawer-trigger {
+  display: none;
+}
+.card-studio-nav-backdrop {
+  display: none;
+}
+@media (max-width: 760px) {
+  .card-studio {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    border-radius: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    position: relative;
+  }
+  .mobile-drawer-trigger {
+    display: inline-flex;
+  }
+  .card-studio-nav-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: rgba(0, 0, 0, 0.35);
+  }
+  .card-studio-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(250px, 78vw);
+    z-index: 5;
+    transform: translateX(-100%);
+    transition: transform 180ms ease;
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.24);
+  }
+  .card-studio-rail.open {
+    transform: translateX(0);
+  }
 }
 .range-pair > span {
   color: var(--faint);

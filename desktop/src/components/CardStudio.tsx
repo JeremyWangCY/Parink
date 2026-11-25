@@ -4,14 +4,12 @@ import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { api } from '../lib/api';
 import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
-import { Chips } from './Chips';
 import { Segmented } from './Segmented';
 import { StatusLight } from './StatusLight';
-import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { duplicateWorldEntry, filterWorldEntries, parseBinding, primaryName, toggleAdditional, type WorldEntryFilter } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, HijackMode, ModelProfile, Person, Sheet, StageModels, StageSkills, StoryScriptSummary, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, HijackMode, ModelProfile, Person, Sheet, StageModels, StageSkills, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
   open: boolean;
@@ -141,9 +139,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   const [writingCatalog, setWritingCatalog] = useState<WritingSkill[]>([]);
   const [writingEnabled, setWritingEnabled] = useState<string[]>([]);
   const [styleNames, setStyleNames] = useState<string[]>(builtinStyleNames);
-  const [imageServices, setImageServices] = useState<Array<{ id: string; label: string }>>([]);
-  const [storyScripts, setStoryScripts] = useState<StoryScriptSummary[]>([]);
-  const [appearanceRows, setAppearanceRows] = useState<Array<{ name: string; look: string }>>([]);
+  const [navOpen, setNavOpen] = useState(false);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState('');
@@ -177,6 +173,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       setAdvanced(JSON.stringify(extensions, null, 2));
     }).catch((reason) => setError(String(reason)));
     void api.cardSettingsGet(cardId).then((next) => {
+      if (!next) return;
       const normalized: CardSettings = {
         ...emptySettings,
         ...next,
@@ -186,9 +183,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         stageModels: { ...emptySettings.stageModels, ...(next.stageModels ?? {}) },
       };
       setSettings(normalized);
-      setAppearanceRows(
-        Object.entries(normalized.appearances ?? {}).map(([name, look]) => ({ name, look })),
-      );
     }).catch((reason) => setSettingsMessage(`读取卡级设置失败：${String(reason)}`));
     if (typeof api.listWritingSkills === 'function') {
       void api.listWritingSkills().then((res) => {
@@ -201,25 +195,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         const merged = Array.from(new Set([...builtinStyleNames, ...presets.map((p) => p.name).filter(Boolean)]));
         setStyleNames(merged);
       }).catch(() => setStyleNames(builtinStyleNames));
-    }
-    if (typeof api.listStoryScripts === 'function') {
-      void api.listStoryScripts().then(setStoryScripts).catch(() => setStoryScripts([]));
-    }
-    if (typeof api.settingsBundle === 'function') {
-      void api.settingsBundle().then((bundle) => {
-        const raw = bundle?.image_services;
-        if (!raw) { setImageServices([]); return; }
-        try {
-          const list = JSON.parse(raw) as Array<{ id?: string; name?: string; model?: string }>;
-          setImageServices(
-            (Array.isArray(list) ? list : [])
-              .filter((item) => item?.id)
-              .map((item) => ({ id: String(item.id), label: item.name || item.model || String(item.id) })),
-          );
-        } catch {
-          setImageServices([]);
-        }
-      }).catch(() => setImageServices([]));
     }
     const loadActiveSheets = async (): Promise<Sheet[]> => {
       if (typeof api.listSheets !== 'function' || typeof api.sheetDetail !== 'function') return [];
@@ -313,16 +288,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       stageSkills: { ...(current.stageSkills ?? {}), [stage]: nextValues },
     }));
   };
-  const syncAppearances = (rows: Array<{ name: string; look: string }>) => {
-    setAppearanceRows(rows);
-    const map: Record<string, string> = {};
-    for (const row of rows) {
-      const k = row.name.trim();
-      const v = row.look.trim();
-      if (k && v) map[k] = v;
-    }
-    setSettings((current) => ({ ...current, appearances: map }));
-  };
   const saveSettings = async () => {
     setSettingsBusy(true); setSettingsMessage('');
     try {
@@ -341,9 +306,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
           stageModels: { ...emptySettings.stageModels, ...(reread.stageModels ?? {}) },
         };
         setSettings(normalized);
-        setAppearanceRows(
-          Object.entries(normalized.appearances ?? {}).map(([name, look]) => ({ name, look })),
-        );
         notify('卡级设置已保存，回读校验一致');
       }
     } catch (reason) {
@@ -407,21 +369,24 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
     }
   };
 
+  const switchTab = (next: Tab) => { setTab(next); setNavOpen(false); };
+
   return <div className="card-studio-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="card-studio" role="dialog" aria-modal="true" aria-label="角色卡编辑">
-      <aside className="card-studio-rail">
+      {navOpen && <div className="card-studio-nav-backdrop" onClick={() => setNavOpen(false)} />}
+      <aside className={`card-studio-rail${navOpen ? ' open' : ''}`}>
         <header><h1>{card.name}</h1><p>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</p></header>
         <nav>
-          <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}><UserRound size={16} /><span>档案</span></button>
-          <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>
-          <button className={tab === 'world' ? 'active' : ''} onClick={() => setTab('world')}><BookOpen size={16} /><span>世界书</span><small>{entries.length}</small></button>
-          <button className={tab === 'regex' ? 'active' : ''} onClick={() => setTab('regex')}><Code2 size={16} /><span>正则 / 脚本</span></button>
-          <button className={tab === 'advanced' ? 'active' : ''} onClick={() => setTab('advanced')}><Braces size={16} /><span>高级 JSON</span></button>
+          <button className={tab === 'profile' ? 'active' : ''} onClick={() => switchTab('profile')}><UserRound size={16} /><span>档案</span></button>
+          <button className={tab === 'settings' ? 'active' : ''} onClick={() => switchTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>
+          <button className={tab === 'world' ? 'active' : ''} onClick={() => switchTab('world')}><BookOpen size={16} /><span>世界书</span><small>{entries.length}</small></button>
+          <button className={tab === 'regex' ? 'active' : ''} onClick={() => switchTab('regex')}><Code2 size={16} /><span>正则 / 脚本</span></button>
+          <button className={tab === 'advanced' ? 'active' : ''} onClick={() => switchTab('advanced')}><Braces size={16} /><span>高级 JSON</span></button>
         </nav>
         <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
       </aside>
       <main className="card-studio-main">
-        <header className="settings-title"><div><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置 · 封面 · 导出' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+        <header className="settings-title"><div className="settings-title-left"><button type="button" className="icon-button mobile-drawer-trigger" aria-label="展开导航" onClick={() => setNavOpen((v) => !v)}><SlidersHorizontal size={17} /></button><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
         {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
         {tab === 'profile' && <div className="card-studio-scroll two-column">
           <div className="settings-form">
@@ -484,138 +449,21 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             /></label>
             <label className="switch-row"><strong>检定规则注入</strong><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
             <label className="switch-row"><strong>工作台改造版</strong><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
-            <label className="switch-row"><strong>落楼后自动配图</strong><Switch label="落楼后自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
-            <h3>剧本绑定</h3>
-            <div className="form-grid two">
+            <label className="switch-row"><strong>自动配图</strong><Switch label="自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            {settings.autoIllustrate === true && (
               <label>
-                绑定剧本
+                插图预设
                 <Select
-                  ariaLabel="绑定剧本"
-                  value={settings.script ?? ''}
-                  onChange={(val) => {
-                    const nextScript = val === '' ? null : val;
-                    setSettings({
-                      ...settings,
-                      script: nextScript,
-                      scriptStep: nextScript ? (settings.scriptStep ?? 1500) : null,
-                    });
-                  }}
-                  options={[
-                    { value: '', label: '自由游玩（不绑剧本）' },
-                    ...Array.from(
-                      new Set([
-                        ...storyScripts.map((s) => s.name),
-                        ...(settings.script ? [settings.script] : []),
-                      ]),
-                    ).map((name) => {
-                      const info = storyScripts.find((s) => s.name === name);
-                      return { value: name, label: info ? `${name}（${info.chars} 字）` : name };
-                    }),
-                  ]}
-                />
-              </label>
-              {settings.script && (
-                <label>
-                  每步推进（字）
-                  <Stepper
-                    ariaLabel="每步推进"
-                    min={500}
-                    max={6000}
-                    step={500}
-                    unit="字"
-                    value={settings.scriptStep ?? 1500}
-                    onChange={(scriptStep) => setSettings({ ...settings, scriptStep })}
-                  />
-                </label>
-              )}
-            </div>
-            <h3>插图覆盖设置</h3>
-            <div className="form-grid two">
-              <label>
-                插图服务
-                <Select
-                  ariaLabel="插图服务"
-                  value={settings.imageProfile ?? ''}
-                  onChange={(val) => setSettings({ ...settings, imageProfile: val === '' ? null : val })}
-                  options={[
-                    { value: '', label: '跟随全局默认' },
-                    ...imageServices.map((svc) => ({ value: svc.id, label: svc.label })),
-                  ]}
-                />
-              </label>
-              <label>
-                插图画风
-                <Select
-                  ariaLabel="插图画风"
+                  ariaLabel="插图预设"
                   value={settings.imageStyle ?? ''}
                   onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
                   options={[
-                    { value: '', label: '跟随全局画风' },
+                    { value: '', label: '跟随全局预设' },
                     ...styleNames.map((name) => ({ value: name, label: name })),
                   ]}
                 />
               </label>
-              <label>
-                每日自动配图上限
-                <Chips
-                  ariaLabel="每日自动配图上限"
-                  value={String(settings.imageBudget ?? 0)}
-                  onChange={(val) => setSettings({ ...settings, imageBudget: Number(val) })}
-                  options={[
-                    { value: '0', label: '不限' },
-                    { value: '5', label: '5 张' },
-                    { value: '10', label: '10 张' },
-                    { value: '20', label: '20 张' },
-                    { value: '50', label: '50 张' },
-                  ]}
-                />
-              </label>
-            </div>
-            <label className="switch-row"><strong>固定角色种子</strong><Switch label="固定角色种子" checked={settings.imageSeed === true} onChange={(checked) => setSettings({ ...settings, imageSeed: checked })} /></label>
-            <div className="appearance-editor" style={{ marginTop: 8 }}>
-              <div className="panel-heading">
-                <span>角色外貌库</span>
-                <button type="button" className="secondary" onClick={() => syncAppearances([...appearanceRows, { name: '', look: '' }])}>
-                  <Plus size={13} />添加人物
-                </button>
-              </div>
-              {appearanceRows.length === 0 ? (
-                <p className="muted small">暂无预设外貌；分镜生成时会自动把新角色外貌记入此处。</p>
-              ) : (
-                appearanceRows.map((row, idx) => (
-                  <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-                    <input
-                      placeholder="角色名"
-                      aria-label={`外貌角色名 ${idx + 1}`}
-                      value={row.name}
-                      onChange={(e) => {
-                        const next = appearanceRows.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item));
-                        syncAppearances(next);
-                      }}
-                      style={{ width: 120 }}
-                    />
-                    <input
-                      placeholder="英文外貌提示词"
-                      aria-label={`外貌提示词 ${idx + 1}`}
-                      value={row.look}
-                      onChange={(e) => {
-                        const next = appearanceRows.map((item, i) => (i === idx ? { ...item, look: e.target.value } : item));
-                        syncAppearances(next);
-                      }}
-                      style={{ flex: 1 }}
-                    />
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={`删除人物 ${idx + 1}`}
-                      onClick={() => syncAppearances(appearanceRows.filter((_, i) => i !== idx))}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+            )}
             {(() => {
               const freqNames = Array.from(new Set([
                 ...cardSheets.map((sheet) => sheet.name),

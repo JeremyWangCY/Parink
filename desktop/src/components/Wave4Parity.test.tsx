@@ -484,8 +484,9 @@ describe('Wave 4 parity helpers & components', () => {
     act(() => { settingsTab.click(); });
     await flush();
 
-    expect(rootEl.textContent).toContain('剧本绑定');
-    expect(rootEl.textContent).toContain('每步推进（字）');
+    expect(rootEl.textContent).not.toContain('剧本绑定');
+    expect(rootEl.textContent).toContain('篇幅范围（字符）');
+    expect(rootEl.textContent).toContain('抢话与转述');
     expect(rootEl.querySelectorAll('select').length).toBe(0);
     const checkboxes = rootEl.querySelectorAll('input').filter((n: any) => n.type === 'checkbox');
     expect(checkboxes.length).toBe(0);
