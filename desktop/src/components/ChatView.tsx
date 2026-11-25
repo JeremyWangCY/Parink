@@ -663,7 +663,7 @@ export function ChatView(props: Props) {
     <div className="composer-wrap">
       {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
       {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
-      {(diceSuggestions.length > 0 || chipOptions.length > 0) && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
+      {((props.card?.extensions as Record<string, Record<string, unknown>> | undefined)?.gorp_settings?.options !== false) && (diceSuggestions.length > 0 || chipOptions.length > 0) && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
         <div className="option-chips">
           <span className="option-chips-label">候选行动</span>
           {diceSuggestions.map((item, index) => {

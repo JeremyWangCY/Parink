@@ -761,32 +761,42 @@ pub(crate) fn table_enabled(store: &Store) -> Result<bool, String> {
         != Some("false"))
 }
 
-fn is_option_sheet(sheet: &Sheet) -> bool {
+pub(crate) fn is_option_sheet(sheet: &Sheet) -> bool {
     let name_lower = sheet.name.to_lowercase();
     let ddl_lower = sheet.ddl.to_lowercase();
     name_lower.contains("option")
         || sheet.name.contains("选项")
+        || sheet.name.contains("检定建议")
         || ddl_lower.contains("action_options")
+        || ddl_lower.contains("check_suggestions")
         || ddl_lower.contains("check_cmd")
         || sheet.ddl.contains("检定命令")
 }
 
 pub(crate) fn resolve_card_sheets(store: &Store, card_id: &str) -> Result<Vec<Sheet>, String> {
+    let options_enabled = store
+        .card_settings(card_id)
+        .map(|s| s.options != Some(false))
+        .unwrap_or(true);
     let profile = crate::workbench::load_profile(store, card_id)?;
-    match profile.sheets.filter(|sheets| !sheets.is_empty()) {
+    let mut sheets = match profile.sheets.filter(|sheets| !sheets.is_empty()) {
         Some(mut sheets) => {
-            // 工作台定制表若未自带选项表，自动并入当前启用模板里的选项表，确保候选行动支持 COC 判定与难度。
-            if !sheets.iter().any(is_option_sheet) {
+            // 工作台定制表若未自带选项表且开启了候选行动，自动并入当前启用模板里的选项表。
+            if options_enabled && !sheets.iter().any(is_option_sheet) {
                 if let Ok(active) = active_sheets(store) {
                     if let Some(opt) = active.into_iter().find(is_option_sheet) {
                         sheets.push(opt);
                     }
                 }
             }
-            Ok(sheets)
+            sheets
         }
-        None => active_sheets(store),
+        None => active_sheets(store)?,
+    };
+    if !options_enabled {
+        sheets.retain(|s| !is_option_sheet(s));
     }
+    Ok(sheets)
 }
 
 fn chat_sheets(store: &Store, chat_id: &str) -> Result<Vec<Sheet>, String> {

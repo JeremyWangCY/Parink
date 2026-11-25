@@ -1753,41 +1753,52 @@ pub(crate) fn acu_dice_state_value(
         attributes_by_char.insert(name.clone(), Value::Object(attr_map));
         sources_by_char.insert(name.clone(), Value::Object(src_map));
     }
-    let suggestions: Vec<Value> = world
-        .suggestions
-        .iter()
-        .map(
-            |item| match gorp_core::acu_dice::parse_command(&item.command) {
-                Ok(parsed) => {
-                    let unknown_diff = match &parsed {
-                        gorp_core::acu_dice::DiceCommand::Check {
-                            difficulty: Some(diff),
-                            ..
-                        } if !gorp_core::acu_dice::knows_difficulty(Some(diff)) => {
-                            Some(diff.clone())
-                        }
-                        _ => None,
-                    };
-                    json!({
+    let options_enabled = store
+        .get_chat(chat_id)
+        .ok()
+        .flatten()
+        .and_then(|chat| store.card_settings(&chat.card_id).ok())
+        .map(|s| s.options != Some(false))
+        .unwrap_or(true);
+    let suggestions: Vec<Value> = if !options_enabled {
+        Vec::new()
+    } else {
+        world
+            .suggestions
+            .iter()
+            .map(
+                |item| match gorp_core::acu_dice::parse_command(&item.command) {
+                    Ok(parsed) => {
+                        let unknown_diff = match &parsed {
+                            gorp_core::acu_dice::DiceCommand::Check {
+                                difficulty: Some(diff),
+                                ..
+                            } if !gorp_core::acu_dice::knows_difficulty(Some(diff)) => {
+                                Some(diff.clone())
+                            }
+                            _ => None,
+                        };
+                        json!({
+                            "label": item.label(),
+                            "command": item.command,
+                            "caption": item.caption(),
+                            "fixed": item.fixed(),
+                            "unknownDifficulty": unknown_diff,
+                            "error": Value::Null,
+                        })
+                    }
+                    Err(error) => json!({
                         "label": item.label(),
                         "command": item.command,
                         "caption": item.caption(),
                         "fixed": item.fixed(),
-                        "unknownDifficulty": unknown_diff,
-                        "error": Value::Null,
-                    })
-                }
-                Err(error) => json!({
-                    "label": item.label(),
-                    "command": item.command,
-                    "caption": item.caption(),
-                    "fixed": item.fixed(),
-                    "unknownDifficulty": Value::Null,
-                    "error": error.to_string(),
-                }),
-            },
-        )
-        .collect();
+                        "unknownDifficulty": Value::Null,
+                        "error": error.to_string(),
+                    }),
+                },
+            )
+            .collect()
+    };
     let history = dice.history(chat_id, gorp_core::acu_dice::DEFAULT_LIMIT, None);
     let pending_count = dice.pending(chat_id).len();
     Ok(json!({

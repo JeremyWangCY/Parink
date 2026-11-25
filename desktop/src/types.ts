@@ -247,6 +247,7 @@ export interface CardSettings {
   person?: Person | null;
   hijack?: HijackMode | null;
   paraphrase?: HijackMode | null;
+  options?: boolean | null;
   checks?: boolean | null;
   temperature?: number | null;
   maxTokens?: number | null;
