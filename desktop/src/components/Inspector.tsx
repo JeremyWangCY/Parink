@@ -3,7 +3,7 @@ import {
   Activity, BookOpen, Braces, Database, Dices, FileText, Pencil, RefreshCw, Save, Search, X,
 } from './icons';
 import { api } from '../lib/api';
-import { resolveColumnLabel } from '../lib/sheets';
+import { resolveColumnLabel, resolveSheetColumns } from '../lib/sheets';
 import { formatCostUsd, stageColor, stageLabel, summarizeUsage } from '../lib/usage';
 import type {
   CharacterCard, ChatSummary, DiceCheck, GenerationEvent, Message, PromptPreview, Sheet, TableData, UsageSummary, WorldBookPreviewEntry,
@@ -284,7 +284,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
             {ordered.length === 0 ? (
               <div className="sheet-empty-card">{rows.length === 0 ? '空表 · 等待模型填表或展开下方 SQL 手动写入' : `没有匹配「${sheetQuery}」的行`}</div>
             ) : ordered.map(({ row, index }) => {
-              const cols = sheet.schema?.columns ?? [];
+              const cols = resolveSheetColumns(sheet, row);
               const titleCol = cols.find((c) => c.name !== 'row_id') ?? cols[0];
               const cardTitle = (titleCol ? row[titleCol.name] : '') || `记录 #${row.row_id ?? index + 1}`;
               return (

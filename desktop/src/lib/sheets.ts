@@ -23,6 +23,46 @@ export function resolveColumnLabel(sheet: Pick<Sheet, 'ddl'>, column: SheetColum
   return fromDdl || column.label || column.name;
 }
 
+/** 解析表的列定义：优先使用 `sheet.schema.columns`；若为空（如工作台自定义表），从 DDL 列声明与实际行键兜底推导。 */
+export function resolveSheetColumns(
+  sheet: Pick<Sheet, 'schema' | 'ddl'>,
+  row?: Record<string, string>,
+): SheetColumn[] {
+  if (sheet.schema?.columns && sheet.schema.columns.length > 0) {
+    return sheet.schema.columns;
+  }
+  const labels = parseDdlColumnLabels(sheet.ddl);
+  const seen = new Set<string>();
+  const names: string[] = [];
+  if (sheet.ddl) {
+    for (const rawLine of sheet.ddl.split(/\r?\n/)) {
+      const m = rawLine.match(/^\s*[`"]?([a-zA-Z_][a-zA-Z0-9_]*)[`"]?\s+(?:TEXT|INTEGER|INT|REAL|NUMERIC|BLOB|VARCHAR)\b/i);
+      if (!m) continue;
+      const col = m[1];
+      if (/^(?:CREATE|PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)$/i.test(col)) continue;
+      if (!seen.has(col)) {
+        seen.add(col);
+        names.push(col);
+      }
+    }
+  }
+  if (row) {
+    for (const key of Object.keys(row)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        names.push(key);
+      }
+    }
+  }
+  return names.map((name) => ({
+    name,
+    label: labels[name] || name,
+    integer: false,
+    notNull: false,
+    unique: false,
+  }));
+}
+
 /// 列表项摘要：表数 + 表名清单；无表名时只给表数。
 export function summarizeEntry(entry: SheetListEntry): string {
   const labels = entry.labels.filter((label) => label && label.trim());

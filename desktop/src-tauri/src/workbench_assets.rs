@@ -109,6 +109,7 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
     if !profile.enabled {
         return raw;
     }
+    let mut order_toggles: Vec<(String, bool)> = Vec::new();
     if let (Some(edits), Some(prompts)) = (
         profile.prompt_edits.as_array().filter(|a| !a.is_empty()),
         raw.get_mut("prompts").and_then(Value::as_array_mut),
@@ -133,12 +134,31 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
                 if let Some(obj) = target.as_object_mut() {
                     if action == "disable" {
                         obj.insert("enabled".into(), Value::Bool(false));
+                        order_toggles.push((id.to_owned(), false));
                     } else if action == "edit" {
                         if let Some(content) = edit.get("content").and_then(Value::as_str) {
                             obj.insert("content".into(), Value::String(content.to_owned()));
                         }
                         if let Some(en) = edit.get("enabled").and_then(Value::as_bool) {
                             obj.insert("enabled".into(), Value::Bool(en));
+                            order_toggles.push((id.to_owned(), en));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 同步更新 SillyTavern prompt_order 中的 enabled（Preset::parse 以 prompt_order 优先，否则 disable 会失效）
+    if !order_toggles.is_empty() {
+        if let Some(groups) = raw.get_mut("prompt_order").and_then(Value::as_array_mut) {
+            for group in groups {
+                if let Some(order) = group.get_mut("order").and_then(Value::as_array_mut) {
+                    for entry in order {
+                        let eid = entry.get("identifier").and_then(Value::as_str).unwrap_or_default();
+                        if let Some((_, en)) = order_toggles.iter().rfind(|(id, _)| id == eid) {
+                            if let Some(obj) = entry.as_object_mut() {
+                                obj.insert("enabled".into(), Value::Bool(*en));
+                            }
                         }
                     }
                 }
@@ -3383,5 +3403,494 @@ mod tests {
         std::fs::write(&out_path, report).expect("write verify report");
         drop(store);
         let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
+        use gorp_core::cardsetup::CardSettings;
+        use gorp_core::llm::stream_model;
+        use gorp_core::model::ModelConfig;
+        use gorp_core::preset::{build_prompt, BuildOptions, Preset};
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+        use std::time::Instant;
+        use tokio_util::sync::CancellationToken;
+
+        let url = std::env::var("GORP_DEEPSEEK_URL")
+            .unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
+        let key = std::env::var("GORP_DEEPSEEK_KEY").expect("GORP_DEEPSEEK_KEY missing");
+        let model = std::env::var("GORP_DEEPSEEK_MODEL")
+            .unwrap_or_else(|_| "deepseek-flash".into());
+
+        let base_scratch = PathBuf::from(
+            r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
+        );
+        let sandbox_dir = base_scratch.join("e2e_10floor_sandbox");
+        let report_dir = base_scratch.join("e2e_10floor_report");
+        let snap10_dir = base_scratch.join("e2e_floor10_snapshot");
+        let snap5_dir = base_scratch.join("e2e_floor5_snapshot");
+        let reuse_refactor = std::env::var("GORP_E2E_REUSE_REFACTOR").as_deref() == Ok("1")
+            && sandbox_dir.join("gorp.db").exists();
+        for d in [&report_dir, &snap10_dir, &snap5_dir] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        if !reuse_refactor {
+            let _ = std::fs::remove_dir_all(&sandbox_dir);
+            std::fs::create_dir_all(&sandbox_dir).expect("mkdir sandbox");
+        }
+
+        crate::secrets::init_data_root(sandbox_dir.clone());
+        let store = Store::open(sandbox_dir.clone()).expect("open sandbox store");
+
+        // 1. Save DeepSeek profile & API key
+        let profile = gorp_core::ModelProfile {
+            id: "ds-e2e".into(),
+            name: format!("DeepSeek · {model}"),
+            kind: "openai".into(),
+            endpoint: url.clone(),
+            model: model.clone(),
+            temperature: 0.75,
+            max_tokens: 4096,
+            updated_at: now(),
+            service_id: "ds-official".into(),
+            service_name: "DeepSeek".into(),
+            size: String::new(),
+            style: String::new(),
+            voice: String::new(),
+            reasoning: None,
+            context_size: 131072,
+        };
+        store.save_profile(&profile).expect("save profile");
+        crate::secrets::Entry::new("dev.gorp.GoRP", &format!("service:{}", profile.service_id))
+            .expect("secret entry")
+            .set_password(&key)
+            .expect("write service secret");
+        crate::secrets::Entry::new("dev.gorp.GoRP", &format!("profile:{}", profile.id))
+            .expect("secret entry")
+            .set_password(&key)
+            .expect("write profile secret");
+        store.set_setting("default_profile_id", Some(&profile.id)).expect("set default profile");
+        store.set_setting("theme", Some("light")).expect("set light theme");
+        store.set_setting("user_name", Some("林砚")).expect("set user_name");
+        store.set_setting("writing_styles", Some(r#"["冷峻写实","悬疑张力"]"#)).expect("set style");
+
+        let reborn_text = std::fs::read_to_string(
+            r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
+        )
+        .expect("read Reborn2.3.json");
+        let reborn_val: Value = serde_json::from_str(&reborn_text).expect("parse Reborn2.3.json");
+
+        let (card_summary, preset_secs, card_secs, preset_old_tags, preset_prompt_edits, preset_regex_edits, card_analysis_preview) = if reuse_refactor {
+            let cards = store.list_cards().expect("list cards");
+            let cs = cards.into_iter().next().expect("existing card");
+            // Delete any leftover chats from interrupted run
+            for old_chat in store.list_chats(&cs.id).unwrap_or_default() {
+                let _ = store.delete_chat(&old_chat.id);
+            }
+            let pp = load_preset_profile(&store, "Reborn2.3.json").expect("load saved preset profile");
+            let cp = crate::workbench::load_profile(&store, &cs.id).expect("load saved card profile");
+            (
+                cs,
+                0.0,
+                0.0,
+                Vec::<String>::new(),
+                pp.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                pp.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                cp.analysis.chars().take(300).collect::<String>(),
+            )
+        } else {
+            let appdata = PathBuf::from(std::env::var("APPDATA").expect("APPDATA"));
+            let user_root = appdata.join("dev.gorp.desktop");
+            let user_card_dir = user_root.join("cards").join("3052ed79-cf7d-470c-9807-f9e77ed669f1");
+            let card_raw: Value = serde_json::from_str(
+                &std::fs::read_to_string(user_card_dir.join("card.json")).expect("read real card"),
+            )
+            .expect("parse real card");
+            let cs = store.import_card(card_raw).expect("import real 怪谈社");
+            let real_cover = user_card_dir.join("cover.png");
+            if real_cover.exists() {
+                let dst_card_dir = sandbox_dir.join("cards").join(&cs.id);
+                let _ = std::fs::copy(&real_cover, dst_card_dir.join("cover.png"));
+                let _ = std::fs::copy(&real_cover, dst_card_dir.join("cover"));
+            }
+            let user_store = Store::open(user_root.clone()).expect("open user store read-only");
+            let real_sheets_json = user_store
+                .doc_get(crate::features::SHEET_KIND, "默认表格")
+                .expect("get user default sheets")
+                .expect("user default sheets missing");
+            drop(user_store);
+            store
+                .doc_put(crate::features::SHEET_KIND, "默认表格", "默认表格", &real_sheets_json)
+                .expect("put default sheets");
+            store.set_setting("active_sheet", Some("默认表格")).expect("set active_sheet");
+            store
+                .doc_put(PRESET_KIND, "Reborn2.3.json", "Reborn2.3.json", &reborn_text)
+                .expect("put Reborn2.3");
+            store.set_setting("active_preset", Some("Reborn2.3.json")).expect("set active_preset");
+
+            let t_preset = Instant::now();
+            let preset_res = run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
+                .await
+                .expect("preset workbench refactor failed");
+            let p_secs = t_preset.elapsed().as_secs_f64();
+
+            let t_card = Instant::now();
+            let card_res = crate::workbench::workbench_init_inner(&store, &cs.id, &profile.id, None, true)
+                .await
+                .expect("card workbench refactor failed");
+            let c_secs = t_card.elapsed().as_secs_f64();
+            (
+                cs,
+                p_secs,
+                c_secs,
+                preset_res.old_tags,
+                preset_res.profile.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                preset_res.profile.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                card_res.profile.analysis.chars().take(300).collect::<String>(),
+            )
+        };
+
+        let eff_preset_raw = apply_preset_profile(&store, "Reborn2.3.json", reborn_val);
+        let eff_preset = Preset::parse("Reborn2.3.json", eff_preset_raw).expect("parse eff preset");
+        let raw_card = store.read_card(&card_summary.id).expect("read card");
+        let eff_card = crate::workbench::apply_profile_to_card(&store, &card_summary.id, raw_card);
+        let card_profile = crate::workbench::load_profile(&store, &card_summary.id).expect("load card profile");
+
+        // 4. Custom high-signal CardSettings (第一人称 / 600-950字 / 允许抢话 / 允许转述 / 检定开 / 纪要5层)
+        let settings = CardSettings {
+            window: Some(20),
+            words_min: Some(600),
+            words_max: Some(950),
+            person: Some("first".into()),
+            hijack: Some("allow".into()),
+            paraphrase: Some("allow".into()),
+            checks: Some(true),
+            summary_every: Some(5),
+            profile: Some(true),
+            ..CardSettings::default()
+        };
+        store.save_card_settings(&card_summary.id, &settings).expect("save settings");
+
+        // 5. Create chat and play 10 real floors
+        let chat = store.create_chat(&card_summary.id, None).expect("create chat");
+        let write_cfg = ModelConfig {
+            kind: "openai".into(),
+            endpoint: url.clone(),
+            model: model.clone(),
+            api_key: key.clone(),
+            temperature: 0.75,
+            max_tokens: 4096,
+            reasoning: None,
+            context_size: 131072,
+        };
+        let fill_cfg = ModelConfig {
+            kind: "openai".into(),
+            endpoint: url.clone(),
+            model: model.clone(),
+            api_key: key.clone(),
+            temperature: 0.1,
+            max_tokens: 8192,
+            reasoning: None,
+            context_size: 131072,
+        };
+
+        let player_turns = [
+            "我推开活动室木门，把书包放在旧课桌上，先向在场的人报上名字「林砚」，打量屋里的怪谈档案柜和桌上的旧笔记。",
+            "我凑近那本缺页的手抄怪谈簿，翻到目录页指着「旧馆四楼404室」问她，这页被撕掉的内容和上一任记录员失踪有关吗？",
+            "我伸手接过她递来的标号404黄铜钥匙和旧式索尼录音笔，检查录音笔电量后放进校服内袋，提议趁天还没完全黑先去旧馆楼梯口看看。",
+            "【检定结果：感知 1d100 = 24 / 68 → 成功】我们走到旧馆三楼转角时，我停下脚步屏住呼吸，仔细分辨楼上传来的规律滴水声和拖沓脚步声到底来自哪间教室。",
+            "我握紧404钥匙，带头踏上四楼走廊，走到门牌歪斜的404室门口，试着把钥匙插进锈迹斑斑的锁孔拧开。",
+            "推门进入404室后，我按亮手机手电筒扫过满地散落的旧考卷和北墙的铁皮档案柜，蹲下身捡起地上那张写着「第13页」字样的泛黄折纸。",
+            "【检定结果：敏捷 1d100 = 89 / 62 → 失败】走廊外突然传来重物砸地的巨响，我猛地回头想去拉住门把手稳住身形，结果脚下一滑撞翻了身旁的木凳。",
+            "我忍着膝盖的擦痛爬起来，立刻按下录音笔的播放键，想听听刚才指示灯闪烁时录下的那段杂音里究竟藏着什么声音。",
+            "听完录音里的低语后，我意识到四楼的异常和活动室档案柜里封存的旧名单有关，立刻拉起同伴的手沿着安全通道撤回三楼活动室。",
+            "回到活动室锁上门，我喘着气把404室捡到的泛黄第13页平摊在桌上，与手抄怪谈簿对齐，问她接下来我们该怎么破局。",
+        ];
+
+        let mut floor_reports = Vec::new();
+        let mut floor5_seq: i32 = 0;
+        let mut floor5_tables = gorp_core::sheets::TableData::new();
+        let mut floor10_tables = gorp_core::sheets::TableData::new();
+
+        for (idx, player_input) in player_turns.iter().enumerate() {
+            let floor_no = idx + 1;
+            let user_msg = store.append_user(&chat.id, player_input).expect("append user");
+            let history = store.all_messages(&chat.id).expect("all messages");
+            let memory = crate::features::load_memory(&store, &chat.id).expect("load memory");
+            let sheets = crate::features::active_sheets(&store).expect("active sheets");
+            let table_data = memory.latest_tables();
+            let recent_for_tables: String = history
+                .iter()
+                .rev()
+                .take(4)
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let tables_prompt = if sheets.is_empty() {
+                None
+            } else {
+                gorp_core::sheets::for_story(&sheets, &table_data, &recent_for_tables)
+            };
+
+            let mut extra = HashMap::new();
+            extra.insert("gorp_person".into(), "第一人称（用「我」叙述）".into());
+            extra.insert("gorp_words".into(), "600–950 字".into());
+            extra.insert("gorp_hijack".into(), settings.hijack_macro().into());
+            extra.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
+            extra.insert("gorp_style".into(), "冷峻写实、悬疑张力".into());
+
+            let mut note = String::new();
+            if !eff_preset.uses_macro("gorp_person") {
+                if let Some(p) = settings.person_note() { note.push_str(&p); note.push_str("\n\n"); }
+            }
+            if !eff_preset.uses_macro("gorp_words") {
+                note.push_str("【正文篇幅】本轮 <contents> 正文字数控制在 600–950 字之间。\n\n");
+            }
+            if !eff_preset.uses_macro("gorp_hijack") {
+                note.push_str(&settings.hijack_note()); note.push_str("\n\n");
+            }
+            if !eff_preset.uses_macro("gorp_paraphrase") {
+                note.push_str(&settings.paraphrase_note()); note.push_str("\n\n");
+            }
+            if !card_profile.guidance.write.trim().is_empty() {
+                note.push_str("【本卡正文要求】\n");
+                note.push_str(card_profile.guidance.write.trim());
+                note.push_str("\n\n");
+            }
+            note.push_str("【检定规则】已开启检定；若玩家本轮附带检定结果，严格按成败推进剧情，并在回复末尾给 3 条候选行动（可含 1 条检定项）。");
+
+            let built = build_prompt(
+                &eff_card,
+                &history,
+                &BuildOptions {
+                    user_name: "林砚".into(),
+                    person: settings.person.clone(),
+                    override_words: true,
+                    override_hijack: true,
+                    note: Some(note),
+                    table_context: tables_prompt.clone(),
+                    extra_macros: extra,
+                    ..Default::default()
+                },
+                Some(&eff_preset),
+            );
+
+            // Audit write prompt on key floors
+            let joined_prompt = built
+                .messages
+                .iter()
+                .map(|m| format!("[{}]\n{}", m.role, m.content))
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            if matches!(floor_no, 1 | 5 | 6 | 10) {
+                let _ = std::fs::write(
+                    report_dir.join(format!("prompt_floor_{floor_no:02}.txt")),
+                    &joined_prompt,
+                );
+            }
+            let has_raw_macro = joined_prompt.contains("{{gorp_");
+            let has_chronicle_in_prompt = (joined_prompt.contains("纪要表") || joined_prompt.contains("session_chronicle"))
+                && table_data
+                    .get("session_chronicle")
+                    .or_else(|| table_data.get("chronicle"))
+                    .or_else(|| table_data.get("chronicle_table"))
+                    .or_else(|| table_data.get("纪要表"))
+                    .is_some_and(|rows| !rows.is_empty());
+            let write_has_prev = history.len() >= 2
+                && joined_prompt.contains(&history[history.len() - 2].content.chars().take(24).collect::<String>());
+            let write_has_curr = joined_prompt.contains(&user_msg.content.chars().take(20).collect::<String>());
+
+            let reply = stream_model(&write_cfg, &built.messages, CancellationToken::new(), |_| {})
+                .await
+                .expect("write generation failed");
+            let assistant_msg = store
+                .commit_assistant(&chat.id, &reply, None)
+                .expect("commit assistant");
+
+            // Run production due table fill (including periodic 纪要表 on Floor 5 & 10!)
+            let fill_res = crate::commands::run_due_fill_with_config(
+                &store,
+                &chat,
+                &assistant_msg,
+                &settings,
+                &fill_cfg,
+            )
+            .await;
+            let fill_ok = fill_res.is_ok();
+            let fill_err = fill_res.as_ref().err().cloned();
+
+            let after_mem = crate::features::load_memory(&store, &chat.id).expect("reload memory");
+            let after_tables = after_mem.latest_tables();
+            let table_counts: HashMap<String, usize> = after_tables
+                .iter()
+                .map(|(k, v)| (k.clone(), v.len()))
+                .collect();
+
+            // Check prose stats (first person count, char count)
+            let clean_prose = reply
+                .replace("<contents>", "")
+                .replace("</contents>", "")
+                .trim()
+                .to_owned();
+            let char_count = clean_prose.chars().count();
+            let first_person_hits = clean_prose.matches('我').count();
+
+            floor_reports.push(json!({
+                "floor": floor_no,
+                "assistant_seq": assistant_msg.seq,
+                "assistant_id": assistant_msg.id,
+                "char_count": char_count,
+                "first_person_hits": first_person_hits,
+                "write_has_prev_floor": write_has_prev,
+                "write_has_curr_input": write_has_curr,
+                "has_raw_gorp_macro": has_raw_macro,
+                "has_chronicle_in_prompt": has_chronicle_in_prompt,
+                "prompt_chars": joined_prompt.chars().count(),
+                "fill_ok": fill_ok,
+                "fill_err": fill_err,
+                "table_counts": table_counts,
+                "player_input": player_input,
+                "reply_preview": clean_prose.chars().take(260).collect::<String>(),
+            }));
+
+            println!(
+                "[E2E F{:02}] seq={} chars={} '我'={} fill_ok={} tables_nonempty={} chronicle_injected={}",
+                floor_no,
+                assistant_msg.seq,
+                char_count,
+                first_person_hits,
+                fill_ok,
+                table_counts.values().filter(|&&c| c > 0).count(),
+                has_chronicle_in_prompt,
+            );
+
+            if floor_no == 5 {
+                floor5_seq = assistant_msg.seq;
+                floor5_tables = after_tables.clone();
+                let _ = std::fs::write(
+                    report_dir.join("floor5_tables.json"),
+                    serde_json::to_string_pretty(&floor5_tables).unwrap(),
+                );
+                let _ = std::fs::copy(sandbox_dir.join("gorp.db"), snap5_dir.join("gorp.db"));
+            }
+            if floor_no == 10 {
+                floor10_tables = after_tables.clone();
+                let _ = std::fs::write(
+                    report_dir.join("floor10_tables.json"),
+                    serde_json::to_string_pretty(&floor10_tables).unwrap(),
+                );
+                let _ = std::fs::copy(sandbox_dir.join("gorp.db"), snap10_dir.join("gorp.db"));
+            }
+        }
+
+        // 6. Phase 6: Floor Rollback (delete_after to Floor 5) + Fork + Last-Floor Edit Recompute
+        let deleted_count = store
+            .delete_messages_after(&chat.id, floor5_seq)
+            .expect("delete_after failed");
+        let _ = crate::commands::rewind_threads(&store, &chat.id, floor5_seq);
+        let alive_after_rewind: Vec<i64> = store
+            .all_messages(&chat.id)
+            .expect("msgs after rewind")
+            .iter()
+            .map(|m| m.id)
+            .collect();
+        let rewound_mem = crate::features::load_memory(&store, &chat.id).expect("load mem");
+        crate::features::save_memory(&store, &chat.id, &rewound_mem).expect("save pruned mem");
+        let rewound_tables = rewound_mem.latest_tables();
+        let rollback_exact_match = rewound_tables == floor5_tables;
+        let _ = std::fs::write(
+            report_dir.join("rolled_back_tables.json"),
+            serde_json::to_string_pretty(&rewound_tables).unwrap(),
+        );
+
+        // Save rolled-back DB snapshot for side-by-side UI screenshot
+        let rolled_dir = base_scratch.join("e2e_rolled_back_snapshot");
+        let _ = std::fs::remove_dir_all(&rolled_dir);
+        std::fs::create_dir_all(&rolled_dir).expect("mkdir rolled");
+        let _ = std::fs::copy(sandbox_dir.join("gorp.db"), rolled_dir.join("gorp.db"));
+
+        // Fork from Floor 5 & generate 1 divergent Floor 6, then test edit_message_and_recompute
+        let forked = store
+            .fork_chat(&chat.id, Some(floor5_seq))
+            .expect("fork_chat failed");
+        crate::features::save_memory(&store, &forked.id, &rewound_mem).expect("copy mem to fork");
+        let _ = store.append_user(&forked.id, "我没有进404室，而是转身跑下楼去找值班室保安求助。");
+        let f_hist = store.all_messages(&forked.id).expect("fork hist");
+        let f_prompt = build_prompt(
+            &eff_card,
+            &f_hist,
+            &BuildOptions {
+                user_name: "林砚".into(),
+                person: settings.person.clone(),
+                ..Default::default()
+            },
+            Some(&eff_preset),
+        );
+        let f_reply = stream_model(&write_cfg, &f_prompt.messages, CancellationToken::new(), |_| {})
+            .await
+            .expect("fork reply");
+        let f_msg = store.commit_assistant(&forked.id, &f_reply, None).expect("commit fork");
+        let _ = crate::commands::run_due_fill_with_config(&store, &forked, &f_msg, &settings, &fill_cfg).await;
+        let fork_tables_before_edit = crate::features::load_memory(&store, &forked.id)
+            .expect("fork mem")
+            .latest_tables();
+
+        let recompute_res = crate::extras::edit_message_and_recompute_with_configs(
+            &store,
+            &forked.id,
+            f_msg.id,
+            "我刚跑下三楼楼梯，手里的404黄铜钥匙不慎掉进墙缝再也拿不出来，值班室里空无一人，我只好退回校门口。",
+            None,
+            Some(&fill_cfg),
+        )
+        .await;
+        let recompute_ok = recompute_res.is_ok();
+        let fork_tables_after_edit = crate::features::load_memory(&store, &forked.id)
+            .expect("fork mem after edit")
+            .latest_tables();
+
+        let summary = json!({
+            "card_id": card_summary.id,
+            "chat_id": chat.id,
+            "forked_chat_id": forked.id,
+            "preset_refactor": {
+                "secs": preset_secs,
+                "old_tags": preset_old_tags,
+                "prompt_edits": preset_prompt_edits,
+                "regex_edits": preset_regex_edits,
+                "macros": {
+                    "gorp_person": eff_preset.uses_macro("gorp_person"),
+                    "gorp_words": eff_preset.uses_macro("gorp_words"),
+                    "gorp_hijack": eff_preset.uses_macro("gorp_hijack"),
+                    "gorp_paraphrase": eff_preset.uses_macro("gorp_paraphrase"),
+                    "gorp_style": eff_preset.uses_macro("gorp_style"),
+                },
+            },
+            "card_refactor": {
+                "secs": card_secs,
+                "analysis_preview": card_analysis_preview,
+                "write_guidance_len": card_profile.guidance.write.chars().count(),
+                "update_guidance_len": card_profile.guidance.update.chars().count(),
+            },
+            "floors": floor_reports,
+            "rollback": {
+                "floor5_seq": floor5_seq,
+                "deleted_messages": deleted_count,
+                "alive_messages_after": alive_after_rewind.len(),
+                "tables_exact_match_floor5": rollback_exact_match,
+                "floor10_changed_vs_floor5": floor10_tables != floor5_tables,
+                "fork_diverged_from_floor5": fork_tables_before_edit != floor5_tables,
+                "recompute_ok": recompute_ok,
+                "recompute_changed_tables": fork_tables_after_edit != fork_tables_before_edit,
+            }
+        });
+        std::fs::write(
+            report_dir.join("summary.json"),
+            serde_json::to_string_pretty(&summary).unwrap(),
+        )
+        .expect("write summary.json");
+        println!("E2E_10FLOOR_DONE rollback_exact_match={rollback_exact_match} recompute_ok={recompute_ok}");
     }
 }

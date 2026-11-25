@@ -165,20 +165,51 @@ fn transcript(messages: &[Message], limit: usize) -> String {
     let start = messages.len().saturating_sub(limit);
     messages[start..]
         .iter()
-        .filter(|message| message.role != "opening")
         .map(|message| {
             format!(
                 "【{}】\n{}",
-                if message.role == "user" {
-                    "玩家"
-                } else {
-                    "角色"
+                match message.role.as_str() {
+                    "user" => "玩家",
+                    "opening" => "开场白",
+                    _ => "角色",
                 },
                 message.content
             )
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// 组装填表阶段保底前文：至少包含上一层正文（或开场白）与本轮玩家输入，避免填表只看末楼漏掉玩家动作或上文指代。
+fn prev_turn_context(messages: &[Message], target_index: usize) -> Option<String> {
+    if target_index == 0 {
+        return None;
+    }
+    let before = &messages[..target_index];
+    let last_user_idx = before.iter().rposition(|m| m.role == "user");
+    let prev_story_idx = match last_user_idx {
+        Some(u) => before[..u]
+            .iter()
+            .rposition(|m| m.role == "assistant" || m.role == "opening"),
+        None => before
+            .iter()
+            .rposition(|m| m.role == "assistant" || m.role == "opening"),
+    };
+    let mut parts = Vec::new();
+    if let Some(i) = prev_story_idx {
+        let m = &before[i];
+        let label = if m.role == "opening" { "上层开场白" } else { "上层正文" };
+        parts.push(format!("【{label}】\n{}", m.content.trim()));
+    }
+    if let Some(u) = last_user_idx {
+        let m = &before[u];
+        parts.push(format!("【本轮玩家输入】\n{}", m.content.trim()));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
+    }
 }
 
 /// 填表阶段里频率大于 1 的定期表（对齐 Kotlin `recap`，ChatEngine.kt:1059）；
@@ -227,6 +258,7 @@ fn fill_prompt(
     guidance: &str,
     sheets: &[Sheet],
     data: &TableData,
+    prev_context: Option<&str>,
     story: &str,
     recap: &[&Sheet],
     span: Option<&str>,
@@ -272,13 +304,18 @@ fn fill_prompt(
     } else {
         format!("\n\n【本卡的填表要求】\n{}", guidance.trim())
     };
+    let prev_block = match prev_context {
+        Some(text) if !text.trim().is_empty() => format!("\n\n【上文衔接（供核对本轮变化）】\n{}", text.trim()),
+        _ => String::new(),
+    };
     format!(
-        "{}{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
+        "{}{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
         gorp_core::writing::UPDATE,
         guidance_block,
         gorp_core::sheets::rules(sheets),
         recap_note,
         gorp_core::sheets::for_update(sheets, data),
+        prev_block,
         story,
         span_block,
         refill_note
@@ -751,10 +788,12 @@ async fn fill_sheet_sql_with_config(
     } else {
         target_index.and_then(|index| recap_span(messages, index, settings.window()))
     };
+    let prev_context = target_index.and_then(|index| prev_turn_context(messages, index));
     let mut request = fill_prompt(
         &profile.guidance.update,
         sheets,
         data,
+        prev_context.as_deref(),
         &target.content,
         &recap,
         span.as_deref(),
@@ -787,7 +826,7 @@ async fn fill_sheet_sql(
     refill_guidance: Option<&str>,
 ) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
     let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 4096)?;
     fill_sheet_sql_with_config(
         &state.store,
         card_id,
@@ -919,7 +958,7 @@ pub(crate) async fn update_tables_inner(
         return Err("这张卡没有可用记录表。原版在未导入模板时不会自动填表。".into());
     }
     let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 1200)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 4096)?;
     update_tables_with_config(
         &state.store,
         chat_id,
@@ -2592,6 +2631,7 @@ mod round_d_tests {
             "",
             &sheets,
             &TableData::new(),
+            None,
             "角色回应了一句。",
             &recap_list,
             Some(&span),
@@ -2616,6 +2656,7 @@ mod round_d_tests {
             "",
             &[free],
             &TableData::new(),
+            None,
             "正文。",
             &recap_list,
             span.as_deref(),

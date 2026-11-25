@@ -2343,9 +2343,15 @@ async fn auto_review(
     let previous = history
         .iter()
         .rev()
-        .filter(|message| message.role != "user" && message.role != "opening")
-        .take(4)
-        .map(|message| message.content.clone())
+        .take(6)
+        .map(|message| {
+            let role = match message.role.as_str() {
+                "user" => "玩家",
+                "opening" => "开场白",
+                _ => "角色",
+            };
+            format!("【{role}】\n{}", message.content)
+        })
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
