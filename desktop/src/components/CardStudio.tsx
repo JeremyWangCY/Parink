@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Braces, Copy, Download, ImageUp, Images, Plus, Save, Search, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
+import { BookOpen, Braces, ChevronLeft, ChevronRight, Copy, Download, ImageUp, Images, Plus, Save, Search, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
+import { useMobile } from '../lib/useMobile';
 import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
 import { Segmented } from './Segmented';
@@ -116,8 +117,11 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
 }
 
 export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify, onOpenWorldbooks }: Props) {
+  const isMobile = useMobile();
   const [card, setCard] = useState<CharacterCard | null>(null);
   const [tab, setTab] = useState<Tab>('profile');
+  const [mobilePage, setMobilePage] = useState<'root' | Tab>('root');
+  const [mobileSub, setMobileSub] = useState<null | 'words' | 'models' | 'freqs'>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [bookName, setBookName] = useState('');
   const [scanDepth, setScanDepth] = useState(2);
@@ -153,7 +157,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
   useEffect(() => {
     if (!open || !cardId) return;
-    setError(''); setTab('profile'); setActionMessage(''); setSettingsMessage('');
+    setError(''); setTab('profile'); setMobilePage('root'); setMobileSub(null); setActionMessage(''); setSettingsMessage('');
     void api.readCard(cardId).then((next) => {
       setCard(next);
       setFields({
@@ -370,6 +374,392 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   };
 
   const switchTab = (next: Tab) => { setTab(next); setNavOpen(false); };
+
+  const wordsLabel = settings.wordsMin || settings.wordsMax
+    ? `${settings.wordsMin ?? 0}–${settings.wordsMax ?? '不限'} 字`
+    : '不限';
+  const personLabel = settings.person === 'first' ? '第一人称' : settings.person === 'third' ? '第三人称' : '默认';
+  const stageOverrideCount = stageModelKeys.filter(({ key }) => Boolean(settings.stageModels?.[key])).length;
+  const freqNames = Array.from(new Set([
+    ...cardSheets.map((sheet) => sheet.name),
+    ...Object.keys(settings.frequencies ?? {}),
+  ]));
+  const stepNum = (key: 'window' | 'summaryEvery', delta: number, fallback: number, min: number, max: number) => {
+    setSettings((current) => {
+      const base = current[key] ?? fallback;
+      const next = Math.max(min, Math.min(max, base + delta));
+      return { ...current, [key]: next };
+    });
+  };
+
+  if (isMobile) {
+    const pageTitle = mobilePage === 'root'
+      ? card.name
+      : mobilePage === 'settings'
+        ? '卡级设置'
+        : mobilePage === 'profile'
+          ? '角色档案'
+          : mobilePage === 'world'
+            ? '世界书'
+            : mobilePage === 'regex'
+              ? '正则 / 脚本'
+              : '高级 JSON';
+    const onBack = () => {
+      if (mobileSub) { setMobileSub(null); return; }
+      if (mobilePage !== 'root') { setMobilePage('root'); return; }
+      onClose();
+    };
+    const WORDS_PRESETS: Array<{ label: string; min: number | null; max: number | null }> = [
+      { label: '不限', min: null, max: null },
+      { label: '500–900 字', min: 500, max: 900 },
+      { label: '800–1500 字', min: 800, max: 1500 },
+      { label: '1500–2500 字', min: 1500, max: 2500 },
+    ];
+    return (
+      <div className="mobile-push-page" role="dialog" aria-modal="true" aria-label="角色卡编辑">
+        <header className="mobile-appbar">
+          <button type="button" className="icon-button" aria-label="返回" onClick={onBack}>
+            <ChevronLeft size={20} />
+          </button>
+          <h2>{pageTitle}</h2>
+          <div className="mobile-appbar-actions">
+            {mobilePage === 'settings' && (
+              <button type="button" className="text-button mobile-save-btn" disabled={settingsBusy} onClick={() => void saveSettings()}>
+                {settingsBusy ? '保存中…' : '保存'}
+              </button>
+            )}
+            {mobilePage === 'profile' && (
+              <button type="button" className="text-button mobile-save-btn" onClick={() => void saveFields()}>保存</button>
+            )}
+            {mobilePage === 'world' && (
+              <button type="button" className="text-button mobile-save-btn" onClick={() => void saveBook()}>保存</button>
+            )}
+            {mobilePage === 'regex' && (
+              <button type="button" className="text-button mobile-save-btn" onClick={() => void saveRegex()}>保存</button>
+            )}
+            {mobilePage === 'advanced' && (
+              <button type="button" className="text-button mobile-save-btn" onClick={() => void saveAdvanced()}>保存</button>
+            )}
+          </div>
+        </header>
+
+        {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
+        {settingsMessage && <p className="error-banner">{settingsMessage}<button onClick={() => setSettingsMessage('')}>×</button></p>}
+
+        {mobilePage === 'root' && (
+          <div className="mobile-push-body">
+            <div className="mobile-card-hero">
+              <span className="card-avatar" style={{ width: 50, height: 62, flex: '0 0 auto' }}>
+                {coverUrl ? <img src={coverUrl} alt="卡封面" /> : card.name.slice(0, 1)}
+              </span>
+              <div className="mobile-card-hero-info">
+                <strong>{card.name}</strong>
+                <small>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</small>
+                <div className="mobile-card-hero-actions">
+                  <button type="button" className="secondary" onClick={() => void exportCardFile()}><Download size={13} />导出 JSON</button>
+                  <button type="button" className="secondary" disabled={coverBusy} onClick={() => void pickLocalCover()}><ImageUp size={13} />换封面</button>
+                </div>
+              </div>
+            </div>
+            {actionMessage && <p className="key-import-note" style={{ margin: '0 16px 8px' }}>{actionMessage}</p>}
+
+            <div className="k-group">
+              <button type="button" className="k-row" onClick={() => setMobilePage('settings')}>
+                <span className="k-row-left">
+                  <span className="k-row-title">卡级设置</span>
+                  <span className="k-row-sub">{personLabel} · {wordsLabel} · {settings.autoIllustrate ? '自动配图开' : '自动配图关'}</span>
+                </span>
+                <span className="k-row-right"><ChevronRight size={16} /></span>
+              </button>
+              <button type="button" className="k-row" onClick={() => setMobilePage('profile')}>
+                <span className="k-row-left">
+                  <span className="k-row-title">档案与开场白</span>
+                  <span className="k-row-sub">描述、性格、开场白与提示词</span>
+                </span>
+                <span className="k-row-right"><ChevronRight size={16} /></span>
+              </button>
+              <button type="button" className="k-row" onClick={() => setMobilePage('world')}>
+                <span className="k-row-left">
+                  <span className="k-row-title">世界书</span>
+                  <span className="k-row-sub">{bookName || '卡内世界书与附加挂载'}</span>
+                </span>
+                <span className="k-row-right"><span className="k-row-val">{entries.length} 条</span><ChevronRight size={16} /></span>
+              </button>
+              <button type="button" className="k-row" onClick={() => setMobilePage('regex')}>
+                <span className="k-row-left"><span className="k-row-title">正则 / 脚本</span></span>
+                <span className="k-row-right"><ChevronRight size={16} /></span>
+              </button>
+              <button type="button" className="k-row" onClick={() => setMobilePage('advanced')}>
+                <span className="k-row-left"><span className="k-row-title">高级 JSON</span></span>
+                <span className="k-row-right"><ChevronRight size={16} /></span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'settings' && (
+          <div className="mobile-push-body">
+            <div className="k-group">
+              <div className="k-row">
+                <span className="k-row-title">历史窗口</span>
+                <div className="k-stepper">
+                  <button type="button" aria-label="减少历史窗口" onClick={() => stepNum('window', -1, 12, 1, 200)}>−</button>
+                  <span>{settings.window != null ? `${settings.window} 轮` : '默认'}</span>
+                  <button type="button" aria-label="增加历史窗口" onClick={() => stepNum('window', 1, 12, 1, 200)}>+</button>
+                </div>
+              </div>
+              <div className="k-row">
+                <span className="k-row-title">纪要周期</span>
+                <div className="k-stepper">
+                  <button type="button" aria-label="减少纪要周期" onClick={() => stepNum('summaryEvery', -1, 5, 1, 100)}>−</button>
+                  <span>{settings.summaryEvery != null ? `${settings.summaryEvery} 层` : '默认'}</span>
+                  <button type="button" aria-label="增加纪要周期" onClick={() => stepNum('summaryEvery', 1, 5, 1, 100)}>+</button>
+                </div>
+              </div>
+              <button type="button" className="k-row" onClick={() => setMobileSub('words')}>
+                <span className="k-row-title">篇幅范围</span>
+                <span className="k-row-right"><span className="k-row-val">{wordsLabel}</span><ChevronRight size={16} /></span>
+              </button>
+              <div className="k-row">
+                <span className="k-row-title">叙述人称</span>
+                <Segmented
+                  value={settings.person ?? ''}
+                  ariaLabel="叙述人称"
+                  onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
+                  options={[
+                    { value: '', label: '默认' },
+                    { value: 'first', label: '第一' },
+                    { value: 'third', label: '第三' },
+                  ]}
+                />
+              </div>
+              <div className="k-row">
+                <span className="k-row-title">抢话与转述</span>
+                <Segmented
+                  value={settings.hijack ?? 'forbid'}
+                  ariaLabel="抢话与转述"
+                  onChange={(val) => setSettings({ ...settings, hijack: (val === 'forbid' ? null : val) as HijackMode | null })}
+                  options={[
+                    { value: 'forbid', label: '严禁抢话' },
+                    { value: 'allow', label: '允许补全' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="k-group">
+              <label className="k-row">
+                <span className="k-row-title">检定规则注入</span>
+                <Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} />
+              </label>
+              <label className="k-row">
+                <span className="k-row-title">工作台改造版</span>
+                <Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} />
+              </label>
+              <label className="k-row">
+                <span className="k-row-title">自动配图</span>
+                <Switch label="自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} />
+              </label>
+              {settings.autoIllustrate === true && (
+                <div className="k-row">
+                  <span className="k-row-title">插图预设</span>
+                  <div style={{ minWidth: 152 }}>
+                    <Select
+                      ariaLabel="插图预设"
+                      value={settings.imageStyle ?? ''}
+                      onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
+                      options={[
+                        { value: '', label: '跟随全局预设' },
+                        ...styleNames.map((name) => ({ value: name, label: name })),
+                      ]}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="k-group">
+              <button type="button" className="k-row" onClick={() => setMobileSub('models')}>
+                <span className="k-row-title">分阶段模型</span>
+                <span className="k-row-right">
+                  <span className="k-row-val">{stageOverrideCount > 0 ? `已覆盖 ${stageOverrideCount} 项` : '跟随全局'}</span>
+                  <ChevronRight size={16} />
+                </span>
+              </button>
+              {freqNames.length > 0 && (
+                <button type="button" className="k-row" onClick={() => setMobileSub('freqs')}>
+                  <span className="k-row-title">逐表更新频率</span>
+                  <span className="k-row-right">
+                    <span className="k-row-val">{freqNames.length} 张表</span>
+                    <ChevronRight size={16} />
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'profile' && (
+          <div className="mobile-push-body mobile-form-pad">
+            <div className="settings-form">
+              <label>名字<input value={fields.name ?? ''} onChange={(event) => setFields({ ...fields, name: event.target.value })} /></label>
+              <label>作者<input value={fields.creator ?? ''} onChange={(event) => setFields({ ...fields, creator: event.target.value })} /></label>
+              <label>描述 / 设定<textarea rows={8} value={fields.description ?? ''} onChange={(event) => setFields({ ...fields, description: event.target.value })} /></label>
+              <label>性格<textarea rows={4} value={fields.personality ?? ''} onChange={(event) => setFields({ ...fields, personality: event.target.value })} /></label>
+              <label>场景<textarea rows={4} value={fields.scenario ?? ''} onChange={(event) => setFields({ ...fields, scenario: event.target.value })} /></label>
+              <label>主开场白<textarea rows={6} value={fields.firstMes ?? ''} onChange={(event) => setFields({ ...fields, firstMes: event.target.value })} /></label>
+              <label>系统提示词 / main<textarea rows={4} value={fields.systemPrompt ?? ''} onChange={(event) => setFields({ ...fields, systemPrompt: event.target.value })} /></label>
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'world' && (
+          <div className="mobile-push-body mobile-form-pad">
+            <div className="settings-form">
+              <label>世界书名<input value={bookName} onChange={(event) => setBookName(event.target.value)} /></label>
+              <div className="world-search-row">
+                <Search size={14} />
+                <input value={worldSearch} onChange={(event) => setWorldSearch(event.target.value)} placeholder="搜索条目" />
+              </div>
+              <div className="k-group" style={{ margin: 0 }}>
+                {filteredEntries.map(({ entry: item, index }) => (
+                  <button key={index} type="button" className="k-row" onClick={() => setSelected(index)}>
+                    <span className="k-row-left">
+                      <span className="k-row-title">{item.comment || item.keys.join(', ') || `条目 ${index + 1}`}</span>
+                      <span className="k-row-sub">{item.keys.slice(0, 3).join(' · ') || '常驻 / 无关键词'}</span>
+                    </span>
+                    <StatusLight iconOnly light={!item.enabled ? 'off' : item.constant ? 'blue' : 'green'} />
+                  </button>
+                ))}
+              </div>
+              {entry && <WorldEntryFields entry={entry} onPatch={patchEntry} />}
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'regex' && (
+          <div className="mobile-push-body mobile-form-pad">
+            <div className="settings-form">
+              <textarea className="mono-editor" rows={16} value={regexJson} onChange={(event) => setRegexJson(event.target.value)} />
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'advanced' && (
+          <div className="mobile-push-body mobile-form-pad">
+            <div className="settings-form">
+              <textarea className="mono-editor" rows={16} value={advanced} onChange={(event) => setAdvanced(event.target.value)} />
+            </div>
+          </div>
+        )}
+
+        {mobileSub === 'words' && (
+          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
+            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="mobile-sheet-handle" />
+              <div className="mobile-subsheet-head">
+                <strong>篇幅范围（字符）</strong>
+                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
+              </div>
+              <div className="mobile-subsheet-body">
+                <div className="mobile-chip-row">
+                  {WORDS_PRESETS.map((preset) => {
+                    const active = (settings.wordsMin ?? null) === preset.min && (settings.wordsMax ?? null) === preset.max;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`mobile-chip-btn${active ? ' active' : ''}`}
+                        onClick={() => setSettings({ ...settings, wordsMin: preset.min, wordsMax: preset.max })}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="range-pair" style={{ marginTop: 12 }}>
+                  <input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} />
+                  <span>—</span>
+                  <input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mobileSub === 'models' && (
+          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
+            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="mobile-sheet-handle" />
+              <div className="mobile-subsheet-head">
+                <strong>分阶段模型</strong>
+                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
+              </div>
+              <div className="mobile-subsheet-body">
+                {stageModelKeys.map(({ key, label }) => (
+                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                    <span className="k-row-sub">{label}阶段模型</span>
+                    <Select
+                      value={settings.stageModels?.[key] ?? ''}
+                      ariaLabel={`${label}阶段模型`}
+                      onChange={(val) => setStageModel(key, val)}
+                      options={[
+                        { value: '', label: '跟随全局选中模型' },
+                        ...profiles.map((profile) => ({
+                          value: profile.id,
+                          label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
+                        })),
+                      ]}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mobileSub === 'freqs' && (
+          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
+            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="mobile-sheet-handle" />
+              <div className="mobile-subsheet-head">
+                <strong>逐表更新频率覆盖</strong>
+                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
+              </div>
+              <div className="mobile-subsheet-body">
+                <div className="k-group" style={{ margin: 0 }}>
+                  {freqNames.map((name) => {
+                    const sheet = cardSheets.find((item) => item.name === name);
+                    const overrideVal = settings.frequencies?.[name];
+                    const placeholder = sheet?.frequency && sheet.frequency > 0
+                      ? `每 ${sheet.frequency} 层`
+                      : sheet?.periodic
+                        ? `每 ${settings.summaryEvery ?? 5} 层`
+                        : '每 1 层';
+                    return (
+                      <div key={name} className="k-row">
+                        <span className="k-row-title">{name}</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          style={{ width: 96, height: 32, textAlign: 'right' }}
+                          value={overrideVal && overrideVal > 0 ? overrideVal : ''}
+                          placeholder={placeholder}
+                          aria-label={`${name} 频率覆盖`}
+                          onChange={(event) => setSheetFrequency(name, event.target.value)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return <div className="card-studio-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="card-studio" role="dialog" aria-modal="true" aria-label="角色卡编辑">

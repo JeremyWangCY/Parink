@@ -375,6 +375,17 @@ export function MoreHorizontal(props: IconProps) {
   );
 }
 
+// MoreVertical：纵向三点，移动端顶栏更多菜单
+export function MoreVertical(props: IconProps) {
+  return (
+    <Svg {...props} label="更多">
+      <circle cx="12" cy="5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19" r="1.1" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
 // ---- 刷新 / 重生成 ----
 
 // RefreshCw：双向环形箭头，手动刷新列表 / 用量 / 提示词预览

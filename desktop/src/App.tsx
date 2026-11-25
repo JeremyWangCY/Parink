@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { ChevronLeft, Settings2, SlidersHorizontal, X } from './components/icons';
+import { ChevronLeft, Database, MoreVertical, X } from './components/icons';
 import { TopBar } from './components/TopBar';
 import { WindowGrips } from './components/WindowGrips';
 import { Sidebar } from './components/Sidebar';
@@ -40,6 +40,7 @@ function AppContent() {
   const isMobile = useMobile();
   const [mobileRoute, setMobileRoute] = useState<'library' | 'chat'>('library');
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [mobileChatMenuOpen, setMobileChatMenuOpen] = useState(false);
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -535,7 +536,7 @@ function AppContent() {
                 type="button"
                 className="icon-button"
                 aria-label="返回角色卡库"
-                onClick={() => { setMobileInspectorOpen(false); setMobileRoute('library'); }}
+                onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(false); setMobileRoute('library'); }}
               >
                 <ChevronLeft size={20} />
               </button>
@@ -543,21 +544,41 @@ function AppContent() {
               <div className="mobile-appbar-actions">
                 <button
                   type="button"
-                  className="icon-button"
-                  aria-label="角色与状态"
-                  onClick={() => setMobileInspectorOpen(true)}
+                  className={`icon-button${mobileInspectorOpen ? ' active' : ''}`}
+                  aria-label="变量与表格"
+                  onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(true); }}
                 >
-                  <SlidersHorizontal size={18} />
+                  <Database size={18} />
                 </button>
                 <button
                   type="button"
                   className="icon-button"
-                  aria-label="设置"
-                  onClick={() => setSettingsOpen(true)}
+                  aria-label="更多"
+                  onClick={() => setMobileChatMenuOpen((value) => !value)}
                 >
-                  <Settings2 size={18} />
+                  <MoreVertical size={18} />
                 </button>
               </div>
+              {mobileChatMenuOpen && (
+                <>
+                  <div className="mobile-menu-backdrop" onClick={() => setMobileChatMenuOpen(false)} />
+                  <div className="mobile-chat-menu" role="menu">
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(true); }}>变量与表格</button>
+                    {selectedCard && (
+                      <button type="button" onClick={() => { setMobileChatMenuOpen(false); setCardStudioId(selectedCard.id); }}>卡级设置</button>
+                    )}
+                    <hr />
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); setSearchOpen(true); }}>搜索正文</button>
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); setGalleryOpen(true); }}>插图库</button>
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); setImmersed((value) => !value); }}>{immersed ? '退出阅读模式' : '阅读模式'}</button>
+                    <hr />
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); void fork(); }}>创建分支</button>
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); void exportChat(); }}>导出对话</button>
+                    <hr />
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); setSettingsOpen(true); }}>全局设置</button>
+                  </div>
+                </>
+              )}
             </header>
             <div className="mobile-chat-body">
               <ChatView chat={chat} card={card} messages={messages} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}

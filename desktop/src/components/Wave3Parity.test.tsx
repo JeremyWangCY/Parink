@@ -288,19 +288,6 @@ function installMiniDom() {
   return { doc, body };
 }
 
-function setControlValue(el: any, nextValue: string) {
-  const protoDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
-  act(() => {
-    el.dispatchEvent({ type: 'focusin', bubbles: true, target: el });
-    if (protoDesc?.set) protoDesc.set.call(el, nextValue);
-    else el.value = nextValue;
-    el.dispatchEvent({ type: 'input', bubbles: true, target: el });
-    el.dispatchEvent({ type: 'keyup', bubbles: true, target: el });
-    el.dispatchEvent({ type: 'change', bubbles: true, target: el });
-    el.dispatchEvent({ type: 'focusout', bubbles: true, target: el });
-  });
-}
-
 const flush = async () => {
   for (let i = 0; i < 6; i++) {
     await act(async () => { await Promise.resolve(); });
