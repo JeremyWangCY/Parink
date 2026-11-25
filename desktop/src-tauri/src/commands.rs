@@ -1809,17 +1809,29 @@ pub async fn generate(
     }
     let plan_clean = plan_text.as_deref().map(crate::extras::recall_strip);
 
+    let preset_maps_person = feature
+        .preset
+        .as_ref()
+        .is_some_and(|p| p.uses_macro("gorp_person"));
+    let preset_maps_words = feature
+        .preset
+        .as_ref()
+        .is_some_and(|p| p.uses_macro("gorp_words"));
     let mut note = request.note.clone().unwrap_or_default();
-    if let Some(person) = settings.person_note() {
-        if !person.trim().is_empty() {
-            note.push_str("\n\n");
-            note.push_str(person.trim());
+    if !preset_maps_person {
+        if let Some(person) = settings.person_note() {
+            if !person.trim().is_empty() {
+                note.push_str("\n\n");
+                note.push_str(person.trim());
+            }
         }
     }
     let (words_min, words_max) = settings.words();
-    note.push_str(&format!(
-        "\n\n【正文篇幅】本轮 <contents> 正文字数控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）。"
-    ));
+    if !preset_maps_words {
+        note.push_str(&format!(
+            "\n\n【正文篇幅】本轮 <contents> 正文字数控制在 {words_min}–{words_max} 字之间（不含标签、总结与选项）。"
+        ));
+    }
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
         note.push_str(feature.profile.guidance.write.trim());
@@ -1868,15 +1880,21 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&dice_note);
     }
+    let preset_maps_style = feature
+        .preset
+        .as_ref()
+        .is_some_and(|p| p.uses_macro("gorp_style"));
     let write_skills_note = if settings.stage_skills("write").is_some() {
         let write_skills = crate::extras::skills_for_card_stage(&store, &settings, "write");
         writing::prompt(&write_skills, false)
     } else {
         write_stage_skills_prompt(&feature.skills)
     };
-    if let Some(skills) = write_skills_note {
-        note.push_str("\n\n");
-        note.push_str(&skills);
+    if !preset_maps_style {
+        if let Some(skills) = write_skills_note.as_deref() {
+            note.push_str("\n\n");
+            note.push_str(skills);
+        }
     }
     if settings.checks() {
         note.push_str("\n\n");
@@ -1894,6 +1912,23 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&notes);
     }
+    let mut extra_macros: std::collections::HashMap<String, String> =
+        mvu::macro_values(feature.stat.as_ref())
+            .into_iter()
+            .collect();
+    let person_label = match settings.person.as_deref().unwrap_or("third") {
+        "first" => "第一人称",
+        _ => "第三人称",
+    };
+    extra_macros.insert("gorp_person".into(), person_label.into());
+    extra_macros.insert(
+        "gorp_words".into(),
+        format!("{words_min}–{words_max} 字"),
+    );
+    extra_macros.insert(
+        "gorp_style".into(),
+        write_skills_note.unwrap_or_default(),
+    );
     let options = BuildOptions {
         user_name: feature.user_name.clone(),
         persona: feature.persona.clone(),
@@ -1907,9 +1942,7 @@ pub async fn generate(
         mvu_rules: feature.mvu_rules.clone(),
         local_vars: Default::default(),
         global_vars: Default::default(),
-        extra_macros: mvu::macro_values(feature.stat.as_ref())
-            .into_iter()
-            .collect(),
+        extra_macros,
     };
     let write_profile = resolve_stage_profile(&store, &request.profile_id, "write", &settings)?;
     let mut config = config_for_profile(&write_profile);
@@ -3279,6 +3312,27 @@ pub(crate) async fn build_preview_prompt(
     let feature =
         load_generation_features(&state.store, &card, &chat.card_id, chat_id, &history, None)?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
+    let (pw_min, pw_max) = settings.words();
+    let mut preview_macros: std::collections::HashMap<String, String> =
+        mvu::macro_values(feature.stat.as_ref())
+            .into_iter()
+            .collect();
+    preview_macros.insert(
+        "gorp_person".into(),
+        match settings.person.as_deref().unwrap_or("third") {
+            "first" => "第一人称",
+            _ => "第三人称",
+        }
+        .into(),
+    );
+    let preview_style = if settings.stage_skills("write").is_some() {
+        let write_skills = crate::extras::skills_for_card_stage(&state.store, &settings, "write");
+        writing::prompt(&write_skills, false).unwrap_or_default()
+    } else {
+        write_stage_skills_prompt(&feature.skills).unwrap_or_default()
+    };
+    preview_macros.insert("gorp_words".into(), format!("{pw_min}–{pw_max} 字"));
+    preview_macros.insert("gorp_style".into(), preview_style);
     let options = BuildOptions {
         user_name: feature.user_name,
         persona: feature.persona,
@@ -3292,9 +3346,7 @@ pub(crate) async fn build_preview_prompt(
         mvu_rules: feature.mvu_rules,
         local_vars: Default::default(),
         global_vars: Default::default(),
-        extra_macros: mvu::macro_values(feature.stat.as_ref())
-            .into_iter()
-            .collect(),
+        extra_macros: preview_macros,
     };
     let mut prompt = build_prompt(&card, &history, &options, feature.preset.as_ref());
     // 预览只渲染不落盘：setvar 的产物在这里丢弃。

@@ -297,6 +297,13 @@ impl Preset {
     pub fn enabled(&self) -> Vec<&PromptItem> {
         self.prompts.iter().filter(|item| item.enabled).collect()
     }
+
+    pub fn uses_macro(&self, macro_name: &str) -> bool {
+        let needle = format!("{{{{{}}}}}", macro_name.to_ascii_lowercase());
+        self.enabled()
+            .into_iter()
+            .any(|item| !item.marker && item.content.to_ascii_lowercase().contains(&needle))
+    }
 }
 
 fn text(object: &Map<String, Value>, key: &str) -> String {
@@ -734,7 +741,7 @@ fn preset_segments(
 }
 
 fn is_pov_lock_item(item: &PromptItem) -> bool {
-    if item.marker {
+    if item.marker || item.content.to_ascii_lowercase().contains("{{gorp_person}}") {
         return false;
     }
     let name_l = item.name.to_ascii_lowercase();
@@ -749,7 +756,7 @@ fn is_pov_lock_item(item: &PromptItem) -> bool {
 }
 
 fn is_words_lock_item(item: &PromptItem) -> bool {
-    if item.marker {
+    if item.marker || item.content.to_ascii_lowercase().contains("{{gorp_words}}") {
         return false;
     }
     let name_l = item.name.to_ascii_lowercase();
@@ -1362,5 +1369,47 @@ mod tests {
         assert!(!joined.contains("不少于2000字"));
         assert!(joined.contains("第三人称"));
         assert!(joined.contains("300-500字"));
+    }
+
+    #[test]
+    fn preserves_refactored_preset_entries_mapped_with_gorp_macros() {
+        let raw = json!({
+            "prompts": [
+                {"identifier":"pov","name":"📝人称控制","role":"system","content":"人称方面：{{gorp_person}}w"},
+                {"identifier":"words","name":"📝字数要求","role":"system","content":"正文控制在 {{gorp_words}} 哦"},
+                {"identifier":"chatHistory","marker":true,"name":"Chat History"}
+            ],
+            "prompt_order":[{"character_id":100001,"order":[
+                {"identifier":"pov","enabled":true},
+                {"identifier":"words","enabled":true},
+                {"identifier":"chatHistory","enabled":true}
+            ]}]
+        });
+        let preset = Preset::parse("p", raw).unwrap();
+        assert!(preset.uses_macro("gorp_person"));
+        assert!(preset.uses_macro("gorp_words"));
+        let card = parse_card(json!({"name":"C","first_mes":"hi"})).unwrap();
+        let mut extra = std::collections::HashMap::new();
+        extra.insert("gorp_person".into(), "第三人称".into());
+        extra.insert("gorp_words".into(), "300–500 字".into());
+        let built = build_prompt(
+            &card,
+            &[],
+            &BuildOptions {
+                person: Some("third".into()),
+                override_words: true,
+                extra_macros: extra,
+                ..Default::default()
+            },
+            Some(&preset),
+        );
+        let joined: String = built
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("人称方面：第三人称w"));
+        assert!(joined.contains("正文控制在 300–500 字 哦"));
     }
 }
