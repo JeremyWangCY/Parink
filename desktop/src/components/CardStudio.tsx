@@ -439,35 +439,29 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             <label>历史后指令 / jailbreak<textarea rows={5} value={fields.postHistoryInstructions ?? ''} onChange={(event) => setFields({ ...fields, postHistoryInstructions: event.target.value })} /></label>
           </div>
         </div>}
-        {tab === 'settings' && <div className="card-studio-scroll two-column">
+        {tab === 'settings' && <div className="card-studio-scroll">
           <div className="settings-form">
-            <h3>封面与导出</h3>
-            <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-              <span className="card-avatar" style={{ width: 64, height: 76, flex: '0 0 auto' }}>
+            <div className="card-cover-strip">
+              <span className="card-avatar" style={{ width: 48, height: 58, flex: '0 0 auto' }}>
                 {coverUrl ? <img src={coverUrl} alt="卡封面" /> : card.name.slice(0, 1)}
               </span>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-                <button className="secondary" onClick={() => void exportCardFile()}><Download size={15} />导出卡 JSON</button>
-                <button className="secondary" disabled={coverBusy} onClick={() => void pickLocalCover()}><ImageUp size={15} />从本地图片更换封面</button>
-                <button className="secondary" onClick={() => void openGalleryPicker()}><Images size={15} />从图库选封面</button>
+              <div className="card-cover-actions">
+                <button className="secondary" onClick={() => void exportCardFile()}><Download size={14} />导出 JSON</button>
+                <button className="secondary" disabled={coverBusy} onClick={() => void pickLocalCover()}><ImageUp size={14} />更换封面</button>
+                <button className="secondary" onClick={() => void openGalleryPicker()}><Images size={14} />图库选封面</button>
               </div>
             </div>
             {actionMessage && <p className="key-import-note">{actionMessage}</p>}
             {galleryPickOpen && <>
-              <p className="muted">选择图库中的独立生成图作为封面；对话插图请在图库页按对话管理。</p>
               {galleryImages.length === 0 ? <p className="muted">图库暂无独立生成图。</p> : (
                 <div className="gallery-grid">{galleryImages.map((item) => <CoverGalleryThumb key={item.id} item={item} onPick={() => void pickGalleryCover(item.id)} />)}</div>
               )}
             </>}
-          </div>
-          <div className="settings-form">
             <h3>卡级生成设置</h3>
-            <p className="muted">仅作用于当前角色卡，留空字段跟随全局设置与默认模型，保存后将进行回读校验。</p>
             <div className="form-grid two">
               <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
               <label>纪要周期（层）<input type="number" min="1" max="100" value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
-              <label>篇幅下限（字符）<input type="number" min="0" max="20000" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /></label>
-              <label>篇幅上限（字符）<input type="number" min="0" max="20000" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></label>
+              <label className="sheet-field-full">篇幅范围（字符）<div className="range-pair"><input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /><span>—</span><input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></div></label>
             </div>
             <label>叙述人称<Segmented
               value={settings.person ?? ''}

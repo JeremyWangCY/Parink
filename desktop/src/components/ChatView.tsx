@@ -75,6 +75,8 @@ interface Props {
   onSelectIllustration: (messageId: number, id: string) => Promise<void>;
   pluginDraft: { id: number; text: string } | null;
   onPluginDraftConsumed: () => void;
+  externalDiceOutcome?: { id: number; text: string } | null;
+  onExternalDiceOutcomeConsumed?: () => void;
   reading: { fontSize: number; lineHeight: number; serif?: boolean };
   onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean }) => void;
   immersed: boolean;
@@ -267,6 +269,12 @@ export function ChatView(props: Props) {
     props.onPluginDraftConsumed();
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [props.pluginDraft]);
+  useEffect(() => {
+    if (!props.externalDiceOutcome) return;
+    setPendingDiceOutcome(props.externalDiceOutcome.text);
+    setSelectedSuggestionIdx(null);
+    props.onExternalDiceOutcomeConsumed?.();
+  }, [props.externalDiceOutcome]);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Message[]>([]);
   const [illustratingId, setIllustratingId] = useState<number | null>(null);

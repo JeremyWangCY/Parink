@@ -2888,6 +2888,29 @@ button.tiny.danger:hover {
   gap: 6px;
   margin-bottom: 8px;
 }
+.card-cover-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.card-cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.range-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.range-pair > span {
+  color: var(--faint);
+  font-size: var(--fs-help);
+}
 .sheet-search {
   flex: 1;
   min-width: 0;
