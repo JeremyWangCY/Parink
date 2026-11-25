@@ -3893,4 +3893,705 @@ mod tests {
         .expect("write summary.json");
         println!("E2E_10FLOOR_DONE rollback_exact_match={rollback_exact_match} recompute_ok={recompute_ok}");
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
+        let base_scratch = std::path::PathBuf::from(
+            r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
+        );
+        let src_sandbox = base_scratch.join("e2e_10floor_sandbox");
+        let src_db = base_scratch.join("e2e_floor10_snapshot").join("gorp.db");
+        let sandbox_dir = base_scratch.join("e2e_15floor_sandbox");
+        let report_dir = base_scratch.join("e2e_15floor_report");
+        let snap15_dir = base_scratch.join("e2e_15floor_snapshot");
+        let rolled_dir = base_scratch.join("e2e_15floor_rolled_back");
+        for d in [&sandbox_dir, &report_dir, &snap15_dir, &rolled_dir] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) {
+            let _ = std::fs::create_dir_all(dst);
+            if let Ok(entries) = std::fs::read_dir(src) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let target = dst.join(entry.file_name());
+                    if p.is_dir() {
+                        copy_dir_all(&p, &target);
+                    } else {
+                        let _ = std::fs::copy(&p, &target);
+                    }
+                }
+            }
+        }
+        copy_dir_all(&src_sandbox, &sandbox_dir);
+        std::fs::copy(&src_db, sandbox_dir.join("gorp.db")).expect("copy floor10 db");
+
+        crate::secrets::init_data_root(sandbox_dir.clone());
+        let store = gorp_core::Store::open(&sandbox_dir).expect("open sandbox db");
+        let ds_prof = store
+            .profile("ds-e2e")
+            .expect("read ds-e2e")
+            .expect("ds-e2e profile missing in sandbox");
+        let api_key = crate::commands::read_secret(&ds_prof.id).expect("read ds-e2e api key");
+        let cards = store.list_cards().expect("list cards");
+        let card_sum = cards
+            .iter()
+            .find(|c| c.name.contains("怪谈社"))
+            .expect("怪谈社 card")
+            .clone();
+        let raw_card = store.read_card(&card_sum.id).expect("read card");
+
+        // 1. Cancel custom sheets on CardProfile -> fall back to Default 10-table template!
+        let mut card_profile = crate::workbench::load_profile(&store, &card_sum.id).expect("load profile");
+        card_profile.sheets = None;
+        crate::workbench::save_profile(&store, &card_sum.id, &card_profile).expect("save profile without custom sheets");
+
+        let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id).expect("resolve default sheets");
+        assert!(
+            default_sheets.len() >= 8,
+            "expected default sheet template (got {} sheets)",
+            default_sheets.len()
+        );
+        let sheet_names: Vec<String> = default_sheets.iter().map(|s| s.name.clone()).collect();
+        println!("[15F] Using default sheets ({}): {:?}", default_sheets.len(), sheet_names);
+
+        let chats = store.list_chats(&card_sum.id).expect("list chats");
+        let chat = chats
+            .iter()
+            .find(|c| !c.title.contains("分支"))
+            .or_else(|| chats.first())
+            .expect("chat")
+            .clone();
+        let before_10_msgs = store.all_messages(&chat.id).expect("msgs f10");
+        let floor10_seq = before_10_msgs.last().map(|m| m.seq).unwrap_or(20);
+        println!("[15F] Starting from Floor 10: {} messages, last seq={}", before_10_msgs.len(), floor10_seq);
+
+        let effective_card = crate::workbench::apply_profile_to_card(&store, &card_sum.id, raw_card);
+        let active_preset = crate::features::active_preset(&store)
+            .expect("active preset")
+            .expect("preset missing");
+        let settings = store.card_settings(&card_sum.id).expect("card settings");
+
+        let write_cfg = gorp_core::model::ModelConfig {
+            kind: ds_prof.kind.clone(),
+            endpoint: ds_prof.endpoint.clone(),
+            model: ds_prof.model.clone(),
+            api_key: api_key.clone(),
+            temperature: 0.7,
+            max_tokens: 8192,
+            reasoning: None,
+            context_size: 128_000,
+        };
+        let fill_cfg = gorp_core::model::ModelConfig {
+            kind: ds_prof.kind.clone(),
+            endpoint: ds_prof.endpoint.clone(),
+            model: ds_prof.model.clone(),
+            api_key: api_key.clone(),
+            temperature: 0.1,
+            max_tokens: 8192,
+            reasoning: None,
+            context_size: 128_000,
+        };
+
+        // 2. Continue from Floor 5 -> Floor 15 (10 new floors -> true 15-floor conversation!) WITHOUT refilling old floors during the run
+        let extra_turns: [(&str, Option<&str>); 10] = [
+            (
+                "推门进入404室后，我按亮手机手电筒扫过满地散落的旧考卷和北墙的铁皮档案柜，蹲下身捡起地上那张写着「第13页」字样的泛黄折纸。",
+                None,
+            ),
+            (
+                "走廊外突然传来重物砸地的巨响，我猛地回头想去拉住门把手稳住身形，结果脚下一滑撞翻了身旁的木凳。",
+                Some("敏捷 1d100 = 89 / 62 → 失败"),
+            ),
+            (
+                "我忍着膝盖的擦痛爬起来，立刻按下录音笔的播放键，想听听刚才指示灯闪烁时录下的那段杂音里究竟藏着什么声音。",
+                None,
+            ),
+            (
+                "听完录音里的低语后，我意识到四楼的异常和活动室档案柜里封存的旧名单有关，立刻拉起绮罗香的手沿着安全通道撤回二楼活动室。",
+                None,
+            ),
+            (
+                "回到活动室锁上门，我喘着气把404室捡到的泛黄「第13页」平摊在桌上，与手抄怪谈簿的撕口对齐，问她接下来我们该怎么破局。",
+                None,
+            ),
+            (
+                "我把台灯灯罩压低到离纸面十厘米，让光线斜斜扫过「第13页」背面的压痕，和绮罗香一起辨认上面被划掉的敲门次数规则。",
+                None,
+            ),
+            (
+                "我起身打开活动室最底层的铁皮档案柜，翻出去年冬天的社团借阅与值日登记簿，把上一任记录员留下的签名和「第13页」的钢笔字迹逐笔比对。",
+                Some("智力 1d100 = 31 / 74 → 成功"),
+            ),
+            (
+                "就在我们对上名字的那一刻，活动室门外的走廊尽头响起三长两短的敲门声，走廊灯光骤暗，我立刻示意绮罗香点亮怀里的青行灯。",
+                None,
+            ),
+            (
+                "青行灯的幽蓝火苗映出门缝下渗进来的水痕，我屏息捕捉她讲述怪谈时的关键词，高喊「不是『半夜索命的敲门声』，而是『放学后值日生拍打黑板擦的回音』」强行改写！",
+                Some("感知 1d100 = 19 / 68 → 成功"),
+            ),
+            (
+                "刺骨的寒意瞬间散成带着粉笔灰味的暖风，异象在荒诞的余韵中彻底消散。我长舒一口气，把泛黄的「第13页」夹回怪谈簿，和绮罗香一起在灯下记下这次白物语的结末。",
+                None,
+            ),
+        ];
+
+        let mut floor_reports = Vec::new();
+        let mut floor10_seq_actual = floor10_seq;
+        for (idx, (player_text, dice_opt)) in extra_turns.iter().enumerate() {
+            let floor_no = 6 + idx;
+            let user_input = if let Some(d) = dice_opt {
+                format!("【检定结果：{d}】{player_text}")
+            } else {
+                (*player_text).to_owned()
+            };
+            let _ = store.append_user(&chat.id, &user_input).expect("append user");
+            let history = store.all_messages(&chat.id).expect("history");
+            let prev_assistant_text = history
+                .iter()
+                .rev()
+                .find(|m| m.role == "assistant")
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+
+            let mut extra = std::collections::HashMap::new();
+            extra.insert("gorp_person".into(), "第一人称（我）".into());
+            extra.insert("gorp_words".into(), "600–950 字".into());
+            extra.insert("gorp_hijack".into(), settings.hijack_macro().into());
+            extra.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
+            extra.insert("gorp_style".into(), "冷峻写实、悬疑张力".into());
+
+            let mut note = String::new();
+            if !active_preset.uses_macro("gorp_person") {
+                if let Some(p) = settings.person_note() { note.push_str(&p); note.push_str("\n\n"); }
+            }
+            if !active_preset.uses_macro("gorp_words") {
+                note.push_str("【正文篇幅】本轮 <contents> 正文字数控制在 600–950 字之间。\n\n");
+            }
+            if !active_preset.uses_macro("gorp_hijack") {
+                note.push_str(&settings.hijack_note()); note.push_str("\n\n");
+            }
+            if !active_preset.uses_macro("gorp_paraphrase") {
+                note.push_str(&settings.paraphrase_note()); note.push_str("\n\n");
+            }
+            if !card_profile.guidance.write.trim().is_empty() {
+                note.push_str("【本卡正文要求】\n");
+                note.push_str(card_profile.guidance.write.trim());
+                note.push_str("\n\n");
+            }
+            note.push_str("【检定规则】已开启检定；若玩家本轮附带检定结果，严格按成败推进剧情。");
+
+            let built = gorp_core::preset::build_prompt(
+                &effective_card,
+                &history,
+                &gorp_core::preset::BuildOptions {
+                    user_name: "林砚".into(),
+                    person: settings.person.clone(),
+                    override_words: true,
+                    override_hijack: true,
+                    note: Some(note),
+                    extra_macros: extra,
+                    ..Default::default()
+                },
+                Some(&active_preset),
+            );
+            let prompt_dump = built
+                .messages
+                .iter()
+                .map(|m| format!("[{}]\n{}", m.role, m.content))
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            let _ = std::fs::write(
+                report_dir.join(format!("prompt_floor_{floor_no:02}.txt")),
+                &prompt_dump,
+            );
+
+            let prev_snippet: String = prev_assistant_text.chars().take(24).collect();
+            let curr_snippet: String = user_input.chars().take(24).collect();
+            let has_prev = prev_snippet.is_empty() || prompt_dump.contains(&prev_snippet);
+            let has_curr = prompt_dump.contains(&curr_snippet);
+            let has_raw_macro = prompt_dump.contains("{{gorp_");
+
+            let reply = gorp_core::llm::stream_model(
+                &write_cfg,
+                &built.messages,
+                tokio_util::sync::CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("Floor {floor_no} write failed: {e}"));
+            let assistant_msg = store
+                .commit_assistant(&chat.id, &reply, None)
+                .expect("commit assistant");
+            if floor_no == 10 {
+                floor10_seq_actual = assistant_msg.seq;
+            }
+
+            let char_count = reply.chars().count();
+            let first_person_hits = reply.matches('我').count();
+            println!(
+                "[15F F{:02}] seq={} chars={} '我'={} prev={} curr={} raw_macro={}",
+                floor_no, assistant_msg.seq, char_count, first_person_hits, has_prev, has_curr, has_raw_macro
+            );
+            floor_reports.push(serde_json::json!({
+                "floor": floor_no,
+                "seq": assistant_msg.seq,
+                "prompt_chars": prompt_dump.chars().count(),
+                "has_prev_floor": has_prev,
+                "has_curr_input": has_curr,
+                "has_raw_gorp_macro": has_raw_macro,
+                "char_count": char_count,
+                "first_person_hits": first_person_hits,
+                "reply_preview": reply.chars().take(220).collect::<String>(),
+            }));
+        }
+
+        // 3. Now refill ALL 15 floors from scratch using the Default 10-table template!
+        let all_15_msgs = store.all_messages(&chat.id).expect("all 15 msgs");
+        let last_msg = all_15_msgs.last().expect("last msg").clone();
+        let mut fresh_tables = gorp_core::sheets::TableData::new();
+
+        // Build full 15-floor transcript span for full-history refill
+        let full_15_span = all_15_msgs
+            .iter()
+            .map(|m| {
+                let who = match m.role.as_str() {
+                    "opening" => "【开场白】",
+                    "user" => "【玩家】",
+                    _ => "【正文】",
+                };
+                let snippet: String = m.content.trim().chars().take(650).collect();
+                format!("第 {} 层 {who}\n{snippet}", m.seq)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        let is_opt = |s: &gorp_core::sheets::Sheet| {
+            let nl = s.name.to_lowercase();
+            let dl = s.ddl.to_lowercase();
+            nl.contains("option")
+                || s.name.contains("选项")
+                || s.name.contains("检定建议")
+                || dl.contains("action_options")
+                || dl.contains("check_cmd")
+        };
+        let core_sheets: Vec<_> = default_sheets
+            .iter()
+            .filter(|s| !s.periodic && !is_opt(s))
+            .cloned()
+            .collect();
+        let opt_and_periodic: Vec<_> = default_sheets
+            .iter()
+            .filter(|s| s.periodic || is_opt(s))
+            .cloned()
+            .collect();
+
+        let pass1_guidance = format!(
+            "【全量重填 1-15 楼】请综合以下完整 1-15 楼剧情，一次性完整填写主角信息、重要角色（含基础属性 5-95，如力量/敏捷/体质/智力/感知/魅力）、世界状态、物品、关系与事件表。\n\n{full_15_span}"
+        );
+        let pass1_res = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &core_sheets,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(&pass1_guidance),
+        )
+        .await;
+        let pass1_ok = match pass1_res {
+            Ok((sql, applied, _)) => {
+                fresh_tables = applied.data;
+                let _ = std::fs::write(report_dir.join("refill_pass1_sql.txt"), &sql);
+                true
+            }
+            Err(e) => {
+                let _ = std::fs::write(report_dir.join("refill_pass1_err.txt"), &e);
+                println!("[15F] Pass 1 ERR: {e}");
+                false
+            }
+        };
+
+        let pass2_guidance = format!(
+            "【全量重填 1-15 楼 · 选项表与纪要表】1) 为当前第 15 楼结末生成 4 条风格各异的候选行动写入选项表，并按角色属性清单给出至少 2 条带 COC 检定命令与难度（如「检定 感知 困难」「检定 智力 普通」）的行动；2) 综合完整 1-15 楼剧情为纪要表写入 3 条按阶段划分的完整纪要（S0001/S0002/S0003）。\n\n{full_15_span}"
+        );
+        let pass2_res = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &opt_and_periodic,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(&pass2_guidance),
+        )
+        .await;
+        let pass2_ok = match pass2_res {
+            Ok((sql, applied, _)) => {
+                fresh_tables = applied.data;
+                let _ = std::fs::write(report_dir.join("refill_pass2_sql.txt"), &sql);
+                true
+            }
+            Err(e) => {
+                let _ = std::fs::write(report_dir.join("refill_pass2_err.txt"), &e);
+                println!("[15F] Pass 2 ERR: {e}");
+                false
+            }
+        };
+
+        // Persist fresh 15-floor default-table memory
+        let mut mem15 = crate::features::load_memory(&store, &chat.id).expect("load mem15");
+        mem15.tables.clear();
+        mem15.tables.push(gorp_core::memory::TableSnapshot {
+            at: last_msg.id,
+            data: fresh_tables.clone(),
+            filled: default_sheets.iter().map(|s| s.name.clone()).collect(),
+        });
+        crate::features::save_memory(&store, &chat.id, &mem15).expect("save mem15");
+
+        let _ = std::fs::write(
+            report_dir.join("floor15_default_tables.json"),
+            serde_json::to_string_pretty(&fresh_tables).unwrap(),
+        );
+
+        // Verify AcuDice state (parsed COC check suggestions from action_options!)
+        let dice_svc = gorp_core::acu_dice::DiceService::default();
+        let dice_state = crate::extras::acu_dice_state_value(&store, &dice_svc, &chat.id)
+            .expect("acu_dice_state_value");
+        let _ = std::fs::write(
+            report_dir.join("floor15_dice_state.json"),
+            serde_json::to_string_pretty(&dice_state).unwrap(),
+        );
+        let suggestions_count = dice_state["suggestions"].as_array().map(|a| a.len()).unwrap_or(0);
+        let check_suggestions_count = dice_state["suggestions"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|item| {
+                        let cmd = item["command"].as_str().unwrap_or("");
+                        !cmd.is_empty() && cmd != "无" && item["error"].is_null()
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+
+        // Save Floor-15 snapshot DB (including WAL if present) for UI screenshot
+        for ext in ["gorp.db", "gorp.db-wal", "gorp.db-shm"] {
+            let src = sandbox_dir.join(ext);
+            if src.exists() {
+                let _ = std::fs::copy(&src, snap15_dir.join(ext));
+            }
+        }
+
+        // 4. Test 3-slot Rollback Snapshot + Restore!
+        let deleted = crate::extras::delete_after_inner(&store, &chat.id, floor10_seq_actual)
+            .expect("delete_after_inner to floor 10");
+        let snaps_after_rb = crate::extras::list_rollback_snapshots_inner(&store, &chat.id)
+            .expect("list rollback snapshots");
+        assert_eq!(snaps_after_rb.len(), 1, "expected 1 rollback snapshot");
+        for ext in ["gorp.db", "gorp.db-wal", "gorp.db-shm"] {
+            let src = sandbox_dir.join(ext);
+            if src.exists() {
+                let _ = std::fs::copy(&src, rolled_dir.join(ext));
+            }
+        }
+
+        // Restore the snapshot -> must return to 31 messages + exact floor15_default_tables!
+        let restored_count = crate::extras::restore_rollback_snapshot_inner(
+            &store,
+            &chat.id,
+            &snaps_after_rb[0].id,
+        )
+        .expect("restore_rollback_snapshot_inner");
+        let msgs_after_restore = store.all_messages(&chat.id).expect("msgs after restore");
+        let mem_after_restore = crate::features::load_memory(&store, &chat.id).expect("mem after restore");
+        let restore_tables_exact = mem_after_restore.latest_tables() == fresh_tables;
+        let restore_msgs_exact = msgs_after_restore.len() == all_15_msgs.len();
+
+        // Test max-3 cap: perform 4 rollbacks on a scratch chat
+        let cap_chat = store.create_chat(&card_sum.id, None).expect("cap chat");
+        for i in 1..=5 {
+            let _ = store.append_user(&cap_chat.id, &format!("u{i}")).unwrap();
+            let _ = store.commit_assistant(&cap_chat.id, &format!("a{i}"), None).unwrap();
+        }
+        for seq in [8, 6, 4, 2] {
+            let _ = crate::extras::delete_after_inner(&store, &cap_chat.id, seq).unwrap();
+        }
+        let cap_snaps = crate::extras::list_rollback_snapshots_inner(&store, &cap_chat.id).unwrap();
+        let max3_enforced = cap_snaps.len() == 3;
+        assert!(max3_enforced, "expected max 3 rollback snapshots, got {}", cap_snaps.len());
+
+        let summary = serde_json::json!({
+            "default_sheets_count": default_sheets.len(),
+            "default_sheet_names": sheet_names,
+            "floors_11_to_15": floor_reports,
+            "refill_15floors": {
+                "pass1_ok": pass1_ok,
+                "pass2_ok": pass2_ok,
+                "nonempty_tables": fresh_tables.iter().filter(|(_, rows)| !rows.is_empty()).map(|(k, r)| (k.clone(), r.len())).collect::<std::collections::BTreeMap<_, _>>(),
+                "suggestions_count": suggestions_count,
+                "check_suggestions_count": check_suggestions_count,
+            },
+            "rollback_restore": {
+                "deleted_from_15_to_10": deleted,
+                "snapshots_saved": snaps_after_rb.len(),
+                "restored_msg_count": restored_count,
+                "restore_msgs_exact": restore_msgs_exact,
+                "restore_tables_exact": restore_tables_exact,
+                "max3_enforced": max3_enforced,
+            }
+        });
+        std::fs::write(
+            report_dir.join("summary.json"),
+            serde_json::to_string_pretty(&summary).unwrap(),
+        )
+        .expect("write summary.json");
+        println!(
+            "E2E_15FLOOR_DONE pass1={pass1_ok} pass2={pass2_ok} suggestions={suggestions_count} checks={check_suggestions_count} restore_msgs={restore_msgs_exact} restore_tables={restore_tables_exact} max3={max3_enforced}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_e2e_refill_15floors_and_rollback_verify() {
+        let base_scratch = std::path::PathBuf::from(
+            r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
+        );
+        let sandbox_dir = base_scratch.join("e2e_15floor_sandbox");
+        let report_dir = base_scratch.join("e2e_15floor_report");
+        let snap15_dir = base_scratch.join("e2e_15floor_snapshot");
+        let rolled_dir = base_scratch.join("e2e_15floor_rolled_back");
+        for d in [&snap15_dir, &rolled_dir] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).expect("mkdir");
+        }
+        crate::secrets::init_data_root(sandbox_dir.clone());
+        let store = gorp_core::Store::open(&sandbox_dir).expect("open sandbox db");
+        let ds_prof = store.profile("ds-e2e").unwrap().expect("ds-e2e");
+        let api_key = crate::commands::read_secret(&ds_prof.id).expect("read ds-e2e api key");
+        let fill_cfg = gorp_core::model::ModelConfig {
+            kind: ds_prof.kind.clone(),
+            endpoint: ds_prof.endpoint.clone(),
+            model: ds_prof.model.clone(),
+            api_key,
+            temperature: 0.1,
+            max_tokens: 16384,
+            reasoning: None,
+            context_size: 128_000,
+        };
+        let card_sum = store
+            .list_cards()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name.contains("怪谈社"))
+            .expect("怪谈社");
+        let mut card_profile = crate::workbench::load_profile(&store, &card_sum.id).unwrap();
+        card_profile.sheets = None;
+        card_profile.guidance.update = String::new();
+        crate::workbench::save_profile(&store, &card_sum.id, &card_profile).unwrap();
+
+        // Refresh 默认表格 from updated embedded default.json so check_suggestions uses the clean note
+        let parsed_default = gorp_core::sheets::import_template(include_str!("../../../core/assets/sheets/default.json")).unwrap();
+        let _ = store.doc_put("sheet", "默认表格", "默认表格", &serde_json::to_string(&parsed_default).unwrap());
+        let _ = store.set_setting("active_sheet", Some("默认表格"));
+        let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id).unwrap();
+        let chat = store
+            .list_chats(&card_sum.id)
+            .unwrap()
+            .into_iter()
+            .max_by_key(|c| store.all_messages(&c.id).map(|m| m.len()).unwrap_or(0))
+            .expect("main chat");
+        let all_15_msgs = store.all_messages(&chat.id).unwrap();
+        assert_eq!(all_15_msgs.len(), 31, "expected 31 messages (opening + 15 floors)");
+        let last_msg = all_15_msgs.last().unwrap().clone();
+        let settings = store.card_settings(&card_sum.id).unwrap();
+
+        let full_15_span = all_15_msgs
+            .iter()
+            .map(|m| {
+                let who = match m.role.as_str() {
+                    "opening" => "【开场白】",
+                    "user" => "【玩家】",
+                    _ => "【正文】",
+                };
+                let snippet: String = m.content.trim().chars().take(550).collect();
+                format!("第 {} 层 {who}\n{snippet}", m.seq)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        let is_opt = |s: &gorp_core::sheets::Sheet| {
+            let nl = s.name.to_lowercase();
+            let dl = s.ddl.to_lowercase();
+            nl.contains("option")
+                || s.name.contains("选项")
+                || s.name.contains("检定建议")
+                || dl.contains("action_options")
+                || dl.contains("check_cmd")
+        };
+        let core_sheets: Vec<_> = default_sheets
+            .iter()
+            .filter(|s| !s.periodic && !is_opt(s))
+            .cloned()
+            .collect();
+
+        let is_char_or_global = |s: &gorp_core::sheets::Sheet| {
+            s.name.contains("主角") || s.name.contains("角色") || s.name.contains("全局")
+        };
+        let char_sheets: Vec<_> = core_sheets.iter().filter(|s| is_char_or_global(s)).cloned().collect();
+        let world_sheets: Vec<_> = core_sheets.iter().filter(|s| !is_char_or_global(s)).cloned().collect();
+
+        let mut fresh_tables = gorp_core::sheets::TableData::new();
+        let pass1a_guidance = format!(
+            "【全量重填 1-15 楼 · 角色与全局状态】请综合以下完整 1-15 楼剧情，一次性完整填写：\n1) 主角信息（林砚，含 6 项基础属性 5-95，格式为「力量:45 敏捷:62 体质:54 智力:74 感知:68 魅力:49」及身份/穿着/当前状态）；\n2) 重要角色表（白川绮罗香、绪川沙绘，含在场状态与基础属性）；\n3) 全局数据表（当前时间、当前地点、阶段与氛围）。\n\n{full_15_span}"
+        );
+        let (sql1a, applied1a, _) = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &char_sheets,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(&pass1a_guidance),
+        )
+        .await
+        .expect("pass1a failed");
+        fresh_tables = applied1a.data;
+        let _ = std::fs::write(report_dir.join("refill_pass1a_sql.txt"), &sql1a);
+
+        let pass1b_guidance = format!(
+            "【全量重填 1-15 楼 · 物品、任务与地图势力】请综合以下完整 1-15 楼剧情，补齐物品装备表（404黄铜钥匙、索尼录音笔、泛黄第13页、值日的黑板擦等）、任务表、世界地图点、地图元素表、势力表。\n\n{full_15_span}"
+        );
+        let (sql1b, applied1b, _) = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &world_sheets,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(&pass1b_guidance),
+        )
+        .await
+        .expect("pass1b failed");
+        fresh_tables = applied1b.data;
+        let _ = std::fs::write(report_dir.join("refill_pass1b_sql.txt"), &sql1b);
+
+        let opt_sheets: Vec<_> = default_sheets.iter().filter(|s| is_opt(s)).cloned().collect();
+        let periodic_sheets: Vec<_> = default_sheets.iter().filter(|s| s.periodic && !is_opt(s)).cloned().collect();
+
+        let pass2_guidance = "请结合当前第 15 楼结末与上方【角色属性清单】，为检定建议表生成 4 条风格各异的候选行动（row_id 1-4），其中至少 2 条必须带 COC 检定命令与难度（例如 `检定 感知 难度=困难`、`检定 智力`、`检定 敏捷 难度=困难`），其余可写 `无`。";
+        let (sql2, applied2, _) = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &opt_sheets,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(pass2_guidance),
+        )
+        .await
+        .expect("pass2 opt failed");
+        fresh_tables = applied2.data;
+        let _ = std::fs::write(report_dir.join("refill_pass2_sql.txt"), &sql2);
+
+        let pass3_guidance = format!(
+            "请综合以下完整 1-15 楼剧情，为纪要表写入 3 条按阶段划分的完整纪要（row_id 1-3，编码索引 S0001 / S0002 / S0003，分别概括 1-5 楼入社与旧馆探查、6-10 楼四〇四室与第13页、11-15 楼活动室比对与白物语改写结末）。\n\n{full_15_span}"
+        );
+        let (sql3, applied3, _) = crate::extras::fill_sheet_sql_with_config(
+            &store,
+            &card_sum.id,
+            &fill_cfg,
+            &periodic_sheets,
+            &fresh_tables,
+            &last_msg,
+            &all_15_msgs,
+            &settings,
+            Some(&pass3_guidance),
+        )
+        .await
+        .expect("pass3 summary failed");
+        fresh_tables = applied3.data;
+        let _ = std::fs::write(report_dir.join("refill_pass3_sql.txt"), &sql3);
+
+        let mut mem15 = crate::features::load_memory(&store, &chat.id).unwrap();
+        mem15.tables.clear();
+        mem15.tables.push(gorp_core::memory::TableSnapshot {
+            at: last_msg.id,
+            data: fresh_tables.clone(),
+            filled: default_sheets.iter().map(|s| s.name.clone()).collect(),
+        });
+        crate::features::save_memory(&store, &chat.id, &mem15).unwrap();
+
+        let _ = std::fs::write(
+            report_dir.join("floor15_default_tables.json"),
+            serde_json::to_string_pretty(&fresh_tables).unwrap(),
+        );
+
+        let dice_svc = gorp_core::acu_dice::DiceService::default();
+        let dice_state = crate::extras::acu_dice_state_value(&store, &dice_svc, &chat.id).unwrap();
+        let _ = std::fs::write(
+            report_dir.join("floor15_dice_state.json"),
+            serde_json::to_string_pretty(&dice_state).unwrap(),
+        );
+        let suggestions_count = dice_state["suggestions"].as_array().map(|a| a.len()).unwrap_or(0);
+        let check_suggestions_count = dice_state["suggestions"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|item| {
+                        let cmd = item["command"].as_str().unwrap_or("");
+                        !cmd.is_empty() && cmd != "无" && item["error"].is_null()
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+
+        // Save Floor-15 snapshot DB (including WAL)
+        for ext in ["gorp.db", "gorp.db-wal", "gorp.db-shm"] {
+            let src = sandbox_dir.join(ext);
+            if src.exists() {
+                let _ = std::fs::copy(&src, snap15_dir.join(ext));
+            }
+        }
+
+        // Rollback Floor 15 -> Floor 10 (seq 20), save rolled_back DB for Settings UI screenshot, then RESTORE!
+        let _ = crate::extras::delete_after_inner(&store, &chat.id, 20).expect("rollback to f10");
+        let snaps = crate::extras::list_rollback_snapshots_inner(&store, &chat.id).unwrap();
+        assert!(!snaps.is_empty(), "expected rollback snapshot");
+        for ext in ["gorp.db", "gorp.db-wal", "gorp.db-shm"] {
+            let src = sandbox_dir.join(ext);
+            if src.exists() {
+                let _ = std::fs::copy(&src, rolled_dir.join(ext));
+            }
+        }
+        let restored_count = crate::extras::restore_rollback_snapshot_inner(&store, &chat.id, &snaps[0].id)
+            .expect("restore rollback snapshot");
+        let msgs_after = store.all_messages(&chat.id).unwrap();
+        let mem_after = crate::features::load_memory(&store, &chat.id).unwrap();
+        let restore_msgs_exact = msgs_after.len() == 31;
+        let restore_tables_exact = mem_after.latest_tables() == fresh_tables;
+        assert!(restore_msgs_exact, "expected 31 messages restored");
+        assert!(restore_tables_exact, "expected exact table snapshot restored");
+
+        let nonempty: std::collections::BTreeMap<String, usize> = fresh_tables
+            .iter()
+            .filter(|(_, r)| !r.is_empty())
+            .map(|(k, r)| (k.clone(), r.len()))
+            .collect();
+        println!(
+            "REFILL_15F_VERIFIED nonempty={:?} suggestions={} checks={} restored={} restore_tables_exact={}",
+            nonempty, suggestions_count, check_suggestions_count, restored_count, restore_tables_exact
+        );
+    }
 }

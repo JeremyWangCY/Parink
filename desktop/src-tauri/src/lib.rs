@@ -238,6 +238,8 @@ pub fn run() {
                     extras::update_message_content,
                     extras::edit_message_and_recompute,
                     extras::delete_after,
+                    extras::list_rollback_snapshots,
+                    extras::restore_rollback_snapshot,
                     extras::dice_check,
                     extras::dice_opposed,
                     extras::dice_stats,

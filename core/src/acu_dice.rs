@@ -1683,13 +1683,19 @@ fn parse_check_cmd(rest: &str) -> Result<DiceCommand> {
         rest.to_owned()
     };
     let parts: Vec<&str> = body.split_whitespace().collect();
-    if parts.len() < 2 {
+    if parts.is_empty() {
         return Err(CoreError::Invalid(format!(
-            "检定命令少了属性：写成 检定 角色 属性，现在是「{rest}」"
+            "检定命令少了属性：写成 检定 属性 或 检定 角色 属性，现在是「{rest}」"
         )));
     }
-    let attribute = (*parts.last().unwrap()).to_owned();
-    let name = parts[..parts.len() - 1].join(" ");
+    let (name, attribute) = if parts.len() == 1 {
+        (String::new(), parts[0].to_owned())
+    } else {
+        (
+            parts[..parts.len() - 1].join(" "),
+            (*parts.last().unwrap()).to_owned(),
+        )
+    };
     Ok(DiceCommand::Check {
         name,
         attribute,
@@ -2125,6 +2131,11 @@ impl DiceService {
                 attribute,
                 difficulty,
             } => {
+                let name = if name.trim().is_empty() {
+                    book.roster().into_iter().next().unwrap_or_default()
+                } else {
+                    name
+                };
                 let target = book
                     .value(&name, &attribute)?
                     .ok_or_else(|| CoreError::Invalid(book.missing(&name, &attribute)))?;

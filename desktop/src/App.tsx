@@ -697,7 +697,9 @@ function AppContent() {
       }}
     />
     <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
-    <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onProfilesChanged={() => {
+    <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onChatRestored={() => {
+      if (chat) void openChat(chat);
+    }} onProfilesChanged={() => {
       void api.listProfiles().then((next) => { setProfiles(next); setProfileId((current) => next.some((item) => item.id === current) ? current : next[0]?.id ?? ''); }).catch((error) => setNotice(String(error)));
     }} onSavedProfile={(profile) => {
       setProfiles((current) => [profile, ...current.filter((item) => item.id !== profile.id)]); chooseProfile(profile.id);

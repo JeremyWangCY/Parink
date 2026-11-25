@@ -688,7 +688,7 @@ export function ChatView(props: Props) {
               </button>
             );
           })}
-          {chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => { setSelectedSuggestionIdx(null); setPendingDiceOutcome(''); fillDraft(option); }}>{option}</button>)}
+          {diceSuggestions.length === 0 && chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => { setSelectedSuggestionIdx(null); setPendingDiceOutcome(''); fillDraft(option); }}>{option}</button>)}
         </div>
       )}
       {scriptButtons.length > 0 && !props.busy && (

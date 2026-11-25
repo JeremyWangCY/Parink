@@ -2325,6 +2325,24 @@ async fn step_read_analyze(
     Ok(reply)
 }
 
+fn wants_custom_sheets(extra: &str) -> bool {
+    let lower = extra.to_lowercase();
+    [
+        "定制表",
+        "自定义表",
+        "建表",
+        "改表",
+        "新增表",
+        "设计表",
+        "记录表",
+        "表格模板",
+        "custom sheet",
+        "custom table",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
 async fn step_sheets_guide(
     store: &gorp_core::Store,
     profile_id: &str,
@@ -2332,20 +2350,32 @@ async fn step_sheets_guide(
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let prompt = format!(
-        "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
-        profile.analysis
-    );
+    let custom_sheets = wants_custom_sheets(extra);
+    let prompt = if custom_sheets {
+        format!(
+            "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
+            profile.analysis
+        )
+    } else {
+        format!(
+            "{context}{extra}\n\n已有分析：\n{}\n\n本轮不生成定制记录表（直接沿用系统默认表格模板，sheets 固定输出 []），只编写适配默认表格的四阶段要求。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点（针对默认表格的主角/角色/状态/物品/选项/纪要等列）；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}",
+            profile.analysis
+        )
+    };
     let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
     }
     let mut draft = profile.clone();
-    if let Some(items) = value.get("sheets").and_then(Value::as_array) {
-        let sheets: Vec<Sheet> = serde_json::from_value(Value::Array(items.clone()))
-            .map_err(|error| format!("记录表解析失败：{error}"))?;
-        draft.sheets = Some(sheets);
+    if custom_sheets {
+        if let Some(items) = value.get("sheets").and_then(Value::as_array) {
+            let sheets: Vec<Sheet> = serde_json::from_value(Value::Array(items.clone()))
+                .map_err(|error| format!("记录表解析失败：{error}"))?;
+            draft.sheets = if sheets.is_empty() { None } else { Some(sheets) };
+        }
+    } else {
+        draft.sheets = None;
     }
     if let Some(guidance) = value.get("guidance") {
         draft.guidance = guidance_from_value(guidance, &draft.guidance);

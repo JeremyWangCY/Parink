@@ -11,7 +11,7 @@ import { formatCostUsd, stageColor, stageLabel as usageStageLabel, summarizeUsag
 import { APP_VERSION } from '../lib/version';
 import { watchTheme } from '../lib/theme';
 import type {
-  DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, PluginSourcePreview, Preset, PresetListEntry, Sheet,
+  DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, PluginSourcePreview, Preset, PresetListEntry, RollbackSnapshotSummary, Sheet,
   SheetExport, SheetListEntry, Sampling, StoryScriptSummary, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
@@ -48,6 +48,7 @@ interface Props {
   onClose: () => void;
   onSavedProfile: (profile: ModelProfile) => void;
   onProfilesChanged: () => void;
+  onChatRestored?: () => void;
   notify: (message: string) => void;
 }
 
@@ -124,7 +125,7 @@ function newMedia(kind: 'image' | 'tts'): MediaService {
     : { id, name: '新语音服务', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voice: 'alloy', vendor: 'openai' };
 }
 
-export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, notify }: Props) {
+export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, onChatRestored, notify }: Props) {
   const confirm = useConfirm();
   const isMobile = useMobile();
   const [tab, setTab] = useState<Tab>('models');
@@ -353,7 +354,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
       {activeTab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
-      {activeTab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => openModelsOn('text')} />}
+      {activeTab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => openModelsOn('text')} chatId={chatId} onChatRestored={onChatRestored} notify={notify} />}
       {activeTab === 'usage' && <UsagePanel notify={notify} />}
       {activeTab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'about' && <AboutPanel notify={notify} />}
@@ -1491,11 +1492,40 @@ function UserPanel({ settings, saveSetting }: { settings: Record<string, string>
   </section>;
 }
 
-function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels }: {
+function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels, chatId, onChatRestored, notify }: {
   settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>;
   profiles: ModelProfile[]; profileId: string; onProfileChange: (id: string) => void; onOpenModels: () => void;
+  chatId: string | null; onChatRestored?: () => void; notify: (message: string) => void;
 }) {
+  const confirm = useConfirm();
   const ttsServices = parseMedia(settings.tts_services);
+  const [snapshots, setSnapshots] = useState<RollbackSnapshotSummary[]>([]);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const refreshSnapshots = useCallback(() => {
+    if (!chatId || typeof api.listRollbackSnapshots !== 'function') { setSnapshots([]); return; }
+    void api.listRollbackSnapshots(chatId).then(setSnapshots).catch(() => setSnapshots([]));
+  }, [chatId]);
+  useEffect(() => { refreshSnapshots(); }, [refreshSnapshots]);
+  const restore = async (snap: RollbackSnapshotSummary) => {
+    if (!chatId) return;
+    const ok = await confirm({
+      title: '恢复回溯前状态',
+      message: `将恢复至回溯前的 ${snap.beforeMessageCount} 条消息与对应表格快照（覆盖当前状态）。是否继续？`,
+      confirmLabel: '确认恢复',
+    });
+    if (!ok) return;
+    setRestoringId(snap.id);
+    try {
+      const count = await api.restoreRollbackSnapshot(chatId, snap.id);
+      notify(`已恢复回溯前状态（${count} 条消息与表格快照）`);
+      refreshSnapshots();
+      onChatRestored?.();
+    } catch (reason) {
+      notify(`恢复失败：${String(reason)}`);
+    } finally {
+      setRestoringId(null);
+    }
+  };
   return <section className="settings-section two-column">
     <div className="settings-form">
       <div className="unified-route-bar">
@@ -1528,6 +1558,32 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       <label className="switch-row"><strong>MVU 变量</strong><Switch label="MVU 变量" checked={settings.mvu_enabled !== 'false'} onChange={(checked) => void saveSetting('mvu_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>记录表</strong><Switch label="记录表" checked={settings.table_enabled !== 'false'} onChange={(checked) => void saveSetting('table_enabled', checked ? 'true' : 'false')} /></label>
       <label className="switch-row"><strong>显示掷骰结果</strong><Switch label="显示掷骰结果" checked={settings.show_dice_outcome !== 'false'} onChange={(checked) => void saveSetting('show_dice_outcome', checked ? 'true' : 'false')} /></label>
+      {chatId && (
+        <div className="diagnostic-card" style={{ marginTop: 8 }}>
+          <h4>回溯恢复（最多 3 次）</h4>
+          {snapshots.length === 0 ? (
+            <p className="muted small">当前对话暂无回溯记录</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {snapshots.map((snap) => (
+                <div key={snap.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 8px', borderRadius: 8, background: 'var(--bg-subtle, rgba(0,0,0,0.03))' }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600 }}>
+                      回溯至 #{snap.keepThroughSeq}（原 {snap.beforeMessageCount} → {snap.afterMessageCount} 条）
+                    </div>
+                    <div className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {new Date(snap.createdAt).toLocaleTimeString()} · {snap.preview || '无预览'}
+                    </div>
+                  </div>
+                  <button type="button" className="secondary" disabled={restoringId === snap.id} onClick={() => void restore(snap)}>
+                    <RefreshCw size={12} className={restoringId === snap.id ? 'spin' : undefined} />恢复
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   </section>;
 }

@@ -254,6 +254,54 @@ fn recap_span(messages: &[Message], index: usize, window: u32) -> Option<String>
 
 /// 组装填表提示词（对齐 Kotlin `Stages.update`，Stages.kt:117-140）：
 /// `recap` 非空时追加【定期更新的表】段；`span` 非空时在新正文后追加剧情跨度。
+fn build_option_check_block(sheets: &[Sheet], data: &TableData, dice_enabled: bool) -> String {
+    let has_opt_sheet = sheets.iter().any(|s| {
+        let nl = s.name.to_lowercase();
+        let dl = s.ddl.to_lowercase();
+        nl.contains("option")
+            || s.name.contains("选项")
+            || s.name.contains("检定建议")
+            || dl.contains("check_suggestions")
+            || dl.contains("action_options")
+    });
+    if !has_opt_sheet {
+        return String::new();
+    }
+    if !dice_enabled {
+        return "\n\n【候选行动】本轮已关闭检定；检定建议表/选项表 4 条行动的 dice_command 均填「无」。".to_owned();
+    }
+    let mut roster_lines = Vec::new();
+    if let Some(rows) = data.get("protagonist_info") {
+        for row in rows {
+            let name = row.get("name").map(String::as_str).unwrap_or("主角");
+            let base = row.get("base_attributes").map(String::as_str).unwrap_or("");
+            let spec = row.get("special_attributes").map(String::as_str).unwrap_or("");
+            if !base.is_empty() || !spec.is_empty() {
+                roster_lines.push(format!("- {name}（主角）：{base}{}", if spec.is_empty() { String::new() } else { format!(" | 特有：{spec}") }));
+            }
+        }
+    }
+    if let Some(rows) = data.get("important_npc") {
+        for row in rows {
+            let name = row.get("name").map(String::as_str).unwrap_or("");
+            let status = row.get("presence_status").map(String::as_str).unwrap_or("");
+            let base = row.get("base_attributes").map(String::as_str).unwrap_or("");
+            let spec = row.get("special_attributes").map(String::as_str).unwrap_or("");
+            if !name.is_empty() && (!base.is_empty() || !spec.is_empty()) {
+                roster_lines.push(format!("- {name}（{status}）：{base}{}", if spec.is_empty() { String::new() } else { format!(" | 特有：{spec}") }));
+            }
+        }
+    }
+    if roster_lines.is_empty() {
+        return "\n\n【候选行动】本轮已开启检定，但【角色属性清单】尚为空；本轮 4 条行动的 dice_command 暂填「无」。".to_owned();
+    }
+    format!(
+        "\n\n【候选行动】本轮已开启 COC 检定！检定建议表/选项表的 4 条行动中，至少 2 条必须给出带属性与难度的检定命令（格式：`检定 属性` 表示普通难度，`检定 属性 难度=困难`、`检定 属性 难度=极难`；判非主角时写 `检定 角色名 属性 难度=困难`），属性名必须严格取自下方【角色属性清单】；其余无需检定的行动填「无」。\n【角色属性清单】\n{}",
+        roster_lines.join("\n")
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fill_prompt(
     guidance: &str,
     sheets: &[Sheet],
@@ -263,6 +311,7 @@ fn fill_prompt(
     recap: &[&Sheet],
     span: Option<&str>,
     refill_guidance: Option<&str>,
+    dice_enabled: bool,
 ) -> String {
     let recap_note = if recap.is_empty() {
         String::new()
@@ -289,14 +338,17 @@ fn fill_prompt(
             _ => String::new(),
         }
     };
+    let refill_scope = if sheets.len() == 1 {
+        "只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。"
+    } else {
+        "请逐一核对并完整填写本请求列出的全部表格，不要漏掉空表。"
+    };
     let refill_note = match refill_guidance {
         Some(text) if !text.trim().is_empty() => format!(
-            "\n\n【本次重填要求】\n{}\n只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。",
+            "\n\n【本次重填要求】\n{}\n{refill_scope}",
             text.trim()
         ),
-        Some(_) => {
-            "\n\n【本次重填】只重写这一张表；其他表保持原样，不要生成修改它们的 SQL。".to_owned()
-        }
+        Some(_) => format!("\n\n【本次重填】{refill_scope}"),
         None => String::new(),
     };
     let guidance_block = if guidance.trim().is_empty() {
@@ -308,11 +360,13 @@ fn fill_prompt(
         Some(text) if !text.trim().is_empty() => format!("\n\n【上文衔接（供核对本轮变化）】\n{}", text.trim()),
         _ => String::new(),
     };
+    let option_check_block = build_option_check_block(sheets, data, dice_enabled);
     format!(
-        "{}{}\n\n【表格规则】\n{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
+        "{}{}\n\n【表格规则】\n{}{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
         gorp_core::writing::UPDATE,
         guidance_block,
         gorp_core::sheets::rules(sheets),
+        option_check_block,
         recap_note,
         gorp_core::sheets::for_update(sheets, data),
         prev_block,
@@ -767,7 +821,7 @@ pub fn restore_review(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn fill_sheet_sql_with_config(
+pub(crate) async fn fill_sheet_sql_with_config(
     store: &gorp_core::Store,
     card_id: &str,
     config: &ModelConfig,
@@ -798,6 +852,7 @@ async fn fill_sheet_sql_with_config(
         &recap,
         span.as_deref(),
         refill_guidance,
+        settings.checks.unwrap_or(true),
     );
     let update_skills = skills_for_card_stage(store, settings, "update");
     if let Some(skills_note) = gorp_core::writing::prompt(&update_skills, false) {
@@ -1373,21 +1428,172 @@ pub fn update_message_content(
         .map_err(text)
 }
 
+const MAX_ROLLBACK_SNAPSHOTS: usize = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RollbackSnapshot {
+    pub id: String,
+    pub chat_id: String,
+    pub created_at: i64,
+    pub keep_through_seq: i32,
+    pub before_message_count: usize,
+    pub after_message_count: usize,
+    pub preview: String,
+    pub messages: Vec<Message>,
+    pub memory: gorp_core::memory::ChatMemory,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackSnapshotSummary {
+    pub id: String,
+    pub chat_id: String,
+    pub created_at: i64,
+    pub keep_through_seq: i32,
+    pub before_message_count: usize,
+    pub after_message_count: usize,
+    pub preview: String,
+}
+
+fn rollback_snapshots_key(chat_id: &str) -> String {
+    format!("rollback_snapshots:{chat_id}")
+}
+
+fn load_rollback_snapshots(
+    store: &gorp_core::Store,
+    chat_id: &str,
+) -> Result<Vec<RollbackSnapshot>, String> {
+    let raw = store
+        .setting(&rollback_snapshots_key(chat_id))
+        .map_err(text)?;
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
+fn save_rollback_snapshots(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    snapshots: &[RollbackSnapshot],
+) -> Result<(), String> {
+    let json = serde_json::to_string(snapshots).map_err(text)?;
+    store
+        .set_setting(&rollback_snapshots_key(chat_id), Some(&json))
+        .map_err(text)
+}
+
+pub(crate) fn delete_after_inner(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    keep_through_seq: i32,
+) -> Result<usize, String> {
+    let before_messages = store.all_messages(chat_id).map_err(text)?;
+    let before_memory = crate::features::load_memory(store, chat_id)?;
+    let will_delete = before_messages
+        .iter()
+        .filter(|m| m.seq > keep_through_seq)
+        .count();
+    if will_delete > 0 {
+        let preview: String = before_messages
+            .iter()
+            .rev()
+            .find(|m| m.seq > keep_through_seq && !m.content.trim().is_empty())
+            .map(|m| m.content.trim().replace('\n', " ").chars().take(60).collect())
+            .unwrap_or_default();
+        let mut snapshots = load_rollback_snapshots(store, chat_id)?;
+        snapshots.insert(
+            0,
+            RollbackSnapshot {
+                id: uuid::Uuid::new_v4().to_string(),
+                chat_id: chat_id.to_owned(),
+                created_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+                keep_through_seq,
+                before_message_count: before_messages.len(),
+                after_message_count: before_messages.len().saturating_sub(will_delete),
+                preview,
+                messages: before_messages,
+                memory: before_memory,
+            },
+        );
+        snapshots.truncate(MAX_ROLLBACK_SNAPSHOTS);
+        save_rollback_snapshots(store, chat_id, &snapshots)?;
+    }
+    let deleted = store
+        .delete_messages_after(chat_id, keep_through_seq)
+        .map_err(text)?;
+    crate::commands::rewind_threads(store, chat_id, keep_through_seq)?;
+    // 同步持久化按存活楼层裁剪后的记忆/表格快照/选项/剧本游标，避免孤立快照残留磁盘。
+    let pruned = crate::features::load_memory(store, chat_id)?;
+    crate::features::save_memory(store, chat_id, &pruned)?;
+    Ok(deleted)
+}
+
+pub(crate) fn list_rollback_snapshots_inner(
+    store: &gorp_core::Store,
+    chat_id: &str,
+) -> Result<Vec<RollbackSnapshotSummary>, String> {
+    let snapshots = load_rollback_snapshots(store, chat_id)?;
+    Ok(snapshots
+        .into_iter()
+        .map(|s| RollbackSnapshotSummary {
+            id: s.id,
+            chat_id: s.chat_id,
+            created_at: s.created_at,
+            keep_through_seq: s.keep_through_seq,
+            before_message_count: s.before_message_count,
+            after_message_count: s.after_message_count,
+            preview: s.preview,
+        })
+        .collect())
+}
+
+pub(crate) fn restore_rollback_snapshot_inner(
+    store: &gorp_core::Store,
+    chat_id: &str,
+    snapshot_id: &str,
+) -> Result<usize, String> {
+    let mut snapshots = load_rollback_snapshots(store, chat_id)?;
+    let Some(pos) = snapshots.iter().position(|s| s.id == snapshot_id) else {
+        return Err("找不到该回溯快照".into());
+    };
+    let snap = snapshots.remove(pos);
+    let restored = store
+        .replace_chat_messages(chat_id, &snap.messages)
+        .map_err(text)?;
+    crate::features::save_memory(store, chat_id, &snap.memory)?;
+    save_rollback_snapshots(store, chat_id, &snapshots)?;
+    Ok(restored)
+}
+
 #[tauri::command]
 pub fn delete_after(
     chat_id: String,
     keep_through_seq: i32,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    let deleted = state
-        .store
-        .delete_messages_after(&chat_id, keep_through_seq)
-        .map_err(text)?;
-    crate::commands::rewind_threads(&state.store, &chat_id, keep_through_seq)?;
-    // 同步持久化按存活楼层裁剪后的记忆/表格快照/选项/剧本游标，避免孤立快照残留磁盘。
-    let pruned = crate::features::load_memory(&state.store, &chat_id)?;
-    crate::features::save_memory(&state.store, &chat_id, &pruned)?;
-    Ok(deleted)
+    delete_after_inner(&state.store, &chat_id, keep_through_seq)
+}
+
+#[tauri::command]
+pub fn list_rollback_snapshots(
+    chat_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<RollbackSnapshotSummary>, String> {
+    list_rollback_snapshots_inner(&state.store, &chat_id)
+}
+
+#[tauri::command]
+pub fn restore_rollback_snapshot(
+    chat_id: String,
+    snapshot_id: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    restore_rollback_snapshot_inner(&state.store, &chat_id, &snapshot_id)
 }
 
 #[tauri::command]
@@ -2636,6 +2842,7 @@ mod round_d_tests {
             &recap_list,
             Some(&span),
             None,
+            true,
         );
         assert!(prompt.contains("【定期更新的表】纪要表"));
         assert!(prompt.contains("这一轮攒够了层数"));
@@ -2661,6 +2868,7 @@ mod round_d_tests {
             &recap_list,
             span.as_deref(),
             None,
+            true,
         );
         assert!(!prompt.contains("【定期更新的表】"));
         assert!(!prompt.contains("【这一段剧情"));

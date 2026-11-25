@@ -362,6 +362,35 @@ impl Store {
         Ok(changed)
     }
 
+    /// 原子替换指定对话的全部消息（用于回溯快照恢复）。
+    pub fn replace_chat_messages(&self, chat_id: &str, messages: &[Message]) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM messages WHERE chatId = ?1", params![chat_id])?;
+        for msg in messages {
+            tx.execute(
+                "INSERT INTO messages (id,chatId,seq,role,content,createdAt,variables,swipes,swipeId) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![
+                    msg.id,
+                    chat_id,
+                    msg.seq,
+                    msg.role,
+                    msg.content,
+                    msg.created_at,
+                    msg.variables,
+                    msg.swipes,
+                    msg.swipe_id,
+                ],
+            )?;
+        }
+        tx.execute(
+            "UPDATE chats SET updatedAt = ?2 WHERE id = ?1",
+            params![chat_id, now()],
+        )?;
+        tx.commit()?;
+        Ok(messages.len())
+    }
+
     // 理由：返回值是「卡ID / 会话ID / 标题 / 消息列表」四元组快照列表，供桌面端备份恢复一次性取用；
     // 抽成结构体要同步改调用方解构，收益有限，保留扁平元组签名。
     #[allow(clippy::type_complexity)]

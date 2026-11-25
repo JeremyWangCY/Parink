@@ -381,6 +381,15 @@ export interface StoryScriptSummary {
   name: string;
   chars: number;
 }
+export interface RollbackSnapshotSummary {
+  id: string;
+  chatId: string;
+  createdAt: number;
+  keepThroughSeq: number;
+  beforeMessageCount: number;
+  afterMessageCount: number;
+  preview: string;
+}
 export interface ScriptChunk {
   index: number;
   start: number;
