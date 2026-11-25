@@ -88,4 +88,16 @@ describe('parseReplyTags', () => {
     const gc = parseReplyTags('<game_content>预设正文。</game_content>');
     expect(gc.content).toBe('预设正文。');
   });
+
+  it('preserves HTML <details><summary>…</summary>…</details> without misclassifying <summary> as recap', () => {
+    const raw = [
+      '正文内容。',
+      '<summarys>本轮前情提要。</summarys>',
+      '<details><summary>小猫之神的留言</summary>\n喵呜~ 这里是彩蛋。\n</details>',
+    ].join('\n\n');
+    const tags = parseReplyTags(raw);
+    expect(tags.recap).toBe('本轮前情提要。');
+    expect(tags.content).toContain('<details><summary>小猫之神的留言</summary>');
+    expect(tags.content).toContain('喵呜~ 这里是彩蛋。');
+  });
 });

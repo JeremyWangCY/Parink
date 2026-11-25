@@ -373,7 +373,7 @@ pub fn import_api_bundle(
                 max_tokens: model
                     .get("maxTokens")
                     .and_then(Value::as_i64)
-                    .unwrap_or(4096),
+                    .unwrap_or(8192),
                 updated_at: now,
                 service_id: sid.to_string(),
                 service_name: service_name.to_string(),

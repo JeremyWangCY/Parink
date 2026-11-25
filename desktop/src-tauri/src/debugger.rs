@@ -499,7 +499,7 @@ pub async fn run_debugger(
         model: profile.model,
         api_key: read_secret(&profile.id)?,
         temperature: 0.2,
-        max_tokens: 1800,
+        max_tokens: profile.max_tokens.max(8192),
         reasoning: profile.reasoning,
         context_size: profile.context_size,
     };

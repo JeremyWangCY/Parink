@@ -108,7 +108,18 @@ function collapseBlankLines(text: string): string {
 }
 
 export function parseReplyTags(raw: string): ReplyTags {
-  const source = raw ?? '';
+  // 先保护 HTML <details>...</details> 块，避免里面的 <summary> 被当成 recap 剥离（导致页面渲染成空「▶ 详情」）。
+  const detailsSlots: string[] = [];
+  const source = (raw ?? '').replace(/<details\b[^>]*>[\s\S]*?<\/details\s*>/gi, (match) => {
+    const idx = detailsSlots.length;
+    detailsSlots.push(match);
+    return `__GORP_DETAILS_${idx}__`;
+  });
+  const restoreDetails = (text: string) =>
+    detailsSlots.length === 0
+      ? text
+      : text.replace(/__GORP_DETAILS_(\d+)__/g, (_, i) => detailsSlots[Number(i)] ?? '');
+
   const contentBlocks: string[] = [];
   let options: string[] = [];
   let status: string | null = null;
@@ -129,16 +140,16 @@ export function parseReplyTags(raw: string): ReplyTags {
   if (optionsBlock) options = parseOptions(optionsBlock.inner);
 
   const statusBlock = firstClosedBlock(source, 'status');
-  if (statusBlock) status = statusBlock.inner.trim() || null;
+  if (statusBlock) status = restoreDetails(statusBlock.inner.trim()) || null;
 
   const recapBlock = firstClosedBlock(source, 'recap');
-  if (recapBlock) recap = recapBlock.inner.trim() || null;
+  if (recapBlock) recap = restoreDetails(recapBlock.inner.trim()) || null;
 
   const thinkBlock = firstClosedBlock(source, 'think');
-  if (thinkBlock) think = thinkBlock.inner.trim() || null;
+  if (thinkBlock) think = restoreDetails(thinkBlock.inner.trim()) || null;
 
   const planBlock = firstClosedBlock(source, 'plan');
-  if (planBlock) plan = planBlock.inner.trim() || null;
+  if (planBlock) plan = restoreDetails(planBlock.inner.trim()) || null;
 
   const scattered = collapseBlankLines(stripBareTags(outside));
   let content: string;
@@ -148,6 +159,7 @@ export function parseReplyTags(raw: string): ReplyTags {
   } else {
     content = scattered;
   }
+  content = restoreDetails(content);
 
   return { content, options, status, recap, think, plan };
 }

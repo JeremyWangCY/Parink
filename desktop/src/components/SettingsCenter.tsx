@@ -79,7 +79,7 @@ const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
 
 const emptyProfile: ModelProfile = {
   id: '', name: '默认模型', kind: 'openai', endpoint: 'https://api.openai.com/v1',
-  model: '', temperature: 0.8, maxTokens: 2048, updatedAt: 0,
+  model: '', temperature: 0.8, maxTokens: 8192, updatedAt: 0,
   serviceId: '', serviceName: '', size: '1024x1024', style: '', voice: '',
   reasoning: null, contextSize: 0,
 };

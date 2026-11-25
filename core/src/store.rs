@@ -1692,7 +1692,7 @@ fn upsert_snapshot_profile(tx: &Transaction<'_>, value: &Value) -> Result<()> {
             value
                 .get("maxTokens")
                 .and_then(Value::as_i64)
-                .unwrap_or(2048),
+                .unwrap_or(8192),
             value.get("updatedAt").and_then(Value::as_i64).unwrap_or_else(now),
             value
                 .get("serviceId")

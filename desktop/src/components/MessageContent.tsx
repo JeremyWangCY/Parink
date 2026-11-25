@@ -78,7 +78,8 @@ export const MessageContent = memo(function MessageContent({
   // 先跑显示侧正则（含工作台叠加后的卡正则 + 启用预设正则），再拆回复标签：
   // 这样针对 <status>/<story>/<think>/<KaidanCoverImpl/> 的 HTML 渲染正则不会因标签被提前剥离而失效。
   const regexed = useMemo(
-    () => displayText(card, rendered ?? content, message.role === 'user' ? 1 : 2, depth, undefined, displayRegexScripts),
+    () => displayText(card, rendered ?? content, message.role === 'user' ? 1 : 2, depth, undefined, displayRegexScripts)
+      .replace(/<a\s+name=["'][^"']*["'][^>]*>\s*<\/a>/gi, ''),
     [card, rendered, content, message.role, depth, displayRegexScripts],
   );
   const tags = useMemo(() => parseReplyTags(regexed), [regexed]);

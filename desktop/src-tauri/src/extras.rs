@@ -49,7 +49,7 @@ fn model_config(
         model: profile.model,
         api_key: read_secret(&profile.id)?,
         temperature,
-        max_tokens,
+        max_tokens: max_tokens.max(profile.max_tokens).max(8192),
         reasoning: None,
         context_size: profile.context_size,
     })
@@ -438,7 +438,7 @@ pub async fn distill_writing_skill(
 ) -> Result<gorp_core::writing::Skill, String> {
     let settings = CardSettings::default();
     let stage_profile = resolve_profile(&state.store, &profile_id, "write", &settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.3, 1800)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.3, 8192)?;
     distill_writing_skill_with_config(
         &config,
         &sample,
@@ -589,7 +589,7 @@ pub(crate) async fn plan_turn_inner(
         user
     );
     let stage_profile = resolve_profile(&state.store, profile_id, "plan", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.4, 1200)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.4, 8192)?;
     let messages = vec![PromptMessage::system(system), PromptMessage::user(user)];
     let dispatcher = AgentDispatcher::new(
         app.clone(),
@@ -698,7 +698,7 @@ pub async fn review_message(
         .rev()
         .collect::<Vec<_>>()
         .join("\n\n");
-    let config = model_config(&state.store, &profile_id, 0.2, 1800)?;
+    let config = model_config(&state.store, &profile_id, 0.2, 8192)?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
     let review_skills = skills_for_card_stage(&state.store, &settings, "review");
     let prompt_text = review::task(
@@ -826,7 +826,7 @@ async fn fill_sheet_sql(
     refill_guidance: Option<&str>,
 ) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
     let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 4096)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 8192)?;
     fill_sheet_sql_with_config(
         &state.store,
         card_id,
@@ -958,7 +958,7 @@ pub(crate) async fn update_tables_inner(
         return Err("这张卡没有可用记录表。原版在未导入模板时不会自动填表。".into());
     }
     let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
-    let config = model_config(&state.store, &stage_profile.id, 0.1, 4096)?;
+    let config = model_config(&state.store, &stage_profile.id, 0.1, 8192)?;
     update_tables_with_config(
         &state.store,
         chat_id,

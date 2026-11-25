@@ -2078,7 +2078,7 @@ pub async fn generate(
                     };
                 let mut review_config = config_for_profile(&review_profile);
                 review_config.temperature = 0.2;
-                review_config.max_tokens = 1800;
+                review_config.max_tokens = review_config.max_tokens.max(8192);
                 let review_skills =
                     crate::extras::skills_for_card_stage(&store, &settings, "review");
                 let mut review_rules = String::new();
@@ -2473,7 +2473,7 @@ pub async fn settle_variables(
         model: profile.model,
         api_key: read_secret(&profile.id)?,
         temperature: 0.1,
-        max_tokens: 900,
+        max_tokens: profile.max_tokens.max(8192),
         reasoning: None,
         context_size: profile.context_size,
     };

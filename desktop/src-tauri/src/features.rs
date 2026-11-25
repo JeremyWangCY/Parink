@@ -761,10 +761,30 @@ pub(crate) fn table_enabled(store: &Store) -> Result<bool, String> {
         != Some("false"))
 }
 
+fn is_option_sheet(sheet: &Sheet) -> bool {
+    let name_lower = sheet.name.to_lowercase();
+    let ddl_lower = sheet.ddl.to_lowercase();
+    name_lower.contains("option")
+        || sheet.name.contains("选项")
+        || ddl_lower.contains("action_options")
+        || ddl_lower.contains("check_cmd")
+        || sheet.ddl.contains("检定命令")
+}
+
 pub(crate) fn resolve_card_sheets(store: &Store, card_id: &str) -> Result<Vec<Sheet>, String> {
     let profile = crate::workbench::load_profile(store, card_id)?;
     match profile.sheets.filter(|sheets| !sheets.is_empty()) {
-        Some(sheets) => Ok(sheets),
+        Some(mut sheets) => {
+            // 工作台定制表若未自带选项表，自动并入当前启用模板里的选项表，确保候选行动支持 COC 判定与难度。
+            if !sheets.iter().any(is_option_sheet) {
+                if let Ok(active) = active_sheets(store) {
+                    if let Some(opt) = active.into_iter().find(is_option_sheet) {
+                        sheets.push(opt);
+                    }
+                }
+            }
+            Ok(sheets)
+        }
         None => active_sheets(store),
     }
 }
