@@ -4398,6 +4398,10 @@ html[data-theme="light"] .var-group-card {
     font-size: var(--fs-help);
     color: var(--text);
   }
+  .k-inline-expand {
+    padding: 8px 4px 12px;
+    border-top: 1px dashed var(--soft-line);
+  }
   .mobile-subsheet-head {
     display: flex;
     align-items: center;

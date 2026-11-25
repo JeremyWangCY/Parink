@@ -560,21 +560,15 @@ describe('#18 前端清理与填表周期入口回归', () => {
     act(() => { settingsNav.click(); });
     await flush();
 
-    expect(container.textContent).toContain('逐表更新频率覆盖');
-    const recapFreqInput = container.querySelectorAll('input').find((el: any) => el.getAttribute('aria-label') === '纪要表 频率覆盖');
-    const actorFreqInput = container.querySelectorAll('input').find((el: any) => el.getAttribute('aria-label') === '角色表 频率覆盖');
-    expect(recapFreqInput.value).toBe('2');
-    expect(actorFreqInput.value).toBe('');
-
-    setControlValue(actorFreqInput, '4');
-    await flush();
+    // 逐表更新频率归口到表格设置页，CardStudio 不再重复暴露，但保存时保留已有 frequencies
+    expect(container.textContent).not.toContain('逐表更新频率覆盖');
 
     const saveBtn = container.querySelectorAll('.card-studio-main button').find((b: any) => b.textContent.includes('保存卡级设置'));
     act(() => { saveBtn.click(); });
     await flush();
 
     expect(apiMocks.cardSettingsSave).toHaveBeenCalledWith('card-1', expect.objectContaining({
-      frequencies: { '纪要表': 2, '角色表': 4 },
+      frequencies: { '纪要表': 2 },
     }));
 
     act(() => { root.unmount(); });

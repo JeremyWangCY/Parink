@@ -702,8 +702,9 @@ function AppContent() {
     }} onSavedProfile={(profile) => {
       setProfiles((current) => [profile, ...current.filter((item) => item.id !== profile.id)]); chooseProfile(profile.id);
     }} />
-    <CardStudio open={Boolean(cardStudioId)} cardId={cardStudioId} onClose={() => setCardStudioId(null)} notify={setNotice}
+    <CardStudio open={Boolean(cardStudioId)} cardId={cardStudioId} defaultProfileId={profileId} onClose={() => setCardStudioId(null)} notify={setNotice}
       onOpenWorldbooks={() => { setCardStudioId(null); setWorldbookOpen(true); }}
+      onOpenWorkbench={() => { const id = cardStudioId; setCardStudioId(null); if (id) setWorkbenchId(id); }}
       onChanged={(summary) => setCards((current) => current.map((item) => item.id === summary.id ? summary : item))}
       onReload={async () => { if (cardStudioId) setCard(await api.readCard(cardStudioId)); }} />
     <WorldbookLibrary open={worldbookOpen} onClose={() => setWorldbookOpen(false)} notify={setNotice} />

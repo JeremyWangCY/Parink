@@ -431,14 +431,14 @@ describe('Wave 3 parity UI surfaces', () => {
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     expect(container.querySelectorAll('select')).toHaveLength(0);
 
-    // Toggle 工作台改造版 (Switch role="switch")
-    const profileSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '工作台改造版');
-    expect(profileSwitch).toBeTruthy();
-    act(() => { profileSwitch.click(); });
+    // 检定开关
+    const checksSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '检定');
+    expect(checksSwitch).toBeTruthy();
+    act(() => { checksSwitch.click(); });
 
-    // 默认自动配图关闭时不显示插图预设；打开后显示插图预设
+    // 默认插画关闭时不显示插图预设；打开后显示插图预设
     expect(container.textContent).not.toContain('插图预设');
-    const illuSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '自动配图');
+    const illuSwitch = container.querySelectorAll('button').find((b: any) => b.getAttribute('aria-label') === '插画');
     expect(illuSwitch).toBeTruthy();
     act(() => { illuSwitch.click(); });
     await flush();
@@ -458,7 +458,7 @@ describe('Wave 3 parity UI surfaces', () => {
     expect(apiMocks.cardSettingsSave).toHaveBeenCalledWith(
       'card-1',
       expect.objectContaining({
-        profile: false,
+        checks: false,
         autoIllustrate: true,
         stageSkills: expect.objectContaining({
           write: ['文风·克制', '收尾留钩'],

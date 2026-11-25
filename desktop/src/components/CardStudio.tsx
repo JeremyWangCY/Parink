@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Braces, ChevronLeft, ChevronRight, Copy, Download, ImageUp, Images, Plus, Save, Search, SlidersHorizontal, Trash2, X, Code2, UserRound } from './icons';
+import { BookOpen, Braces, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, ImageUp, Images, Plus, Save, Search, SlidersHorizontal, Trash2, Wand2, X, Code2, UserRound } from './icons';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
@@ -10,16 +10,18 @@ import { StatusLight } from './StatusLight';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { duplicateWorldEntry, filterWorldEntries, parseBinding, primaryName, toggleAdditional, type WorldEntryFilter } from '../lib/worldbook';
-import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, HijackMode, ModelProfile, Person, Sheet, StageModels, StageSkills, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
+import type { CardSettings, CardSummary, CharacterCard, DocumentSummary, HijackMode, ModelProfile, Person, StageModels, StageSkills, WorldEntry, WorldbookBinding, WorldbookSummary, WritingSkill } from '../types';
 
 interface Props {
   open: boolean;
   cardId: string | null;
+  defaultProfileId?: string;
   onClose: () => void;
   onChanged: (summary: CardSummary) => void;
   onReload: () => Promise<void>;
   notify: (message: string) => void;
   onOpenWorldbooks?: () => void;
+  onOpenWorkbench?: () => void;
 }
 
 type Tab = 'profile' | 'world' | 'regex' | 'advanced' | 'settings';
@@ -116,12 +118,12 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
   return diff;
 }
 
-export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify, onOpenWorldbooks }: Props) {
+export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged, onReload, notify, onOpenWorldbooks, onOpenWorkbench }: Props) {
   const isMobile = useMobile();
   const [card, setCard] = useState<CharacterCard | null>(null);
   const [tab, setTab] = useState<Tab>('profile');
-  const [mobilePage, setMobilePage] = useState<'root' | Tab>('root');
-  const [mobileSub, setMobileSub] = useState<null | 'words' | 'models' | 'freqs'>(null);
+  const [mobilePage, setMobilePage] = useState<'root' | Tab | 'models'>('root');
+  const [wordsExpanded, setWordsExpanded] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [bookName, setBookName] = useState('');
   const [scanDepth, setScanDepth] = useState(2);
@@ -138,7 +140,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
   // ---- 卡级设置 / 封面 / 导出 ----
   const [settings, setSettings] = useState<CardSettings>(emptySettings);
-  const [cardSheets, setCardSheets] = useState<Sheet[]>([]);
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
   const [writingCatalog, setWritingCatalog] = useState<WritingSkill[]>([]);
   const [writingEnabled, setWritingEnabled] = useState<string[]>([]);
@@ -157,7 +158,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
   useEffect(() => {
     if (!open || !cardId) return;
-    setError(''); setTab('profile'); setMobilePage('root'); setMobileSub(null); setActionMessage(''); setSettingsMessage('');
+    setError(''); setTab('profile'); setMobilePage('root'); setWordsExpanded(false); setActionMessage(''); setSettingsMessage('');
     void api.readCard(cardId).then((next) => {
       setCard(next);
       setFields({
@@ -200,16 +201,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
         setStyleNames(merged);
       }).catch(() => setStyleNames(builtinStyleNames));
     }
-    const loadActiveSheets = async (): Promise<Sheet[]> => {
-      if (typeof api.listSheets !== 'function' || typeof api.sheetDetail !== 'function') return [];
-      const list = await api.listSheets();
-      const active = list.find((item) => item.active);
-      return active ? await api.sheetDetail(active.name) : [];
-    };
-    const loadCardSheets = typeof api.workbenchProfile === 'function'
-      ? api.workbenchProfile(cardId).then((profile) => profile?.sheets?.length ? profile.sheets : loadActiveSheets())
-      : loadActiveSheets();
-    void loadCardSheets.then(setCardSheets).catch(() => setCardSheets([]));
     void api.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     void api.cardCover(cardId).then(setCoverUrl).catch(() => setCoverUrl(null));
     void api.getWorldbookBinding(cardId).then((binding) => setBookBinding(parseBinding(binding)))
@@ -266,19 +257,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
   // ---- 卡级设置 ----
   const setNumber = (key: 'window' | 'wordsMin' | 'wordsMax' | 'summaryEvery', raw: string) => {
     setSettings((current) => ({ ...current, [key]: raw === '' ? null : Number(raw) }));
-  };
-  const setSheetFrequency = (sheetName: string, raw: string) => {
-    setSettings((current) => {
-      const next = { ...(current.frequencies ?? {}) };
-      if (raw === '') {
-        delete next[sheetName];
-      } else {
-        const parsed = Math.trunc(Number(raw));
-        if (!Number.isFinite(parsed) || parsed <= 0) delete next[sheetName];
-        else next[sheetName] = Math.min(100, parsed);
-      }
-      return { ...current, frequencies: next };
-    });
   };
   const setStageModel = (stage: keyof StageModels, value: string) => {
     setSettings((current) => ({
@@ -375,15 +353,16 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
   const switchTab = (next: Tab) => { setTab(next); setNavOpen(false); };
 
+  const DEFAULT_WINDOW = 20;
+  const DEFAULT_SUMMARY_EVERY = 5;
   const wordsLabel = settings.wordsMin || settings.wordsMax
     ? `${settings.wordsMin ?? 0}–${settings.wordsMax ?? '不限'} 字`
     : '不限';
-  const personLabel = settings.person === 'first' ? '第一人称' : settings.person === 'third' ? '第三人称' : '默认';
+  const personLabel = settings.person === 'first' ? '第一人称' : '第三人称';
+  const activeProfile = profiles.find((p) => p.id === defaultProfileId) ?? profiles[0] ?? null;
+  const activeModelShort = activeProfile ? (activeProfile.model || activeProfile.name) : '未配置模型';
   const stageOverrideCount = stageModelKeys.filter(({ key }) => Boolean(settings.stageModels?.[key])).length;
-  const freqNames = Array.from(new Set([
-    ...cardSheets.map((sheet) => sheet.name),
-    ...Object.keys(settings.frequencies ?? {}),
-  ]));
+  const stageModelSummary = stageOverrideCount > 0 ? `${activeModelShort} 等 ${stageOverrideCount + 1} 项` : activeModelShort;
   const stepNum = (key: 'window' | 'summaryEvery', delta: number, fallback: number, min: number, max: number) => {
     setSettings((current) => {
       const base = current[key] ?? fallback;
@@ -397,15 +376,17 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
       ? card.name
       : mobilePage === 'settings'
         ? '卡级设置'
-        : mobilePage === 'profile'
-          ? '角色档案'
-          : mobilePage === 'world'
-            ? '世界书'
-            : mobilePage === 'regex'
-              ? '正则 / 脚本'
-              : '高级 JSON';
+        : mobilePage === 'models'
+          ? '分阶段模型'
+          : mobilePage === 'profile'
+            ? '角色档案'
+            : mobilePage === 'world'
+              ? '世界书'
+              : mobilePage === 'regex'
+                ? '正则 / 脚本'
+                : '高级 JSON';
     const onBack = () => {
-      if (mobileSub) { setMobileSub(null); return; }
+      if (mobilePage === 'models') { setMobilePage('settings'); return; }
       if (mobilePage !== 'root') { setMobilePage('root'); return; }
       onClose();
     };
@@ -423,7 +404,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
           </button>
           <h2>{pageTitle}</h2>
           <div className="mobile-appbar-actions">
-            {mobilePage === 'settings' && (
+            {(mobilePage === 'settings' || mobilePage === 'models') && (
               <button type="button" className="text-button mobile-save-btn" disabled={settingsBusy} onClick={() => void saveSettings()}>
                 {settingsBusy ? '保存中…' : '保存'}
               </button>
@@ -467,7 +448,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               <button type="button" className="k-row" onClick={() => setMobilePage('settings')}>
                 <span className="k-row-left">
                   <span className="k-row-title">卡级设置</span>
-                  <span className="k-row-sub">{personLabel} · {wordsLabel} · {settings.autoIllustrate ? '自动配图开' : '自动配图关'}</span>
+                  <span className="k-row-sub">{personLabel} · {wordsLabel} · {settings.autoIllustrate ? '插画开' : '插画关'}</span>
                 </span>
                 <span className="k-row-right"><ChevronRight size={16} /></span>
               </button>
@@ -503,33 +484,59 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               <div className="k-row">
                 <span className="k-row-title">历史窗口</span>
                 <div className="k-stepper">
-                  <button type="button" aria-label="减少历史窗口" onClick={() => stepNum('window', -1, 12, 1, 200)}>−</button>
-                  <span>{settings.window != null ? `${settings.window} 轮` : '默认'}</span>
-                  <button type="button" aria-label="增加历史窗口" onClick={() => stepNum('window', 1, 12, 1, 200)}>+</button>
+                  <button type="button" aria-label="减少历史窗口" onClick={() => stepNum('window', -1, DEFAULT_WINDOW, 1, 200)}>−</button>
+                  <span>{settings.window ?? DEFAULT_WINDOW} 层</span>
+                  <button type="button" aria-label="增加历史窗口" onClick={() => stepNum('window', 1, DEFAULT_WINDOW, 1, 200)}>+</button>
                 </div>
               </div>
               <div className="k-row">
                 <span className="k-row-title">纪要周期</span>
                 <div className="k-stepper">
-                  <button type="button" aria-label="减少纪要周期" onClick={() => stepNum('summaryEvery', -1, 5, 1, 100)}>−</button>
-                  <span>{settings.summaryEvery != null ? `${settings.summaryEvery} 层` : '默认'}</span>
-                  <button type="button" aria-label="增加纪要周期" onClick={() => stepNum('summaryEvery', 1, 5, 1, 100)}>+</button>
+                  <button type="button" aria-label="减少纪要周期" onClick={() => stepNum('summaryEvery', -1, DEFAULT_SUMMARY_EVERY, 1, 100)}>−</button>
+                  <span>{settings.summaryEvery ?? DEFAULT_SUMMARY_EVERY} 层</span>
+                  <button type="button" aria-label="增加纪要周期" onClick={() => stepNum('summaryEvery', 1, DEFAULT_SUMMARY_EVERY, 1, 100)}>+</button>
                 </div>
               </div>
-              <button type="button" className="k-row" onClick={() => setMobileSub('words')}>
+              <button type="button" className="k-row" aria-expanded={wordsExpanded} onClick={() => setWordsExpanded((v) => !v)}>
                 <span className="k-row-title">篇幅范围</span>
-                <span className="k-row-right"><span className="k-row-val">{wordsLabel}</span><ChevronRight size={16} /></span>
+                <span className="k-row-right">
+                  <span className="k-row-val">{wordsLabel}</span>
+                  {wordsExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                </span>
               </button>
+              {wordsExpanded && (
+                <div className="k-inline-expand">
+                  <div className="mobile-chip-row">
+                    {WORDS_PRESETS.map((preset) => {
+                      const active = (settings.wordsMin ?? null) === preset.min && (settings.wordsMax ?? null) === preset.max;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`mobile-chip-btn${active ? ' active' : ''}`}
+                          onClick={() => setSettings({ ...settings, wordsMin: preset.min, wordsMax: preset.max })}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="range-pair" style={{ marginTop: 10 }}>
+                    <input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} />
+                    <span>—</span>
+                    <input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} />
+                  </div>
+                </div>
+              )}
               <div className="k-row">
                 <span className="k-row-title">叙述人称</span>
                 <Segmented
-                  value={settings.person ?? ''}
+                  value={settings.person === 'first' ? 'first' : 'third'}
                   ariaLabel="叙述人称"
-                  onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
+                  onChange={(val) => setSettings({ ...settings, person: val as Person })}
                   options={[
-                    { value: '', label: '默认' },
-                    { value: 'first', label: '第一' },
-                    { value: 'third', label: '第三' },
+                    { value: 'first', label: '第一人称' },
+                    { value: 'third', label: '第三人称' },
                   ]}
                 />
               </div>
@@ -549,16 +556,12 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
 
             <div className="k-group">
               <label className="k-row">
-                <span className="k-row-title">检定规则注入</span>
-                <Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} />
+                <span className="k-row-title">检定</span>
+                <Switch label="检定" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} />
               </label>
               <label className="k-row">
-                <span className="k-row-title">工作台改造版</span>
-                <Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} />
-              </label>
-              <label className="k-row">
-                <span className="k-row-title">自动配图</span>
-                <Switch label="自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} />
+                <span className="k-row-title">插画</span>
+                <Switch label="插画" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} />
               </label>
               {settings.autoIllustrate === true && (
                 <div className="k-row">
@@ -569,7 +572,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                       value={settings.imageStyle ?? ''}
                       onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
                       options={[
-                        { value: '', label: '跟随全局预设' },
+                        { value: '', label: '默认插图预设' },
                         ...styleNames.map((name) => ({ value: name, label: name })),
                       ]}
                     />
@@ -579,22 +582,45 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             </div>
 
             <div className="k-group">
-              <button type="button" className="k-row" onClick={() => setMobileSub('models')}>
+              <button type="button" className="k-row" onClick={() => setMobilePage('models')}>
                 <span className="k-row-title">分阶段模型</span>
                 <span className="k-row-right">
-                  <span className="k-row-val">{stageOverrideCount > 0 ? `已覆盖 ${stageOverrideCount} 项` : '跟随全局'}</span>
+                  <span className="k-row-val">{stageModelSummary}</span>
                   <ChevronRight size={16} />
                 </span>
               </button>
-              {freqNames.length > 0 && (
-                <button type="button" className="k-row" onClick={() => setMobileSub('freqs')}>
-                  <span className="k-row-title">逐表更新频率</span>
-                  <span className="k-row-right">
-                    <span className="k-row-val">{freqNames.length} 张表</span>
-                    <ChevronRight size={16} />
+              {onOpenWorkbench && (
+                <button type="button" className="k-row" onClick={onOpenWorkbench}>
+                  <span className="k-row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <Wand2 size={15} />工作台改造
                   </span>
+                  <span className="k-row-right"><ChevronRight size={16} /></span>
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        {mobilePage === 'models' && (
+          <div className="mobile-push-body mobile-form-pad">
+            <div className="settings-form">
+              {stageModelKeys.map(({ key, label }) => (
+                <label key={key}>
+                  {label}阶段模型
+                  <Select
+                    value={settings.stageModels?.[key] ?? ''}
+                    ariaLabel={`${label}阶段模型`}
+                    onChange={(val) => setStageModel(key, val)}
+                    options={[
+                      { value: '', label: `当前模型（${activeModelShort}）` },
+                      ...profiles.map((profile) => ({
+                        value: profile.id,
+                        label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
+                      })),
+                    ]}
+                  />
+                </label>
+              ))}
             </div>
           </div>
         )}
@@ -649,111 +675,6 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
           <div className="mobile-push-body mobile-form-pad">
             <div className="settings-form">
               <textarea className="mono-editor" rows={16} value={advanced} onChange={(event) => setAdvanced(event.target.value)} />
-            </div>
-          </div>
-        )}
-
-        {mobileSub === 'words' && (
-          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
-            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
-              <div className="mobile-sheet-handle" />
-              <div className="mobile-subsheet-head">
-                <strong>篇幅范围（字符）</strong>
-                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
-              </div>
-              <div className="mobile-subsheet-body">
-                <div className="mobile-chip-row">
-                  {WORDS_PRESETS.map((preset) => {
-                    const active = (settings.wordsMin ?? null) === preset.min && (settings.wordsMax ?? null) === preset.max;
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        className={`mobile-chip-btn${active ? ' active' : ''}`}
-                        onClick={() => setSettings({ ...settings, wordsMin: preset.min, wordsMax: preset.max })}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="range-pair" style={{ marginTop: 12 }}>
-                  <input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} />
-                  <span>—</span>
-                  <input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mobileSub === 'models' && (
-          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
-            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
-              <div className="mobile-sheet-handle" />
-              <div className="mobile-subsheet-head">
-                <strong>分阶段模型</strong>
-                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
-              </div>
-              <div className="mobile-subsheet-body">
-                {stageModelKeys.map(({ key, label }) => (
-                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-                    <span className="k-row-sub">{label}阶段模型</span>
-                    <Select
-                      value={settings.stageModels?.[key] ?? ''}
-                      ariaLabel={`${label}阶段模型`}
-                      onChange={(val) => setStageModel(key, val)}
-                      options={[
-                        { value: '', label: '跟随全局选中模型' },
-                        ...profiles.map((profile) => ({
-                          value: profile.id,
-                          label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
-                        })),
-                      ]}
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mobileSub === 'freqs' && (
-          <div className="mobile-sheet-backdrop" onClick={() => setMobileSub(null)}>
-            <div className="mobile-bottom-sheet" onClick={(event) => event.stopPropagation()}>
-              <div className="mobile-sheet-handle" />
-              <div className="mobile-subsheet-head">
-                <strong>逐表更新频率覆盖</strong>
-                <button type="button" className="icon-button" aria-label="关闭" onClick={() => setMobileSub(null)}><X size={17} /></button>
-              </div>
-              <div className="mobile-subsheet-body">
-                <div className="k-group" style={{ margin: 0 }}>
-                  {freqNames.map((name) => {
-                    const sheet = cardSheets.find((item) => item.name === name);
-                    const overrideVal = settings.frequencies?.[name];
-                    const placeholder = sheet?.frequency && sheet.frequency > 0
-                      ? `每 ${sheet.frequency} 层`
-                      : sheet?.periodic
-                        ? `每 ${settings.summaryEvery ?? 5} 层`
-                        : '每 1 层';
-                    return (
-                      <div key={name} className="k-row">
-                        <span className="k-row-title">{name}</span>
-                        <input
-                          type="number"
-                          min="1"
-                          max="100"
-                          style={{ width: 96, height: 32, textAlign: 'right' }}
-                          value={overrideVal && overrideVal > 0 ? overrideVal : ''}
-                          placeholder={placeholder}
-                          aria-label={`${name} 频率覆盖`}
-                          onChange={(event) => setSheetFrequency(name, event.target.value)}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -814,16 +735,15 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
             </>}
             <h3>卡级生成设置</h3>
             <div className="form-grid two">
-              <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
-              <label>纪要周期（层）<input type="number" min="1" max="100" value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
+              <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" placeholder={String(DEFAULT_WINDOW)} value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
+              <label>纪要周期（层）<input type="number" min="1" max="100" placeholder={String(DEFAULT_SUMMARY_EVERY)} value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
               <label className="sheet-field-full">篇幅范围（字符）<div className="range-pair"><input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /><span>—</span><input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></div></label>
             </div>
             <label>叙述人称<Segmented
-              value={settings.person ?? ''}
+              value={settings.person === 'first' ? 'first' : 'third'}
               ariaLabel="叙述人称"
-              onChange={(val) => setSettings({ ...settings, person: (val === '' ? null : val) as Person | null })}
+              onChange={(val) => setSettings({ ...settings, person: val as Person })}
               options={[
-                { value: '', label: '默认（第三人称）' },
                 { value: 'first', label: '第一人称' },
                 { value: 'third', label: '第三人称' },
               ]}
@@ -833,13 +753,12 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
               ariaLabel="抢话与转述"
               onChange={(val) => setSettings({ ...settings, hijack: (val === 'forbid' ? null : val) as HijackMode | null })}
               options={[
-                { value: 'forbid', label: '严禁抢话（默认）' },
+                { value: 'forbid', label: '严禁抢话' },
                 { value: 'allow', label: '允许衔接补全' },
               ]}
             /></label>
-            <label className="switch-row"><strong>检定规则注入</strong><Switch label="检定规则注入" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
-            <label className="switch-row"><strong>工作台改造版</strong><Switch label="工作台改造版" checked={settings.profile !== false} onChange={(checked) => setSettings({ ...settings, profile: checked })} /></label>
-            <label className="switch-row"><strong>自动配图</strong><Switch label="自动配图" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
+            <label className="switch-row"><strong>检定</strong><Switch label="检定" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
+            <label className="switch-row"><strong>插画</strong><Switch label="插画" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
             {settings.autoIllustrate === true && (
               <label>
                 插图预设
@@ -848,48 +767,12 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                   value={settings.imageStyle ?? ''}
                   onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
                   options={[
-                    { value: '', label: '跟随全局预设' },
+                    { value: '', label: '默认插图预设' },
                     ...styleNames.map((name) => ({ value: name, label: name })),
                   ]}
                 />
               </label>
             )}
-            {(() => {
-              const freqNames = Array.from(new Set([
-                ...cardSheets.map((sheet) => sheet.name),
-                ...Object.keys(settings.frequencies ?? {}),
-              ]));
-              if (freqNames.length === 0) return null;
-              return <>
-                <h3>逐表更新频率覆盖</h3>
-                <p className="muted">留空跟随表格自身或上方纪要周期；填入层数后，仅对该角色卡覆盖对应表的填表间隔。</p>
-                <div className="form-grid two">
-                  {freqNames.map((name) => {
-                    const sheet = cardSheets.find((item) => item.name === name);
-                    const overrideVal = settings.frequencies?.[name];
-                    const placeholder = sheet?.frequency && sheet.frequency > 0
-                      ? `跟随表（每 ${sheet.frequency} 层）`
-                      : sheet?.periodic
-                        ? `跟随纪要周期（每 ${settings.summaryEvery ?? 5} 层）`
-                        : '跟随默认（每 1 层）';
-                    return (
-                      <label key={name}>
-                        {name}（层）
-                        <input
-                          type="number"
-                          min="1"
-                          max="100"
-                          value={overrideVal && overrideVal > 0 ? overrideVal : ''}
-                          placeholder={placeholder}
-                          aria-label={`${name} 频率覆盖`}
-                          onChange={(event) => setSheetFrequency(name, event.target.value)}
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </>;
-            })()}
             <h3>分阶段模型</h3>
             <div className="form-grid two">
               {stageModelKeys.map(({ key, label }) => <label key={key}>{label}阶段模型<Select
@@ -897,7 +780,7 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 ariaLabel={`${label}阶段模型`}
                 onChange={(val) => setStageModel(key, val)}
                 options={[
-                  { value: '', label: '跟随全局选中模型' },
+                  { value: '', label: `当前模型（${activeModelShort}）` },
                   ...profiles.map((profile) => ({
                     value: profile.id,
                     label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
@@ -905,6 +788,9 @@ export function CardStudio({ open, cardId, onClose, onChanged, onReload, notify,
                 ]}
               /></label>)}
             </div>
+            {onOpenWorkbench && (
+              <button type="button" className="secondary" onClick={onOpenWorkbench}><Wand2 size={15} />打开工作台改造</button>
+            )}
             {writingCatalog.length > 0 && (
               <>
                 <h3>分阶段写作 Skill</h3>

@@ -3,6 +3,7 @@ import {
   Activity, BookOpen, Braces, Database, Dices, FileText, Pencil, RefreshCw, Save, Search, X,
 } from './icons';
 import { api } from '../lib/api';
+import { resolveColumnLabel } from '../lib/sheets';
 import { formatCostUsd, stageColor, stageLabel, summarizeUsage } from '../lib/usage';
 import type {
   CharacterCard, ChatSummary, DiceCheck, GenerationEvent, Message, PromptPreview, Sheet, TableData, UsageSummary, WorldBookPreviewEntry,
@@ -311,7 +312,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                         if (pairs.length > 0) {
                           return (
                             <div key={column.name} className="sheet-field-item sheet-field-full">
-                              <span className="sheet-field-label">{column.label}{numeric ? '（5–95）' : ''}</span>
+                              <span className="sheet-field-label">{resolveColumnLabel(sheet, column)}{numeric ? '（5–95）' : ''}</span>
                               <div className="sheet-stat-grid">
                                 {pairs.map((pair, pairIdx) => {
                                   const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
@@ -361,7 +362,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                       if (pairField) {
                         return (
                           <div key={column.name} className="sheet-field-item sheet-field-full">
-                            <span className="sheet-field-label">{column.label}</span>
+                            <span className="sheet-field-label">{resolveColumnLabel(sheet, column)}</span>
                             <div className="sheet-stat-grid">
                               {pairField.map((pair, pairIdx) => {
                                 const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
@@ -404,7 +405,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                       }
                       return (
                         <label key={column.name} className={`sheet-field-item${isLong ? ' sheet-field-full' : ''}`}>
-                          <span className="sheet-field-label">{column.label}</span>
+                          <span className="sheet-field-label">{resolveColumnLabel(sheet, column)}</span>
                           {editing ? (isLong ? (
                             <textarea
                               rows={Math.min(5, Math.max(2, Math.ceil(Math.max(cellValue.length, 28) / 28)))}
