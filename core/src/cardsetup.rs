@@ -473,12 +473,10 @@ mod tests {
         assert_eq!(parsed.stage_model("plan").as_deref(), Some("profile-plan"));
         assert!(parsed.stage_model("write").is_none());
         assert_eq!(raw["extensions"]["other"], serde_json::json!(1));
-        assert!(
-            parsed
-                .person_note()
-                .as_deref()
-                .is_some_and(|s| s.contains("第三人称"))
-        );
+        assert!(parsed
+            .person_note()
+            .as_deref()
+            .is_some_and(|s| s.contains("第三人称")));
     }
 
     #[test]

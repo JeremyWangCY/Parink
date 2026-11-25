@@ -1358,7 +1358,8 @@ where
         } else {
             wait_queue_slot(policy.queue_delay_secs).await;
         }
-        match tokio::time::timeout(std::time::Duration::from_secs(policy.timeout_secs), op()).await {
+        match tokio::time::timeout(std::time::Duration::from_secs(policy.timeout_secs), op()).await
+        {
             Ok(Ok(value)) => return Ok(value),
             Ok(Err(err)) => last_err = err,
             Err(_) => last_err = format!("生图超时（超过 {} 秒）", policy.timeout_secs),
@@ -1493,7 +1494,8 @@ async fn regenerate_existing_illustration(
     options.seed = next_seed;
 
     let policy = read_queue_policy(&state.store);
-    let bytes = generate_ex_with_policy(&image_config, &final_prompt, &size, &options, policy).await?;
+    let bytes =
+        generate_ex_with_policy(&image_config, &final_prompt, &size, &options, policy).await?;
 
     let new_id = uuid::Uuid::new_v4().to_string();
     let mut updated: Vec<Illustration> = records
@@ -1563,20 +1565,42 @@ mod tests {
     fn queue_policy_reads_and_clamps_settings() {
         let store = temp_store("policy");
         let defaults = read_queue_policy(&store);
-        assert_eq!(defaults, IllustrationQueuePolicy { queue_delay_secs: 2, timeout_secs: 90, retry_count: 1 });
+        assert_eq!(
+            defaults,
+            IllustrationQueuePolicy {
+                queue_delay_secs: 2,
+                timeout_secs: 90,
+                retry_count: 1
+            }
+        );
 
-        store.set_setting("illustration_queue_delay", Some("99")).unwrap();
-        store.set_setting("illustration_timeout", Some("5")).unwrap();
+        store
+            .set_setting("illustration_queue_delay", Some("99"))
+            .unwrap();
+        store
+            .set_setting("illustration_timeout", Some("5"))
+            .unwrap();
         store.set_setting("illustration_retry", Some("9")).unwrap();
         let clamped = read_queue_policy(&store);
-        assert_eq!(clamped, IllustrationQueuePolicy { queue_delay_secs: 30, timeout_secs: 15, retry_count: 5 });
+        assert_eq!(
+            clamped,
+            IllustrationQueuePolicy {
+                queue_delay_secs: 30,
+                timeout_secs: 15,
+                retry_count: 5
+            }
+        );
     }
 
     #[tokio::test]
     async fn retry_policy_retries_transient_failure_and_succeeds() {
         let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = attempts.clone();
-        let policy = IllustrationQueuePolicy { queue_delay_secs: 0, timeout_secs: 5, retry_count: 2 };
+        let policy = IllustrationQueuePolicy {
+            queue_delay_secs: 0,
+            timeout_secs: 5,
+            retry_count: 2,
+        };
         let res = run_with_retry_policy(policy, || {
             let counter = counter.clone();
             async move {

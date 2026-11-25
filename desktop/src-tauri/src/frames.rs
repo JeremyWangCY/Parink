@@ -244,9 +244,9 @@ fn read_book_entries(
     name: &str,
 ) -> Result<Option<Vec<Value>>, String> {
     if let Some(entries) = store.worldbook_read(name).map_err(text)? {
-        return Ok(Some(
-            crate::workbench_assets::apply_worldbook_profile_raw(store, name, entries),
-        ));
+        return Ok(Some(crate::workbench_assets::apply_worldbook_profile_raw(
+            store, name, entries,
+        )));
     }
     let binding = store.worldbook_binding(card_id).unwrap_or_default();
     let primary = primary_name(&binding, raw_card);

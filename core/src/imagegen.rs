@@ -2375,6 +2375,9 @@ mod tests {
             "",
             "",
         );
-        assert_eq!(nai_pos, "masterpiece, 1girl, rainy alley, dramatic lighting");
+        assert_eq!(
+            nai_pos,
+            "masterpiece, 1girl, rainy alley, dramatic lighting"
+        );
     }
 }

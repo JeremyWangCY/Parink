@@ -1657,6 +1657,7 @@ fn disable_prose_option_entries(
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn run_due_fill_with_config(
     store: &gorp_core::Store,
     chat: &ChatSummary,
@@ -1992,16 +1993,10 @@ pub async fn generate(
         _ => "第三人称",
     };
     extra_macros.insert("gorp_person".into(), person_label.into());
-    extra_macros.insert(
-        "gorp_words".into(),
-        format!("{words_min}–{words_max} 字"),
-    );
+    extra_macros.insert("gorp_words".into(), format!("{words_min}–{words_max} 字"));
     extra_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
     extra_macros.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
-    extra_macros.insert(
-        "gorp_style".into(),
-        write_skills_note.unwrap_or_default(),
-    );
+    extra_macros.insert("gorp_style".into(), write_skills_note.unwrap_or_default());
     let options = BuildOptions {
         user_name: feature.user_name.clone(),
         persona: feature.persona.clone(),

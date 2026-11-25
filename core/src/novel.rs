@@ -136,7 +136,9 @@ pub fn story_text(raw: &str) -> String {
         }
     }
     // 3. 若存在 <contents> / <content> / <game_content>，优先提取块内正文
-    if let Ok(c_re) = Regex::new(r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>") {
+    if let Ok(c_re) = Regex::new(
+        r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>",
+    ) {
         let blocks: Vec<String> = c_re
             .captures_iter(&out)
             .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
@@ -146,7 +148,8 @@ pub fn story_text(raw: &str) -> String {
             out = blocks.join("\n\n");
         }
     }
-    let content_tags = Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>").unwrap();
+    let content_tags =
+        Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>").unwrap();
     out = content_tags.replace_all(&out, "").into_owned();
     let image = Regex::new(r"(?is)image###[\s\S]*?###").unwrap();
     out = image.replace_all(&out, "").into_owned();
@@ -159,7 +162,11 @@ pub fn story_text(raw: &str) -> String {
         if matches!(trimmed, "---" | "***" | "___" | "----" | "-----") {
             continue;
         }
-        let no_quote = trimmed.strip_prefix("> ").or_else(|| trimmed.strip_prefix('>')).unwrap_or(trimmed).trim();
+        let no_quote = trimmed
+            .strip_prefix("> ")
+            .or_else(|| trimmed.strip_prefix('>'))
+            .unwrap_or(trimmed)
+            .trim();
         let no_dice = dice_prefix.replace(no_quote, "");
         cleaned_lines.push(no_dice.into_owned());
     }
@@ -263,15 +270,12 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
     let mut turns: Vec<Vec<Floor>> = Vec::new();
     let mut current_turn: Vec<Floor> = Vec::new();
 
+    let html_tag_re = Regex::new(r"<[^>]+>").unwrap();
     for message in messages {
         if message.role == "opening" {
             let text = story_text(&message.content);
             // 跳过纯 HTML 封面/无正文开场白
-            let plain = Regex::new(r"<[^>]+>")
-                .unwrap()
-                .replace_all(&text, "")
-                .trim()
-                .to_owned();
+            let plain = html_tag_re.replace_all(&text, "").trim().to_owned();
             if plain.chars().count() >= 30 {
                 opening_floors.push(Floor {
                     user: false,
@@ -341,7 +345,9 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
         let mut ch_idx = 0usize;
         for turn in turns {
             let turn_chars: usize = turn.iter().map(|f| f.text.chars().count()).sum();
-            if !bucket.is_empty() && bucket_chars + turn_chars > target && bucket_chars >= target / 2
+            if !bucket.is_empty()
+                && bucket_chars + turn_chars > target
+                && bucket_chars >= target / 2
             {
                 ch_idx += 1;
                 out.push(Chapter {
@@ -441,7 +447,11 @@ pub fn write_txt_with_options(
         out.push_str("\n\n");
         for (idx, floor) in chapter.floors.iter().enumerate() {
             if floor.user {
-                out.push_str(&format!("【{}】{}\n\n", speaker, floor.text.replace('\n', " ")));
+                out.push_str(&format!(
+                    "【{}】{}\n\n",
+                    speaker,
+                    floor.text.replace('\n', " ")
+                ));
             } else {
                 if idx > 0 && !chapter.floors[idx - 1].user {
                     out.push_str("　　· · ·\n\n");

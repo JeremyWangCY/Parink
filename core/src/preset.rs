@@ -742,7 +742,12 @@ fn preset_segments(
 }
 
 fn is_pov_lock_item(item: &PromptItem) -> bool {
-    if item.marker || item.content.to_ascii_lowercase().contains("{{gorp_person}}") {
+    if item.marker
+        || item
+            .content
+            .to_ascii_lowercase()
+            .contains("{{gorp_person}}")
+    {
         return false;
     }
     let name_l = item.name.to_ascii_lowercase();
@@ -761,7 +766,8 @@ fn is_words_lock_item(item: &PromptItem) -> bool {
         return false;
     }
     let name_l = item.name.to_ascii_lowercase();
-    if item.name.contains("字数") || item.name.contains("篇幅") || name_l.contains("word count") {
+    if item.name.contains("字数") || item.name.contains("篇幅") || name_l.contains("word count")
+    {
         return true;
     }
     let trimmed = item.content.trim();

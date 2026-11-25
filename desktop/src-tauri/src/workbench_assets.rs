@@ -119,10 +119,7 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
                 .get("identifier")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let action = edit
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or("keep");
+            let action = edit.get("action").and_then(Value::as_str).unwrap_or("keep");
             if id.is_empty() || action == "keep" {
                 continue;
             }
@@ -154,7 +151,10 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
             for group in groups {
                 if let Some(order) = group.get_mut("order").and_then(Value::as_array_mut) {
                     for entry in order {
-                        let eid = entry.get("identifier").and_then(Value::as_str).unwrap_or_default();
+                        let eid = entry
+                            .get("identifier")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
                         if let Some((_, en)) = order_toggles.iter().rfind(|(id, _)| id == eid) {
                             if let Some(obj) = entry.as_object_mut() {
                                 obj.insert("enabled".into(), Value::Bool(*en));
@@ -165,7 +165,11 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
             }
         }
     }
-    if profile.regex_edits.as_array().is_some_and(|a| !a.is_empty()) {
+    if profile
+        .regex_edits
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+    {
         let current = raw
             .get("extensions")
             .and_then(|e| e.get("regex_scripts"))
@@ -265,7 +269,13 @@ pub async fn workbench_preset_run(
     web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<PresetWorkbenchState, String> {
-    let enriched = enrich_request_with_web(&state.store, &name, request.as_deref(), web_search.unwrap_or(false)).await;
+    let enriched = enrich_request_with_web(
+        &state.store,
+        &name,
+        request.as_deref(),
+        web_search.unwrap_or(false),
+    )
+    .await;
     run_preset_workbench_inner(&state.store, &name, &profile_id, enriched.as_deref()).await
 }
 
@@ -597,7 +607,13 @@ pub async fn workbench_book_run(
     web_search: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<WorldbookWorkbenchState, String> {
-    let enriched = enrich_request_with_web(&state.store, &name, request.as_deref(), web_search.unwrap_or(false)).await;
+    let enriched = enrich_request_with_web(
+        &state.store,
+        &name,
+        request.as_deref(),
+        web_search.unwrap_or(false),
+    )
+    .await;
     run_book_workbench_inner(&state.store, &name, &profile_id, enriched.as_deref()).await
 }
 
@@ -782,7 +798,10 @@ pub async fn enrich_request_with_web(
     request: Option<&str>,
     web_search: bool,
 ) -> Option<String> {
-    let base = request.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let base = request
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     if !web_search {
         return base;
     }
@@ -1026,7 +1045,8 @@ async fn call_workbench_agent(
     let mut tools = vec![crate::agent::AgentTool {
         spec: gorp_core::model::ToolSpec {
             name: "read_skill".into(),
-            description: "按名称读取工作台内置专项 Skill 规范，按当前任务需要自主选择 1-3 个查阅。".into(),
+            description: "按名称读取工作台内置专项 Skill 规范，按当前任务需要自主选择 1-3 个查阅。"
+                .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1112,7 +1132,15 @@ async fn call_workbench_agent(
         // 不支持工具调用或上游偶发失败时优雅回退，并自动内联最核心 Skill 防止裸奔
         let mut fallback_system = system.to_owned();
         let mut inlined = Vec::new();
-        for name in ["worldbook-design", "card-design", "opening-craft", "sheets-mechanics", "mvu-variables", "lossless-refactor", "tags-regex"] {
+        for name in [
+            "worldbook-design",
+            "card-design",
+            "opening-craft",
+            "sheets-mechanics",
+            "mvu-variables",
+            "lossless-refactor",
+            "tags-regex",
+        ] {
             if user.contains(name) {
                 if let Some(body) = lookup_workbench_skill(name) {
                     fallback_system.push_str("\n\n");
@@ -1148,7 +1176,10 @@ pub fn parse_external_worldbook_entries(val: &Value) -> Vec<WorldEntry> {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-            let constant = item.get("constant").and_then(Value::as_bool).unwrap_or(idx == 0);
+            let constant = item
+                .get("constant")
+                .and_then(Value::as_bool)
+                .unwrap_or(idx == 0);
             let keys = item
                 .get("keys")
                 .and_then(Value::as_array)
@@ -1239,10 +1270,7 @@ pub fn build_external_card_v2(fallback_name: &str, val: &Value, entries: &[World
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let book_entries = entries
-        .iter()
-        .map(entry_to_raw)
-        .collect::<Vec<_>>();
+    let book_entries = entries.iter().map(entry_to_raw).collect::<Vec<_>>();
     let character_book = if book_entries.is_empty() {
         Value::Null
     } else {
@@ -1381,7 +1409,11 @@ pub async fn create_from_source_inner(
         None
     };
     Ok(WorkbenchExternalDraft {
-        kind: if is_card { "card".into() } else { "worldbook".into() },
+        kind: if is_card {
+            "card".into()
+        } else {
+            "worldbook".into()
+        },
         name: trimmed_name.to_owned(),
         analysis,
         web_used,
@@ -1413,8 +1445,18 @@ pub fn evaluate_trial_reply(reply: &str) -> Vec<WorkbenchTrialCheck> {
     let non_empty = char_count >= 40;
 
     let hijack_markers = [
-        "你说", "你回答", "你点头", "你摇头", "你转身", "你接过", "你笑了笑", "你开口",
-        "等你把", "你连忙", "你顺从", "你照做",
+        "你说",
+        "你回答",
+        "你点头",
+        "你摇头",
+        "你转身",
+        "你接过",
+        "你笑了笑",
+        "你开口",
+        "等你把",
+        "你连忙",
+        "你顺从",
+        "你照做",
     ];
     let no_hijack = !hijack_markers.iter().any(|m| trimmed.contains(m));
 
@@ -1490,8 +1532,20 @@ pub async fn trial_run_inner(
 ) -> Result<WorkbenchTrialResult, String> {
     let (name, desc, personality, scenario, first_mes) = if let Some(raw) = card_raw {
         let data = raw.get("data").unwrap_or(raw);
-        let pick = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
-        (pick("name"), pick("description"), pick("personality"), pick("scenario"), pick("first_mes"))
+        let pick = |k: &str| {
+            data.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        (
+            pick("name"),
+            pick("description"),
+            pick("personality"),
+            pick("scenario"),
+            pick("first_mes"),
+        )
     } else if let Some(cid) = card_id.filter(|s| !s.trim().is_empty()) {
         let card = store.read_card(cid).map_err(|e| e.to_string())?;
         (
@@ -1586,7 +1640,9 @@ mod tests {
         let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
         let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
-        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        let prof = profiles
+            .first()
+            .expect("no configured model profile in dev.gorp.desktop");
         println!("=== Using live profile: {} ({}) ===", prof.name, prof.model);
 
         // 1. Live Worldbook creation + real web_search=true
@@ -1605,24 +1661,44 @@ mod tests {
         .await
         .expect("live worldbook creation failed");
 
-        println!("\n--- [LIVE WORLDBOOK] web_used={} used_skills={:?} entries={} ---", wb.web_used, wb.used_skills, wb.entries.len());
+        println!(
+            "\n--- [LIVE WORLDBOOK] web_used={} used_skills={:?} entries={} ---",
+            wb.web_used,
+            wb.used_skills,
+            wb.entries.len()
+        );
         println!("ANALYSIS:\n{}", wb.analysis);
         let constant_count = wb.entries.iter().filter(|e| e.constant).count();
-        let selective_count = wb.entries.iter().filter(|e| e.selective && !e.secondary_keys.is_empty()).count();
-        let single_char_keys: Vec<String> = wb.entries.iter()
+        let selective_count = wb
+            .entries
+            .iter()
+            .filter(|e| e.selective && !e.secondary_keys.is_empty())
+            .count();
+        let single_char_keys: Vec<String> = wb
+            .entries
+            .iter()
             .filter(|e| !e.constant)
             .flat_map(|e| e.keys.iter().filter(|k| k.chars().count() == 1).cloned())
             .collect();
         for (i, e) in wb.entries.iter().enumerate() {
             println!(
                 "  #{i} [{}] const={} sel={} keys={:?} sec={:?} pos={} len={}",
-                e.comment, e.constant, e.selective, e.keys, e.secondary_keys, e.position, e.content.chars().count()
+                e.comment,
+                e.constant,
+                e.selective,
+                e.keys,
+                e.secondary_keys,
+                e.position,
+                e.content.chars().count()
             );
         }
         println!("AUDIT: constant={constant_count}, selective={selective_count}, single_char_keys={single_char_keys:?}");
         assert!(wb.entries.len() >= 3, "expected >=3 entries");
         assert!(constant_count >= 1, "expected >=1 constant entry");
-        assert!(single_char_keys.is_empty(), "single-char keys found: {single_char_keys:?}");
+        assert!(
+            single_char_keys.is_empty(),
+            "single-char keys found: {single_char_keys:?}"
+        );
 
         // 2. Live Card creation + verify importable into an isolated temp Store
         let card_source = "角色：沈砚，潮汐港的旧钟表修复师，左眼戴着带刻度的黄铜单镜，习惯在思考时用指节轻敲表壳三下。\
@@ -1640,21 +1716,43 @@ mod tests {
         .await
         .expect("live card creation failed");
 
-        println!("\n--- [LIVE CARD] used_skills={:?} entries={} ---", card_draft.used_skills, card_draft.entries.len());
+        println!(
+            "\n--- [LIVE CARD] used_skills={:?} entries={} ---",
+            card_draft.used_skills,
+            card_draft.entries.len()
+        );
         println!("ANALYSIS:\n{}", card_draft.analysis);
         let raw = card_draft.card_raw.expect("card_raw missing");
         let first_mes = raw["data"]["first_mes"].as_str().unwrap_or_default();
-        println!("FIRST_MES ({} chars):\n{}", first_mes.chars().count(), first_mes);
-        assert!(!raw["data"]["description"].as_str().unwrap_or_default().is_empty());
-        assert!(!raw["data"]["personality"].as_str().unwrap_or_default().is_empty());
-        assert!(!raw["data"]["scenario"].as_str().unwrap_or_default().is_empty());
+        println!(
+            "FIRST_MES ({} chars):\n{}",
+            first_mes.chars().count(),
+            first_mes
+        );
+        assert!(!raw["data"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty());
+        assert!(!raw["data"]["personality"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty());
+        assert!(!raw["data"]["scenario"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty());
         assert!(first_mes.chars().count() >= 80, "first_mes too short");
 
         // Verify the generated Chara Card V2 imports cleanly into a fresh temp Store
         let tmp = tempfile::tempdir().unwrap();
         let tmp_store = Store::open(tmp.path()).unwrap();
-        let imported = tmp_store.import_card(raw.clone()).expect("import generated card v2 failed");
-        println!("IMPORTED CARD OK: id={} name={}", imported.id, imported.name);
+        let imported = tmp_store
+            .import_card(raw.clone())
+            .expect("import generated card v2 failed");
+        println!(
+            "IMPORTED CARD OK: id={} name={}",
+            imported.id, imported.name
+        );
         assert_eq!(imported.name, "沈砚");
 
         // 3. Live 1-turn trial run on the generated card draft
@@ -1667,9 +1765,16 @@ mod tests {
         )
         .await
         .expect("live trial run failed");
-        println!("\n--- [LIVE TRIAL RUN] elapsed={}ms checks={:?} ---", trial.elapsed_ms, trial.checks);
+        println!(
+            "\n--- [LIVE TRIAL RUN] elapsed={}ms checks={:?} ---",
+            trial.elapsed_ms, trial.checks
+        );
         println!("TRIAL REPLY:\n{}", trial.reply);
-        assert!(trial.checks.iter().all(|c| c.pass), "trial checks failed: {:?}", trial.checks);
+        assert!(
+            trial.checks.iter().all(|c| c.pass),
+            "trial checks failed: {:?}",
+            trial.checks
+        );
     }
 
     #[tokio::test]
@@ -1679,49 +1784,78 @@ mod tests {
         let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
         let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
-        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        let prof = profiles
+            .first()
+            .expect("no configured model profile in dev.gorp.desktop");
 
         let out_dir = std::env::var("GORP_BENCH_OUT_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir().join("gorp-prompt-bench"));
         std::fs::create_dir_all(&out_dir).expect("create bench out dir");
-        println!("=== Benchmark profile: {} ({}) | out_dir={} ===", prof.name, prof.model, out_dir.display());
+        println!(
+            "=== Benchmark profile: {} ({}) | out_dir={} ===",
+            prof.name,
+            prof.model,
+            out_dir.display()
+        );
 
         // 场景 A：复杂多势力分层世界书新建
         let path_a = out_dir.join("scene_a_worldbook.md");
         if !path_a.exists() {
-        let src_a = "架空高原铁道城邦「霜轨站」：建在海拔四千米的永冻山口，靠地热锅炉与高压蒸汽铁轨维系生命线。\
+            let src_a = "架空高原铁道城邦「霜轨站」：建在海拔四千米的永冻山口，靠地热锅炉与高压蒸汽铁轨维系生命线。\
             三大势力：垄断燃料配额与铁道通行的「寒炉铁路局」、在雪线外护送商队并私藏旧地图的「踏雪驿盟」、\
             以及主张拆毁旧地热井的底层技工组织「停汽派」。\
             核心禁忌：每逢暴风雪警报拉响，所有列车必须在三十分钟内驶入避雪洞，否则车厢气压阀会冻裂引发全车失温。";
-        let res_a = create_from_source_inner(&live_store, "worldbook", "霜轨站世界书", src_a, &prof.id, None, false)
+            let res_a = create_from_source_inner(
+                &live_store,
+                "worldbook",
+                "霜轨站世界书",
+                src_a,
+                &prof.id,
+                None,
+                false,
+            )
             .await
             .expect("Scene A failed");
-        let mut md_a = format!(
+            let mut md_a = format!(
             "# 场景 A：复杂分层世界书新建（霜轨站世界书）\n\n## 原始输入素材\n{src_a}\n\n## 模型自主调用 Skill\n{:?}\n\n## 构建分析\n{}\n\n## 生成条目（共 {} 条）\n",
             res_a.used_skills, res_a.analysis, res_a.entries.len()
         );
-        for (i, e) in res_a.entries.iter().enumerate() {
-            md_a.push_str(&format!(
+            for (i, e) in res_a.entries.iter().enumerate() {
+                md_a.push_str(&format!(
                 "\n### #{i} {}\n- constant: `{}` | selective: `{}` | position: `{}` | order: `{}`\n- keys: `{:?}` | secondaryKeys: `{:?}`\n\n{}\n",
                 e.comment, e.constant, e.selective, e.position, e.insertion_order, e.keys, e.secondary_keys, e.content
             ));
+            }
+            std::fs::write(&path_a, &md_a).unwrap();
+            println!(
+                "Scene A OK: skills={:?} entries={}",
+                res_a.used_skills,
+                res_a.entries.len()
+            );
+        } else {
+            println!("Scene A skipped (already exists)");
         }
-        std::fs::write(&path_a, &md_a).unwrap();
-        println!("Scene A OK: skills={:?} entries={}", res_a.used_skills, res_a.entries.len());
-        } else { println!("Scene A skipped (already exists)"); }
 
         // 场景 B：强个性角色卡新建 + 试跑 1 轮
         let path_b = out_dir.join("scene_b_card_trial.md");
         if !path_b.exists() {
-        let src_b = "角色：顾青衡，霜轨站三号调度塔的值班总调度员，右手缺了半截小指，总习惯把怀表链绕在手腕上听咔哒声。\
+            let src_b = "角色：顾青衡，霜轨站三号调度塔的值班总调度员，右手缺了半截小指，总习惯把怀表链绕在手腕上听咔哒声。\
             性格表面死板较真、开口就挑流程毛病，实则把每趟车上活人的命看得比铁路局规章重，绝不为了省煤抛弃滞留车厢。\
             开局场景：暴风雪警报还有十二分钟就截止封洞，调度台红灯狂闪，一列本该停运的货客混编车正顶着黑雪强行进站，无线电里只传来断断续续的求救杂音。";
-        let res_b = create_from_source_inner(&live_store, "card", "顾青衡", src_b, &prof.id, None, false)
+            let res_b = create_from_source_inner(
+                &live_store,
+                "card",
+                "顾青衡",
+                src_b,
+                &prof.id,
+                None,
+                false,
+            )
             .await
             .expect("Scene B create failed");
-        let raw_b = res_b.card_raw.clone().expect("Scene B card_raw missing");
-        let trial_b = trial_run_inner(
+            let raw_b = res_b.card_raw.clone().expect("Scene B card_raw missing");
+            let trial_b = trial_run_inner(
             &live_store,
             &prof.id,
             None,
@@ -1730,8 +1864,8 @@ mod tests {
         )
         .await
         .expect("Scene B trial failed");
-        let data_b = &raw_b["data"];
-        let mut md_b = format!(
+            let data_b = &raw_b["data"];
+            let mut md_b = format!(
             "# 场景 B：强个性角色卡新建 + 试跑 1 轮（顾青衡）\n\n## 原始输入素材\n{src_b}\n\n## 模型自主调用 Skill\n{:?}\n\n## 构建分析\n{}\n\n## 主卡四段\n- **description**:\n{}\n\n- **personality**:\n{}\n\n- **scenario**:\n{}\n\n- **first_mes** ({} 字):\n{}\n\n## 内置世界书（{} 条）\n",
             res_b.used_skills,
             res_b.analysis,
@@ -1742,29 +1876,40 @@ mod tests {
             data_b["first_mes"].as_str().unwrap_or_default(),
             res_b.entries.len()
         );
-        for (i, e) in res_b.entries.iter().enumerate() {
-            md_b.push_str(&format!(
+            for (i, e) in res_b.entries.iter().enumerate() {
+                md_b.push_str(&format!(
                 "\n### #{i} {}\n- constant: `{}` | selective: `{}` | keys: `{:?}` | sec: `{:?}`\n\n{}\n",
                 e.comment, e.constant, e.selective, e.keys, e.secondary_keys, e.content
             ));
+            }
+            md_b.push_str(&format!(
+                "\n## 试跑 1 轮结果（{}ms）\n- 程序体检: `{:?}`\n\n{}\n",
+                trial_b.elapsed_ms, trial_b.checks, trial_b.reply
+            ));
+            std::fs::write(&path_b, &md_b).unwrap();
+            println!(
+                "Scene B OK: skills={:?} entries={} trial_checks={:?}",
+                res_b.used_skills,
+                res_b.entries.len(),
+                trial_b.checks
+            );
+        } else {
+            println!("Scene B skipped (already exists)");
         }
-        md_b.push_str(&format!(
-            "\n## 试跑 1 轮结果（{}ms）\n- 程序体检: `{:?}`\n\n{}\n",
-            trial_b.elapsed_ms, trial_b.checks, trial_b.reply
-        ));
-        std::fs::write(&path_b, &md_b).unwrap();
-        println!("Scene B OK: skills={:?} entries={} trial_checks={:?}", res_b.used_skills, res_b.entries.len(), trial_b.checks);
-        } else { println!("Scene B skipped (already exists)"); }
 
         // 场景 C：真实老预设无损改造（从测试目录读 Reborn2.3.json 到临时 Store，绝不碰生产库）
-        let fixture_preset = std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json");
+        let fixture_preset = std::path::PathBuf::from(
+            r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
+        );
         if fixture_preset.exists() {
             let tmp = tempfile::tempdir().unwrap();
             let tmp_store = Store::open(tmp.path()).unwrap();
             // 把模型 profile 元数据写入临时 store（key 从系统凭据库按 profile.id 读取）
             tmp_store.save_profile(prof).unwrap();
             let preset_raw = std::fs::read_to_string(&fixture_preset).unwrap();
-            tmp_store.doc_put(PRESET_KIND, "Reborn2.3", "Reborn2.3", &preset_raw).unwrap();
+            tmp_store
+                .doc_put(PRESET_KIND, "Reborn2.3", "Reborn2.3", &preset_raw)
+                .unwrap();
             let res_c = run_preset_workbench_inner(
                 &tmp_store,
                 "Reborn2.3",
@@ -1823,7 +1968,11 @@ mod tests {
             ));
         }
         std::fs::write(out_dir.join("scene_d_mechanics_card.md"), &md_d).unwrap();
-        println!("Scene D OK: skills={:?} entries={}", res_d.used_skills, res_d.entries.len());
+        println!(
+            "Scene D OK: skills={:?} entries={}",
+            res_d.used_skills,
+            res_d.entries.len()
+        );
     }
 
     #[test]
@@ -1883,7 +2032,13 @@ mod tests {
         let v2 = build_external_card_v2("备用名", &parsed, &entries);
         assert_eq!(v2["spec"], "chara_card_v2");
         assert_eq!(v2["data"]["name"], "陆沉");
-        assert_eq!(v2["data"]["character_book"]["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v2["data"]["character_book"]["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -1940,8 +2095,7 @@ mod tests {
 
         let fixture_dir =
             std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
-        let temp_root =
-            std::env::temp_dir().join(format!("gorp-3way-wb-{}", uuid::Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("gorp-3way-wb-{}", uuid::Uuid::new_v4()));
         let store = Store::open(temp_root.clone()).expect("open temp store");
 
         let model_profile = gorp_core::ModelProfile {
@@ -2027,14 +2181,19 @@ mod tests {
             "[2/3 WORLDBOOK WORKBENCH] {:.1}s | old_tags_after={:?} | book_edits={} | review={}/{}",
             t1.elapsed().as_secs_f64(),
             book_wb.old_tags,
-            book_wb.profile.book_edits.as_array().map(Vec::len).unwrap_or(0),
+            book_wb
+                .profile
+                .book_edits
+                .as_array()
+                .map(Vec::len)
+                .unwrap_or(0),
             book_wb.profile.review.iter().filter(|r| r.pass).count(),
             book_wb.profile.review.len(),
         );
 
         // 3) 导入真实卡【怪谈社】并单独过【角色卡工作台】（与预设解耦）
-        let card_bytes =
-            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
+            .expect("read 怪谈社");
         let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
         let imported = store.import_card(raw_card).expect("import card");
         let t2 = Instant::now();
@@ -2143,8 +2302,7 @@ mod tests {
             )
             .await
             .expect("deepseek turn");
-            let stripped =
-                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
             let rendered = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
             let has_contents = stripped.contains("<contents>");
             let has_thinkings = raw_reply.contains("<thinkings>");
@@ -2186,7 +2344,9 @@ mod tests {
         let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
         let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
-        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        let prof = profiles
+            .first()
+            .expect("no configured model profile in dev.gorp.desktop");
 
         let out_path = std::env::var("GORP_ASSEMBLY_OUT")
             .map(std::path::PathBuf::from)
@@ -2200,7 +2360,9 @@ mod tests {
         let temp_root =
             std::env::temp_dir().join(format!("gorp-assembled-playtest-{}", uuid::Uuid::new_v4()));
         let store = Store::open(temp_root.clone()).expect("open temp store");
-        store.save_profile(prof).expect("save profile metadata to temp store");
+        store
+            .save_profile(prof)
+            .expect("save profile metadata to temp store");
 
         let mut md = format!(
             "# 改造后角色卡 + 改造后预设 真实组装试跑报告\n\n- 模型配置: `{} ({})`\n- 预设: `Reborn2.3.json`\n- 角色卡: `怪谈社 (微信图片_20261104084728_180_7.png)`\n\n",
@@ -2231,8 +2393,18 @@ mod tests {
             preset_sec,
             old_preset_tags,
             preset_wb.old_tags,
-            preset_wb.profile.prompt_edits.as_array().map(Vec::len).unwrap_or(0),
-            preset_wb.profile.regex_edits.as_array().map(Vec::len).unwrap_or(0),
+            preset_wb
+                .profile
+                .prompt_edits
+                .as_array()
+                .map(Vec::len)
+                .unwrap_or(0),
+            preset_wb
+                .profile
+                .regex_edits
+                .as_array()
+                .map(Vec::len)
+                .unwrap_or(0),
         );
         md.push_str(&format!(
             "## 1. 预设工作台改造（Reborn2.3，{:.1}s）\n- 旧核心标签: `{:?}` → `{:?}`\n- 提示词改动: {} 项 | 正则改动: {} 项\n\n### 结构分析\n{}\n\n",
@@ -2245,20 +2417,15 @@ mod tests {
         ));
 
         // 2) 角色卡工作台 5 步改造 怪谈社
-        let card_bytes =
-            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
+            .expect("read 怪谈社");
         let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
         let imported = store.import_card(raw_card).expect("import card");
         let t1 = Instant::now();
-        let card_wb = crate::workbench::workbench_init_inner(
-            &store,
-            &imported.id,
-            &prof.id,
-            None,
-            true,
-        )
-        .await
-        .expect("card workbench failed");
+        let card_wb =
+            crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true)
+                .await
+                .expect("card workbench failed");
         let card_sec = t1.elapsed().as_secs_f64();
         println!(
             "[2/3 CARD (怪谈社)] {:.1}s | degraded={:?} | book_edits={} | regex_edits={} | openings={} | sheets={}",
@@ -2332,8 +2499,11 @@ mod tests {
                         card_wb.profile.guidance.write
                     )));
             }
-            let total_prompt_chars: usize =
-                built.messages.iter().map(|m| m.content.chars().count()).sum();
+            let total_prompt_chars: usize = built
+                .messages
+                .iter()
+                .map(|m| m.content.chars().count())
+                .sum();
             let t_turn = Instant::now();
             let raw_reply = gorp_core::llm::stream_model(
                 &chat_cfg,
@@ -2345,8 +2515,7 @@ mod tests {
             .expect("live turn failed");
             let turn_sec = t_turn.elapsed().as_secs_f64();
 
-            let stripped =
-                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
             // placement=2 (AI 输出显示渲染)
             let rendered_display =
                 gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
@@ -2355,10 +2524,12 @@ mod tests {
                 gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
 
             let leftover = leftover_old_tags(&raw_reply);
-            let has_contents = raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
+            let has_contents =
+                raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
             let has_thinkings =
                 raw_reply.contains("<thinkings>") && raw_reply.contains("</thinkings>");
-            let has_summarys = raw_reply.contains("<summarys>") && raw_reply.contains("</summarys>");
+            let has_summarys =
+                raw_reply.contains("<summarys>") && raw_reply.contains("</summarys>");
             let has_options = raw_reply.contains("<options>") && raw_reply.contains("</options>");
             let has_plans = raw_reply.contains("<plans>");
             let raw_think_leaked_in_display = rendered_display.contains("<thinkings>")
@@ -2437,11 +2608,16 @@ mod tests {
                 _tool_name: &str,
                 _args: &Value,
                 _chat_id: &str,
-            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>>
+            {
                 Box::pin(async { "不可用".into() })
             }
             fn roll_dice(&self, expression: &str) -> String {
-                let expr = if expression.trim().is_empty() { "1d100" } else { expression.trim() };
+                let expr = if expression.trim().is_empty() {
+                    "1d100"
+                } else {
+                    expression.trim()
+                };
                 let out = match gorp_core::dice::roll(expr) {
                     Ok(r) => format!("{expr} = {}", r.total),
                     Err(e) => format!("掷骰失败：{e}"),
@@ -2451,15 +2627,27 @@ mod tests {
                 }
                 out
             }
-            fn list_book(&self, _args: &Value) -> String { "不可用".into() }
-            fn read_entries(&self, _args: &Value) -> String { "不可用".into() }
-            fn search_book(&self, _args: &Value) -> String { "不可用".into() }
-            fn read_variables(&self, _args: &Value) -> String { "不可用".into() }
-            fn recall_history(&self, _args: &Value) -> String { "不可用".into() }
+            fn list_book(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
+            fn read_entries(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
+            fn search_book(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
+            fn read_variables(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
+            fn recall_history(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
             fn web_search_runtime(&self) -> crate::webtools::WebSearchRuntime {
                 crate::webtools::WebSearchRuntime::default()
             }
-            fn read_skill(&self, _args: &Value) -> String { "不可用".into() }
+            fn read_skill(&self, _args: &Value) -> String {
+                "不可用".into()
+            }
         }
 
         fn extract_contents(raw: &str) -> String {
@@ -2480,7 +2668,9 @@ mod tests {
         let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
         let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
-        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        let prof = profiles
+            .first()
+            .expect("no configured model profile in dev.gorp.desktop");
 
         let out_path = std::env::var("GORP_PLAYTEST_OUT")
             .map(std::path::PathBuf::from)
@@ -2495,8 +2685,7 @@ mod tests {
 
         let fixture_dir =
             std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
-        let temp_root =
-            std::env::temp_dir().join(format!("gorp-10floor-{}", uuid::Uuid::new_v4()));
+        let temp_root = std::env::temp_dir().join(format!("gorp-10floor-{}", uuid::Uuid::new_v4()));
         let store = Store::open(temp_root.clone()).expect("open temp store");
         store.save_profile(prof).expect("save profile metadata");
 
@@ -2514,20 +2703,29 @@ mod tests {
         let preset_cache = cache_dir.join("reborn23_preset_profile.json");
         if preset_cache.exists() {
             let cached = std::fs::read_to_string(&preset_cache).unwrap();
-            store.doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached).unwrap();
+            store
+                .doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached)
+                .unwrap();
             println!("[CACHE] Loaded refactored Reborn2.3 preset profile");
         } else {
             let t0 = Instant::now();
             let pwb = run_preset_workbench_inner(&store, preset_name, &prof.id, None)
                 .await
                 .expect("preset workbench failed");
-            std::fs::write(&preset_cache, serde_json::to_string_pretty(&pwb.profile).unwrap()).unwrap();
-            println!("[PRESET] Refactored Reborn2.3 in {:.1}s", t0.elapsed().as_secs_f64());
+            std::fs::write(
+                &preset_cache,
+                serde_json::to_string_pretty(&pwb.profile).unwrap(),
+            )
+            .unwrap();
+            println!(
+                "[PRESET] Refactored Reborn2.3 in {:.1}s",
+                t0.elapsed().as_secs_f64()
+            );
         }
 
         // 2) 加载或生成缓存的改造角色卡 怪谈社
-        let card_bytes =
-            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
+            .expect("read 怪谈社");
         let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
         let imported = store.import_card(raw_card).expect("import card");
 
@@ -2547,11 +2745,19 @@ mod tests {
             cp
         } else {
             let t1 = Instant::now();
-            let cwb = crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true)
-                .await
-                .expect("card workbench failed");
-            std::fs::write(&card_cache, serde_json::to_string_pretty(&cwb.profile).unwrap()).unwrap();
-            println!("[CARD] Refactored 怪谈社 in {:.1}s", t1.elapsed().as_secs_f64());
+            let cwb =
+                crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true)
+                    .await
+                    .expect("card workbench failed");
+            std::fs::write(
+                &card_cache,
+                serde_json::to_string_pretty(&cwb.profile).unwrap(),
+            )
+            .unwrap();
+            println!(
+                "[CARD] Refactored 怪谈社 in {:.1}s",
+                t1.elapsed().as_secs_f64()
+            );
             cwb.profile
         };
 
@@ -2576,8 +2782,9 @@ mod tests {
         }
 
         // 初始化 MVU stat_data（若卡内有 InitVar）
-        let mut stat_data: Value = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
-            .unwrap_or_else(|| json!({}));
+        let mut stat_data: Value =
+            gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
+                .unwrap_or_else(|| json!({}));
 
         let mvu_rules_vec = gorp_core::mvu::rules(eff_card.book.as_ref());
         let mvu_rules = (!mvu_rules_vec.is_empty()).then(|| mvu_rules_vec.join("\n"));
@@ -2730,7 +2937,9 @@ mod tests {
             settings.words_max = Some(spec.words_max);
             settings.checks = Some(spec.checks_on);
 
-            store.append_user(&chat.id, spec.user_input).expect("append_user");
+            store
+                .append_user(&chat.id, spec.user_input)
+                .expect("append_user");
             let history = store.all_messages(&chat.id).expect("history");
 
             let mut note = String::new();
@@ -2762,12 +2971,8 @@ mod tests {
                     .collect(),
                 ..Default::default()
             };
-            let built = gorp_core::preset::build_prompt(
-                &eff_card,
-                &history,
-                &options,
-                Some(&eff_preset),
-            );
+            let built =
+                gorp_core::preset::build_prompt(&eff_card, &history, &options, Some(&eff_preset));
 
             let dispatcher = PlaytestDispatcher {
                 dice_calls: Mutex::new(Vec::new()),
@@ -2795,12 +3000,17 @@ mod tests {
                     }
                     Err(e) => {
                         last_err = format!("{e:?}");
-                        println!("  [FLOOR {:02} RETRY {}] {last_err}", spec.floor, attempt + 1);
+                        println!(
+                            "  [FLOOR {:02} RETRY {}] {last_err}",
+                            spec.floor,
+                            attempt + 1
+                        );
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     }
                 }
             }
-            let outcome = outcome_opt.unwrap_or_else(|| panic!("agent turn failed after 3 attempts: {last_err}"));
+            let outcome = outcome_opt
+                .unwrap_or_else(|| panic!("agent turn failed after 3 attempts: {last_err}"));
             let turn_sec = t_turn.elapsed().as_secs_f64();
             let raw_reply = outcome.text;
 
@@ -2835,8 +3045,7 @@ mod tests {
                 }
             }
 
-            let stripped =
-                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&processed));
+            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&processed));
             let rendered_display =
                 gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
             let rendered_prompt =
@@ -2867,7 +3076,8 @@ mod tests {
                 && !rendered_display.contains("<think_nya~>")
                 && !rendered_prompt.contains("<thinkings>")
                 && !rendered_prompt.contains("<think_nya~>");
-            let has_options_html = rendered_display.contains("oracle-panel") || rendered_display.contains("<!DOCTYPE html>");
+            let has_options_html = rendered_display.contains("oracle-panel")
+                || rendered_display.contains("<!DOCTYPE html>");
             let has_cat_note = rendered_display.contains("<details><summary>");
 
             println!(
@@ -2965,7 +3175,9 @@ mod tests {
         let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
         let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
-        let prof = profiles.first().expect("no configured model profile in dev.gorp.desktop");
+        let prof = profiles
+            .first()
+            .expect("no configured model profile in dev.gorp.desktop");
 
         let out_path = std::env::var("GORP_SHEETS_OUT")
             .map(std::path::PathBuf::from)
@@ -2995,19 +3207,31 @@ mod tests {
         let preset_name = "Reborn2.3.json";
         let preset_raw_text =
             std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
-        store.doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text).unwrap();
-        store.set_setting("active_preset", Some(preset_name)).unwrap();
+        store
+            .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
+            .unwrap();
+        store
+            .set_setting("active_preset", Some(preset_name))
+            .unwrap();
         let preset_cache = cache_dir.join("reborn23_preset_profile.json");
         if preset_cache.exists() {
             let cached = std::fs::read_to_string(&preset_cache).unwrap();
-            store.doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached).unwrap();
+            store
+                .doc_put(PRESET_PROFILE_KIND, preset_name, preset_name, &cached)
+                .unwrap();
         } else {
-            let pwb = run_preset_workbench_inner(&store, preset_name, &prof.id, None).await.unwrap();
-            std::fs::write(&preset_cache, serde_json::to_string_pretty(&pwb.profile).unwrap()).unwrap();
+            let pwb = run_preset_workbench_inner(&store, preset_name, &prof.id, None)
+                .await
+                .unwrap();
+            std::fs::write(
+                &preset_cache,
+                serde_json::to_string_pretty(&pwb.profile).unwrap(),
+            )
+            .unwrap();
         }
 
-        let card_bytes =
-            std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
+        let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
+            .expect("read 怪谈社");
         let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
         let imported = store.import_card(raw_card).expect("import card");
         let card_cache = cache_dir.join("guaitanshe_card_profile.json");
@@ -3015,11 +3239,23 @@ mod tests {
             let cached = std::fs::read_to_string(&card_cache).unwrap();
             let cp: crate::workbench::CardProfile = serde_json::from_str(&cached).unwrap();
             store
-                .doc_put("workbench_profile", &imported.id, &imported.id, &serde_json::to_string(&cp).unwrap())
+                .doc_put(
+                    "workbench_profile",
+                    &imported.id,
+                    &imported.id,
+                    &serde_json::to_string(&cp).unwrap(),
+                )
                 .unwrap();
         } else {
-            let cwb = crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true).await.unwrap();
-            std::fs::write(&card_cache, serde_json::to_string_pretty(&cwb.profile).unwrap()).unwrap();
+            let cwb =
+                crate::workbench::workbench_init_inner(&store, &imported.id, &prof.id, None, true)
+                    .await
+                    .unwrap();
+            std::fs::write(
+                &card_cache,
+                serde_json::to_string_pretty(&cwb.profile).unwrap(),
+            )
+            .unwrap();
         }
 
         let raw_loaded = store.read_card(&imported.id).expect("read_card");
@@ -3061,7 +3297,9 @@ mod tests {
             settings.words_max = Some(900);
             settings.checks = Some(false);
 
-            store.append_user(&chat.id, user_input).expect("append_user");
+            store
+                .append_user(&chat.id, user_input)
+                .expect("append_user");
             let history = store.all_messages(&chat.id).expect("history");
             let feature = crate::commands::load_generation_features(
                 &store,
@@ -3104,7 +3342,8 @@ mod tests {
                 .map(|m| m.content.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let has_pov_conflict = *person == "third" && joined_prompt.contains("人称方面：第一人称");
+            let has_pov_conflict =
+                *person == "third" && joined_prompt.contains("人称方面：第一人称");
             let has_table_ctx = joined_prompt.contains("【记录表】");
             let has_dup_memory = joined_prompt.contains("【长期记忆】");
             if floor_no == 10 {
@@ -3161,7 +3400,11 @@ mod tests {
             let fill_sec = t_fill.elapsed().as_secs_f64();
 
             // 统计当前已填充的表格行数
-            let tbl_json = store.doc_get("table_data", &chat.id).ok().flatten().unwrap_or_default();
+            let tbl_json = store
+                .doc_get("table_data", &chat.id)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             let tbl_data: gorp_core::sheets::TableData =
                 serde_json::from_str(&tbl_json).unwrap_or_default();
             let mut non_empty_tables: Vec<String> = tbl_data
@@ -3191,7 +3434,11 @@ mod tests {
                 person,
                 if has_pov_conflict { "❌" } else { "✅ 无" },
                 if has_table_ctx { "✅" } else { "—" },
-                if has_dup_memory { "❌ 重复" } else { "✅ 无" },
+                if has_dup_memory {
+                    "❌ 重复"
+                } else {
+                    "✅ 无"
+                },
                 c_wo,
                 c_name,
                 fill_sec,
@@ -3200,7 +3447,11 @@ mod tests {
         }
 
         // 输出第 10 楼结束后全量表格数据与第 10 楼实际注入的【记录表】上下文
-        let final_tbl_json = store.doc_get("table_data", &chat.id).ok().flatten().unwrap_or_default();
+        let final_tbl_json = store
+            .doc_get("table_data", &chat.id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         md.push_str(&format!(
             "\n## 第 10 楼发给 AI 的实际 `【记录表】` 上下文（{} 字）\n```text\n{}\n```\n\n## 第 10 楼结束后数据库全量表格内容\n```json\n{}\n```\n",
             floor10_table_ctx.chars().count(),
@@ -3256,10 +3507,14 @@ mod tests {
             (p, m)
         } else {
             let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-            let live_store = Store::open(std::path::PathBuf::from(appdata).join("dev.gorp.desktop"))
-                .expect("open live store");
+            let live_store =
+                Store::open(std::path::PathBuf::from(appdata).join("dev.gorp.desktop"))
+                    .expect("open live store");
             let profiles = live_store.profiles().expect("list profiles");
-            let p = profiles.first().expect("no profile in dev.gorp.desktop").clone();
+            let p = profiles
+                .first()
+                .expect("no profile in dev.gorp.desktop")
+                .clone();
             let m = p.model.clone();
             (p, m)
         };
@@ -3420,8 +3675,8 @@ mod tests {
         let url = std::env::var("GORP_DEEPSEEK_URL")
             .unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
         let key = std::env::var("GORP_DEEPSEEK_KEY").expect("GORP_DEEPSEEK_KEY missing");
-        let model = std::env::var("GORP_DEEPSEEK_MODEL")
-            .unwrap_or_else(|_| "deepseek-flash".into());
+        let model =
+            std::env::var("GORP_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
 
         let base_scratch = PathBuf::from(
             r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
@@ -3471,10 +3726,18 @@ mod tests {
             .expect("secret entry")
             .set_password(&key)
             .expect("write profile secret");
-        store.set_setting("default_profile_id", Some(&profile.id)).expect("set default profile");
-        store.set_setting("theme", Some("light")).expect("set light theme");
-        store.set_setting("user_name", Some("林砚")).expect("set user_name");
-        store.set_setting("writing_styles", Some(r#"["冷峻写实","悬疑张力"]"#)).expect("set style");
+        store
+            .set_setting("default_profile_id", Some(&profile.id))
+            .expect("set default profile");
+        store
+            .set_setting("theme", Some("light"))
+            .expect("set light theme");
+        store
+            .set_setting("user_name", Some("林砚"))
+            .expect("set user_name");
+        store
+            .set_setting("writing_styles", Some(r#"["冷峻写实","悬疑张力"]"#))
+            .expect("set style");
 
         let reborn_text = std::fs::read_to_string(
             r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
@@ -3482,15 +3745,25 @@ mod tests {
         .expect("read Reborn2.3.json");
         let reborn_val: Value = serde_json::from_str(&reborn_text).expect("parse Reborn2.3.json");
 
-        let (card_summary, preset_secs, card_secs, preset_old_tags, preset_prompt_edits, preset_regex_edits, card_analysis_preview) = if reuse_refactor {
+        let (
+            card_summary,
+            preset_secs,
+            card_secs,
+            preset_old_tags,
+            preset_prompt_edits,
+            preset_regex_edits,
+            card_analysis_preview,
+        ) = if reuse_refactor {
             let cards = store.list_cards().expect("list cards");
             let cs = cards.into_iter().next().expect("existing card");
             // Delete any leftover chats from interrupted run
             for old_chat in store.list_chats(&cs.id).unwrap_or_default() {
                 let _ = store.delete_chat(&old_chat.id);
             }
-            let pp = load_preset_profile(&store, "Reborn2.3.json").expect("load saved preset profile");
-            let cp = crate::workbench::load_profile(&store, &cs.id).expect("load saved card profile");
+            let pp =
+                load_preset_profile(&store, "Reborn2.3.json").expect("load saved preset profile");
+            let cp =
+                crate::workbench::load_profile(&store, &cs.id).expect("load saved card profile");
             (
                 cs,
                 0.0,
@@ -3503,7 +3776,9 @@ mod tests {
         } else {
             let appdata = PathBuf::from(std::env::var("APPDATA").expect("APPDATA"));
             let user_root = appdata.join("dev.gorp.desktop");
-            let user_card_dir = user_root.join("cards").join("3052ed79-cf7d-470c-9807-f9e77ed669f1");
+            let user_card_dir = user_root
+                .join("cards")
+                .join("3052ed79-cf7d-470c-9807-f9e77ed669f1");
             let card_raw: Value = serde_json::from_str(
                 &std::fs::read_to_string(user_card_dir.join("card.json")).expect("read real card"),
             )
@@ -3522,33 +3797,64 @@ mod tests {
                 .expect("user default sheets missing");
             drop(user_store);
             store
-                .doc_put(crate::features::SHEET_KIND, "默认表格", "默认表格", &real_sheets_json)
+                .doc_put(
+                    crate::features::SHEET_KIND,
+                    "默认表格",
+                    "默认表格",
+                    &real_sheets_json,
+                )
                 .expect("put default sheets");
-            store.set_setting("active_sheet", Some("默认表格")).expect("set active_sheet");
             store
-                .doc_put(PRESET_KIND, "Reborn2.3.json", "Reborn2.3.json", &reborn_text)
+                .set_setting("active_sheet", Some("默认表格"))
+                .expect("set active_sheet");
+            store
+                .doc_put(
+                    PRESET_KIND,
+                    "Reborn2.3.json",
+                    "Reborn2.3.json",
+                    &reborn_text,
+                )
                 .expect("put Reborn2.3");
-            store.set_setting("active_preset", Some("Reborn2.3.json")).expect("set active_preset");
+            store
+                .set_setting("active_preset", Some("Reborn2.3.json"))
+                .expect("set active_preset");
 
             let t_preset = Instant::now();
-            let preset_res = run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
-                .await
-                .expect("preset workbench refactor failed");
+            let preset_res =
+                run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
+                    .await
+                    .expect("preset workbench refactor failed");
             let p_secs = t_preset.elapsed().as_secs_f64();
 
             let t_card = Instant::now();
-            let card_res = crate::workbench::workbench_init_inner(&store, &cs.id, &profile.id, None, true)
-                .await
-                .expect("card workbench refactor failed");
+            let card_res =
+                crate::workbench::workbench_init_inner(&store, &cs.id, &profile.id, None, true)
+                    .await
+                    .expect("card workbench refactor failed");
             let c_secs = t_card.elapsed().as_secs_f64();
             (
                 cs,
                 p_secs,
                 c_secs,
                 preset_res.old_tags,
-                preset_res.profile.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
-                preset_res.profile.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
-                card_res.profile.analysis.chars().take(300).collect::<String>(),
+                preset_res
+                    .profile
+                    .prompt_edits
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                preset_res
+                    .profile
+                    .regex_edits
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                card_res
+                    .profile
+                    .analysis
+                    .chars()
+                    .take(300)
+                    .collect::<String>(),
             )
         };
 
@@ -3556,7 +3862,8 @@ mod tests {
         let eff_preset = Preset::parse("Reborn2.3.json", eff_preset_raw).expect("parse eff preset");
         let raw_card = store.read_card(&card_summary.id).expect("read card");
         let eff_card = crate::workbench::apply_profile_to_card(&store, &card_summary.id, raw_card);
-        let card_profile = crate::workbench::load_profile(&store, &card_summary.id).expect("load card profile");
+        let card_profile =
+            crate::workbench::load_profile(&store, &card_summary.id).expect("load card profile");
 
         // 4. Custom high-signal CardSettings (第一人称 / 600-950字 / 允许抢话 / 允许转述 / 检定开 / 纪要5层)
         let settings = CardSettings {
@@ -3571,10 +3878,14 @@ mod tests {
             profile: Some(true),
             ..CardSettings::default()
         };
-        store.save_card_settings(&card_summary.id, &settings).expect("save settings");
+        store
+            .save_card_settings(&card_summary.id, &settings)
+            .expect("save settings");
 
         // 5. Create chat and play 10 real floors
-        let chat = store.create_chat(&card_summary.id, None).expect("create chat");
+        let chat = store
+            .create_chat(&card_summary.id, None)
+            .expect("create chat");
         let write_cfg = ModelConfig {
             kind: "openai".into(),
             endpoint: url.clone(),
@@ -3616,7 +3927,9 @@ mod tests {
 
         for (idx, player_input) in player_turns.iter().enumerate() {
             let floor_no = idx + 1;
-            let user_msg = store.append_user(&chat.id, player_input).expect("append user");
+            let user_msg = store
+                .append_user(&chat.id, player_input)
+                .expect("append user");
             let history = store.all_messages(&chat.id).expect("all messages");
             let memory = crate::features::load_memory(&store, &chat.id).expect("load memory");
             let sheets = crate::features::active_sheets(&store).expect("active sheets");
@@ -3643,16 +3956,21 @@ mod tests {
 
             let mut note = String::new();
             if !eff_preset.uses_macro("gorp_person") {
-                if let Some(p) = settings.person_note() { note.push_str(&p); note.push_str("\n\n"); }
+                if let Some(p) = settings.person_note() {
+                    note.push_str(&p);
+                    note.push_str("\n\n");
+                }
             }
             if !eff_preset.uses_macro("gorp_words") {
                 note.push_str("【正文篇幅】本轮 <contents> 正文字数控制在 600–950 字之间。\n\n");
             }
             if !eff_preset.uses_macro("gorp_hijack") {
-                note.push_str(&settings.hijack_note()); note.push_str("\n\n");
+                note.push_str(&settings.hijack_note());
+                note.push_str("\n\n");
             }
             if !eff_preset.uses_macro("gorp_paraphrase") {
-                note.push_str(&settings.paraphrase_note()); note.push_str("\n\n");
+                note.push_str(&settings.paraphrase_note());
+                note.push_str("\n\n");
             }
             if !card_profile.guidance.write.trim().is_empty() {
                 note.push_str("【本卡正文要求】\n");
@@ -3691,7 +4009,8 @@ mod tests {
                 );
             }
             let has_raw_macro = joined_prompt.contains("{{gorp_");
-            let has_chronicle_in_prompt = (joined_prompt.contains("纪要表") || joined_prompt.contains("session_chronicle"))
+            let has_chronicle_in_prompt = (joined_prompt.contains("纪要表")
+                || joined_prompt.contains("session_chronicle"))
                 && table_data
                     .get("session_chronicle")
                     .or_else(|| table_data.get("chronicle"))
@@ -3699,12 +4018,24 @@ mod tests {
                     .or_else(|| table_data.get("纪要表"))
                     .is_some_and(|rows| !rows.is_empty());
             let write_has_prev = history.len() >= 2
-                && joined_prompt.contains(&history[history.len() - 2].content.chars().take(24).collect::<String>());
-            let write_has_curr = joined_prompt.contains(&user_msg.content.chars().take(20).collect::<String>());
+                && joined_prompt.contains(
+                    &history[history.len() - 2]
+                        .content
+                        .chars()
+                        .take(24)
+                        .collect::<String>(),
+                );
+            let write_has_curr =
+                joined_prompt.contains(&user_msg.content.chars().take(20).collect::<String>());
 
-            let reply = stream_model(&write_cfg, &built.messages, CancellationToken::new(), |_| {})
-                .await
-                .expect("write generation failed");
+            let reply = stream_model(
+                &write_cfg,
+                &built.messages,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .expect("write generation failed");
             let assistant_msg = store
                 .commit_assistant(&chat.id, &reply, None)
                 .expect("commit assistant");
@@ -3816,7 +4147,10 @@ mod tests {
             .fork_chat(&chat.id, Some(floor5_seq))
             .expect("fork_chat failed");
         crate::features::save_memory(&store, &forked.id, &rewound_mem).expect("copy mem to fork");
-        let _ = store.append_user(&forked.id, "我没有进404室，而是转身跑下楼去找值班室保安求助。");
+        let _ = store.append_user(
+            &forked.id,
+            "我没有进404室，而是转身跑下楼去找值班室保安求助。",
+        );
         let f_hist = store.all_messages(&forked.id).expect("fork hist");
         let f_prompt = build_prompt(
             &eff_card,
@@ -3828,11 +4162,21 @@ mod tests {
             },
             Some(&eff_preset),
         );
-        let f_reply = stream_model(&write_cfg, &f_prompt.messages, CancellationToken::new(), |_| {})
-            .await
-            .expect("fork reply");
-        let f_msg = store.commit_assistant(&forked.id, &f_reply, None).expect("commit fork");
-        let _ = crate::commands::run_due_fill_with_config(&store, &forked, &f_msg, &settings, &fill_cfg).await;
+        let f_reply = stream_model(
+            &write_cfg,
+            &f_prompt.messages,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .expect("fork reply");
+        let f_msg = store
+            .commit_assistant(&forked.id, &f_reply, None)
+            .expect("commit fork");
+        let _ = crate::commands::run_due_fill_with_config(
+            &store, &forked, &f_msg, &settings, &fill_cfg,
+        )
+        .await;
         let fork_tables_before_edit = crate::features::load_memory(&store, &forked.id)
             .expect("fork mem")
             .latest_tables();
@@ -3943,18 +4287,25 @@ mod tests {
         let raw_card = store.read_card(&card_sum.id).expect("read card");
 
         // 1. Cancel custom sheets on CardProfile -> fall back to Default 10-table template!
-        let mut card_profile = crate::workbench::load_profile(&store, &card_sum.id).expect("load profile");
+        let mut card_profile =
+            crate::workbench::load_profile(&store, &card_sum.id).expect("load profile");
         card_profile.sheets = None;
-        crate::workbench::save_profile(&store, &card_sum.id, &card_profile).expect("save profile without custom sheets");
+        crate::workbench::save_profile(&store, &card_sum.id, &card_profile)
+            .expect("save profile without custom sheets");
 
-        let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id).expect("resolve default sheets");
+        let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id)
+            .expect("resolve default sheets");
         assert!(
             default_sheets.len() >= 8,
             "expected default sheet template (got {} sheets)",
             default_sheets.len()
         );
         let sheet_names: Vec<String> = default_sheets.iter().map(|s| s.name.clone()).collect();
-        println!("[15F] Using default sheets ({}): {:?}", default_sheets.len(), sheet_names);
+        println!(
+            "[15F] Using default sheets ({}): {:?}",
+            default_sheets.len(),
+            sheet_names
+        );
 
         let chats = store.list_chats(&card_sum.id).expect("list chats");
         let chat = chats
@@ -3965,9 +4316,14 @@ mod tests {
             .clone();
         let before_10_msgs = store.all_messages(&chat.id).expect("msgs f10");
         let floor10_seq = before_10_msgs.last().map(|m| m.seq).unwrap_or(20);
-        println!("[15F] Starting from Floor 10: {} messages, last seq={}", before_10_msgs.len(), floor10_seq);
+        println!(
+            "[15F] Starting from Floor 10: {} messages, last seq={}",
+            before_10_msgs.len(),
+            floor10_seq
+        );
 
-        let effective_card = crate::workbench::apply_profile_to_card(&store, &card_sum.id, raw_card);
+        let effective_card =
+            crate::workbench::apply_profile_to_card(&store, &card_sum.id, raw_card);
         let active_preset = crate::features::active_preset(&store)
             .expect("active preset")
             .expect("preset missing");
@@ -4047,7 +4403,9 @@ mod tests {
             } else {
                 (*player_text).to_owned()
             };
-            let _ = store.append_user(&chat.id, &user_input).expect("append user");
+            let _ = store
+                .append_user(&chat.id, &user_input)
+                .expect("append user");
             let history = store.all_messages(&chat.id).expect("history");
             let prev_assistant_text = history
                 .iter()
@@ -4065,16 +4423,21 @@ mod tests {
 
             let mut note = String::new();
             if !active_preset.uses_macro("gorp_person") {
-                if let Some(p) = settings.person_note() { note.push_str(&p); note.push_str("\n\n"); }
+                if let Some(p) = settings.person_note() {
+                    note.push_str(&p);
+                    note.push_str("\n\n");
+                }
             }
             if !active_preset.uses_macro("gorp_words") {
                 note.push_str("【正文篇幅】本轮 <contents> 正文字数控制在 600–950 字之间。\n\n");
             }
             if !active_preset.uses_macro("gorp_hijack") {
-                note.push_str(&settings.hijack_note()); note.push_str("\n\n");
+                note.push_str(&settings.hijack_note());
+                note.push_str("\n\n");
             }
             if !active_preset.uses_macro("gorp_paraphrase") {
-                note.push_str(&settings.paraphrase_note()); note.push_str("\n\n");
+                note.push_str(&settings.paraphrase_note());
+                note.push_str("\n\n");
             }
             if !card_profile.guidance.write.trim().is_empty() {
                 note.push_str("【本卡正文要求】\n");
@@ -4133,7 +4496,13 @@ mod tests {
             let first_person_hits = reply.matches('我').count();
             println!(
                 "[15F F{:02}] seq={} chars={} '我'={} prev={} curr={} raw_macro={}",
-                floor_no, assistant_msg.seq, char_count, first_person_hits, has_prev, has_curr, has_raw_macro
+                floor_no,
+                assistant_msg.seq,
+                char_count,
+                first_person_hits,
+                has_prev,
+                has_curr,
+                has_raw_macro
             );
             floor_reports.push(serde_json::json!({
                 "floor": floor_no,
@@ -4267,7 +4636,10 @@ mod tests {
             report_dir.join("floor15_dice_state.json"),
             serde_json::to_string_pretty(&dice_state).unwrap(),
         );
-        let suggestions_count = dice_state["suggestions"].as_array().map(|a| a.len()).unwrap_or(0);
+        let suggestions_count = dice_state["suggestions"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
         let check_suggestions_count = dice_state["suggestions"]
             .as_array()
             .map(|arr| {
@@ -4302,14 +4674,12 @@ mod tests {
         }
 
         // Restore the snapshot -> must return to 31 messages + exact floor15_default_tables!
-        let restored_count = crate::extras::restore_rollback_snapshot_inner(
-            &store,
-            &chat.id,
-            &snaps_after_rb[0].id,
-        )
-        .expect("restore_rollback_snapshot_inner");
+        let restored_count =
+            crate::extras::restore_rollback_snapshot_inner(&store, &chat.id, &snaps_after_rb[0].id)
+                .expect("restore_rollback_snapshot_inner");
         let msgs_after_restore = store.all_messages(&chat.id).expect("msgs after restore");
-        let mem_after_restore = crate::features::load_memory(&store, &chat.id).expect("mem after restore");
+        let mem_after_restore =
+            crate::features::load_memory(&store, &chat.id).expect("mem after restore");
         let restore_tables_exact = mem_after_restore.latest_tables() == fresh_tables;
         let restore_msgs_exact = msgs_after_restore.len() == all_15_msgs.len();
 
@@ -4317,14 +4687,20 @@ mod tests {
         let cap_chat = store.create_chat(&card_sum.id, None).expect("cap chat");
         for i in 1..=5 {
             let _ = store.append_user(&cap_chat.id, &format!("u{i}")).unwrap();
-            let _ = store.commit_assistant(&cap_chat.id, &format!("a{i}"), None).unwrap();
+            let _ = store
+                .commit_assistant(&cap_chat.id, &format!("a{i}"), None)
+                .unwrap();
         }
         for seq in [8, 6, 4, 2] {
             let _ = crate::extras::delete_after_inner(&store, &cap_chat.id, seq).unwrap();
         }
         let cap_snaps = crate::extras::list_rollback_snapshots_inner(&store, &cap_chat.id).unwrap();
         let max3_enforced = cap_snaps.len() == 3;
-        assert!(max3_enforced, "expected max 3 rollback snapshots, got {}", cap_snaps.len());
+        assert!(
+            max3_enforced,
+            "expected max 3 rollback snapshots, got {}",
+            cap_snaps.len()
+        );
 
         let summary = serde_json::json!({
             "default_sheets_count": default_sheets.len(),
@@ -4396,8 +4772,16 @@ mod tests {
         crate::workbench::save_profile(&store, &card_sum.id, &card_profile).unwrap();
 
         // Refresh 默认表格 from updated embedded default.json so check_suggestions uses the clean note
-        let parsed_default = gorp_core::sheets::import_template(include_str!("../../../core/assets/sheets/default.json")).unwrap();
-        let _ = store.doc_put("sheet", "默认表格", "默认表格", &serde_json::to_string(&parsed_default).unwrap());
+        let parsed_default = gorp_core::sheets::import_template(include_str!(
+            "../../../core/assets/sheets/default.json"
+        ))
+        .unwrap();
+        let _ = store.doc_put(
+            "sheet",
+            "默认表格",
+            "默认表格",
+            &serde_json::to_string(&parsed_default).unwrap(),
+        );
         let _ = store.set_setting("active_sheet", Some("默认表格"));
         let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id).unwrap();
         let chat = store
@@ -4407,7 +4791,11 @@ mod tests {
             .max_by_key(|c| store.all_messages(&c.id).map(|m| m.len()).unwrap_or(0))
             .expect("main chat");
         let all_15_msgs = store.all_messages(&chat.id).unwrap();
-        assert_eq!(all_15_msgs.len(), 31, "expected 31 messages (opening + 15 floors)");
+        assert_eq!(
+            all_15_msgs.len(),
+            31,
+            "expected 31 messages (opening + 15 floors)"
+        );
         let last_msg = all_15_msgs.last().unwrap().clone();
         let settings = store.card_settings(&card_sum.id).unwrap();
 
@@ -4443,8 +4831,16 @@ mod tests {
         let is_char_or_global = |s: &gorp_core::sheets::Sheet| {
             s.name.contains("主角") || s.name.contains("角色") || s.name.contains("全局")
         };
-        let char_sheets: Vec<_> = core_sheets.iter().filter(|s| is_char_or_global(s)).cloned().collect();
-        let world_sheets: Vec<_> = core_sheets.iter().filter(|s| !is_char_or_global(s)).cloned().collect();
+        let char_sheets: Vec<_> = core_sheets
+            .iter()
+            .filter(|s| is_char_or_global(s))
+            .cloned()
+            .collect();
+        let world_sheets: Vec<_> = core_sheets
+            .iter()
+            .filter(|s| !is_char_or_global(s))
+            .cloned()
+            .collect();
 
         let mut fresh_tables = gorp_core::sheets::TableData::new();
         let pass1a_guidance = format!(
@@ -4485,8 +4881,16 @@ mod tests {
         fresh_tables = applied1b.data;
         let _ = std::fs::write(report_dir.join("refill_pass1b_sql.txt"), &sql1b);
 
-        let opt_sheets: Vec<_> = default_sheets.iter().filter(|s| is_opt(s)).cloned().collect();
-        let periodic_sheets: Vec<_> = default_sheets.iter().filter(|s| s.periodic && !is_opt(s)).cloned().collect();
+        let opt_sheets: Vec<_> = default_sheets
+            .iter()
+            .filter(|s| is_opt(s))
+            .cloned()
+            .collect();
+        let periodic_sheets: Vec<_> = default_sheets
+            .iter()
+            .filter(|s| s.periodic && !is_opt(s))
+            .cloned()
+            .collect();
 
         let pass2_guidance = "请结合当前第 15 楼结末与上方【角色属性清单】，为检定建议表生成 4 条风格各异的候选行动（row_id 1-4），其中至少 2 条必须带 COC 检定命令与难度（例如 `检定 感知 难度=困难`、`检定 智力`、`检定 敏捷 难度=困难`），其余可写 `无`。";
         let (sql2, applied2, _) = crate::extras::fill_sheet_sql_with_config(
@@ -4544,7 +4948,10 @@ mod tests {
             report_dir.join("floor15_dice_state.json"),
             serde_json::to_string_pretty(&dice_state).unwrap(),
         );
-        let suggestions_count = dice_state["suggestions"].as_array().map(|a| a.len()).unwrap_or(0);
+        let suggestions_count = dice_state["suggestions"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
         let check_suggestions_count = dice_state["suggestions"]
             .as_array()
             .map(|arr| {
@@ -4575,14 +4982,18 @@ mod tests {
                 let _ = std::fs::copy(&src, rolled_dir.join(ext));
             }
         }
-        let restored_count = crate::extras::restore_rollback_snapshot_inner(&store, &chat.id, &snaps[0].id)
-            .expect("restore rollback snapshot");
+        let restored_count =
+            crate::extras::restore_rollback_snapshot_inner(&store, &chat.id, &snaps[0].id)
+                .expect("restore rollback snapshot");
         let msgs_after = store.all_messages(&chat.id).unwrap();
         let mem_after = crate::features::load_memory(&store, &chat.id).unwrap();
         let restore_msgs_exact = msgs_after.len() == 31;
         let restore_tables_exact = mem_after.latest_tables() == fresh_tables;
         assert!(restore_msgs_exact, "expected 31 messages restored");
-        assert!(restore_tables_exact, "expected exact table snapshot restored");
+        assert!(
+            restore_tables_exact,
+            "expected exact table snapshot restored"
+        );
 
         let nonempty: std::collections::BTreeMap<String, usize> = fresh_tables
             .iter()

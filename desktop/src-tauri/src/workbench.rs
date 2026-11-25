@@ -397,13 +397,16 @@ pub(crate) fn apply_profile_to_card(
             }
         }
         if !extra_entries.is_empty() {
-            let mut book = card.book.take().unwrap_or_else(|| gorp_core::model::CharacterBook {
-                name: String::new(),
-                entries: Vec::new(),
-                scan_depth: 4,
-                token_budget: 2048,
-                recursive: false,
-            });
+            let mut book = card
+                .book
+                .take()
+                .unwrap_or_else(|| gorp_core::model::CharacterBook {
+                    name: String::new(),
+                    entries: Vec::new(),
+                    scan_depth: 4,
+                    token_budget: 2048,
+                    recursive: false,
+                });
             book.entries.extend(extra_entries);
             card.book = Some(book);
         }
@@ -2372,7 +2375,11 @@ async fn step_sheets_guide(
         if let Some(items) = value.get("sheets").and_then(Value::as_array) {
             let sheets: Vec<Sheet> = serde_json::from_value(Value::Array(items.clone()))
                 .map_err(|error| format!("记录表解析失败：{error}"))?;
-            draft.sheets = if sheets.is_empty() { None } else { Some(sheets) };
+            draft.sheets = if sheets.is_empty() {
+                None
+            } else {
+                Some(sheets)
+            };
         }
     } else {
         draft.sheets = None;

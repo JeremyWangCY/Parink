@@ -198,7 +198,11 @@ fn prev_turn_context(messages: &[Message], target_index: usize) -> Option<String
     let mut parts = Vec::new();
     if let Some(i) = prev_story_idx {
         let m = &before[i];
-        let label = if m.role == "opening" { "上层开场白" } else { "上层正文" };
+        let label = if m.role == "opening" {
+            "上层开场白"
+        } else {
+            "上层正文"
+        };
         parts.push(format!("【{label}】\n{}", m.content.trim()));
     }
     if let Some(u) = last_user_idx {
@@ -275,9 +279,19 @@ fn build_option_check_block(sheets: &[Sheet], data: &TableData, dice_enabled: bo
         for row in rows {
             let name = row.get("name").map(String::as_str).unwrap_or("主角");
             let base = row.get("base_attributes").map(String::as_str).unwrap_or("");
-            let spec = row.get("special_attributes").map(String::as_str).unwrap_or("");
+            let spec = row
+                .get("special_attributes")
+                .map(String::as_str)
+                .unwrap_or("");
             if !base.is_empty() || !spec.is_empty() {
-                roster_lines.push(format!("- {name}（主角）：{base}{}", if spec.is_empty() { String::new() } else { format!(" | 特有：{spec}") }));
+                roster_lines.push(format!(
+                    "- {name}（主角）：{base}{}",
+                    if spec.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" | 特有：{spec}")
+                    }
+                ));
             }
         }
     }
@@ -286,9 +300,19 @@ fn build_option_check_block(sheets: &[Sheet], data: &TableData, dice_enabled: bo
             let name = row.get("name").map(String::as_str).unwrap_or("");
             let status = row.get("presence_status").map(String::as_str).unwrap_or("");
             let base = row.get("base_attributes").map(String::as_str).unwrap_or("");
-            let spec = row.get("special_attributes").map(String::as_str).unwrap_or("");
+            let spec = row
+                .get("special_attributes")
+                .map(String::as_str)
+                .unwrap_or("");
             if !name.is_empty() && (!base.is_empty() || !spec.is_empty()) {
-                roster_lines.push(format!("- {name}（{status}）：{base}{}", if spec.is_empty() { String::new() } else { format!(" | 特有：{spec}") }));
+                roster_lines.push(format!(
+                    "- {name}（{status}）：{base}{}",
+                    if spec.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" | 特有：{spec}")
+                    }
+                ));
             }
         }
     }
@@ -344,10 +368,9 @@ fn fill_prompt(
         "请逐一核对并完整填写本请求列出的全部表格，不要漏掉空表。"
     };
     let refill_note = match refill_guidance {
-        Some(text) if !text.trim().is_empty() => format!(
-            "\n\n【本次重填要求】\n{}\n{refill_scope}",
-            text.trim()
-        ),
+        Some(text) if !text.trim().is_empty() => {
+            format!("\n\n【本次重填要求】\n{}\n{refill_scope}", text.trim())
+        }
         Some(_) => format!("\n\n【本次重填】{refill_scope}"),
         None => String::new(),
     };
@@ -357,7 +380,9 @@ fn fill_prompt(
         format!("\n\n【本卡的填表要求】\n{}", guidance.trim())
     };
     let prev_block = match prev_context {
-        Some(text) if !text.trim().is_empty() => format!("\n\n【上文衔接（供核对本轮变化）】\n{}", text.trim()),
+        Some(text) if !text.trim().is_empty() => {
+            format!("\n\n【上文衔接（供核对本轮变化）】\n{}", text.trim())
+        }
         _ => String::new(),
     };
     let option_check_block = build_option_check_block(sheets, data, dice_enabled);
@@ -1531,7 +1556,14 @@ pub(crate) fn delete_after_inner(
             .iter()
             .rev()
             .find(|m| m.seq > keep_through_seq && !m.content.trim().is_empty())
-            .map(|m| m.content.trim().replace('\n', " ").chars().take(60).collect())
+            .map(|m| {
+                m.content
+                    .trim()
+                    .replace('\n', " ")
+                    .chars()
+                    .take(60)
+                    .collect()
+            })
             .unwrap_or_default();
         let mut snapshots = load_rollback_snapshots(store, chat_id)?;
         snapshots.insert(
