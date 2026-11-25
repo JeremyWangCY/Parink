@@ -533,14 +533,14 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
                 />
               </div>
               <div className="k-row">
-                <span className="k-row-title">抢话与转述</span>
+                <span className="k-row-title">AI 抢话</span>
                 <Segmented
                   value={settings.hijack ?? 'forbid'}
-                  ariaLabel="抢话与转述"
+                  ariaLabel="AI 抢话"
                   onChange={(val) => setSettings({ ...settings, hijack: (val === 'forbid' ? null : val) as HijackMode | null })}
                   options={[
-                    { value: 'forbid', label: '严禁抢话' },
-                    { value: 'allow', label: '允许补全' },
+                    { value: 'forbid', label: '不抢话' },
+                    { value: 'allow', label: '允许抢话' },
                   ]}
                 />
               </div>
@@ -740,13 +740,13 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
                 { value: 'third', label: '第三人称' },
               ]}
             /></label>
-            <label>抢话与转述<Segmented
+            <label>AI 抢话<Segmented
               value={settings.hijack ?? 'forbid'}
-              ariaLabel="抢话与转述"
+              ariaLabel="AI 抢话"
               onChange={(val) => setSettings({ ...settings, hijack: (val === 'forbid' ? null : val) as HijackMode | null })}
               options={[
-                { value: 'forbid', label: '严禁抢话' },
-                { value: 'allow', label: '允许衔接补全' },
+                { value: 'forbid', label: '不抢话' },
+                { value: 'allow', label: '允许抢话' },
               ]}
             /></label>
             <label className="switch-row"><strong>检定</strong><Switch label="检定" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
