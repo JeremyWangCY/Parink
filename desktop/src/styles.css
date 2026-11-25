@@ -2840,7 +2840,7 @@ button.tiny.danger:hover {
 }
 .sheet-stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 8px;
   margin-top: 2px;
 }
@@ -2862,10 +2862,16 @@ button.tiny.danger:hover {
   font-size: var(--fs-help);
   color: var(--muted);
 }
+.sheet-stat-head > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sheet-stat-tier {
   font-style: normal;
   font-size: 11px;
   color: var(--faint);
+  white-space: nowrap;
 }
 .sheet-stat-tier.is-high {
   color: var(--accent);
