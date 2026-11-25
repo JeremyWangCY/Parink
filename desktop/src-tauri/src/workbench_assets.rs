@@ -332,6 +332,7 @@ pub async fn run_preset_workbench_inner(
         核心硬约束：\n\
         - 仅将原预设实际存在的旧核心标签改写为 GoRP 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
         - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 GoRP 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
+        - 通用可配置项（人称控制、字数/篇幅要求、抢话与转述、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{{gorp_person}} / {{gorp_words}} / {{gorp_hijack}} / {{gorp_style}}），直接映射到 GoRP 设置实时生效。\n\
         - 修改或删除任意标签/子标签（如 <option>）前，必须同步核对并适配全部关联正则；同族正则（如全部思考链正则）统一开闭容错子模式，reason 必须严格与最终 findRegex 字面量一致。\n\
         - 保留小众自定义标签、HTML <details><summary> 负向后顾保护与原设文风；无需改动的条目不要输出。\n\n\
         【预设提示词条目】\n{prompt_summary}\n\
@@ -3193,6 +3194,193 @@ mod tests {
         std::fs::write(&out_path, &md).expect("write sheets playtest report");
         println!("10-FLOOR SHEETS & POV REPORT: {}", out_path.display());
 
+        drop(store);
+        let _ = std::fs::remove_dir_all(temp_root);
+    }
+
+    #[tokio::test]
+    #[ignore = "live DeepSeek verification of built-in preset refactor + GoRP macro mapping"]
+    async fn live_deepseek_preset_macro_refactor_verify() {
+        use std::collections::HashMap;
+        use std::time::Instant;
+
+        let out_path = std::env::var("GORP_VERIFY_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("deepseek-preset-macro-verify.md"));
+
+        let temp_root =
+            std::env::temp_dir().join(format!("gorp-ds-macro-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(temp_root.clone()).expect("open temp store");
+        let (profile, model) = if let (Ok(url), Ok(m), Ok(_key)) = (
+            std::env::var("GORP_LIVE_TEST_URL"),
+            std::env::var("GORP_LIVE_TEST_MODEL"),
+            std::env::var("GORP_LIVE_TEST_KEY"),
+        ) {
+            let p = gorp_core::ModelProfile {
+                id: "ds-live-verify".into(),
+                name: "DeepSeek Verify".into(),
+                kind: "openai".into(),
+                endpoint: url,
+                model: m.clone(),
+                temperature: 0.3,
+                max_tokens: 6144,
+                updated_at: now(),
+                service_id: "ds-svc".into(),
+                service_name: "DeepSeek".into(),
+                size: String::new(),
+                style: String::new(),
+                voice: String::new(),
+                reasoning: None,
+                context_size: 131072,
+            };
+            (p, m)
+        } else {
+            let appdata = std::env::var("APPDATA").expect("APPDATA missing");
+            let live_store = Store::open(std::path::PathBuf::from(appdata).join("dev.gorp.desktop"))
+                .expect("open live store");
+            let profiles = live_store.profiles().expect("list profiles");
+            let p = profiles.first().expect("no profile in dev.gorp.desktop").clone();
+            let m = p.model.clone();
+            (p, m)
+        };
+        store.save_profile(&profile).expect("save profile");
+
+        let fixture = std::path::PathBuf::from(
+            r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
+        );
+        let raw_text = std::fs::read_to_string(&fixture).expect("read Reborn2.3.json");
+        let raw_val: Value = serde_json::from_str(&raw_text).expect("parse Reborn2.3.json");
+        store
+            .doc_put(PRESET_KIND, "Reborn2.3.json", "Reborn2.3.json", &raw_text)
+            .expect("store preset");
+
+        let t0 = Instant::now();
+        let res = run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
+            .await
+            .expect("preset workbench failed");
+        let elapsed = t0.elapsed().as_secs_f64();
+
+        let eff_raw = apply_preset_profile(&store, "Reborn2.3.json", raw_val);
+        let eff_preset = gorp_core::preset::Preset::parse("Reborn2.3.json", eff_raw)
+            .expect("parse effective preset");
+        let uses_person = eff_preset.uses_macro("gorp_person");
+        let uses_words = eff_preset.uses_macro("gorp_words");
+        let uses_hijack = eff_preset.uses_macro("gorp_hijack");
+        let uses_style = eff_preset.uses_macro("gorp_style");
+
+        let card = gorp_core::card::parse_card(json!({
+            "name": "测试角色",
+            "description": "测试设定",
+            "first_mes": "你好。"
+        }))
+        .unwrap();
+
+        let mut macros_a = HashMap::new();
+        macros_a.insert("gorp_person".into(), "第三人称".into());
+        macros_a.insert("gorp_words".into(), "300–500 字".into());
+        macros_a.insert(
+            "gorp_hijack".into(),
+            "严禁替玩家抢话、代写额外动作或心理，不机械复述玩家输入，直接从玩家行动之后推进".into(),
+        );
+        macros_a.insert("gorp_style".into(), "冷峻写实，细腻克制".into());
+        let built_a = gorp_core::preset::build_prompt(
+            &card,
+            &[],
+            &gorp_core::preset::BuildOptions {
+                user_name: "林默".into(),
+                person: Some("third".into()),
+                override_words: true,
+                override_hijack: true,
+                extra_macros: macros_a,
+                ..Default::default()
+            },
+            Some(&eff_preset),
+        );
+        let joined_a: String = built_a
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let mut macros_b = HashMap::new();
+        macros_b.insert("gorp_person".into(), "第一人称".into());
+        macros_b.insert("gorp_words".into(), "1200–1800 字".into());
+        macros_b.insert(
+            "gorp_hijack".into(),
+            "允许自然衔接并适度补全玩家行动细节与简短应答，但不得违背玩家意图".into(),
+        );
+        macros_b.insert("gorp_style".into(), "日系轻小说 + NSFW 细腻张力".into());
+        let built_b = gorp_core::preset::build_prompt(
+            &card,
+            &[],
+            &gorp_core::preset::BuildOptions {
+                user_name: "林默".into(),
+                person: Some("first".into()),
+                override_words: true,
+                override_hijack: true,
+                extra_macros: macros_b,
+                ..Default::default()
+            },
+            Some(&eff_preset),
+        );
+        let joined_b: String = built_b
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        println!(
+            "[DEEPSEEK REFACTOR VERIFY] {:.1}s | old_tags={:?} | promptEdits={} | regexEdits={} | macros: person={} words={} hijack={} style={}",
+            elapsed,
+            res.old_tags,
+            res.profile.prompt_edits.as_array().map(Vec::len).unwrap_or(0),
+            res.profile.regex_edits.as_array().map(Vec::len).unwrap_or(0),
+            uses_person,
+            uses_words,
+            uses_hijack,
+            uses_style,
+        );
+        println!(
+            "  [COMBO A third/300-500/forbid] has_third={} has_300_500={} has_forbid={} has_style_a={}",
+            joined_a.contains("第三人称"),
+            joined_a.contains("300–500 字"),
+            joined_a.contains("严禁替玩家抢话"),
+            joined_a.contains("冷峻写实"),
+        );
+        println!(
+            "  [COMBO B first/1200-1800/allow] has_first={} has_1200_1800={} has_allow={} has_style_b={}",
+            joined_b.contains("第一人称"),
+            joined_b.contains("1200–1800 字"),
+            joined_b.contains("允许自然衔接"),
+            joined_b.contains("NSFW 细腻张力"),
+        );
+
+        let report = format!(
+            "# DeepSeek ({model}) 内置预设改造与宏映射实机验证\n\n\
+            - 耗时: `{elapsed:.1}s`\n\
+            - 残留旧核心标签: `{:?}`\n\
+            - 宏映射命中: `gorp_person={uses_person}` | `gorp_words={uses_words}` | `gorp_hijack={uses_hijack}` | `gorp_style={uses_style}`\n\
+            - 组合 A（第三人称 / 300–500 字 / 严禁抢话 / 冷峻写实）展开命中: `{}/{}/{}/{}`\n\
+            - 组合 B（第一人称 / 1200–1800 字 / 允许衔接 / NSFW 细腻张力）展开命中: `{}/{}/{}/{}`\n\n\
+            ## 结构分析\n{}\n\n\
+            ## promptEdits\n```json\n{}\n```\n\n\
+            ## regexEdits\n```json\n{}\n```\n",
+            res.old_tags,
+            joined_a.contains("第三人称"),
+            joined_a.contains("300–500 字"),
+            joined_a.contains("严禁替玩家抢话"),
+            joined_a.contains("冷峻写实"),
+            joined_b.contains("第一人称"),
+            joined_b.contains("1200–1800 字"),
+            joined_b.contains("允许自然衔接"),
+            joined_b.contains("NSFW 细腻张力"),
+            res.profile.analysis,
+            serde_json::to_string_pretty(&res.profile.prompt_edits).unwrap_or_default(),
+            serde_json::to_string_pretty(&res.profile.regex_edits).unwrap_or_default(),
+        );
+        std::fs::write(&out_path, report).expect("write verify report");
         drop(store);
         let _ = std::fs::remove_dir_all(temp_root);
     }
