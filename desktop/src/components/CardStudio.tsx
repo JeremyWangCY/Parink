@@ -560,8 +560,12 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
 
             <div className="k-group">
               <label className="k-row">
-                <span className="k-row-title">候选行动</span>
-                <Switch label="候选行动" checked={settings.options !== false} onChange={(checked) => setSettings({ ...settings, options: checked })} />
+                <span className="k-row-title">卡/预设选项</span>
+                <Switch label="卡/预设选项" checked={settings.proseOptions !== false} onChange={(checked) => setSettings({ ...settings, proseOptions: checked })} />
+              </label>
+              <label className="k-row">
+                <span className="k-row-title">表格选项</span>
+                <Switch label="表格选项" checked={settings.options !== false} onChange={(checked) => setSettings({ ...settings, options: checked })} />
               </label>
               <label className="k-row">
                 <span className="k-row-title">检定</span>
@@ -774,7 +778,8 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
                 { value: 'allow', label: '允许转述' },
               ]}
             /></label>
-            <label className="switch-row"><strong>候选行动</strong><Switch label="候选行动" checked={settings.options !== false} onChange={(checked) => setSettings({ ...settings, options: checked })} /></label>
+            <label className="switch-row"><strong>卡/预设选项</strong><Switch label="卡/预设选项" checked={settings.proseOptions !== false} onChange={(checked) => setSettings({ ...settings, proseOptions: checked })} /></label>
+            <label className="switch-row"><strong>表格选项</strong><Switch label="表格选项" checked={settings.options !== false} onChange={(checked) => setSettings({ ...settings, options: checked })} /></label>
             <label className="switch-row"><strong>检定</strong><Switch label="检定" checked={settings.checks === true} onChange={(checked) => setSettings({ ...settings, checks: checked })} /></label>
             <label className="switch-row"><strong>插画</strong><Switch label="插画" checked={settings.autoIllustrate === true} onChange={(checked) => setSettings({ ...settings, autoIllustrate: checked })} /></label>
             {settings.autoIllustrate === true && (

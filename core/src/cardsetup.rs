@@ -90,9 +90,12 @@ pub struct CardSettings {
     /// 转述输入：`forbid`（默认，不转述）/ `allow`（允许转述）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paraphrase: Option<String>,
-    /// 是否启用候选行动（选项生成与展示，默认开启）。
+    /// 是否启用表格候选行动（检定建议表/选项表，默认开启）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<bool>,
+    /// 是否启用卡/预设自带的正文选项块（`<options>`，默认开启；关闭后正文不输出且前端隐藏）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prose_options: Option<bool>,
     /// 是否把检定规则注入正文提示词。
     pub checks: Option<bool>,
     pub temperature: Option<f64>,

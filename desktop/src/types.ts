@@ -248,6 +248,7 @@ export interface CardSettings {
   hijack?: HijackMode | null;
   paraphrase?: HijackMode | null;
   options?: boolean | null;
+  proseOptions?: boolean | null;
   checks?: boolean | null;
   temperature?: number | null;
   maxTokens?: number | null;

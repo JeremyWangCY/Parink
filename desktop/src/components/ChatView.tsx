@@ -663,10 +663,17 @@ export function ChatView(props: Props) {
     <div className="composer-wrap">
       {props.generation?.error && <div className="error-banner composer-error">{props.generation.error}</div>}
       {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
-      {((props.card?.extensions as Record<string, Record<string, unknown>> | undefined)?.gorp_settings?.options !== false) && (diceSuggestions.length > 0 || chipOptions.length > 0) && props.messages.at(-1)?.role === 'assistant' && !props.busy && (
+      {(() => {
+        const gorpSettings = (props.card?.extensions as Record<string, Record<string, unknown>> | undefined)?.gorp_settings;
+        const tableOptsOn = gorpSettings?.options !== false;
+        const proseOptsOn = gorpSettings?.proseOptions !== false;
+        const visibleTableOpts = tableOptsOn ? diceSuggestions : [];
+        const visibleProseOpts = proseOptsOn && visibleTableOpts.length === 0 ? chipOptions : [];
+        if ((visibleTableOpts.length === 0 && visibleProseOpts.length === 0) || props.messages.at(-1)?.role !== 'assistant' || props.busy) return null;
+        return (
         <div className="option-chips">
           <span className="option-chips-label">候选行动</span>
-          {diceSuggestions.map((item, index) => {
+          {visibleTableOpts.map((item, index) => {
             const hasRoll = Boolean(item.command?.trim() && item.command.trim() !== '无' && item.fixed !== '无' && !item.error);
             const isHard = /困难|极难|极限/.test(`${item.caption} ${item.command}`);
             const isSelected = selectedSuggestionIdx === index;
@@ -688,9 +695,10 @@ export function ChatView(props: Props) {
               </button>
             );
           })}
-          {diceSuggestions.length === 0 && chipOptions.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => { setSelectedSuggestionIdx(null); setPendingDiceOutcome(''); fillDraft(option); }}>{option}</button>)}
+          {visibleProseOpts.map((option, index) => <button key={`${index}-${option}`} type="button" className="option-chip" onClick={() => { setSelectedSuggestionIdx(null); setPendingDiceOutcome(''); fillDraft(option); }}>{option}</button>)}
         </div>
-      )}
+        );
+      })()}
       {scriptButtons.length > 0 && !props.busy && (
         <div className="option-chips script-buttons">
           <span className="option-chips-label">脚本功能</span>

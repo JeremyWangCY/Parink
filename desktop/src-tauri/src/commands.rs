@@ -1848,6 +1848,9 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&settings.paraphrase_note());
     }
+    if settings.prose_options == Some(false) {
+        note.push_str("\n\n【禁止正文选项】不要在正文回复末尾输出 <options> / <choice> 或候选行动列表；只输出正文内容。");
+    }
     if !feature.profile.guidance.write.trim().is_empty() {
         note.push_str("\n\n【本卡正文要求】\n");
         note.push_str(feature.profile.guidance.write.trim());
