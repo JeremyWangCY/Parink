@@ -26,9 +26,15 @@ interface WorkbenchPresetItem {
 const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
   {
     id: 'builtin:default',
-    name: '默认规范（内置）',
+    name: '默认规范（内置 · 沿用默认表格）',
     builtin: true,
     prompt: '遵循 GoRP 工作台内置规范：先立目标/红线/验收，严守原素材事实与零抢话底线，按任务按需调用 read_skill 查阅对应专项规范并执行无损改造。',
+  },
+  {
+    id: 'builtin:custom_sheets',
+    name: '定制记录表（按卡设计专属表）',
+    builtin: true,
+    prompt: '遵循 GoRP 工作台内置规范，同时为本卡设计定制记录表（按本卡核心玩法与状态机制建 3–6 张专属 SQL 表，覆盖关键剧情、角色关系与纪要；自动并入选项表以支持 COC 检定）。',
   },
   {
     id: 'builtin:none',
