@@ -52,7 +52,7 @@ const emptySettings: CardSettings = {
   stageModels: { plan: null, write: null, update: null, review: null, image: null },
 };
 
-const builtinStyleNames = ['默认', '厚涂', '水彩', '写实', '像素'];
+const builtinStyleNames = ['厚涂', '水彩', '写实', '像素'];
 
 const stageModelKeys: Array<{ key: keyof StageModels; label: string }> = [
   { key: 'plan', label: '构思' },
@@ -144,6 +144,7 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
   const [writingCatalog, setWritingCatalog] = useState<WritingSkill[]>([]);
   const [writingEnabled, setWritingEnabled] = useState<string[]>([]);
   const [styleNames, setStyleNames] = useState<string[]>(builtinStyleNames);
+  const [globalStyleName, setGlobalStyleName] = useState<string>('');
   const [navOpen, setNavOpen] = useState(false);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -197,9 +198,18 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
     }
     if (typeof api.listImageStyles === 'function') {
       void api.listImageStyles().then((presets) => {
-        const merged = Array.from(new Set([...builtinStyleNames, ...presets.map((p) => p.name).filter(Boolean)]));
+        const merged = Array.from(new Set([
+          ...presets.map((p) => p.name).filter((n) => Boolean(n) && n !== '默认'),
+          ...builtinStyleNames,
+        ]));
         setStyleNames(merged);
       }).catch(() => setStyleNames(builtinStyleNames));
+    }
+    if (typeof api.settingsBundle === 'function') {
+      void api.settingsBundle().then((bundle) => {
+        const active = (bundle.active_style ?? '').trim();
+        setGlobalStyleName(active && active !== '默认' ? active : '');
+      }).catch(() => setGlobalStyleName(''));
     }
     void api.listProfiles().then(setProfiles).catch(() => setProfiles([]));
     void api.cardCover(cardId).then(setCoverUrl).catch(() => setCoverUrl(null));
@@ -355,9 +365,12 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
 
   const DEFAULT_WINDOW = 20;
   const DEFAULT_SUMMARY_EVERY = 5;
-  const wordsLabel = settings.wordsMin || settings.wordsMax
-    ? `${settings.wordsMin ?? 0}–${settings.wordsMax ?? '不限'} 字`
-    : '不限';
+  const DEFAULT_WORDS_MIN = 800;
+  const DEFAULT_WORDS_MAX = 1200;
+  const wordsLabel = `${settings.wordsMin ?? DEFAULT_WORDS_MIN}–${settings.wordsMax ?? DEFAULT_WORDS_MAX} 字`;
+  const resolvedDefaultStyle = globalStyleName || styleNames[0] || '日系插画';
+  const defaultStyleLabel = `默认（${resolvedDefaultStyle}）`;
+  const currentStyleValue = settings.imageStyle && settings.imageStyle !== '默认' ? settings.imageStyle : '';
   const personLabel = settings.person === 'first' ? '第一人称' : '第三人称';
   const activeProfile = profiles.find((p) => p.id === defaultProfileId) ?? profiles[0] ?? null;
   const activeModelShort = activeProfile ? (activeProfile.model || activeProfile.name) : '未配置模型';
@@ -390,12 +403,6 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
       if (mobilePage !== 'root') { setMobilePage('root'); return; }
       onClose();
     };
-    const WORDS_PRESETS: Array<{ label: string; min: number | null; max: number | null }> = [
-      { label: '不限', min: null, max: null },
-      { label: '500–900 字', min: 500, max: 900 },
-      { label: '800–1500 字', min: 800, max: 1500 },
-      { label: '1500–2500 字', min: 1500, max: 2500 },
-    ];
     return (
       <div className="mobile-push-page" role="dialog" aria-modal="true" aria-label="角色卡编辑">
         <header className="mobile-appbar">
@@ -506,25 +513,10 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
               </button>
               {wordsExpanded && (
                 <div className="k-inline-expand">
-                  <div className="mobile-chip-row">
-                    {WORDS_PRESETS.map((preset) => {
-                      const active = (settings.wordsMin ?? null) === preset.min && (settings.wordsMax ?? null) === preset.max;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          className={`mobile-chip-btn${active ? ' active' : ''}`}
-                          onClick={() => setSettings({ ...settings, wordsMin: preset.min, wordsMax: preset.max })}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="range-pair" style={{ marginTop: 10 }}>
-                    <input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} />
+                  <div className="range-pair">
+                    <input type="number" min="0" max="20000" placeholder={String(DEFAULT_WORDS_MIN)} aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} />
                     <span>—</span>
-                    <input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} />
+                    <input type="number" min="0" max="20000" placeholder={String(DEFAULT_WORDS_MAX)} aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} />
                   </div>
                 </div>
               )}
@@ -566,13 +558,13 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
               {settings.autoIllustrate === true && (
                 <div className="k-row">
                   <span className="k-row-title">插图预设</span>
-                  <div style={{ minWidth: 152 }}>
+                  <div style={{ minWidth: 168 }}>
                     <Select
                       ariaLabel="插图预设"
-                      value={settings.imageStyle ?? ''}
+                      value={currentStyleValue}
                       onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
                       options={[
-                        { value: '', label: '默认插图预设' },
+                        { value: '', label: defaultStyleLabel },
                         ...styleNames.map((name) => ({ value: name, label: name })),
                       ]}
                     />
@@ -737,7 +729,7 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
             <div className="form-grid two">
               <label>历史窗口（最近 N 层）<input type="number" min="1" max="200" placeholder={String(DEFAULT_WINDOW)} value={settings.window ?? ''} onChange={(event) => setNumber('window', event.target.value)} /></label>
               <label>纪要周期（层）<input type="number" min="1" max="100" placeholder={String(DEFAULT_SUMMARY_EVERY)} value={settings.summaryEvery ?? ''} onChange={(event) => setNumber('summaryEvery', event.target.value)} /></label>
-              <label className="sheet-field-full">篇幅范围（字符）<div className="range-pair"><input type="number" min="0" max="20000" placeholder="下限" aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /><span>—</span><input type="number" min="0" max="20000" placeholder="上限" aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></div></label>
+              <label className="sheet-field-full">篇幅范围（字符）<div className="range-pair"><input type="number" min="0" max="20000" placeholder={String(DEFAULT_WORDS_MIN)} aria-label="篇幅下限" value={settings.wordsMin ?? ''} onChange={(event) => setNumber('wordsMin', event.target.value)} /><span>—</span><input type="number" min="0" max="20000" placeholder={String(DEFAULT_WORDS_MAX)} aria-label="篇幅上限" value={settings.wordsMax ?? ''} onChange={(event) => setNumber('wordsMax', event.target.value)} /></div></label>
             </div>
             <label>叙述人称<Segmented
               value={settings.person === 'first' ? 'first' : 'third'}
@@ -764,10 +756,10 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
                 插图预设
                 <Select
                   ariaLabel="插图预设"
-                  value={settings.imageStyle ?? ''}
+                  value={currentStyleValue}
                   onChange={(val) => setSettings({ ...settings, imageStyle: val === '' ? null : val })}
                   options={[
-                    { value: '', label: '默认插图预设' },
+                    { value: '', label: defaultStyleLabel },
                     ...styleNames.map((name) => ({ value: name, label: name })),
                   ]}
                 />
