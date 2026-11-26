@@ -3075,6 +3075,51 @@ mod refill_tests {
         )
     }
 
+    /// 回归：删楼/回退后表格快照必须随存活楼层一起回退。
+    ///
+    /// 社区同类插件（龙血玄黄数据库）踩过的坑：把"已归纳行"记在**全局 chatMetadata** 里，
+    /// 删掉触发总结的楼层后总结消失、但隐藏名单残留，导致前序剧情断代、表格被当成 0 行空表
+    /// 从 AM0001 重编而撞唯一键。我们把表格状态按 `floor -> snapshot` 存（`ChatMemory.tables`），
+    /// 删楼时由 `ChatMemory::alive` 裁掉已删楼层的快照，因此不会残留。
+    #[test]
+    fn delete_after_prunes_table_snapshots_and_reverts_to_surviving_floor() {
+        let (_directory, store, chat_id, first, second, _actors, _items) = setup();
+        let before = features::load_memory(&store, &chat_id).unwrap();
+        assert_eq!(
+            before
+                .latest_tables()
+                .get("actors")
+                .and_then(|rows| rows.first())
+                .and_then(|row| row.get("内容"))
+                .map(String::as_str),
+            Some("填错角色"),
+            "删除前最新状态应来自第二楼"
+        );
+
+        // setup 的楼层：seq0 开场白、seq1 用户、seq2 第一楼、seq3 用户、seq4 第二楼
+        delete_after_inner(&store, &chat_id, 2).expect("删楼应成功");
+
+        let after = features::load_memory(&store, &chat_id).unwrap();
+        assert!(
+            after.tables.iter().all(|snapshot| snapshot.at != second),
+            "已删楼层的表格快照必须被裁掉，不能残留"
+        );
+        assert_eq!(
+            after
+                .latest_tables()
+                .get("actors")
+                .and_then(|rows| rows.first())
+                .and_then(|row| row.get("内容"))
+                .map(String::as_str),
+            Some("旧角色"),
+            "删楼后表格状态必须回退到存活楼层（第一楼）"
+        );
+        assert!(
+            after.tables.iter().any(|snapshot| snapshot.at == first),
+            "存活楼层的快照必须保留"
+        );
+    }
+
     #[test]
     fn refill_writes_only_selected_sheet_and_survives_reopen() {
         let (directory, store, chat_id, _first, second, actors, items) = setup();

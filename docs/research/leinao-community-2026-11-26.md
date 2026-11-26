@@ -679,7 +679,7 @@ swipeGuardRequireLastMes: true // ← 我们没做
 
 | # | 社区教训 | 我们的代码事实 | 结论 |
 |---|---|---|---|
-| 8 | 删楼/回滚后"隐藏行集合"残留 → 前序剧情断代 + 纪要编号从 AM0001 重编撞 UNIQUE（flight-guard README） | 我们有 `code_index AM[0-9]{4} UNIQUE` + 3 槽位回溯 + 删楼；**回滚后纪要编号与表格 filled 标记是否一致，未验证** | **高风险待验证**：需构造"删掉含纪要的楼层 → 再填表"的用例，确认不撞 UNIQUE、不断代 |
+| 8 | 删楼/回滚后"隐藏行集合"残留 → 前序剧情断代 + 纪要编号从 AM0001 重编撞 UNIQUE（flight-guard README） | 我们的表格状态是 **`floor -> snapshot`**（`ChatMemory.tables`），`load_memory` 用存活 message id 做 `retain`，删楼后旧楼层快照被裁掉；已补回归测试 `delete_after_prunes_table_snapshots_and_reverts_to_surviving_floor` | **✅ 已验证安全**（与 shujuku 的"全局 hiddenRowIds"结构不同，我们不存在该残留路径） |
 
 ---
 
