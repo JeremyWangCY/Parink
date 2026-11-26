@@ -100,4 +100,10 @@ describe('parseReplyTags', () => {
     expect(tags.content).toContain('<details><summary>小猫之神的留言</summary>');
     expect(tags.content).toContain('喵呜~ 这里是彩蛋。');
   });
+
+  it('strips UpdateVariable, JSONPatch, and tableEdit instruction blocks inside and outside contents', () => {
+    const raw = '<contents>雨声淅沥。<UpdateVariable>{"hp":90}</UpdateVariable><JSONPatch>[{"op":"replace"}]</JSONPatch>她推开了门。</contents><tableEdit>UPDATE x SET y=1</tableEdit>';
+    const parsed = parseReplyTags(raw);
+    expect(parsed.content).toBe('雨声淅沥。她推开了门。');
+  });
 });

@@ -199,6 +199,9 @@ function AppContent() {
   useEffect(() => {
     const unlisten = onGeneration((event) => {
       if (event.chatId !== chat?.id) return;
+      if (event.phase === 'error' && event.error) {
+        setNotice(`${event.error}（可在「设置 → 日志」查看详情）`);
+      }
       setGeneration((current) => generationReducer(current, event));
     });
     return () => { void unlisten.then((dispose) => dispose()); };

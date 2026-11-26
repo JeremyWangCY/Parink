@@ -25,8 +25,8 @@ const ALIASES: Record<string, string[]> = {
   recap: ['summarys', 'summaries', 'summary', 'recap', 'summarization', 'current_event', '小总结'],
   think: ['thinkings', 'think_nya~', 'konatan_planning~', 'Chain_of_Thought', 'thinking', 'reasoning', 'cot', 'think'],
   plan: ['plans', 'plan', 'plot', 'background', 'advice'],
-  // 协议外的元信息块：不暴露字段，解析后从正文剔除（对齐 Kotlin HIDE 语义）。
-  disclaimer: ['disclaimer', 'safety_check', 'guifan'],
+  // 协议外的元信息块与变量/表格指令块：不暴露字段，解析后从正文兜底剔除（逐层一致）。
+  disclaimer: ['disclaimer', 'safety_check', 'guifan', 'UpdateVariable', 'JSONPatch', 'tableEdit', 'table_edit'],
 };
 
 const KNOWN_BLOCKS = ['content', 'options', 'status', 'recap', 'think', 'plan', 'disclaimer'];
@@ -159,6 +159,7 @@ export function parseReplyTags(raw: string): ReplyTags {
   } else {
     content = scattered;
   }
+  content = collapseBlankLines(content.replace(blockRegex('disclaimer', true), ''));
   content = restoreDetails(content);
 
   return { content, options, status, recap, think, plan };

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use gorp_core::model::PromptMessage;
 use gorp_core::runtime_log::{
-    analyze_error, extract_http_status, redact_and_truncate, NewRuntimeLog, RuntimeLogConfig,
+    analyze_error_ex, extract_http_status, redact_and_truncate, NewRuntimeLog, RuntimeLogConfig,
     RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery,
 };
 use gorp_core::Store;
@@ -90,10 +90,11 @@ impl RuntimeLogger {
             }
             if entry.error_analysis.is_none() {
                 let msg = entry.error_message.as_deref().unwrap_or(&entry.summary);
-                let analysis = analyze_error(
+                let analysis = analyze_error_ex(
                     &entry.category,
                     &entry.action,
                     entry.http_status,
+                    Some(entry.duration_ms),
                     msg,
                     entry.input_text.as_deref(),
                     entry.output_text.as_deref(),

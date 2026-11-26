@@ -80,3 +80,6 @@ target-msvc-check/
 icons-before-*/
 *.log
 
+
+# 本地竞品与社区调研资料（不进公开仓库）
+docs/research/

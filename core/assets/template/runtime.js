@@ -755,10 +755,26 @@
         return content.replace(SPLIT_CLAUSE, '} ');
     }
 
+    // 编译缓存（LRU 200 条）：按模板源码复用已编译函数，避免复杂 EJS 卡片每次重编译。
+    var _compiledCache = new Map();
+    var _COMPILED_CACHE_MAX = 200;
+
+    function compileTemplate(content) {
+        var cached = _compiledCache.get(content);
+        if (cached) return cached;
+        var fn = ejs.compile(joinClauses(content), { async: true, outputFunctionName: 'print', _with: true, localsName: 'locals', client: true });
+        if (_compiledCache.size >= _COMPILED_CACHE_MAX) {
+            var oldestKey = _compiledCache.keys().next().value;
+            if (oldestKey !== undefined) _compiledCache.delete(oldestKey);
+        }
+        _compiledCache.set(content, fn);
+        return fn;
+    }
+
     Job.prototype.render = function (content, data, where) {
         if (typeof content !== 'string' || !content.includes('<%')) return Promise.resolve(content);
         return Promise.resolve().then(function () {
-            var fn = ejs.compile(joinClauses(content), { async: true, outputFunctionName: 'print', _with: true, localsName: 'locals', client: true });
+            var fn = compileTemplate(content);
             return fn.call(data, data, function (s) { return s; }, function () { return { template: '' }; }, function (err) { throw err; });
         }).catch(function (err) {
             if (err && typeof err === 'object' && !err.where) err.where = where;

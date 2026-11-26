@@ -353,8 +353,77 @@ pub fn analyze_error(
     input_preview: Option<&str>,
     output_preview: Option<&str>,
 ) -> ErrorAnalysis {
+    analyze_error_ex(
+        category,
+        action,
+        http_status,
+        None,
+        error_message,
+        input_preview,
+        output_preview,
+    )
+}
+
+/// 带耗时上下文的确定性报错根因分析（支持 400+短耗时、404 模型不存在、截断等组合判读）。
+pub fn analyze_error_ex(
+    category: &str,
+    action: &str,
+    http_status: Option<i64>,
+    duration_ms: Option<i64>,
+    error_message: &str,
+    input_preview: Option<&str>,
+    output_preview: Option<&str>,
+) -> ErrorAnalysis {
     let lower = error_message.to_ascii_lowercase();
     let status = http_status.or_else(|| extract_http_status(error_message));
+
+    if status == Some(400) && duration_ms.is_none_or(|ms| ms < 5_000) {
+        return ErrorAnalysis {
+            code: "BAD_REQUEST".into(),
+            title: "请求参数/格式被拒（400）".into(),
+            root_cause: format!(
+                "接口在 {}内直接返回 HTTP 400，说明请求未进入模型推理即在网关/参数校验层被拒。",
+                duration_ms
+                    .map(|ms| format!("{ms} ms "))
+                    .unwrap_or_default()
+            ),
+            location_hint: snippet(Some(error_message), 260),
+            suggestion: "检查「设置 → 模型」中的接口协议（OpenAI / Claude / Gemini）、模型名及特殊采样参数是否被该渠道支持。".into(),
+            retryable: false,
+        };
+    }
+
+    if status == Some(404)
+        || lower.contains("model_not_found")
+        || lower.contains("model not found")
+        || lower.contains("does not exist")
+    {
+        return ErrorAnalysis {
+            code: "MODEL_NOT_FOUND".into(),
+            title: "模型或接口路径不存在（404）".into(),
+            root_cause: "目标渠道未找到所配置的模型 ID，或 Endpoint 路径缺少/多余 `/v1`。".into(),
+            location_hint: snippet(Some(error_message), 240),
+            suggestion: "在「设置 → 模型」点击拉取模型列表重新选择，并核对 Endpoint 地址。".into(),
+            retryable: false,
+        };
+    }
+
+    if lower.contains("finish_reason=length")
+        || lower.contains("max_tokens")
+        || lower.contains("output truncated")
+        || lower.contains("输出被截断")
+    {
+        return ErrorAnalysis {
+            code: "TRUNCATED".into(),
+            title: "输出触及上限被截断".into(),
+            root_cause: "模型回复达到 max_tokens 上限提前结束，可能导致标签未闭合或 JSON 残缺。"
+                .into(),
+            location_hint: output_preview.and_then(|s| snippet(Some(s), 240)),
+            suggestion: "在「设置 → 模型」或预设采样参数中调大最大输出 Token（建议 ≥ 8192）。"
+                .into(),
+            retryable: true,
+        };
+    }
 
     if lower.contains("取消") || lower.contains("cancel") || lower.contains("aborted") {
         return ErrorAnalysis {
@@ -543,6 +612,9 @@ pub fn analyze_error(
 pub fn error_code_title(code: &str) -> &'static str {
     match code {
         "AUTH_ERROR" => "鉴权失败",
+        "BAD_REQUEST" => "请求参数错(400)",
+        "MODEL_NOT_FOUND" => "模型/路径404",
+        "TRUNCATED" => "输出截断",
         "RATE_LIMIT" => "限流 / 余额",
         "NETWORK_TIMEOUT" => "网络 / 超时",
         "CONTEXT_OVERFLOW" => "上下文超限",
