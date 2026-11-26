@@ -325,6 +325,11 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
 
     act(() => { root.render(<WorldEntryFields entry={entry} onPatch={onPatch} />); });
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    // 默认精简模式折叠高级触发区，点击展开后应同样全部使用 Switch 且无原生 checkbox
+    const advToggle = container.querySelector('.world-advanced-toggle') as HTMLElement | null;
+    expect(advToggle).toBeTruthy();
+    act(() => { advToggle!.click(); });
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     const switches = container.querySelectorAll('[role="switch"]');
     expect(switches.map((el: any) => el.getAttribute('aria-label'))).toEqual([
       '启用', '需要次关键词',

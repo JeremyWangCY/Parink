@@ -121,7 +121,7 @@ function AppContent() {
   }, []);
   const openChat = useCallback(async (next: ChatSummary) => {
     setChat(next); setGeneration(null); setRegeneratingId(null); setIllustrations([]);
-    const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id), api.listIllustrations(next.id)]);
+    const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id, undefined, 30), api.listIllustrations(next.id)]);
     setCard(nextCard); setMessages(nextMessages); setIllustrations(nextIllustrations);
   }, []);
   const selectCard = useCallback(async (next: CardSummary) => {
@@ -310,9 +310,14 @@ function AppContent() {
     }
   };
   const loadOlder = async () => {
-    if (!chat || !messages.length) return;
-    const older = await api.listMessages(chat.id, messages[0].seq, 80);
-    setMessages((current) => [...older, ...current]);
+    if (!chat || !messages.length || messages[0].seq === 0) return;
+    const older = await api.listMessages(chat.id, messages[0].seq, 30);
+    if (!older.length) return;
+    setMessages((current) => {
+      const seen = new Set(current.map((m) => m.id));
+      const fresh = older.filter((m) => !seen.has(m.id));
+      return fresh.length ? [...fresh, ...current] : current;
+    });
   };
   const fork = async () => {
     if (!chat) return;
@@ -382,7 +387,7 @@ function AppContent() {
     while (!current.some((message) => message.seq === seq)) {
       const firstSeq = current[0]?.seq;
       if (firstSeq === undefined || firstSeq === 0) break;
-      const older = await api.listMessages(chat.id, firstSeq, 80);
+      const older = await api.listMessages(chat.id, firstSeq, 30);
       if (!older.length) break;
       current = [...older, ...current];
       setMessages(current);

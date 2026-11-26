@@ -229,10 +229,51 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       await refreshPresets();
     } catch (reason) { setError(String(reason)); }
   };
+  const pendingTogglesRef = useRef<Map<string, boolean>>(new Map());
+  const toggleTimerRef = useRef<number | null>(null);
+  const togglePresetNameRef = useRef<string>('');
+
+  const flushPendingToggles = useCallback(async () => {
+    if (toggleTimerRef.current !== null) {
+      window.clearTimeout(toggleTimerRef.current);
+      toggleTimerRef.current = null;
+    }
+    const name = togglePresetNameRef.current;
+    if (!name || pendingTogglesRef.current.size === 0) return;
+    const batch = [...pendingTogglesRef.current.entries()];
+    pendingTogglesRef.current.clear();
+    try {
+      let latest: Preset | null = null;
+      for (const [identifier, enabled] of batch) {
+        latest = await api.togglePresetItem(name, identifier, enabled);
+      }
+      if (latest) setPreset(latest);
+      await refreshPresets();
+    } catch (reason) {
+      setError(String(reason));
+      await refreshPresets().catch(() => {});
+    }
+  }, [refreshPresets]);
+
+  useEffect(() => {
+    if (!open && pendingTogglesRef.current.size > 0) {
+      void flushPendingToggles();
+    }
+  }, [open, flushPendingToggles]);
+
   const togglePrompt = async (identifier: string, enabled: boolean) => {
     if (!preset) return;
-    try { setPreset(await api.togglePresetItem(preset.name, identifier, enabled)); await refreshPresets(); }
-    catch (reason) { setError(String(reason)); }
+    // Optimistic UI：先立即更新本地条目开关状态，250ms 防抖单飞落盘，避免连续点开关卡顿。
+    togglePresetNameRef.current = preset.name;
+    setPreset((current) => (current ? {
+      ...current,
+      prompts: current.prompts.map((item) => (item.identifier === identifier ? { ...item, enabled } : item)),
+    } : current));
+    pendingTogglesRef.current.set(identifier, enabled);
+    if (toggleTimerRef.current !== null) window.clearTimeout(toggleTimerRef.current);
+    toggleTimerRef.current = window.setTimeout(() => {
+      void flushPendingToggles();
+    }, 250);
   };
   const movePrompt = async (identifier: string, delta: number) => {
     if (!preset) return;

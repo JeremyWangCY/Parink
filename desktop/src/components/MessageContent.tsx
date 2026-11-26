@@ -5,7 +5,7 @@ import { loadIllustrationData } from '../lib/illustrationCache';
 import { stripImageBlocks, weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
 import { parseReplyTags } from '../lib/tags';
-import { CardFrame } from './CardFrame';
+import { CardFrame, hashHtmlSignature } from './CardFrame';
 
 interface Props {
   card: CharacterCard | null;
@@ -453,9 +453,11 @@ function HtmlSegmentPanel({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
+  const htmlSig = useMemo(() => hashHtmlSignature(html), [html]);
   return (
     <div className={`message-content html-panel ${expanded ? 'expanded' : ''}`}>
       <CardFrame
+        key={htmlSig}
         html={html}
         title={title}
         chatId={chatId}

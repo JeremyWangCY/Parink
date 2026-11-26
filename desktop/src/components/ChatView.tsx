@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
 import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
 import { api } from '../lib/api';
 import { loadIllustrationData } from '../lib/illustrationCache';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
+import { evaluateSwipeGesture } from '../lib/swipeGuard';
 import { weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
 import { snippetAround } from '../lib/search';
@@ -382,10 +383,56 @@ export function ChatView(props: Props) {
     return () => observer.disconnect();
   }, [props.chat?.id, props.messages.length]);
   useEffect(() => { setDraft(''); props.onSearchClose(); setEditingId(null); setActionsMenuId(null); stick.current = true; }, [props.chat?.id]);
-  // 可见楼层里带模板或渲染钩子的才要跑沙箱；拿不到就静默沿用正则后的正文。
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingOlderRef = useRef(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const lastVerticalScrollAtRef = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number; messageId: number } | null>(null);
+
+  const canLoadOlder = props.messages.length > 0 && (props.messages[0]?.seq ?? 0) > 0;
+
+  const loadOlderWithAnchor = useCallback(async () => {
+    if (!canLoadOlder || loadingOlderRef.current) return;
+    const el = scroll.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      await props.onLoadOlder();
+      if (el && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevHeight;
+          if (delta > 0) el.scrollTop = prevTop + delta;
+        });
+      }
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [canLoadOlder, props.onLoadOlder]);
+
+  // 顶滚无感自动加载历史楼层：距顶部 ~400px 时自动静默加载上一批并锁定滚动锚点防跳动。
+  useEffect(() => {
+    const sentinel = topSentinelRef.current;
+    const rootEl = scroll.current;
+    if (!sentinel || !rootEl || !canLoadOlder || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadOlderWithAnchor();
+        }
+      },
+      { root: rootEl, rootMargin: '400px 0px 0px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canLoadOlder, loadOlderWithAnchor, props.chat?.id]);
+
+  // 可见楼层里带模板或渲染钩子的才要跑沙箱；设置中心打开期间暂缓重算，关闭时统一刷新一次。
   const floorSignature = props.messages.map((message) => `${message.id}:${message.swipeId}`).join(',');
   useEffect(() => {
-    if (!props.chat) return;
+    if (!props.chat || props.settingsOpen) return;
     const ids = props.messages.map((message) => message.id).filter((id) => id > 0);
     if (ids.length === 0) { setRenderedFloors({}); return; }
     let alive = true;
@@ -393,7 +440,7 @@ export function ChatView(props: Props) {
       .then((result) => { if (alive) setRenderedFloors(result); })
       .catch(() => { if (alive) setRenderedFloors({}); });
     return () => { alive = false; };
-  }, [props.chat?.id, floorSignature, props.card?.name]);
+  }, [props.chat?.id, floorSignature, props.card?.name, props.settingsOpen]);
   useEffect(() => {
     if (actionsMenuId === null) return;
     const onPointer = (event: MouseEvent) => {
@@ -565,8 +612,9 @@ export function ChatView(props: Props) {
     {props.searchOpen && <div className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')}><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
       {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
     </div>}
-    <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
-      <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void props.onLoadOlder()} disabled={props.messages.length < 80 || props.messages[0]?.seq === 0}><span>加载更早楼层</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
+    <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; lastVerticalScrollAtRef.current = Date.now(); stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
+      <div ref={topSentinelRef} className="history-sentinel" aria-hidden="true" />
+      <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void loadOlderWithAnchor()} disabled={!canLoadOlder || loadingOlder}><span>{loadingOlder ? '加载中…' : '加载更早楼层'}</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
       {props.messages.map((message, messageIndex) => {
         const versions = swipeCount(message.swipes);
         const replaced = props.regeneratingId === message.id && props.generation?.text;
@@ -574,9 +622,34 @@ export function ChatView(props: Props) {
         const floorIllustrations = message.role === 'assistant' ? (illustrationsByMsg.get(message.id) ?? []) : [];
         const inlineCandidates = message.role === 'assistant' ? (inlineByMsg.get(message.id) ?? []) : [];
         const stripRecords = replaced ? floorIllustrations : (stripByMsg.get(message.id) ?? []);
-        return <article id={`message-${message.id}`} key={message.id} className={`message ${message.role}`}>
+        const canSwipeGesture = isMobile && versions > 1 && !props.busy && editingId !== message.id;
+        return <article
+          id={`message-${message.id}`}
+          key={message.id}
+          className={`message ${message.role}`}
+          onTouchStart={canSwipeGesture ? (ev) => {
+            const t = ev.touches[0];
+            if (t) touchStartRef.current = { x: t.clientX, y: t.clientY, messageId: message.id };
+          } : undefined}
+          onTouchEnd={canSwipeGesture ? (ev) => {
+            const start = touchStartRef.current;
+            touchStartRef.current = null;
+            const t = ev.changedTouches[0];
+            if (!start || !t || start.messageId !== message.id) return;
+            const dir = evaluateSwipeGesture({
+              dx: t.clientX - start.x,
+              dy: t.clientY - start.y,
+              msSinceVerticalScroll: Date.now() - lastVerticalScrollAtRef.current,
+            });
+            if (dir === 'left' && message.swipeId < versions - 1) {
+              void props.onSwipe(message.id, message.swipeId + 1);
+            } else if (dir === 'right' && message.swipeId > 0) {
+              void props.onSwipe(message.id, message.swipeId - 1);
+            }
+          } : undefined}
+        >
           <div className="message-meta"><span className={`role-dot ${message.role}`} /><strong>{message.role === 'user' ? '你' : message.role === 'opening' ? '开场' : props.card!.name}</strong><span>#{message.seq}</span><time>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
-          {editingId === message.id ? (
+          {editingId === message.id && (
             <div className="message-editor">
               <textarea autoFocus rows={6} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} spellCheck={false} />
               <div className="message-editor-actions">
@@ -594,9 +667,9 @@ export function ChatView(props: Props) {
                 <button className="text-button" disabled={recomputingId !== null} onClick={() => setEditingId(null)}>取消</button>
               </div>
             </div>
-          ) : (
-            <div className="message-content-wrap">
-              <MessageContent
+          )}
+          <div className="message-content-wrap" hidden={editingId === message.id}>
+            <MessageContent
                 card={props.card}
                 message={message}
                 maxSeq={props.messages.at(-1)?.seq ?? message.seq}
@@ -619,8 +692,7 @@ export function ChatView(props: Props) {
                 onRerollIllustration={props.onRerollIllustration ? (id) => props.onRerollIllustration!(message.id, id) : undefined}
                 onDeleteIllustration={(id) => props.onDeleteIllustration(message.id, id)}
               />
-            </div>
-          )}
+          </div>
           {message.role === 'assistant' && stripRecords.length > 0 && (
             <IllustrationStrip
               chatId={props.chat!.id}

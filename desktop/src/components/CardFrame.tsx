@@ -1,7 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { buildFrameDocument, loadFrameRuntime, type HitRect } from '../lib/cardFrames';
 import type { FrameRuntime } from '../types';
+
+/** 轻量 FNV-1a 内容签名：HTML 未变化时稳定复用于 iframe 保活与缓存。 */
+export function hashHtmlSignature(html: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < html.length; i += 1) {
+    hash ^= html.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `h${(hash >>> 0).toString(36)}-${html.length}`;
+}
 
 const MIN_HEIGHT = 24;
 const MAX_HEIGHT = 4000;
@@ -249,7 +259,7 @@ interface Props {
   notify?: (message: string) => void;
 }
 
-export function CardFrame({
+export const CardFrame = memo(function CardFrame({
   html,
   title = '卡片 HTML 面板',
   chatId,
@@ -268,6 +278,7 @@ export function CardFrame({
 }: Props) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameId = useMemo(() => `cf-${seqCounter++}`, []);
+  const htmlSig = useMemo(() => hashHtmlSignature(html), [html]);
   const [runtime, setRuntime] = useState<FrameRuntime | null>(null);
   const [height, setHeight] = useState<number>(120);
   const initialDataRef = useRef<Record<string, unknown>>({ ...(data ?? {}), messageId: messageIndex });
@@ -305,7 +316,9 @@ export function CardFrame({
       scripts: runtime.scripts,
       frameId,
     });
-  }, [html, runtime, frameId]);
+    // 依赖 htmlSig（内容签名）而非松散父引用，确保 HTML 源码不变时不重建 iframe 文档。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [htmlSig, runtime, frameId]);
 
   useEffect(() => {
     const payload = { ...(data ?? {}), messageId: messageIndex };
@@ -332,10 +345,20 @@ export function CardFrame({
     <iframe
       ref={iframeRef}
       title={title}
+      data-html-sig={htmlSig}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc || '<!doctype html><html><body></body></html>'}
       style={{ height: `${effectiveHeight}px`, background: 'transparent', colorScheme: 'normal' }}
     />
   );
-}
+}, (prev, next) => (
+  prev.html === next.html
+  && prev.title === next.title
+  && prev.chatId === next.chatId
+  && prev.profileId === next.profileId
+  && prev.messageIndex === next.messageIndex
+  && prev.readOnly === next.readOnly
+  && prev.expanded === next.expanded
+  && prev.data === next.data
+));

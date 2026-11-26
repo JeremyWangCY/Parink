@@ -4841,3 +4841,51 @@ button.logs-metric-card { cursor: pointer; }
   .logs-split { grid-template-columns: 1fr; }
   .logs-list, .logs-detail { max-height: 380px; }
 }
+
+/* ---- 长对话非视口楼层渲染减负（content-visibility） ---- */
+.message:not(.streaming):not(:last-child) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+.history-sentinel {
+  width: 100%;
+  height: 1px;
+  pointer-events: none;
+}
+
+/* ---- 世界书高级触发折叠区 ---- */
+.world-advanced-fold {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.world-advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+.world-advanced-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.world-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
