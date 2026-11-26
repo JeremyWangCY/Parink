@@ -770,6 +770,37 @@ swipeGuardRequireLastMes: true // ← 我们没做
 
 ---
 
+## 二十七、F 块：从 Discord 附件直接取样本（星光帖 / 工作流 JSON）
+
+### 27.1 能下到什么、下不到什么
+
+| 目标 | 结果 |
+|---|---|
+| 星光 Starlight（生图扩展）源码 | **不可得**：GitHub 无仓库；帖内附件只有 **PNG 截图**（`st_draw_img_*.png`、`Scene_Composition_*.png`）与一个 **工作流 JSON** |
+| 玉子手机 | **不可得**：GitHub 与服务器搜索均无仓库或附件 |
+| **真实 EJS 世界书样本** | ✅ 下到 `919cf281192aba8f.json`（42 KB）：`{ entries: { "0": {...} } }` 结构的**世界书导出**，单条目正文 **20 282 字符**，是一段完整的 EJS 生成器 |
+
+**合规声明**：这些文件只在本地 `C:\Users\Laptop\ego\research-pkgs\_attachments\` 做只读研究，**不提交到 Parink 仓库、不二次分发**（类脑守则：未经作者授权把社区作品传到社区外属永封）。
+
+### 27.2 这份样本说明了社区实际怎么用 EJS
+
+- 条目名：`[DLC][角色][星野光]“晦暗星芒”星野光（hako）`，`selective=true` + 双关键词 + `order=601` + `depth=4`；
+- 正文以 `<%# char-info-ejs-builder:start:v2 %>` 开头，整个条目是一个**由 EJS 现场生成"角色信息块"的构建器**（内嵌 JSON 配置：角色名、头像 URL 等）；
+- 实际调用到的模板 API：`getvar` ×1、`setvar` ×3、`getvar('stat_data...')` ×1。
+
+**对我们能力的核对（已读码确认）**：
+- `setvar` **回写已实现**——`runtime.js` 的 `Job.prototype.setvar` 写入作用域，Rust 侧 `ejs.rs` 明确"全局变量立刻落库，楼层变量返回给调用方并进这一楼"（`GLOBAL_VAR_KEY` / `floor_variables`）。
+- 结论：**这类"EJS 生成角色信息并读 stat_data"的社区写法，我们已能跑通**，不是缺口。
+
+### 27.3 由此得到的可执行项
+
+| 优先级 | 项 | 理由 |
+|---|---|---|
+| P2 | **把这批真实样本做成回归语料**（脱敏后只保留模板结构） | 我们的 EJS 测试目前多为合成用例；真实样本能覆盖 `char-info-ejs-builder` 这类多层嵌套 + JSON 内嵌写法 |
+| P2 | **世界书导出格式兼容核对**（`{entries:{uid:{...}}}`） | 这是社区导出的主流形状，值得确认导入路径完整支持（含 `position/order/depth/selectiveLogic` 等字段） |
+
+---
+
 ## 附：本次用到的频道 ID 速查
 
 | 频道 | ID |
