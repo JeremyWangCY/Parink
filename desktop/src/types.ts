@@ -486,3 +486,92 @@ export interface WorldbookWorkbenchState {
   constantCount: number;
   oldTags: string[];
 }
+
+// ---- 运行日志与诊断中心 ----
+
+export type LogCategory = 'llm' | 'stage' | 'tool' | 'table' | 'media' | 'script' | 'dice' | 'ipc';
+export type LogLevel = 'info' | 'warn' | 'error';
+
+export interface RuntimeLogConfig {
+  enabled: boolean;
+  categories: Record<string, boolean>;
+  maxEntries: number;
+  maxBodyBytes: number;
+  capturePayloads: boolean;
+}
+
+export interface ErrorAnalysis {
+  code: string;
+  title: string;
+  rootCause: string;
+  locationHint?: string | null;
+  suggestion: string;
+  retryable: boolean;
+}
+
+export interface RuntimeLogSummary {
+  id: number;
+  traceId: string;
+  parentId?: number | null;
+  category: string;
+  level: LogLevel;
+  action: string;
+  status: string;
+  summary: string;
+  chatId?: string | null;
+  cardId?: string | null;
+  messageId?: number | null;
+  model?: string | null;
+  durationMs: number;
+  ttftMs?: number | null;
+  tokensIn?: number | null;
+  tokensOut?: number | null;
+  httpStatus?: number | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  hasInput: boolean;
+  hasOutput: boolean;
+  createdAt: number;
+}
+
+export interface RuntimeLogEntry extends Omit<RuntimeLogSummary, 'hasInput' | 'hasOutput'> {
+  inputText?: string | null;
+  outputText?: string | null;
+  errorAnalysis?: ErrorAnalysis | null;
+  metaJson?: string | null;
+}
+
+export interface RuntimeLogQuery {
+  categories?: string[];
+  level?: string;
+  errorCode?: string;
+  search?: string;
+  traceId?: string;
+  chatId?: string;
+  minDurationMs?: number;
+  sortBy?: 'time' | 'duration';
+  limit?: number;
+  offset?: number;
+}
+
+export interface RuntimeLogErrorBucket {
+  code: string;
+  title: string;
+  count: number;
+}
+
+export interface RuntimeLogStats {
+  total: number;
+  errorCount: number;
+  warnCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+  maxDurationMs: number;
+  errorBuckets: RuntimeLogErrorBucket[];
+}
+
+export interface RuntimeLogPage {
+  items: RuntimeLogSummary[];
+  total: number;
+  stats: RuntimeLogStats;
+}

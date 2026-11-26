@@ -511,6 +511,110 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       const diff = isExtreme ? '极难' : isHard ? '困难' : '常规';
       return `【检定】${label}（${diff}，目标≤${target}）：1d100=${roll} → ${pass ? tier : (roll >= 96 ? '大失败' : '失败')}` as unknown as T;
     }
+    case 'get_log_config':
+      return {
+        enabled: true,
+        categories: { llm: true, stage: true, tool: true, table: true, media: true, script: true, dice: true, ipc: false },
+        maxEntries: 2000,
+        maxBodyBytes: 65536,
+        capturePayloads: true,
+      } as unknown as T;
+    case 'save_log_config':
+      return (args?.config ?? {}) as unknown as T;
+    case 'query_runtime_logs': {
+      const now = Date.now();
+      const all = [
+        {
+          id: 105, traceId: 'gen-a1b2c3d4e5f6', category: 'stage', level: 'info', action: 'generate.turn', status: 'ok',
+          summary: '本轮生成完成（楼层 #12）', chatId: 'chat-1', model: 'deepseek-chat', durationMs: 6420, ttftMs: null,
+          tokensIn: 4820, tokensOut: 1120, httpStatus: 200, errorCode: null, errorMessage: null, hasInput: true, hasOutput: true, createdAt: now - 4000,
+        },
+        {
+          id: 104, traceId: 'gen-a1b2c3d4e5f6', category: 'table', level: 'error', action: 'table.sql', status: 'error',
+          summary: 'SQL 执行部分失败（变更 1 行，失败 1 条）', chatId: 'chat-1', model: 'deepseek-chat', durationMs: 1480, ttftMs: null,
+          tokensIn: 2150, tokensOut: 340, httpStatus: null, errorCode: 'SQL_ERROR', errorMessage: 'SQLite error: no such column: mood_state',
+          hasInput: true, hasOutput: true, createdAt: now - 5200,
+        },
+        {
+          id: 103, traceId: 'gen-a1b2c3d4e5f6', category: 'llm', level: 'info', action: 'generate.write', status: 'ok',
+          summary: '正文生成完成（1284 字，工具 1 次）', chatId: 'chat-1', model: 'deepseek-chat', durationMs: 3910, ttftMs: 780,
+          tokensIn: 4820, tokensOut: 1120, httpStatus: 200, errorCode: null, errorMessage: null, hasInput: true, hasOutput: true, createdAt: now - 6800,
+        },
+        {
+          id: 102, traceId: 'gen-a1b2c3d4e5f6', category: 'tool', level: 'info', action: 'tool.search_book', status: 'ok',
+          summary: '工具 search_book 返回 612 字', chatId: 'chat-1', model: null, durationMs: 42, ttftMs: null,
+          tokensIn: null, tokensOut: null, httpStatus: null, errorCode: null, errorMessage: null, hasInput: true, hasOutput: true, createdAt: now - 9200,
+        },
+        {
+          id: 101, traceId: 'gen-a1b2c3d4e5f6', category: 'stage', level: 'info', action: 'generate.plan', status: 'ok',
+          summary: '构思完成（246 字）', chatId: 'chat-1', model: 'deepseek-chat', durationMs: 1030, ttftMs: 420,
+          tokensIn: 1640, tokensOut: 246, httpStatus: 200, errorCode: null, errorMessage: null, hasInput: true, hasOutput: true, createdAt: now - 10400,
+        },
+        {
+          id: 100, traceId: 'dice-998877665544', category: 'dice', level: 'info', action: 'dice.check', status: 'ok',
+          summary: '【检定】感知（困难，目标≤41）：1d100=28 → 困难成功', chatId: 'chat-1', model: null, durationMs: 3, ttftMs: null,
+          tokensIn: null, tokensOut: null, httpStatus: null, errorCode: null, errorMessage: null, hasInput: true, hasOutput: true, createdAt: now - 15000,
+        },
+      ];
+      return {
+        items: all,
+        total: all.length,
+        stats: {
+          total: all.length, errorCount: 1, warnCount: 0, avgDurationMs: 2148, p95DurationMs: 6420, maxDurationMs: 6420,
+          errorBuckets: [{ code: 'SQL_ERROR', title: 'SQL / 表格', count: 1 }],
+        },
+      } as unknown as T;
+    }
+    case 'get_runtime_log_detail': {
+      const id = Number(args?.id ?? 104);
+      const isErr = id === 104;
+      return {
+        id,
+        traceId: id >= 101 ? 'gen-a1b2c3d4e5f6' : 'dice-998877665544',
+        category: isErr ? 'table' : 'llm',
+        level: isErr ? 'error' : 'info',
+        action: isErr ? 'table.sql' : 'generate.write',
+        status: isErr ? 'error' : 'ok',
+        summary: isErr ? 'SQL 执行部分失败（变更 1 行，失败 1 条）' : '正文生成完成（1284 字，工具 1 次）',
+        chatId: 'chat-1',
+        model: 'deepseek-chat',
+        durationMs: isErr ? 1480 : 3910,
+        ttftMs: isErr ? null : 780,
+        tokensIn: isErr ? 2150 : 4820,
+        tokensOut: isErr ? 340 : 1120,
+        httpStatus: isErr ? null : 200,
+        inputText: isErr
+          ? "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '林砚';"
+          : '[#1 system | 2410 chars]\n你是互动叙事导演……\n\n[#2 user | 42 chars]\n推开茶馆侧门，借雨声细察柜台暗格。',
+        outputText: isErr
+          ? 'SQLite error: no such column: mood_state'
+          : '<contents>细雨顺着檐角滑落，柜台深处那道微不可察的刻痕在煤油灯光下泛起暗色……</contents>',
+        errorCode: isErr ? 'SQL_ERROR' : null,
+        errorMessage: isErr ? 'SQLite error: no such column: mood_state' : null,
+        errorAnalysis: isErr ? {
+          code: 'SQL_ERROR',
+          title: 'SQL / 记录表执行错误',
+          rootCause: '记录表 SQL 语法错误、列名与当前表结构不一致，或违反主键/唯一约束。',
+          locationHint: "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '林砚';",
+          suggestion: '查看「输入」页中的 SQL 语句与实际表列名是否一致，或在工作台「表格」页核对 DDL 定义。',
+          retryable: true,
+        } : null,
+        metaJson: JSON.stringify({ endpoint: 'https://api.deepseek.com/v1', tools: 4 }),
+        createdAt: Date.now() - 5200,
+      } as unknown as T;
+    }
+    case 'get_trace_logs': {
+      const now = Date.now();
+      return [
+        { id: 101, traceId: 'gen-a1b2c3d4e5f6', category: 'stage', level: 'info', action: 'generate.plan', status: 'ok', summary: '构思完成（246 字）', model: 'deepseek-chat', durationMs: 1030, ttftMs: 420, createdAt: now - 10400 },
+        { id: 102, traceId: 'gen-a1b2c3d4e5f6', category: 'tool', level: 'info', action: 'tool.search_book', status: 'ok', summary: '工具 search_book 返回 612 字', durationMs: 42, createdAt: now - 9200 },
+        { id: 103, traceId: 'gen-a1b2c3d4e5f6', category: 'llm', level: 'info', action: 'generate.write', status: 'ok', summary: '正文生成完成（1284 字）', model: 'deepseek-chat', durationMs: 3910, ttftMs: 780, createdAt: now - 6800 },
+        { id: 104, traceId: 'gen-a1b2c3d4e5f6', category: 'table', level: 'error', action: 'table.sql', status: 'error', summary: 'SQL 执行部分失败', model: 'deepseek-chat', durationMs: 1480, errorCode: 'SQL_ERROR', errorMessage: 'no such column: mood_state', createdAt: now - 5200 },
+        { id: 105, traceId: 'gen-a1b2c3d4e5f6', category: 'stage', level: 'info', action: 'generate.turn', status: 'ok', summary: '本轮生成完成（楼层 #12）', model: 'deepseek-chat', durationMs: 6420, createdAt: now - 4000 },
+      ] as unknown as T;
+    }
+    case 'clear_runtime_logs': return 0 as unknown as T;
+    case 'export_runtime_logs': return 2048 as unknown as T;
     case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
     default:
       return null as unknown as T;

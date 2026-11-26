@@ -7,6 +7,7 @@ mod extras;
 mod features;
 mod frames;
 mod illustrations;
+mod logger;
 mod media;
 mod plugin;
 mod sandbox;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub sandbox: sandbox::SandboxState,
     pub plugin_budget: Arc<Mutex<HashMap<String, (usize, usize)>>>,
     pub dice: Arc<gorp_core::acu_dice::DiceService>,
+    pub logger: Arc<logger::RuntimeLogger>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -48,12 +50,25 @@ pub fn run() {
             if let Err(error) = crate::plugin::seed_builtin_plugin(&store) {
                 eprintln!("builtin illustration plugin seed failed: {error}");
             }
+            let store = Arc::new(store);
+            let runtime_logger = Arc::new(logger::RuntimeLogger::new(Arc::clone(&store)));
+            runtime_logger.attach_app(app.handle().clone());
+            runtime_logger.record(gorp_core::runtime_log::NewRuntimeLog {
+                trace_id: logger::RuntimeLogger::new_trace_id("boot"),
+                category: "ipc".into(),
+                level: "info".into(),
+                action: "app.startup".into(),
+                status: "ok".into(),
+                summary: format!("Parink {} 启动完成", env!("CARGO_PKG_VERSION")),
+                ..Default::default()
+            });
             app.manage(AppState {
-                store: Arc::new(store),
+                store,
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
                 sandbox: sandbox::SandboxState::default(),
                 plugin_budget: Arc::new(Mutex::new(HashMap::new())),
                 dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
+                logger: runtime_logger,
             });
             if let Err(error) = sandbox::create(app.handle()) {
                 eprintln!("template sandbox unavailable: {error}");
@@ -240,6 +255,14 @@ pub fn run() {
                     extras::delete_after,
                     extras::list_rollback_snapshots,
                     extras::restore_rollback_snapshot,
+                    logger::get_log_config,
+                    logger::save_log_config,
+                    logger::query_runtime_logs,
+                    logger::get_runtime_log_detail,
+                    logger::get_trace_logs,
+                    logger::clear_runtime_logs,
+                    logger::export_runtime_logs,
+                    logger::report_frontend_log,
                     extras::dice_check,
                     extras::dice_opposed,
                     extras::dice_stats,

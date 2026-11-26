@@ -1708,6 +1708,15 @@ pub fn dice_check(
     mode: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
+    let span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("dice"),
+            "dice",
+            "dice.check",
+        )
+        .chat(&chat_id)
+        .input(format!("expr={expression}, dc={dc}, mode={mode}"));
     // COC 1d100 口径，与正文检定 `check_outcome` 一致；掷骰固定 1d100，旧 `expression` 仅回显。
     let roll = gorp_core::dice::roll("1d100").map_err(text)?;
     let difficulty = normalize_difficulty(&mode);
@@ -1747,6 +1756,7 @@ pub fn dice_check(
         .store
         .doc_put("dice", &id, "1d100", &data.to_string())
         .map_err(text)?;
+    span.finish_ok(outcome.text.clone(), Some(data.to_string()));
     Ok(data)
 }
 

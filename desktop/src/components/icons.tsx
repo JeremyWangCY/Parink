@@ -723,3 +723,13 @@ export function Upload(props: IconProps) {
     </Svg>
   );
 }
+
+// Terminal：终端/日志图标，设置中心最底部日志入口
+export function Terminal(props: IconProps) {
+  return (
+    <Svg {...props} label="日志">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.6" />
+      <path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4" />
+    </Svg>
+  );
+}

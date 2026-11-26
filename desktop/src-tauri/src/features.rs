@@ -879,6 +879,15 @@ pub fn run_table_sql(
     if sheets.is_empty() {
         return Err("请先在设置 → 表格里选择模板".into());
     }
+    let span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("sql"),
+            "table",
+            "table.sql",
+        )
+        .chat(&chat_id)
+        .input(&sql);
     let mut memory = load_memory(&state.store, &chat_id)?;
     let base = memory.latest_tables();
     let applied = sheets::apply_sql(&sheets, &base, &sql);
@@ -893,6 +902,23 @@ pub fn run_table_sql(
         let filled = changed_sheet_names(&sheets, &base, &applied.data);
         memory.put_tables_with_filled(at, applied.data.clone(), filled);
         save_memory(&state.store, &chat_id, &memory)?;
+    }
+    if !applied.failures.is_empty() {
+        let err_msg = applied.failures.join("\n");
+        span.finish_err(
+            format!(
+                "SQL 执行部分失败（变更 {} 行，失败 {} 条）",
+                applied.changed,
+                applied.failures.len()
+            ),
+            &err_msg,
+            Some(err_msg.clone()),
+        );
+    } else {
+        span.finish_ok(
+            format!("SQL 执行完成（变更 {} 行）", applied.changed),
+            Some(format!("changed={}", applied.changed)),
+        );
     }
     Ok(TableSqlResult {
         data: applied.data,

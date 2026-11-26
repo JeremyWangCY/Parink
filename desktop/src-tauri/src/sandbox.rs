@@ -134,7 +134,21 @@ pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Val
         return Err(format!("无法把模板交给沙箱：{error}"));
     }
 
-    match tokio::time::timeout(Duration::from_secs(35), receiver).await {
+    let span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("ejs"),
+            "script",
+            "script.ejs_render",
+        )
+        .input(
+            serde_json::to_string(&job)
+                .unwrap_or_default()
+                .chars()
+                .take(4096)
+                .collect::<String>(),
+        );
+    let outcome = match tokio::time::timeout(Duration::from_secs(35), receiver).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("模板沙箱没有返回结果".to_owned()),
         Err(_) => {
@@ -143,7 +157,16 @@ pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Val
             }
             Err("卡里的脚本运行超时（30 秒）".to_owned())
         }
+    };
+    match &outcome {
+        Ok(val) => {
+            span.finish_ok("EJS 模板渲染完成", serde_json::to_string(val).ok());
+        }
+        Err(err) => {
+            span.finish_err("EJS 模板渲染失败", err, None);
+        }
     }
+    outcome
 }
 
 #[cfg(mobile)]

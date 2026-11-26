@@ -21,6 +21,7 @@ pub mod prompt;
 pub mod regex_scripts;
 pub mod retrieval;
 pub mod review;
+pub mod runtime_log;
 pub mod sheets;
 pub mod state_bundle;
 pub mod store;

@@ -46,6 +46,10 @@ impl Store {
         &self.root
     }
 
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap()
+    }
+
     pub fn import_card(&self, raw: Value) -> Result<CardSummary> {
         let card = parse_card(raw.clone())?;
         let bytes = serde_json::to_vec_pretty(&raw)?;
@@ -1992,6 +1996,35 @@ CREATE TABLE IF NOT EXISTS usage_log (
     toolCalls INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_usage_chat ON usage_log(chatId, at);
+CREATE TABLE IF NOT EXISTS runtime_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    traceId TEXT NOT NULL,
+    parentId INTEGER,
+    category TEXT NOT NULL,
+    level TEXT NOT NULL,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    chatId TEXT,
+    cardId TEXT,
+    messageId INTEGER,
+    model TEXT,
+    durationMs INTEGER NOT NULL DEFAULT 0,
+    ttftMs INTEGER,
+    tokensIn INTEGER,
+    tokensOut INTEGER,
+    httpStatus INTEGER,
+    inputText TEXT,
+    outputText TEXT,
+    errorCode TEXT,
+    errorMessage TEXT,
+    errorAnalysis TEXT,
+    metaJson TEXT,
+    createdAt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_logs_created ON runtime_logs(createdAt DESC);
+CREATE INDEX IF NOT EXISTS idx_runtime_logs_trace ON runtime_logs(traceId);
+CREATE INDEX IF NOT EXISTS idx_runtime_logs_cat_lvl ON runtime_logs(category, level);
 "#;
 
 #[cfg(test)]

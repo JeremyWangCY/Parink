@@ -3,7 +3,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
   ChevronLeft, ChevronRight, Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
-  ScrollText, Settings2, Sparkles, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
+  ScrollText, Settings2, Sparkles, Terminal, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { useMobile } from '../lib/useMobile';
 import { api } from '../lib/api';
@@ -28,6 +28,7 @@ import {
 import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { isBuiltinPluginId } from '../lib/plugins';
 import { ExportPanel } from './ExportPanel';
+import { LogsPanel } from './LogsPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { Select } from './Select';
 import { Chips } from './Chips';
@@ -52,7 +53,7 @@ interface Props {
   notify: (message: string) => void;
 }
 
-type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'usage' | 'gallery' | 'about';
+type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'usage' | 'gallery' | 'about' | 'logs';
 
 /** 上下文长度常用档位（chips），下面仍保留数字输入做自定义。 */
 const CONTEXT_CHIPS = [
@@ -76,6 +77,7 @@ const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
   { id: 'usage', label: '用量', icon: Activity },
   { id: 'gallery', label: '图库', icon: GalleryVerticalEnd },
   { id: 'about', label: '关于', icon: Info },
+  { id: 'logs', label: '日志', icon: Terminal },
 ];
 
 const emptyProfile: ModelProfile = {
@@ -358,6 +360,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       {activeTab === 'usage' && <UsagePanel notify={notify} />}
       {activeTab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'about' && <AboutPanel notify={notify} />}
+      {activeTab === 'logs' && <LogsPanel chatId={chatId} notify={notify} />}
     </main>
     )}
   </div>;

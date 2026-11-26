@@ -112,10 +112,31 @@ pub async fn test_profile(
         ..Default::default()
     };
     let prompt = vec![PromptMessage::user("只回复 OK 两个字母，不要解释。")];
-    let answer = stream_model(&config, &prompt, CancellationToken::new(), |_| {})
-        .await
-        .map_err(stringify)?;
-    Ok(answer.trim().chars().take(120).collect())
+    let span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("test"),
+            "llm",
+            "llm.test_profile",
+        )
+        .model(&config.model)
+        .input(crate::logger::format_prompt_messages(&prompt))
+        .meta(serde_json::json!({ "endpoint": config.endpoint, "kind": config.kind }));
+    match stream_model(&config, &prompt, CancellationToken::new(), |_| {}).await {
+        Ok(answer) => {
+            let trimmed: String = answer.trim().chars().take(120).collect();
+            span.finish_ok(
+                format!("连通测试成功：{}", config.model),
+                Some(trimmed.clone()),
+            );
+            Ok(trimmed)
+        }
+        Err(error) => {
+            let msg = stringify(error);
+            span.finish_err(format!("连通测试失败：{}", config.model), &msg, None);
+            Err(msg)
+        }
+    }
 }
 
 #[tauri::command]
@@ -332,10 +353,20 @@ pub async fn generate_image(
         sampler: media.sampler,
         ..Default::default()
     };
-    let bytes = gorp_core::imagegen::generate_ex(
+    let span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("img"),
+            "media",
+            "media.generate_image",
+        )
+        .model(&model)
+        .input(&prompt)
+        .meta(serde_json::json!({ "endpoint": endpoint, "size": size }));
+    let bytes = match gorp_core::imagegen::generate_ex(
         &gorp_core::imagegen::ImageConfig {
             endpoint,
-            model,
+            model: model.clone(),
             api_key,
         },
         &prompt,
@@ -343,7 +374,20 @@ pub async fn generate_image(
         &options,
     )
     .await
-    .map_err(stringify)?;
+    {
+        Ok(bytes) => {
+            span.finish_ok(
+                format!("生图完成（{} KB）", bytes.len() / 1024),
+                Some(format!("size={size}, bytes={}", bytes.len())),
+            );
+            bytes
+        }
+        Err(error) => {
+            let msg = stringify(error);
+            span.finish_err(format!("生图失败：{model}"), &msg, None);
+            return Err(msg);
+        }
+    };
     let id = uuid::Uuid::new_v4().to_string();
     let directory = state.store.root().join("images");
     fs::create_dir_all(&directory).map_err(stringify)?;
@@ -1709,6 +1753,24 @@ async fn run_due_fill(
         .stage_model("update")
         .unwrap_or_else(|| fallback_profile_id.to_owned());
     let started = std::time::Instant::now();
+    let table_span = state
+        .logger
+        .span(
+            crate::logger::RuntimeLogger::new_trace_id("table"),
+            "table",
+            "table.auto_fill",
+        )
+        .chat(&chat.id)
+        .card(&chat.card_id)
+        .message(Some(message.id))
+        .model(&update_id)
+        .input(format!(
+            "触发更新表：{}",
+            due.iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join("、")
+        ));
     match crate::extras::update_tables_inner(
         state,
         &chat.id,
@@ -1719,17 +1781,26 @@ async fn run_due_fill(
     )
     .await
     {
-        Ok((_payload, usage)) => record_stage_usage(
-            store,
-            &chat.id,
-            "update",
-            &update_id,
-            &usage,
-            started.elapsed().as_millis() as u64,
-            0,
-            0,
-        ),
+        Ok((payload, usage)) => {
+            table_span
+                .metrics(None, Some(usage.input as i64), Some(usage.output as i64))
+                .finish_ok(
+                    format!("自动填表完成（{} 张表）", due.len()),
+                    serde_json::to_string_pretty(&payload).ok(),
+                );
+            record_stage_usage(
+                store,
+                &chat.id,
+                "update",
+                &update_id,
+                &usage,
+                started.elapsed().as_millis() as u64,
+                0,
+                0,
+            );
+        }
         Err(error) => {
+            table_span.finish_err(format!("自动填表失败（{} 张表）", due.len()), &error, None);
             eprintln!("update tables failed: {error}");
             emit(
                 app,
@@ -1793,10 +1864,25 @@ pub async fn generate(
         .filter(|message| Some(message.id) != request.replace_message_id)
         .collect::<Vec<_>>();
 
+    let trace_id = crate::logger::RuntimeLogger::new_trace_id("gen");
+    let turn_span = state
+        .logger
+        .span(&trace_id, "stage", "generate.turn")
+        .chat(&chat.id)
+        .card(&chat.card_id)
+        .input(&input_text);
+
     // 构思阶段（plan）：自带独立工具预算（`ToolBudget::plan()`，本地查资料 20 次），
     // 与正文的 `ToolBudget::write()` 计数互不影响；失败只记录错误事件，不中断正文链路。
     let plan_profile = resolve_stage_profile(&store, &request.profile_id, "plan", &settings)?;
     let plan_started = Instant::now();
+    let plan_span = state
+        .logger
+        .span(&trace_id, "stage", "generate.plan")
+        .chat(&chat.id)
+        .card(&chat.card_id)
+        .model(&plan_profile.model)
+        .input(&input_text);
     let plan_text: Option<String> = match crate::extras::plan_turn_inner(
         &state,
         &app,
@@ -1808,6 +1894,10 @@ pub async fn generate(
     .await
     {
         Ok(text) => {
+            plan_span.finish_ok(
+                format!("构思完成（{} 字）", text.chars().count()),
+                Some(text.clone()),
+            );
             record_stage_usage(
                 &store,
                 &chat.id,
@@ -1821,6 +1911,9 @@ pub async fn generate(
             Some(text)
         }
         Err(error) => {
+            if !error.contains("未开启") && !error.contains("跳过") {
+                plan_span.finish_err("构思阶段失败（已跳过继续正文）", &error, None);
+            }
             eprintln!("plan skipped: {error}");
             emit(
                 &app,
@@ -2071,9 +2164,23 @@ pub async fn generate(
         feature.user_name.clone(),
     );
     let write_started = Instant::now();
+    let write_span = state
+        .logger
+        .span(&trace_id, "llm", "generate.write")
+        .chat(&chat.id)
+        .card(&chat.card_id)
+        .model(&config.model)
+        .input(crate::logger::format_prompt_messages(&prompt.messages))
+        .meta(serde_json::json!({
+            "endpoint": config.endpoint,
+            "kind": config.kind,
+            "messages": prompt.messages.len(),
+            "tools": tools.len(),
+            "maxTokens": config.max_tokens,
+        }));
     // 正文阶段持独立预算实例：一般安全阀 64、查书 64、本地查资料 20（对齐 Kotlin WRITE_CALLS / WRITE_LOCAL_CALLS）。
     let budget = ToolBudget::write();
-    let result = agent::run(
+    let result = agent::run_traced(
         &config,
         &prompt.messages,
         &tools,
@@ -2081,6 +2188,7 @@ pub async fn generate(
         cancel.clone(),
         &dispatcher,
         &chat.id,
+        Some((&state.logger, &trace_id)),
         |delta| {
             let mut text = callback_buffer.lock().unwrap();
             text.push_str(delta);
@@ -2102,6 +2210,20 @@ pub async fn generate(
     cancellations.lock().unwrap().remove(&request.chat_id);
     match result {
         Ok(outcome) => {
+            write_span
+                .metrics(
+                    Some(outcome.first_token_millis as i64),
+                    Some(outcome.usage.input as i64),
+                    Some(outcome.usage.output as i64),
+                )
+                .finish_ok(
+                    format!(
+                        "正文生成完成（{} 字，工具 {} 次）",
+                        outcome.text.chars().count(),
+                        outcome.tool_calls
+                    ),
+                    Some(outcome.text.clone()),
+                );
             record_stage_usage(
                 &store,
                 &chat.id,
@@ -2327,9 +2449,20 @@ pub async fn generate(
                 }
             };
             tokio::join!(fill_fut, plugin_fut, illustrate_fut);
+            turn_span
+                .message(Some(message.id))
+                .model(&config.model)
+                .finish_ok(
+                    format!("本轮生成完成（楼层 #{}）", message.seq),
+                    Some(message.content.clone()),
+                );
             Ok(message)
         }
         Err(CoreError::Cancelled) if !partial.is_empty() => {
+            write_span.finish_warn(
+                "正文生成被用户停止（已保留部分正文）",
+                Some(partial.clone()),
+            );
             let outcome = finish_turn(
                 &store,
                 &request.chat_id,
@@ -2338,6 +2471,10 @@ pub async fn generate(
                 &feature,
                 floor_vars.as_ref(),
             )?;
+            turn_span.finish_warn(
+                "本轮生成已停止并保留部分正文",
+                Some(outcome.content.clone()),
+            );
             emit(
                 &app,
                 &request.chat_id,
@@ -2349,6 +2486,8 @@ pub async fn generate(
             Ok(outcome)
         }
         Err(CoreError::Cancelled) => {
+            write_span.finish_warn("正文生成已取消", None);
+            turn_span.finish_warn("本轮生成已取消", None);
             emit(
                 &app,
                 &request.chat_id,
@@ -2364,6 +2503,16 @@ pub async fn generate(
                 .commit_assistant(&request.chat_id, &partial, request.replace_message_id)
                 .map_err(stringify)?;
             let message = error.to_string();
+            write_span.finish_err(
+                "正文生成中途失败（已保留部分正文）",
+                &message,
+                Some(partial.clone()),
+            );
+            turn_span.finish_err(
+                "本轮生成失败（已保留部分正文）",
+                &message,
+                Some(partial.clone()),
+            );
             emit(
                 &app,
                 &request.chat_id,
@@ -2376,6 +2525,8 @@ pub async fn generate(
         }
         Err(error) => {
             let message = error.to_string();
+            write_span.finish_err("正文生成失败", &message, None);
+            turn_span.finish_err("本轮生成失败", &message, None);
             emit(
                 &app,
                 &request.chat_id,
@@ -3510,12 +3661,15 @@ mod tests {
     }
 
     fn test_state(store: gorp_core::Store) -> super::AppState {
+        let store = Arc::new(store);
+        let logger = Arc::new(crate::logger::RuntimeLogger::new(Arc::clone(&store)));
         super::AppState {
-            store: Arc::new(store),
+            store,
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             sandbox: crate::sandbox::SandboxState::default(),
             plugin_budget: Arc::new(Mutex::new(HashMap::new())),
             dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
+            logger,
         }
     }
 

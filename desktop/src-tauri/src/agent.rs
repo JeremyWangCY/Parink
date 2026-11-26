@@ -135,10 +135,31 @@ pub async fn run<D>(
     config: &ModelConfig,
     messages: &[PromptMessage],
     tools: &[AgentTool],
+    budget: ToolBudget,
+    cancel: CancellationToken,
+    dispatcher: &D,
+    chat_id: &str,
+    on_delta: impl FnMut(&str),
+) -> Result<AgentOutcome, CoreError>
+where
+    D: ToolDispatcher,
+{
+    run_traced(
+        config, messages, tools, budget, cancel, dispatcher, chat_id, None, on_delta,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_traced<D>(
+    config: &ModelConfig,
+    messages: &[PromptMessage],
+    tools: &[AgentTool],
     mut budget: ToolBudget,
     cancel: CancellationToken,
     dispatcher: &D,
     chat_id: &str,
+    trace: Option<(&std::sync::Arc<crate::logger::RuntimeLogger>, &str)>,
     mut on_delta: impl FnMut(&str),
 ) -> Result<AgentOutcome, CoreError>
 where
@@ -209,6 +230,12 @@ where
             // 一般额度（含查书安全阀）用尽：回灌上限提示，不再执行。
             let at_cap = !budget.general_open(flags);
 
+            let tool_span = trace.map(|(logger, trace_id)| {
+                logger
+                    .span(trace_id, "tool", format!("tool.{}", call.name))
+                    .chat(chat_id)
+                    .input(call.arguments.to_string())
+            });
             let result = if local_blocked {
                 LOCAL_SPENT.to_owned()
             } else if at_cap {
@@ -229,6 +256,12 @@ where
                 }
             };
             let result: String = result.chars().take(RESULT_LIMIT).collect();
+            if let Some(span) = tool_span {
+                span.finish_ok(
+                    format!("工具 {} 返回 {} 字", call.name, result.chars().count()),
+                    Some(result.clone()),
+                );
+            }
             replies.push(PromptMessage::tool_result(&call.id, &call.name, result));
         }
         messages.extend(replies);

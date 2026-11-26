@@ -2,9 +2,43 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isBrowserPreview, previewInvoke } from './previewMock';
 
-function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+const LOG_SELF_COMMANDS = new Set([
+  'get_log_config',
+  'save_log_config',
+  'query_runtime_logs',
+  'get_runtime_log_detail',
+  'get_trace_logs',
+  'clear_runtime_logs',
+  'export_runtime_logs',
+  'report_frontend_log',
+]);
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (isBrowserPreview()) return previewInvoke<T>(cmd, args);
-  return args === undefined ? tauriInvoke<T>(cmd) : tauriInvoke<T>(cmd, args);
+  const started = performance.now();
+  try {
+    return await (args === undefined ? tauriInvoke<T>(cmd) : tauriInvoke<T>(cmd, args));
+  } catch (reason) {
+    if (!LOG_SELF_COMMANDS.has(cmd)) {
+      const durationMs = Math.round(performance.now() - started);
+      let inputText: string | undefined;
+      try {
+        if (args) inputText = JSON.stringify(args).slice(0, 4096);
+      } catch { /* ignore serialization errors */ }
+      void tauriInvoke('report_frontend_log', {
+        payload: {
+          category: 'ipc',
+          level: 'error',
+          action: `ipc.${cmd}`,
+          summary: `命令 ${cmd} 失败`,
+          durationMs,
+          inputText,
+          errorMessage: String(reason),
+        },
+      }).catch(() => {});
+    }
+    throw reason;
+  }
 }
 import type {
   AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatScriptState, ChatSummary, DebugReport,
@@ -15,6 +49,7 @@ import type {
   WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
   PresetProfile, PresetWorkbenchState, SheetWorkbenchDraft, WorldbookProfile, WorldbookWorkbenchState,
+  RuntimeLogConfig, RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery, RuntimeLogSummary,
 } from '../types';
 
 export const api = {
@@ -232,9 +267,23 @@ export const api = {
     invoke<PanelNode[]>('run_plugin_panel', { id, chatId, action, values, profileId: profileId || null }),
   inspectPluginFile: (path: string) => invoke<PluginSourcePreview>('inspect_plugin_file', { path }),
   inspectPluginUrl: (url: string) => invoke<PluginSourcePreview>('inspect_plugin_url', { url }),
+
+  // ---- 运行日志与诊断中心 ----
+  getLogConfig: () => invoke<RuntimeLogConfig>('get_log_config'),
+  saveLogConfig: (config: RuntimeLogConfig) => invoke<RuntimeLogConfig>('save_log_config', { config }),
+  queryRuntimeLogs: (query?: RuntimeLogQuery) => invoke<RuntimeLogPage>('query_runtime_logs', { query: query ?? null }),
+  getRuntimeLogDetail: (id: number) => invoke<RuntimeLogEntry | null>('get_runtime_log_detail', { id }),
+  getTraceLogs: (traceId: string) => invoke<RuntimeLogEntry[]>('get_trace_logs', { traceId }),
+  clearRuntimeLogs: (category?: string | null) => invoke<number>('clear_runtime_logs', { category: category ?? null }),
+  exportRuntimeLogs: (path: string, query?: RuntimeLogQuery) => invoke<number>('export_runtime_logs', { path, query: query ?? null }),
 };
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {
   if (isBrowserPreview()) return Promise.resolve(() => {});
   return listen<GenerationEvent>('generation', ({ payload }) => callback(payload));
+}
+
+export function onRuntimeLog(callback: (entry: RuntimeLogSummary) => void) {
+  if (isBrowserPreview()) return Promise.resolve(() => {});
+  return listen<RuntimeLogSummary>('parink:log', ({ payload }) => callback(payload));
 }
