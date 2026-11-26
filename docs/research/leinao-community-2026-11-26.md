@@ -683,6 +683,52 @@ swipeGuardRequireLastMes: true // ← 我们没做
 
 ---
 
+## 二十五、D 块：两棵"地基"仓库的 API 面盘点（模板引擎 / 卡片脚本桥）
+
+本轮又克隆两个上游地基：`zonde306/ST-Prompt-Template`（EJS 模板引擎，我们的 `runtime.js` 源自它）与 `N0VI028/JS-Slash-Runner`（酒馆助手 / TavernHelper，卡片脚本的标准 API）。
+
+### 25.1 ST-Prompt-Template 的功能清单 vs 我们的 runtime.js
+
+其 `docs/features_cn.md` 列出的能力（38 KB 文档）：
+
+| 能力 | 它支持 | 我们现状 | 判断 |
+|---|---|---|---|
+| 语法扩展 / 处理模板 / 楼层渲染 | ✅ | ✅ 已支持（`render_floors`） | 对齐 |
+| 内容注入 / Prompt 注入（基本语法、插入模式、排序优先级、**触发概率**、**提示词后处理**） | ✅ | 部分（我们做注入但无"触发概率"与后处理钩子） | 待补（低优先） |
+| **词符计数 / 上下文词符预算** | ✅ | ❌ 无独立预算视图 | 与我们"预算来源占比"合并做 |
+| **范围转义** | ✅ | ❌ 未见 | 待评估（安全性相关） |
+| **模板缓存（实验性）+ 缓存大小 + 缓存 Hash 函数** | ✅ | ❌ 我们只有**变量作用域 cache**（global/initial/local/message），**没有模板编译/渲染结果缓存** | **性能缺口，优先补** |
+| **后台编译** | ✅ | ❌ | 与上条同源 |
+| 提前加载（仅限 preload 标记） | ✅ | 部分（我们按需加载世界书） | 待评估 |
+| 装饰器（`@@initial_variables` / `@@only_preload` / `@@generate_before/after` / `@@render_before/after`） | ✅ | ✅ `runtime.js` 已实现 `parseDecorators` / `isSpecialEntry` | 对齐 |
+| 条目禁用视为启用（GENERATE/RENDER/INJECT） | ✅ | ✅ 同逻辑 | 对齐 |
+
+**关键缺口 = 模板编译缓存 + hash 命中**：我们每次渲染都重新走 EJS 编译路径；对方用"hash → 缓存"的成熟做法。这与我们已有的 `hashHtmlSignature`（CardFrame）是同一思路，只是没用在模板层。
+
+### 25.2 JS-Slash-Runner（酒馆助手）API 面 vs 我们的 `helper.js`
+
+它导出的核心 API（`src/function/*.ts`）：
+
+| 域 | 它提供 | 我们 `helper.js` | 判断 |
+|---|---|---|---|
+| 音频 | `playAudio` / `pauseAudio` / `getAudioList` / `replaceAudioList` / `appendAudioList` / `getAudioSettings` / `setAudioSettings` / `getCurrentAudio` | 有 `dispatchAudioSlash` + bgm/ambient 播放（CardFrame 内） | 部分，缺"列表 CRUD" |
+| 角色 | `getCharacterNames` / `getCharacterIds` / `getCharacter` / `createCharacter` / `replaceCharacter` / `deleteCharacter` / `updateCharacterWith` / `render_character` | 全部只读或拒绝（"脚本不能直接改卡"） | **有意不支持**（安全取舍，保留） |
+| 聊天消息 | `getChatMessages`（三重载）/ `setChatMessages` / `setChatMessage` / `createChatMessages` / `deleteChatMessages` / `rotateChatMessages` | 有 `setMessage`（只改当前楼） | **缺口**：卡片脚本常用的 `getChatMessages` 语义（含范围/角色过滤）未完整支持 |
+| 显示 | `formatAsDisplayedMessage` / `retrieveDisplayedMessage` / `refreshOneMessage` | 无 | 缺口（影响卡片脚本做"读取显示文本"） |
+| 事件 | `eventOn` / `eventOnButton` / `eventOnce` / `eventMakeFirst` / `eventMakeLast` / `eventEmit` / `eventEmitAndWait` / `eventRemoveListener` / `eventClearEvent` / `eventClearListener` / `eventClearAll` + `iframe_events` | 有极简 `on` / `off` | **缺口较大**：`emitAndWait`、`makeFirst/Last` 是卡片脚本编排的常用件 |
+| 世界书 | `worldbook.get/set/create/...` | 只读（`loadWorldInfo`） | 有意只读 |
+
+**取舍原则（建议写进实现约束）**：**读类 API 尽量补齐（getChatMessages / formatAsDisplayedMessage / 事件系统），写类 API 保持拒绝**（防止卡片脚本改卡、改历史造成用户数据损坏）。这与我们 `helper.js` 现有的 `readonly()` 设计一致，只是"读"这一侧还不够全。
+
+### 25.3 由此得到的两个可执行项（加入清单）
+
+| 优先级 | 项 | 理由 |
+|---|---|---|
+| P1 | **模板编译/渲染缓存（hash 命中）** | 对方已验证的成熟做法；我们已有同类 hash 工具，改动局部、收益直接（长会话多次渲染同一模板） |
+| P1 | **补齐 TavernHelper 读类 API**（`getChatMessages` 范围/过滤、`formatAsDisplayedMessage`、事件 `emitAndWait`/`makeFirst`/`makeLast`） | 决定"社区卡片脚本能不能直接跑"，属兼容性硬指标；写类继续拒绝 |
+
+---
+
 ## 附：本次用到的频道 ID 速查
 
 | 频道 | ID |
