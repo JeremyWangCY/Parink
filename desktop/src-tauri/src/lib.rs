@@ -264,6 +264,8 @@ pub fn run() {
                     workbench::workbench_inventory,
                     workbench::workbench_run,
                     workbench::workbench_init,
+                    workbench_assets::workbench_sheet_run,
+                    workbench_assets::workbench_sheet_apply,
                     debugger::run_debugger,
                     debugger::apply_debugger_regex,
                     sandbox::sandbox_ready,

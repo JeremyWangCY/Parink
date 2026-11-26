@@ -599,6 +599,206 @@ pub fn workbench_book_profile(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetWorkbenchDraft {
+    pub name: String,
+    pub analysis: String,
+    pub sheets: Vec<gorp_core::sheets::Sheet>,
+}
+
+/// 独立「表格工作台」：支持基于现有模板或新建，并可选引用角色卡与独立世界书做定制表格设计。
+#[tauri::command]
+pub async fn workbench_sheet_run(
+    name: Option<String>,
+    profile_id: String,
+    ref_card_id: Option<String>,
+    ref_book_name: Option<String>,
+    request: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SheetWorkbenchDraft, String> {
+    let store = &state.store;
+    let base_name = name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "__new__");
+    let base_sheets: Vec<gorp_core::sheets::Sheet> = if let Some(tpl_name) = base_name {
+        store
+            .doc_get(crate::features::SHEET_KIND, tpl_name)
+            .map_err(|e| e.to_string())?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    } else {
+        crate::features::active_sheets(store).unwrap_or_default()
+    };
+
+    let mut context = String::new();
+    if !base_sheets.is_empty() {
+        context.push_str("【基础表格模板（供修改或精简参考）】\n");
+        for sheet in &base_sheets {
+            context.push_str(&format!(
+                "- {} (periodic={}, keyed={})\n  DDL: {}\n  规则: {}\n",
+                sheet.name,
+                sheet.periodic,
+                sheet.keyed,
+                truncate_chars_with_note(&sheet.ddl, 400),
+                truncate_chars_with_note(&sheet.note, 260),
+            ));
+        }
+    }
+    if let Some(cid) = ref_card_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Ok(card) = store.read_card(cid) {
+            context.push_str(&format!("\n【参考角色卡：{}】\n", card.name));
+            if !card.description.trim().is_empty() {
+                context.push_str(&format!(
+                    "描述：{}\n",
+                    truncate_chars_with_note(card.description.trim(), 1200)
+                ));
+            }
+            if !card.scenario.trim().is_empty() {
+                context.push_str(&format!(
+                    "场景：{}\n",
+                    truncate_chars_with_note(card.scenario.trim(), 600)
+                ));
+            }
+            if let Some(book) = card.book.as_ref() {
+                let titles: Vec<String> = book
+                    .entries
+                    .iter()
+                    .take(30)
+                    .map(|e| format!("{}({})", e.comment, e.keys.join("/")))
+                    .collect();
+                if !titles.is_empty() {
+                    context.push_str(&format!("卡内世界书目录：{}\n", titles.join("、")));
+                }
+            }
+        }
+    }
+    if let Some(bname) = ref_book_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Ok(Some(raw)) = store.worldbook_read(bname) {
+            let entries = parse_world_entries(&raw);
+            context.push_str(&format!(
+                "\n【参考独立世界书：{}（共 {} 条）】\n",
+                bname,
+                entries.len()
+            ));
+            for entry in entries.iter().take(25) {
+                context.push_str(&format!(
+                    "- {} [{}]: {}\n",
+                    entry.comment,
+                    entry.keys.join(","),
+                    truncate_chars_with_note(entry.content.trim(), 220)
+                ));
+            }
+        }
+    }
+    let extra = request
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n\n【用户定制要求】\n{s}"))
+        .unwrap_or_default();
+
+    let suggested_name = base_name
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| "定制表格".to_owned());
+
+    let prompt = format!(
+        "你是 GoRP 的独立表格工作台助手。请根据下方基础表格模板与参考角色卡/世界书，设计或改造一套可直接用于 SQLite 填表的记录表模板。\n\
+        要求：\n\
+        1. 输出 3–8 张表；每张表 ddl 必须是合法 SQLite CREATE TABLE 语句，表名和列名用英文 snake_case，第一列固定 `row_id INTEGER PRIMARY KEY`，每列行尾用 `-- 中文列名` 写清楚中文展示名；\n\
+        2. 除非用户明确不要，请保留「主角信息(protagonist_info)」「重要角色表(important_npc)」「纪要表(chronicle, periodic=true)」「检定建议表(check_suggestions)」等核心表，或按参考卡/世界书机制定制专属字段；\n\
+        3. `note` 写明清晰的填表规则，`examples` 给 1 条完整 SQL 示例；\n\
+        4. 只输出单个合法 JSON 对象：\n\
+        {{\"name\":\"{suggested_name}\",\"analysis\":\"150-400字设计说明\",\"sheets\":[{{\"name\":\"表中文名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"INSERT ...;\",\"periodic\":false,\"keyed\":false,\"index\":[]}}]}}\n\n\
+        {context}{extra}"
+    );
+
+    let mut val = Value::Null;
+    for attempt in 0..2 {
+        let req = if attempt == 0 {
+            prompt.clone()
+        } else {
+            format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出单个完整合法的 JSON 对象，不要附加解释文字。")
+        };
+        let (reply, _, _) =
+            call_workbench_agent(store, &profile_id, BENCH, &req, false, 16384).await?;
+        let parsed = parse_json_reply(&reply);
+        if parsed.get("text").is_none() && parsed.is_object() {
+            val = parsed;
+            break;
+        }
+    }
+    if !val.is_object() {
+        return Err("表格工作台返回 JSON 无法解析，请重试".into());
+    }
+    let out_name = val
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&suggested_name)
+        .to_owned();
+    let analysis = val
+        .get("analysis")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let raw_sheets = val
+        .get("sheets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "表格工作台未返回 sheets 数组".to_owned())?;
+    let mut sheets: Vec<gorp_core::sheets::Sheet> =
+        serde_json::from_value(Value::Array(raw_sheets.clone()))
+            .map_err(|e| format!("记录表解析失败：{e}"))?;
+    sheets.retain(|s| !s.name.trim().is_empty() && s.schema().is_ok());
+    if sheets.is_empty() {
+        return Err("生成的记录表均未通过 SQLite DDL 校验，请重试".into());
+    }
+    Ok(SheetWorkbenchDraft {
+        name: out_name,
+        analysis,
+        sheets,
+    })
+}
+
+/// 将表格工作台生成的模板保存到表格库（并可选设为当前启用模板）。
+#[tauri::command]
+pub fn workbench_sheet_apply(
+    name: String,
+    sheets: Vec<gorp_core::sheets::Sheet>,
+    activate: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("模板名称不能为空".into());
+    }
+    if sheets.is_empty() {
+        return Err("表格列表不能为空".into());
+    }
+    let encoded = serde_json::to_string(&sheets).map_err(|e| e.to_string())?;
+    state
+        .store
+        .doc_put(crate::features::SHEET_KIND, trimmed, trimmed, &encoded)
+        .map_err(|e| e.to_string())?;
+    if activate.unwrap_or(true) {
+        state
+            .store
+            .set_setting("active_sheet", Some(trimmed))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(trimmed.to_owned())
+}
+
 #[tauri::command]
 pub async fn workbench_book_run(
     name: String,

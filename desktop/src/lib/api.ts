@@ -14,7 +14,7 @@ import type {
   RollbackSnapshotSummary, Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
-  PresetProfile, PresetWorkbenchState, WorldbookProfile, WorldbookWorkbenchState,
+  PresetProfile, PresetWorkbenchState, SheetWorkbenchDraft, WorldbookProfile, WorldbookWorkbenchState,
 } from '../types';
 
 export const api = {
@@ -76,6 +76,10 @@ export const api = {
   workbenchSave: (cardId: string, profile: CardProfile) => invoke<CardProfile>('workbench_save', { cardId, profile }),
   workbenchRun: (cardId: string, profileId: string, step: string, request?: string, webSearch?: boolean) => invoke<WorkbenchResult>('workbench_run', { cardId, profileId, step, request, webSearch }),
   workbenchInit: (cardId: string, profileId: string, request?: string, force?: boolean, webSearch?: boolean) => invoke<WorkbenchResult>('workbench_init', { cardId, profileId, request, force, webSearch }),
+  workbenchSheetRun: (args: { name?: string | null; profileId: string; refCardId?: string | null; refBookName?: string | null; request?: string }) =>
+    invoke<SheetWorkbenchDraft>('workbench_sheet_run', args),
+  workbenchSheetApply: (name: string, sheets: Sheet[], activate = true) =>
+    invoke<string>('workbench_sheet_apply', { name, sheets, activate }),
   workbenchPresetProfile: (name: string) => invoke<PresetWorkbenchState>('workbench_preset_profile', { name }),
   workbenchPresetRun: (name: string, profileId: string, request?: string, webSearch?: boolean) => invoke<PresetWorkbenchState>('workbench_preset_run', { name, profileId, request, webSearch }),
   workbenchPresetSave: (name: string, profile: PresetProfile) => invoke<PresetWorkbenchState>('workbench_preset_save', { name, profile }),

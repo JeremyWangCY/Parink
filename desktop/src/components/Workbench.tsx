@@ -7,14 +7,14 @@ import { Switch } from './Switch';
 import { api } from '../lib/api';
 import type {
   CardProfile, CardSummary, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
-  StepStatus, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookSummary, WorldbookWorkbenchState,
+  SheetListEntry, SheetWorkbenchDraft, StepStatus, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookSummary, WorldbookWorkbenchState,
 } from '../types';
 import { FIXED_ACCEPT_TITLES, failureSummary, groupReviewItems, hasResumePoint, pendingSteps, stepStatusMap, WORKBENCH_STEPS } from '../lib/workbench';
 import { auditExternalCard, auditExternalWorldbook } from '../lib/workbenchAudit';
 import { splitKeys } from '../lib/worldbook';
 import { uia, UIA_IDS } from '../lib/uia';
 
-type TargetKind = 'card' | 'preset' | 'worldbook';
+type TargetKind = 'card' | 'preset' | 'worldbook' | 'sheet';
 
 interface WorkbenchPresetItem {
   id: string;
@@ -26,15 +26,9 @@ interface WorkbenchPresetItem {
 const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
   {
     id: 'builtin:default',
-    name: '默认规范（内置 · 沿用默认表格）',
+    name: '默认规范（内置）',
     builtin: true,
     prompt: '遵循 GoRP 工作台内置规范：先立目标/红线/验收，严守原素材事实与零抢话底线，按任务按需调用 read_skill 查阅对应专项规范并执行无损改造。',
-  },
-  {
-    id: 'builtin:custom_sheets',
-    name: '定制记录表（按卡设计专属表）',
-    builtin: true,
-    prompt: '遵循 GoRP 工作台内置规范，同时为本卡设计定制记录表（按本卡核心玩法与状态机制建 3–6 张专属 SQL 表，覆盖关键剧情、角色关系与纪要；自动并入选项表以支持 COC 检定）。',
   },
   {
     id: 'builtin:none',
@@ -101,6 +95,12 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
   const [worldbooks, setWorldbooks] = useState<WorldbookSummary[]>([]);
   const [bookName, setBookName] = useState('');
   const [bookState, setBookState] = useState<WorldbookWorkbenchState | null>(null);
+  const [sheetTemplates, setSheetTemplates] = useState<SheetListEntry[]>([]);
+  const [sheetName, setSheetName] = useState('__new__');
+  const [sheetRefCardId, setSheetRefCardId] = useState('');
+  const [sheetRefBookName, setSheetRefBookName] = useState('');
+  const [sheetDraft, setSheetDraft] = useState<SheetWorkbenchDraft | null>(null);
+  const [sheetSaveName, setSheetSaveName] = useState('');
   const [profileId, setProfileId] = useState(profiles[0]?.id ?? '');
   const [wbPresetId, setWbPresetId] = useState<string>('builtin:default');
   const [customWbPresets, setCustomWbPresets] = useState<WorkbenchPresetItem[]>(() => loadCustomWbPresets());
@@ -167,6 +167,10 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
     void api.listWorldbooks().then((list) => {
       setWorldbooks(list);
       setBookName((cur) => cur && list.some((w) => w.name === cur) ? cur : (list[0]?.name ?? ''));
+    }).catch(() => undefined);
+    void api.listSheets().then((list) => {
+      setSheetTemplates(list);
+      setSheetName((cur) => cur && (cur === '__new__' || list.some((s) => s.name === cur)) ? cur : (list.find((s) => s.active)?.name ?? '__new__'));
     }).catch(() => undefined);
   }, [open, cardId, cards, notify]);
 
@@ -254,6 +258,39 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
       await onSaved();
       notify(`世界书「${bookName}」改造完成`);
     } catch (error) { setLastError(String(error)); notify(`世界书改造失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
+  const runSheet = async () => {
+    if (!profileId) { notify('请先选择工作台模型'); return; }
+    setBusy('sheet_run'); setLastError('');
+    try {
+      const draft = await api.workbenchSheetRun({
+        name: sheetName === '__new__' ? null : sheetName,
+        profileId,
+        refCardId: sheetRefCardId || null,
+        refBookName: sheetRefBookName || null,
+        request: effectiveRequest(),
+      });
+      setSheetDraft(draft);
+      setSheetSaveName(draft.name);
+      notify(`表格模板「${draft.name}」生成完成（共 ${draft.sheets.length} 张表）`);
+    } catch (error) { setLastError(String(error)); notify(`表格定制失败：${String(error)}`); }
+    finally { setBusy(''); }
+  };
+
+  const saveSheetDraft = async () => {
+    if (!sheetDraft) return;
+    const finalName = sheetSaveName.trim() || sheetDraft.name;
+    setBusy('sheet_save');
+    try {
+      const savedName = await api.workbenchSheetApply(finalName, sheetDraft.sheets, true);
+      const list = await api.listSheets();
+      setSheetTemplates(list);
+      setSheetName(savedName);
+      notify(`已保存并启用表格模板「${savedName}」`);
+      await onSaved();
+    } catch (error) { notify(`保存表格失败：${String(error)}`); }
     finally { setBusy(''); }
   };
 
@@ -457,6 +494,7 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
               { value: 'card', label: '角色卡' },
               { value: 'preset', label: '预设' },
               { value: 'worldbook', label: '世界书' },
+              { value: 'sheet', label: '表格' },
             ]}
           />
           <button className="icon-button workbench-close-btn" {...uia(UIA_IDS.workbench.close, '关闭工作台')} onClick={onClose}><X size={18} /></button>
@@ -489,6 +527,9 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           )}
           {targetKind === 'worldbook' && !isNewBook && (
             <button className="workbench-init" disabled={Boolean(busy) || !profileId || !bookName} onClick={() => void runBook()}>{busy === 'book_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键改造世界书</button>
+          )}
+          {targetKind === 'sheet' && (
+            <button className="workbench-init" disabled={Boolean(busy) || !profileId} onClick={() => void runSheet()}>{busy === 'sheet_run' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}一键定制表格</button>
           )}
         </div>
       </header>
@@ -698,15 +739,96 @@ export function Workbench({ open, cardId, cards = [], profiles, onClose, notify,
           </main>
         </div>
       )}
+      {targetKind === 'sheet' && (
+        <div className="workbench-body">
+          {lastError && <div className="workbench-error" role="alert"><XCircle size={15} /><div><strong>表格定制失败</strong><p>{lastError}</p></div><button className="icon-button" onClick={() => setLastError('')}><X size={15} /></button></div>}
+          <aside className="workbench-rail">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span>基础表格模板</span>
+              <Select
+                value={sheetName}
+                onChange={setSheetName}
+                ariaLabel="选择基础表格模板"
+                options={[
+                  { value: '__new__', label: '＋ 新建定制表格（基于默认）' },
+                  ...sheetTemplates.map((s) => ({ value: s.name, label: `${s.name}${s.active ? '（当前）' : ''} · ${s.sheets}表` })),
+                ]}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span>参考角色卡（可选）</span>
+              <Select
+                value={sheetRefCardId}
+                onChange={setSheetRefCardId}
+                ariaLabel="参考角色卡"
+                options={[
+                  { value: '', label: '不引用角色卡' },
+                  ...cards.map((c) => ({ value: c.id, label: c.name })),
+                ]}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span>参考世界书（可选）</span>
+              <Select
+                value={sheetRefBookName}
+                onChange={setSheetRefBookName}
+                ariaLabel="参考世界书"
+                options={[
+                  { value: '', label: '不引用世界书' },
+                  ...worldbooks.map((w) => ({ value: w.name, label: `${w.name}（${w.entries}条）` })),
+                ]}
+              />
+            </label>
+            {sharedExtraControls}
+          </aside>
+          <main className="workbench-main">
+            {!sheetDraft ? (
+              <div className="empty-state">
+                <h3>表格工作台</h3>
+                <p>选择基础表格模板，按需挂接参考角色卡或世界书，点击顶部「一键定制表格」生成专属记录表。</p>
+              </div>
+            ) : (
+              <section className="workbench-panel">
+                <header>
+                  <div>
+                    <h3>定制结果 · {sheetDraft.sheets.length} 张表</h3>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 13 }}>
+                      <span>保存为模板名</span>
+                      <input value={sheetSaveName} onChange={(e) => setSheetSaveName(e.target.value)} placeholder="模板名称" />
+                    </label>
+                  </div>
+                </header>
+                {sheetDraft.analysis && <pre className="workbench-analysis-box">{sheetDraft.analysis}</pre>}
+                <div className="sheet-plan-list">
+                  {sheetDraft.sheets.map((s, idx) => (
+                    <article key={`${s.name}-${idx}`}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <strong>{s.name}</strong>
+                        <small className="muted">
+                          {s.periodic ? '定期纪要' : '每轮更新'}{s.keyed ? ' · 按行触发' : ''}
+                        </small>
+                      </div>
+                      <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: '6px 0' }}>{s.ddl}</pre>
+                      {s.note && <p style={{ fontSize: 12 }}>{s.note}</p>}
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
+        </div>
+      )}
       <footer>
         <div><Layers3 size={14} /><span>
           {targetKind === 'card' && `${profile?.model || '未运行'} · ${profile?.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
           {targetKind === 'preset' && `${presetState?.profile.model || '未运行'} · ${presetState?.profile.updatedAt ? new Date(presetState.profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
           {targetKind === 'worldbook' && `${bookState?.profile.model || '未运行'} · ${bookState?.profile.updatedAt ? new Date(bookState.profile.updatedAt).toLocaleString('zh-CN') : '尚未保存'}`}
+          {targetKind === 'sheet' && (sheetDraft ? `已生成 ${sheetDraft.sheets.length} 张表 · 待保存` : '尚未生成定制表格')}
         </span></div>
         {targetKind === 'card' && <button className="primary" {...uia(UIA_IDS.workbench.save, '保存工作台结果')} disabled={Boolean(busy)} onClick={() => void save()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存工作台结果'}</button>}
         {targetKind === 'preset' && <button className="primary" disabled={Boolean(busy) || !presetState} onClick={() => void savePreset()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存预设方案'}</button>}
         {targetKind === 'worldbook' && <button className="primary" disabled={Boolean(busy) || !bookState} onClick={() => void saveBook()}><Save size={15} />{busy === 'save' ? '保存中…' : '保存世界书方案'}</button>}
+        {targetKind === 'sheet' && <button className="primary" disabled={Boolean(busy) || !sheetDraft} onClick={() => void saveSheetDraft()}><Save size={15} />{busy === 'sheet_save' ? '保存中…' : '保存并启用表格模板'}</button>}
       </footer>
     </section>
   </div>;

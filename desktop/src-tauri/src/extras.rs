@@ -1342,16 +1342,30 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
                 if !rules.is_empty() {
                     if let Some(config) = mvu_config {
                         let prompt = gorp_core::mvu::request(&rules, &stat, &clean_content, None);
-                        let answer =
-                            stream_model(config, &prompt, CancellationToken::new(), |_| {})
-                                .await
-                                .map_err(text)?;
-                        let ops = gorp_core::mvu::parse_reply(&answer).map_err(text)?;
-                        let applied = gorp_core::mvu::apply(&stat, &ops);
-                        if !applied.failures.is_empty() {
-                            return Err(format!("MVU 拒绝：{}", applied.failures.join("；")));
+                        let mut computed = None;
+                        for attempt in 0..2 {
+                            let req = if attempt == 0 {
+                                prompt.clone()
+                            } else {
+                                let mut retry_prompt = prompt.clone();
+                                retry_prompt.push(PromptMessage::user(
+                                    "上一次返回的 JSONPatch 格式不合法，请只输出合法的 JSONPatch 数组（无变化输出 []）。",
+                                ));
+                                retry_prompt
+                            };
+                            if let Ok(answer) =
+                                stream_model(config, &req, CancellationToken::new(), |_| {}).await
+                            {
+                                if let Ok(ops) = gorp_core::mvu::parse_reply(&answer) {
+                                    let applied = gorp_core::mvu::apply(&stat, &ops);
+                                    if applied.failures.is_empty() {
+                                        computed = Some(applied.stat);
+                                        break;
+                                    }
+                                }
+                            }
                         }
-                        applied.stat
+                        computed.unwrap_or(stat)
                     } else {
                         stat
                     }
@@ -1410,27 +1424,53 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
                 )?;
                 if !due.is_empty() {
                     if let Some(config) = update_config {
-                        let (sql, applied, _usage) = fill_sheet_sql_with_config(
-                            store,
-                            &chat.card_id,
-                            config,
-                            &due,
-                            &plan.table_base,
-                            &updated,
-                            &updated_messages,
-                            &settings,
-                            None,
-                        )
-                        .await?;
-                        if !applied.failures.is_empty() {
-                            return Err(format!(
-                                "填表失败（{sql}）：{}",
-                                applied.failures.join("；")
-                            ));
+                        let mut last_err = String::new();
+                        let mut applied_data = None;
+                        for attempt in 0..2 {
+                            let hint = if attempt == 0 {
+                                None
+                            } else {
+                                Some("上一次生成的 SQL 有语法或约束错误，请严格按 DDL 列名输出合法 SQLite 语句，放到 <tableEdit></tableEdit> 中。")
+                            };
+                            match fill_sheet_sql_with_config(
+                                store,
+                                &chat.card_id,
+                                config,
+                                &due,
+                                &plan.table_base,
+                                &updated,
+                                &updated_messages,
+                                &settings,
+                                hint,
+                            )
+                            .await
+                            {
+                                Ok((sql, applied, _usage)) if applied.failures.is_empty() => {
+                                    let _ = sql;
+                                    applied_data = Some(applied.data);
+                                    break;
+                                }
+                                Ok((sql, applied, _usage)) => {
+                                    last_err = format!(
+                                        "填表失败（{sql}）：{}",
+                                        applied.failures.join("；")
+                                    );
+                                }
+                                Err(err) => {
+                                    last_err = err;
+                                }
+                            }
                         }
+                        let data = applied_data.ok_or_else(|| {
+                            if last_err.is_empty() {
+                                "填表重算失败".to_owned()
+                            } else {
+                                last_err
+                            }
+                        })?;
                         let due_names: Vec<String> =
                             due.iter().map(|sheet| sheet.name.clone()).collect();
-                        memory.put_tables_with_filled(message_id, applied.data, due_names);
+                        memory.put_tables_with_filled(message_id, data, due_names);
                         crate::features::save_memory(store, chat_id, &memory)?;
                     }
                 }
@@ -1455,9 +1495,10 @@ pub async fn edit_message_and_recompute(
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
-    let mvu_config = optional_stage_config(&state.store, &profile_id, "write", &settings, 0.1, 900);
+    let mvu_config =
+        optional_stage_config(&state.store, &profile_id, "write", &settings, 0.1, 8192);
     let update_config =
-        optional_stage_config(&state.store, &profile_id, "update", &settings, 0.1, 1200);
+        optional_stage_config(&state.store, &profile_id, "update", &settings, 0.1, 8192);
     edit_message_and_recompute_with_configs(
         &state.store,
         &chat_id,

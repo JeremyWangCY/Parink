@@ -183,6 +183,11 @@ export interface WorkbenchExternalDraft {
   entries: WorldEntry[];
   cardRaw?: Record<string, unknown> | null;
 }
+export interface SheetWorkbenchDraft {
+  name: string;
+  analysis: string;
+  sheets: Sheet[];
+}
 export interface WorkbenchTrialCheck {
   id: string;
   label: string;

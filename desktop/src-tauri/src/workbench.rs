@@ -2241,10 +2241,9 @@ async fn step_read_analyze(
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let sheets = features::active_sheets(store).unwrap_or_default();
     let preset: Option<gorp_core::preset::Preset> = None;
-    let (catalog, total_entries, total_chars) =
-        build_workbench_catalog(card, preset.as_ref(), &sheets);
+    // 角色卡工作台不再把记录表模板塞进上下文，表格定制统一归口独立「表格工作台」。
+    let (catalog, total_entries, total_chars) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 2600)?;
 
     let prompt = format!(
@@ -2328,24 +2327,6 @@ async fn step_read_analyze(
     Ok(reply)
 }
 
-fn wants_custom_sheets(extra: &str) -> bool {
-    let lower = extra.to_lowercase();
-    [
-        "定制表",
-        "自定义表",
-        "建表",
-        "改表",
-        "新增表",
-        "设计表",
-        "记录表",
-        "表格模板",
-        "custom sheet",
-        "custom table",
-    ]
-    .iter()
-    .any(|kw| lower.contains(kw))
-}
-
 async fn step_sheets_guide(
     store: &gorp_core::Store,
     profile_id: &str,
@@ -2353,37 +2334,18 @@ async fn step_sheets_guide(
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let custom_sheets = wants_custom_sheets(extra);
-    let prompt = if custom_sheets {
-        format!(
-            "{context}{extra}\n\n已有分析：\n{}\n\n一次完成记录表设计和四阶段要求。\n记录表：3-6 张；ddl 为 SQLite 建表语句，表名/列名英文 snake_case，第一列 row_id INTEGER PRIMARY KEY，列尾 -- 写中文列名；note 写填表规则；examples 写 1-3 条 SQL 示例；periodic=true 随总结写（纪要），keyed=true 按行触发（人物/地点），index 写常驻索引的中文列名；表之间不重复。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点，具体到列；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[{{\"name\":\"表名\",\"ddl\":\"CREATE TABLE ...\",\"note\":\"规则\",\"examples\":\"示例行\",\"periodic\":false,\"keyed\":false,\"index\":[]}}],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}\n没有合适的记录表时 sheets 输出 []。",
-            profile.analysis
-        )
-    } else {
-        format!(
-            "{context}{extra}\n\n已有分析：\n{}\n\n本轮不生成定制记录表（直接沿用系统默认表格模板，sheets 固定输出 []），只编写适配默认表格的四阶段要求。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点（针对默认表格的主角/角色/状态/物品/选项/纪要等列）；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}",
-            profile.analysis
-        )
-    };
+    // 角色卡工作台只生成四阶段要求（guidance），绝不生成/覆盖定制表（表格定制归口独立「表格工作台」）。
+    let prompt = format!(
+        "{context}{extra}\n\n已有分析：\n{}\n\n本轮不生成定制记录表（sheets 固定输出 []，表格定制统一由「表格工作台」管理），只编写适配多阶段生成的四阶段要求。\n四阶段要求：plan 构思关注什么（输出包在 <plans>…</plans>）；write 正文要求（必须写明正文包在 <contents>…</contents> 里，思维链包在 <thinkings>…</thinkings> 里，前情总结包在 <summarys>…</summarys> 里，候选行动写进选项表，正文不再输出选项块，变量和表格由后台处理）；update 填表注意点；summary 纪要保留重点。每段 80-300 字。\n只输出 JSON：{{\"sheets\":[],\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}}}}",
+        profile.analysis
+    );
     let reply = call_model(store, profile_id, BENCH, &prompt, 2600).await?;
     let value = parse_json_reply(&reply);
     if value.get("text").is_some() {
         return Err("模型未返回 JSON 结构".into());
     }
     let mut draft = profile.clone();
-    if custom_sheets {
-        if let Some(items) = value.get("sheets").and_then(Value::as_array) {
-            let sheets: Vec<Sheet> = serde_json::from_value(Value::Array(items.clone()))
-                .map_err(|error| format!("记录表解析失败：{error}"))?;
-            draft.sheets = if sheets.is_empty() {
-                None
-            } else {
-                Some(sheets)
-            };
-        }
-    } else {
-        draft.sheets = None;
-    }
+    draft.sheets = None;
     if let Some(guidance) = value.get("guidance") {
         draft.guidance = guidance_from_value(guidance, &draft.guidance);
     }
@@ -2398,9 +2360,8 @@ async fn step_book(
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let sheets = features::active_sheets(store).unwrap_or_default();
     let preset: Option<gorp_core::preset::Preset> = None;
-    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
+    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 2600)?;
     let prompt = format!(
         "{catalog}{extra}\n\n已有全卡结构分析：\n{}\n\n请只针对机制/协议类条目及确实有问题的条目（如旧输出标签、过宽单字关键词、混入动态状态或范例错误）给出世界书改动；固定格式的纯剧情/人物条目不要做大型改写。\n修改某条前，请先用 `read_entries` 读取该条原文再精准改写，不要凭印象重写。不要输出未改动的条目，通常只改 0-6 条；没有要改的直接输出 []。\n只输出 JSON 数组：[{{\"index\":3,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"\",\"reason\":\"\"}},{{\"index\":5,\"action\":\"drop\",\"reason\":\"\"}},{{\"action\":\"add\",\"comment\":\"\",\"content\":\"\",\"keys\":[],\"reason\":\"\"}}]",
@@ -2828,9 +2789,8 @@ async fn step_custom(
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let sheets = features::active_sheets(store).unwrap_or_default();
     let preset: Option<gorp_core::preset::Preset> = None;
-    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &sheets);
+    let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 2000)?;
     let prompt = format!(
         "{catalog}\n\n当前改造结果：\n{}\n\n用户的改造要求：\n{}\n\n如需核对原卡或绑定预设中的具体条目/正则，请先调用工具查阅，再只输出 JSON，包含需要替换的字段：{{\"analysis\":\"…\",\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\",\"change\":\"改了什么\"}}。不需要改的字段可以省略。",
