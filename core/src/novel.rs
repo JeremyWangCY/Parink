@@ -169,8 +169,9 @@ pub fn story_text(raw: &str) -> String {
             .unwrap();
     out = plot_markup.replace_all(&out, "").into_owned();
 
-    // 4. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记）
+    // 4. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记、卡片 `{角色名}「` 前缀）
     let dice_prefix = Regex::new(r"^【检定结果：[^】]*】\s*").unwrap();
+    let speaker_prefix = Regex::new(r#"^\{([^{}\r\n]{1,20})\}\s*([「“"『])"#).unwrap();
     let mut cleaned_lines = Vec::new();
     for line in out.lines() {
         let trimmed = line.trim();
@@ -183,7 +184,8 @@ pub fn story_text(raw: &str) -> String {
             .unwrap_or(trimmed)
             .trim();
         let no_dice = dice_prefix.replace(no_quote, "");
-        cleaned_lines.push(no_dice.into_owned());
+        let clean_speaker = speaker_prefix.replace(&no_dice, "$1：$2");
+        cleaned_lines.push(clean_speaker.into_owned());
     }
     let joined = cleaned_lines.join("\n");
     let multi_blank = Regex::new(r"\n{3,}").unwrap();
