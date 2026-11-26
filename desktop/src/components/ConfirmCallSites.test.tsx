@@ -26,6 +26,8 @@ const apiMocks = vi.hoisted(() => ({
   webSearchConfig: vi.fn(),
   listPresets: vi.fn(),
   presetDetail: vi.fn(),
+  selectPreset: vi.fn(),
+  togglePresetItem: vi.fn(),
   deletePreset: vi.fn(),
   listSheets: vi.fn(),
   sheetDetail: vi.fn(),
@@ -402,6 +404,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     delete (globalThis as any).window;
     delete (globalThis as any).document;
   });
@@ -670,6 +673,62 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     expect(apiMocks.deleteWorldbook).toHaveBeenCalledWith('lore');
 
     act(() => { root.unmount(); });
+  });
+
+  it('SettingsCenter saves rapid edits to each of two presets sharing a prompt identifier', async () => {
+    vi.useFakeTimers();
+    const { doc, win, body } = installMiniDom();
+    win.setTimeout = globalThis.setTimeout;
+    win.clearTimeout = globalThis.clearTimeout;
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    let active = 'Alpha';
+    const saved = new Map([['Alpha', false], ['Beta', false]]);
+    const detail = (name: string) => ({
+      name,
+      prompts: [{ identifier: 'shared', name: 'Shared', role: 'system', content: '', enabled: saved.get(name), marker: false, position: 'relative', depth: 0, order: 0 }],
+      sampling: {},
+      raw: {},
+    });
+    apiMocks.listPresets.mockImplementation(async () => [...saved].map(([name, enabled]) => ({
+      name, active: name === active, enabled: Number(enabled), total: 1, updatedAt: 1,
+    })));
+    apiMocks.presetDetail.mockImplementation(async (name: string) => detail(name));
+    apiMocks.selectPreset.mockImplementation(async (name: string) => { active = name; });
+    apiMocks.togglePresetItem.mockImplementation(async (name: string, _identifier: string, enabled: boolean) => {
+      saved.set(name, enabled);
+      return detail(name);
+    });
+    const render = (open: boolean) => act(() => {
+      root.render(<ConfirmProvider><SettingsCenter open={open} profiles={[]} chatId={null} profileId=""
+        onProfileChange={() => undefined} onClose={() => undefined}
+        onSavedProfile={() => undefined} onProfilesChanged={() => undefined} notify={() => undefined}
+      /></ConfirmProvider>);
+    });
+    const choose = async (name: string) => {
+      act(() => { container.querySelectorAll('.preset-main').find((button: any) => button.textContent.startsWith(name)).click(); });
+      await flush();
+    };
+    const toggle = () => act(() => { container.querySelector('.prompt-switch').click(); });
+
+    try {
+      render(true);
+      await flush();
+      act(() => { container.querySelectorAll('.settings-rail nav button').find((button: any) => button.textContent.includes('预设')).click(); });
+      toggle();
+      await choose('Beta');
+      toggle();
+      render(false);
+      await flush();
+      render(true);
+      await flush();
+      expect(container.querySelector('.prompt-switch').getAttribute('aria-checked')).toBe('true');
+      await choose('Alpha');
+      expect(container.querySelector('.prompt-switch').getAttribute('aria-checked')).toBe('true');
+    } finally {
+      act(() => { root.unmount(); });
+    }
   });
 
   it('8-11. SettingsCenter: 删除模型、删除预设、删除表格模板、恢复全量备份 confirm() 路径', async () => {

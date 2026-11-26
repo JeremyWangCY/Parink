@@ -29,6 +29,42 @@ fn default_true() -> bool {
     true
 }
 
+const PRESET_SETTING_MACROS: [&str; 5] = [
+    "gorp_person",
+    "gorp_words",
+    "gorp_hijack",
+    "gorp_paraphrase",
+    "gorp_style",
+];
+
+fn normalize_preset_setting_macros(content: &str) -> String {
+    let mut result = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(index) = rest.find('{') {
+        let (prefix, tail) = rest.split_at(index);
+        result.push_str(prefix);
+        let braces = tail.bytes().take_while(|&b| b == b'{').count();
+        let candidate = &tail[braces..];
+        if braces == 1 {
+            if let Some(name) = PRESET_SETTING_MACROS.iter().find(|name| {
+                candidate
+                    .strip_prefix(**name)
+                    .is_some_and(|end| end.starts_with('}') && !end.starts_with("}}"))
+            }) {
+                result.push_str("{{");
+                result.push_str(name);
+                result.push_str("}}");
+                rest = &candidate[name.len() + 1..];
+                continue;
+            }
+        }
+        result.push_str(&tail[..braces]);
+        rest = candidate;
+    }
+    result.push_str(rest);
+    result
+}
+
 // ---- 预设工作台 ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,10 +138,14 @@ fn save_preset_profile(store: &Store, mut profile: PresetProfile) -> Result<Pres
 }
 
 /// 将已启用的预设工作台改造叠加到原预设 JSON 上（非破坏性，原预设文件不动）。
-pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value {
-    let Ok(profile) = load_preset_profile(store, name) else {
-        return raw;
-    };
+pub fn apply_preset_profile(store: &Store, name: &str, raw: Value) -> Value {
+    match load_preset_profile(store, name) {
+        Ok(profile) => overlay_preset_profile(raw, &profile),
+        Err(_) => raw,
+    }
+}
+
+fn overlay_preset_profile(mut raw: Value, profile: &PresetProfile) -> Value {
     if !profile.enabled {
         return raw;
     }
@@ -134,7 +174,10 @@ pub fn apply_preset_profile(store: &Store, name: &str, mut raw: Value) -> Value 
                         order_toggles.push((id.to_owned(), false));
                     } else if action == "edit" {
                         if let Some(content) = edit.get("content").and_then(Value::as_str) {
-                            obj.insert("content".into(), Value::String(content.to_owned()));
+                            obj.insert(
+                                "content".into(),
+                                Value::String(normalize_preset_setting_macros(content)),
+                            );
                         }
                         if let Some(en) = edit.get("enabled").and_then(Value::as_bool) {
                             obj.insert("enabled".into(), Value::Bool(en));
@@ -202,21 +245,23 @@ fn inspect_preset_raw(raw: &Value) -> (usize, usize, Vec<String>) {
         .and_then(Value::as_array)
         .map(Vec::len)
         .unwrap_or(0);
-    let mut joined = String::new();
-    for item in prompts {
-        if item.get("enabled").and_then(Value::as_bool) == Some(false) {
-            continue;
-        }
-        if let Some(c) = item.get("content").and_then(Value::as_str) {
-            joined.push_str(c);
-            joined.push('\n');
-        }
-    }
+    let joined = gorp_core::preset::Preset::parse("workbench review", raw.clone())
+        .map(|preset| {
+            preset
+                .enabled()
+                .into_iter()
+                .filter(|item| !item.marker)
+                .map(|item| item.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
     (prompts.len(), regexes, leftover_old_tags(&joined))
 }
 
 fn evaluate_preset_profile(raw_after: &Value, profile: &PresetProfile) -> Vec<ReviewItem> {
     let (_, _, remaining_old) = inspect_preset_raw(raw_after);
+    let parses = gorp_core::preset::Preset::parse(&profile.name, raw_after.clone()).is_ok();
     vec![
         ReviewItem {
             id: "p_analysis".into(),
@@ -228,8 +273,10 @@ fn evaluate_preset_profile(raw_after: &Value, profile: &PresetProfile) -> Vec<Re
         ReviewItem {
             id: "p_unified_tags".into(),
             item: "启用条目无旧核心标签残留".into(),
-            pass: remaining_old.is_empty(),
-            note: if remaining_old.is_empty() {
+            pass: parses && remaining_old.is_empty(),
+            note: if !parses {
+                "生效预设无法解析".into()
+            } else if remaining_old.is_empty() {
                 String::new()
             } else {
                 format!("仍有旧标签：{}", remaining_old.join(" "))
@@ -362,58 +409,85 @@ pub async fn run_preset_workbench_inner(
         核心硬约束：\n\
         - 仅将原预设实际存在的旧核心标签改写为 GoRP 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
         - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 GoRP 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
-        - 通用可配置项（人称控制、字数/篇幅要求、AI 抢话、转述输入、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{{gorp_person}} / {{gorp_words}} / {{gorp_hijack}} / {{gorp_paraphrase}} / {{gorp_style}}），直接映射到 GoRP 设置实时生效。\n\
+        - 通用可配置项（人称控制、字数/篇幅要求、AI 抢话、转述输入、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{setting_macros}），直接映射到 GoRP 设置实时生效。必须逐字保留每个宏的两层花括号，不能仅追加宏而留下与其冲突的硬编码值。\n\
         - 修改或删除任意标签/子标签（如 <option>）前，必须同步核对并适配全部关联正则；同族正则（如全部思考链正则）统一开闭容错子模式，reason 必须严格与最终 findRegex 字面量一致。\n\
         - 保留小众自定义标签、HTML <details><summary> 负向后顾保护与原设文风；无需改动的条目不要输出。\n\n\
         【预设提示词条目】\n{prompt_summary}\n\
         【预设正则脚本】\n{regex_summary}{extra}\n\n\
-        只输出单个合法 JSON：{{\"analysis\":\"200-500字结构与冲突分析（含未改正则的核查说明）\",\"promptEdits\":[{{\"identifier\":\"id\",\"action\":\"edit\",\"content\":\"改写后完整内容\",\"reason\":\"改前问题与改后变化\"}},{{\"identifier\":\"id\",\"action\":\"disable\",\"reason\":\"原因\"}}],\"regexEdits\":[{{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/.../g\",\"reason\":\"改前问题与改后变化\"}}]}}"
+        只输出单个合法 JSON：{{\"analysis\":\"200-500字结构与冲突分析（含未改正则的核查说明）\",\"promptEdits\":[{{\"identifier\":\"id\",\"action\":\"edit\",\"content\":\"改写后完整内容\",\"reason\":\"改前问题与改后变化\"}},{{\"identifier\":\"id\",\"action\":\"disable\",\"reason\":\"原因\"}}],\"regexEdits\":[{{\"index\":0,\"action\":\"edit\",\"findRegex\":\"/.../g\",\"reason\":\"改前问题与改后变化\"}}]}}",
+        setting_macros = PRESET_SETTING_MACROS.map(|name| format!("{{{{{name}}}}}")).join(" / "),
     );
 
-    let mut val = Value::Null;
-    for attempt in 0..2 {
+    let mut config = resolve_model_config(store, profile_id, 32768)?;
+    if config.kind == "openai"
+        && matches!(
+            config.model.as_str(),
+            "deepseek-flash" | "deepseek-pro" | "deepseek-v4-flash" | "deepseek-v4-pro"
+        )
+        && reqwest::Url::parse(&config.endpoint)
+            .is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("api.deepseek.com"))
+    {
+        config.max_tokens = config.max_tokens.max(32_768);
+    }
+    let previous = load_preset_profile(store, name)?;
+    let mut feedback = String::new();
+    for attempt in 0..3 {
         let req_prompt = if attempt == 0 {
             prompt.clone()
         } else {
-            format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
+            format!("{prompt}\n\n【上次验收未通过】\n{feedback}\n修正问题并返回完整补丁；分析和 reason 从简，content 必须完整。")
         };
-        let (reply, _, _) =
-            call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 6144).await?;
+        let (reply, _, _, finish_reason) =
+            call_workbench_agent_with_config(store, &config, BENCH, &req_prompt, false).await?;
+        if finish_reason == "length" {
+            feedback = format!("输出触及 {} token 上限", config.max_tokens);
+            continue;
+        }
         let parsed = parse_json_reply(&reply);
-        if parsed.get("text").is_none() && parsed.is_object() {
-            val = parsed;
-            break;
+        let (Some(analysis), Some(prompt_edits), Some(regex_edits)) = (
+            parsed
+                .get("analysis")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            parsed.get("promptEdits").filter(|v| v.is_array()),
+            parsed.get("regexEdits").filter(|v| v.is_array()),
+        ) else {
+            feedback = "缺少完整 JSON、结构分析、promptEdits 或 regexEdits".into();
+            continue;
+        };
+        if let Err(error) = gorp_core::regex_scripts::apply_regex_decisions(regex_edits, &regexes) {
+            feedback = format!("正则补丁无法应用：{error}");
+            continue;
         }
-    }
-    if !val.is_object() {
-        return Err("预设工作台返回 JSON 无法解析，已保留旧方案".into());
-    }
-    let mut profile = load_preset_profile(store, name)?;
-    profile.enabled = true;
-    profile.model = profile_id.to_owned();
-    if let Some(a) = val.get("analysis").and_then(Value::as_str) {
-        if !a.trim().is_empty() {
-            profile.analysis = a.trim().to_owned();
+        let mut candidate = previous.clone();
+        candidate.enabled = true;
+        candidate.model = profile_id.to_owned();
+        candidate.analysis = analysis.to_owned();
+        candidate.prompt_edits = prompt_edits.clone();
+        candidate.regex_edits = regex_edits.clone();
+        let effective = overlay_preset_profile(raw.clone(), &candidate);
+        candidate.review = evaluate_preset_profile(&effective, &candidate);
+        let issues: Vec<_> = candidate
+            .review
+            .iter()
+            .filter(|item| !item.pass)
+            .map(|item| format!("{}：{}", item.item, item.note))
+            .collect();
+        if !issues.is_empty() {
+            feedback = issues.join("\n");
+            continue;
         }
+        let (prompts_count, regex_count, old_tags) = inspect_preset_raw(&effective);
+        let profile = save_preset_profile(store, candidate)?;
+        return Ok(PresetWorkbenchState {
+            profile,
+            prompts_count,
+            regex_count,
+            old_tags,
+        });
     }
-    if let Some(pe) = val.get("promptEdits").filter(|v| v.is_array()) {
-        profile.prompt_edits = pe.clone();
-    }
-    if let Some(re) = val.get("regexEdits").filter(|v| v.is_array()) {
-        profile.regex_edits = re.clone();
-    }
-    let saved = save_preset_profile(store, profile)?;
-    let effective = apply_preset_profile(store, name, raw);
-    let mut verified = saved;
-    verified.review = evaluate_preset_profile(&effective, &verified);
-    let final_saved = save_preset_profile(store, verified)?;
-    let (prompts_count, regex_count, old_tags) = inspect_preset_raw(&effective);
-    Ok(PresetWorkbenchState {
-        profile: final_saved,
-        prompts_count,
-        regex_count,
-        old_tags,
-    })
+    Err(format!("预设改造未通过验收，已保留旧方案：{feedback}"))
 }
 
 #[tauri::command]
@@ -517,6 +591,13 @@ pub fn apply_worldbook_profile(
     let Ok(profile) = load_worldbook_profile(store, name) else {
         return entries;
     };
+    overlay_worldbook_profile(&profile, entries)
+}
+
+fn overlay_worldbook_profile(
+    profile: &WorldbookProfile,
+    entries: Vec<WorldEntry>,
+) -> Vec<WorldEntry> {
     if !profile.enabled {
         return entries;
     }
@@ -532,7 +613,7 @@ pub fn apply_worldbook_profile(
         return entries;
     }
     let base = CharacterBook {
-        name: name.to_owned(),
+        name: profile.name.clone(),
         entries,
         scan_depth: 4,
         token_budget: 2048,
@@ -617,7 +698,25 @@ pub async fn workbench_sheet_run(
     request: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<SheetWorkbenchDraft, String> {
-    let store = &state.store;
+    run_sheet_workbench_inner(
+        &state.store,
+        name,
+        &profile_id,
+        ref_card_id,
+        ref_book_name,
+        request,
+    )
+    .await
+}
+
+async fn run_sheet_workbench_inner(
+    store: &Store,
+    name: Option<String>,
+    profile_id: &str,
+    ref_card_id: Option<String>,
+    ref_book_name: Option<String>,
+    request: Option<String>,
+) -> Result<SheetWorkbenchDraft, String> {
     let base_name = name
         .as_deref()
         .map(str::trim)
@@ -722,52 +821,92 @@ pub async fn workbench_sheet_run(
         {context}{extra}"
     );
 
-    let mut val = Value::Null;
-    for attempt in 0..2 {
+    let mut feedback = String::new();
+    for attempt in 0..3 {
         let req = if attempt == 0 {
             prompt.clone()
         } else {
-            format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出单个完整合法的 JSON 对象，不要附加解释文字。")
+            format!("{prompt}\n\n【上次验收未通过】\n{feedback}\n请修复后重新输出整套模板。")
         };
         let (reply, _, _) =
-            call_workbench_agent(store, &profile_id, BENCH, &req, false, 16384).await?;
+            call_workbench_agent(store, profile_id, BENCH, &req, false, 16384).await?;
         let parsed = parse_json_reply(&reply);
-        if parsed.get("text").is_none() && parsed.is_object() {
-            val = parsed;
-            break;
+        let Some(raw_sheets) = parsed.get("sheets").cloned() else {
+            feedback = "缺少 sheets 数组".into();
+            continue;
+        };
+        let sheets: Vec<gorp_core::sheets::Sheet> = match serde_json::from_value(raw_sheets) {
+            Ok(sheets) => sheets,
+            Err(error) => {
+                feedback = format!("记录表解析失败：{error}");
+                continue;
+            }
+        };
+        if let Err(error) = validate_sheet_workbench_draft(&sheets) {
+            feedback = error;
+            continue;
+        }
+        let name = parsed
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&suggested_name)
+            .to_owned();
+        let analysis = parsed
+            .get("analysis")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        return Ok(SheetWorkbenchDraft {
+            name,
+            analysis,
+            sheets,
+        });
+    }
+    Err(format!("表格工作台未通过验收：{feedback}"))
+}
+
+fn validate_sheet_workbench_draft(sheets: &[gorp_core::sheets::Sheet]) -> Result<(), String> {
+    use gorp_core::sheets::{apply_sql, Schema, TableData};
+    if !(3..=8).contains(&sheets.len()) {
+        return Err(format!("要求 3–8 张表，实际 {} 张", sheets.len()));
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut tables = std::collections::HashSet::new();
+    let mut issues = Vec::new();
+    for sheet in sheets {
+        let label = sheet.name.trim();
+        if label.is_empty() || !names.insert(label) || sheet.note.trim().is_empty() {
+            issues.push(format!("表「{label}」名称为空或重复，或缺少填表规则"));
+        }
+        let schema = match Schema::parse(&sheet.ddl) {
+            Ok(schema) => schema,
+            Err(error) => {
+                issues.push(format!("表「{label}」DDL：{error}"));
+                continue;
+            }
+        };
+        if !tables.insert(schema.table.to_ascii_lowercase()) {
+            issues.push(format!("表「{label}」的 SQL 表名重复"));
+        }
+        let clean = gorp_core::sheets::Sheet {
+            schema: Some(schema.clone()),
+            ..sheet.clone()
+        };
+        let applied = apply_sql(&[clean], &TableData::new(), &sheet.examples);
+        if !applied.failures.is_empty() || applied.changed == 0 {
+            issues.push(format!(
+                "表「{label}」示例没有写入有效行：{}",
+                applied.failures.join("；")
+            ));
         }
     }
-    if !val.is_object() {
-        return Err("表格工作台返回 JSON 无法解析，请重试".into());
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(issues.join("\n"))
     }
-    let out_name = val
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&suggested_name)
-        .to_owned();
-    let analysis = val
-        .get("analysis")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let raw_sheets = val
-        .get("sheets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "表格工作台未返回 sheets 数组".to_owned())?;
-    let mut sheets: Vec<gorp_core::sheets::Sheet> =
-        serde_json::from_value(Value::Array(raw_sheets.clone()))
-            .map_err(|e| format!("记录表解析失败：{e}"))?;
-    sheets.retain(|s| !s.name.trim().is_empty() && s.schema().is_ok());
-    if sheets.is_empty() {
-        return Err("生成的记录表均未通过 SQLite DDL 校验，请重试".into());
-    }
-    Ok(SheetWorkbenchDraft {
-        name: out_name,
-        analysis,
-        sheets,
-    })
 }
 
 /// 将表格工作台生成的模板保存到表格库（并可选设为当前启用模板）。
@@ -778,6 +917,15 @@ pub fn workbench_sheet_apply(
     activate: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    apply_sheet_workbench_inner(&state.store, &name, sheets, activate.unwrap_or(true))
+}
+
+fn apply_sheet_workbench_inner(
+    store: &Store,
+    name: &str,
+    sheets: Vec<gorp_core::sheets::Sheet>,
+    activate: bool,
+) -> Result<String, String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err("模板名称不能为空".into());
@@ -786,13 +934,11 @@ pub fn workbench_sheet_apply(
         return Err("表格列表不能为空".into());
     }
     let encoded = serde_json::to_string(&sheets).map_err(|e| e.to_string())?;
-    state
-        .store
+    store
         .doc_put(crate::features::SHEET_KIND, trimmed, trimmed, &encoded)
         .map_err(|e| e.to_string())?;
-    if activate.unwrap_or(true) {
-        state
-            .store
+    if activate {
+        store
             .set_setting("active_sheet", Some(trimmed))
             .map_err(|e| e.to_string())?;
     }
@@ -859,66 +1005,72 @@ pub async fn run_book_workbench_inner(
         只输出 JSON：{{\"analysis\":\"150-400字结构分析\",\"bookEdits\":[{{\"index\":0,\"action\":\"edit\",\"keys\":[],\"comment\":\"\",\"content\":\"完整改写内容\",\"reason\":\"原因\"}}]}}"
     );
 
-    let mut val = Value::Null;
-    for attempt in 0..2 {
+    let mut feedback = String::new();
+    for attempt in 0..3 {
         let req_prompt = if attempt == 0 {
             prompt.clone()
         } else {
-            format!("{prompt}\n\n【注意】上一次输出 JSON 被截断或无法解析，请精简 reason，只输出完整合法的单个 JSON 对象。")
+            format!("{prompt}\n\n【上次验收未通过】\n{feedback}\n只输出完整修正后的 JSON 对象。")
         };
         let (reply, _, _) =
             call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 6144).await?;
         let parsed = parse_json_reply(&reply);
-        if parsed.get("text").is_none() && parsed.is_object() {
-            val = parsed;
-            break;
+        let (Some(analysis), Some(edits)) = (
+            parsed
+                .get("analysis")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            parsed.get("bookEdits").and_then(Value::as_array),
+        ) else {
+            feedback = "缺少完整 JSON、结构分析或 bookEdits".into();
+            continue;
+        };
+        let mut profile = load_worldbook_profile(store, name)?;
+        profile.enabled = true;
+        profile.model = profile_id.to_owned();
+        profile.analysis = analysis.to_owned();
+        profile.book_edits = Value::Array(edits.clone());
+        if parse_profile_book_edits(&profile.book_edits, &entries).len() != edits.len() {
+            feedback = "世界书补丁包含无效或重复的决定".into();
+            continue;
         }
-    }
-    if !val.is_object() {
-        return Err("预设工作台返回 JSON 无法解析，已保留旧方案".into());
-    }
-    let mut profile = load_worldbook_profile(store, name)?;
-    profile.enabled = true;
-    profile.model = profile_id.to_owned();
-    if let Some(a) = val.get("analysis").and_then(Value::as_str) {
-        if !a.trim().is_empty() {
-            profile.analysis = a.trim().to_owned();
+        let effective = overlay_worldbook_profile(&profile, entries.clone());
+        let (entries_count, constant_count, old_tags) = inspect_worldbook_entries(&effective);
+        if !old_tags.is_empty() {
+            let entries: Vec<_> = effective
+                .iter()
+                .filter(|entry| entry.enabled)
+                .filter_map(|entry| {
+                    let tags = leftover_old_tags(&entry.content);
+                    (!tags.is_empty()).then(|| format!("{}：{}", entry.comment, tags.join(" ")))
+                })
+                .collect();
+            feedback = format!("生效条目仍使用旧标签：\n{}", entries.join("\n"));
+            continue;
         }
-    }
-    if let Some(be) = val.get("bookEdits").filter(|v| v.is_array()) {
-        profile.book_edits = be.clone();
-    }
-    let saved = save_worldbook_profile(store, profile)?;
-    let effective = apply_worldbook_profile(store, name, entries);
-    let (entries_count, constant_count, old_tags) = inspect_worldbook_entries(&effective);
-    let mut verified = saved;
-    verified.review = vec![
-        ReviewItem {
-            id: "wb_analysis".into(),
-            item: "世界书结构分析已完成".into(),
-            pass: !verified.analysis.trim().is_empty(),
+        profile.review = [
+            ("wb_analysis", "世界书结构分析已完成"),
+            ("wb_unified_tags", "启用条目无旧核心标签残留"),
+        ]
+        .into_iter()
+        .map(|(id, item)| ReviewItem {
+            id: id.into(),
+            item: item.into(),
+            pass: true,
             note: String::new(),
             source: "fixed".into(),
-        },
-        ReviewItem {
-            id: "wb_unified_tags".into(),
-            item: "启用条目无旧核心标签残留".into(),
-            pass: old_tags.is_empty(),
-            note: if old_tags.is_empty() {
-                String::new()
-            } else {
-                format!("仍有旧标签：{}", old_tags.join(" "))
-            },
-            source: "fixed".into(),
-        },
-    ];
-    let final_saved = save_worldbook_profile(store, verified)?;
-    Ok(WorldbookWorkbenchState {
-        profile: final_saved,
-        entries_count,
-        constant_count,
-        old_tags,
-    })
+        })
+        .collect();
+        let profile = save_worldbook_profile(store, profile)?;
+        return Ok(WorldbookWorkbenchState {
+            profile,
+            entries_count,
+            constant_count,
+            old_tags,
+        });
+    }
+    Err(format!("世界书改造未通过验收，已保留旧方案：{feedback}"))
 }
 
 #[tauri::command]
@@ -1232,6 +1384,18 @@ async fn call_workbench_agent(
     max_tokens: i64,
 ) -> Result<(String, Vec<String>, bool), String> {
     let config = resolve_model_config(store, profile_id, max_tokens)?;
+    let (reply, skills, used_web, _) =
+        call_workbench_agent_with_config(store, &config, system, user, web_search).await?;
+    Ok((reply, skills, used_web))
+}
+
+async fn call_workbench_agent_with_config(
+    store: &Store,
+    config: &gorp_core::ModelConfig,
+    system: &str,
+    user: &str,
+    web_search: bool,
+) -> Result<(String, Vec<String>, bool, String), String> {
     let full_system = format!(
         "{system}\n\n{}{}",
         workbench_skill_catalog_prompt(),
@@ -1303,7 +1467,7 @@ async fn call_workbench_agent(
         let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
         let cancel = tokio_util::sync::CancellationToken::new();
         if let Ok(outcome) = crate::agent::run(
-            &config,
+            config,
             &messages,
             &tools,
             budget,
@@ -1314,7 +1478,7 @@ async fn call_workbench_agent(
         )
         .await
         {
-            if !outcome.text.trim().is_empty() {
+            if !outcome.text.trim().is_empty() || outcome.finish_reason == "length" {
                 last_agent_ok = Some(outcome);
                 break;
             }
@@ -1327,7 +1491,7 @@ async fn call_workbench_agent(
             .map(|v| v.clone())
             .unwrap_or_default();
         let web_used = web_search && outcome.tool_calls > skills.len() as u64;
-        Ok((outcome.text, skills, web_used))
+        Ok((outcome.text, skills, web_used, outcome.finish_reason))
     } else {
         // 不支持工具调用或上游偶发失败时优雅回退，并自动内联最核心 Skill 防止裸奔
         let mut fallback_system = system.to_owned();
@@ -1349,8 +1513,23 @@ async fn call_workbench_agent(
                 }
             }
         }
-        let fallback = call_model(store, profile_id, &fallback_system, user, max_tokens).await?;
-        Ok((fallback, inlined, false))
+        let messages = [
+            gorp_core::model::PromptMessage::system(fallback_system),
+            gorp_core::model::PromptMessage::user(user.to_owned()),
+        ];
+        let fallback = gorp_core::llm::stream_with_tools(
+            config,
+            &messages,
+            &[],
+            tokio_util::sync::CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        if fallback.text.trim().is_empty() && fallback.finish_reason != "length" {
+            return Err("模型没有返回正文".into());
+        }
+        Ok((fallback.text, inlined, false, fallback.finish_reason))
     }
 }
 
@@ -1747,7 +1926,8 @@ pub async fn trial_run_inner(
             pick("first_mes"),
         )
     } else if let Some(cid) = card_id.filter(|s| !s.trim().is_empty()) {
-        let card = store.read_card(cid).map_err(|e| e.to_string())?;
+        let raw_card = store.read_card(cid).map_err(|e| e.to_string())?;
+        let card = crate::workbench::apply_profile_to_card(store, cid, raw_card);
         (
             card.name.clone(),
             card.description.clone(),
@@ -1779,7 +1959,7 @@ pub async fn trial_run_inner(
         truncate_chars_with_note(&first_mes, 1200)
     );
     let started = std::time::Instant::now();
-    let reply = call_model(store, profile_id, &system, &user_prompt, 1200).await?;
+    let reply = call_model(store, profile_id, &system, &user_prompt, 16384).await?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let checks = evaluate_trial_reply(&reply);
     Ok(WorkbenchTrialResult {
@@ -1792,6 +1972,809 @@ pub async fn trial_run_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_workbench_repairs_single_braced_setting_macros_only() {
+        let original =
+            "人称 {gorp_person}，长度 {{gorp_words}}；未知 {name}；嵌套 {{{gorp_style}}}。";
+        let expected =
+            "人称 {{gorp_person}}，长度 {{gorp_words}}；未知 {name}；嵌套 {{{gorp_style}}}。";
+        assert_eq!(normalize_preset_setting_macros(original), expected);
+        assert_eq!(normalize_preset_setting_macros(expected), expected);
+    }
+
+    #[test]
+    fn preset_review_uses_runtime_prompt_order_for_tag_checks() {
+        let raw = json!({
+            "prompts": [{"identifier":"legacy","enabled":false,"content":"<content>正文</content>"}],
+            "prompt_order": [{"character_id":100001,"order":[{"identifier":"legacy","enabled":true}]}]
+        });
+        assert_eq!(inspect_preset_raw(&raw).2, vec!["content"]);
+    }
+
+    #[test]
+    fn sheet_workbench_rejects_a_partial_or_broken_template() {
+        let sheets: Vec<_> = ["clues", "cast", "chronicle"]
+            .into_iter()
+            .map(|table| gorp_core::sheets::Sheet {
+                name: table.into(),
+                ddl: format!("CREATE TABLE {table} (\nrow_id INTEGER PRIMARY KEY,\nnote TEXT\n);"),
+                note: "Record known facts".into(),
+                examples: format!("INSERT INTO {table} (row_id, note) VALUES (1, 'known');"),
+                ..serde_json::from_value(json!({"name":"","ddl":""})).unwrap()
+            })
+            .collect();
+        assert!(validate_sheet_workbench_draft(&sheets).is_ok());
+        assert!(validate_sheet_workbench_draft(&sheets[..2]).is_err());
+        let mut broken = sheets;
+        broken[1].examples = "INSERT INTO cast (row_id, nonexistent) VALUES (1, 'bad');".into();
+        assert!(validate_sheet_workbench_draft(&broken)
+            .unwrap_err()
+            .contains("cast"));
+    }
+
+    fn dragon_raja_test_store() -> (Store, std::path::PathBuf) {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("GORP_DRAGON_TEST_DIR").expect("set isolated test directory"),
+        );
+        assert!(path.starts_with(std::env::temp_dir()));
+        std::fs::create_dir_all(&path).unwrap();
+        (Store::open(&path).unwrap(), path)
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the paid DeepSeek model and local Dragon Raja / Reborn fixtures"]
+    async fn live_dragon_raja_workbenches() {
+        let (store, path) = dragon_raja_test_store();
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../测试内容（卡，预设等）");
+        let model = "dragon-raja-acceptance";
+        store
+            .save_profile(&gorp_core::ModelProfile {
+                id: model.into(),
+                name: "Dragon Raja acceptance".into(),
+                kind: "openai".into(),
+                endpoint: std::env::var("GORP_LIVE_TEST_URL").unwrap(),
+                model: std::env::var("GORP_LIVE_TEST_MODEL").unwrap(),
+                max_tokens: 65536,
+                context_size: 131072,
+                reasoning: Some("low".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(std::env::var("GORP_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
+        store.ensure_default_sheets().unwrap();
+        store.set_setting("active_sheet", Some("默认表格")).unwrap();
+
+        let card_id_file = path.join("card-id.txt");
+        let card_id = if card_id_file.exists() {
+            std::fs::read_to_string(card_id_file).unwrap()
+        } else {
+            let bytes = std::fs::read(fixtures.join("微信图片_20261102113226_169_7.png")).unwrap();
+            let card = gorp_core::card_file::decode_card_bytes(&bytes).unwrap();
+            let imported = store.import_card(card).unwrap();
+            println!(
+                "DRAGON fixture bytes={} name={}",
+                bytes.len(),
+                imported.name
+            );
+            std::fs::write(card_id_file, &imported.id).unwrap();
+            imported.id
+        };
+        let card = store.read_card(&card_id).unwrap();
+        let entry_count = card.book.as_ref().map_or(0, |book| book.entries.len());
+        println!(
+            "DRAGON card={} entries={entry_count} openings={}",
+            card.name,
+            card.openings().len()
+        );
+
+        let preset = "Reborn2.3.json";
+        let raw_preset = std::fs::read_to_string(fixtures.join(preset)).unwrap();
+        store
+            .doc_put(PRESET_KIND, preset, preset, &raw_preset)
+            .unwrap();
+        let (card_ok, preset_ok) = tokio::join!(
+            async {
+                let start = std::time::Instant::now();
+                let result =
+                    crate::workbench::workbench_init_inner(&store, &card_id, model, None, false)
+                        .await
+                        .unwrap();
+                let failed: Vec<_> = result
+                    .profile
+                    .review
+                    .iter()
+                    .filter(|r| !r.pass && r.source != "rejected")
+                    .map(|r| (&r.item, &r.note))
+                    .collect();
+                println!("DRAGON elapsed={:.1?} stages={:?} degraded={:?} failed={failed:?} coverage={:?} openings={}",
+                    start.elapsed(), result.ran, result.degraded, result.profile.read_coverage, result.profile.openings.len());
+                result.degraded.is_empty()
+                    && failed.is_empty()
+                    && result
+                        .profile
+                        .read_coverage
+                        .as_ref()
+                        .is_some_and(|coverage| {
+                            coverage.cataloged_entries == entry_count && coverage.read_entries > 0
+                        })
+            },
+            async {
+                let start = std::time::Instant::now();
+                let result = match run_preset_workbench_inner(&store, preset, model, None).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        println!("REBORN failed: {error}");
+                        return false;
+                    }
+                };
+                let failed: Vec<_> = result
+                    .profile
+                    .review
+                    .iter()
+                    .filter(|r| !r.pass)
+                    .map(|r| &r.id)
+                    .collect();
+                let raw = apply_preset_profile(
+                    &store,
+                    preset,
+                    serde_json::from_str(&raw_preset).unwrap(),
+                );
+                let effective = gorp_core::preset::Preset::parse(preset, raw).unwrap();
+                let macros: Vec<_> = [
+                    "gorp_person",
+                    "gorp_words",
+                    "gorp_hijack",
+                    "gorp_paraphrase",
+                    "gorp_style",
+                ]
+                .into_iter()
+                .map(|name| (name, effective.uses_macro(name)))
+                .collect();
+                println!(
+                    "REBORN elapsed={:.1?} failed={failed:?} old_tags={:?} macros={macros:?}",
+                    start.elapsed(),
+                    result.old_tags
+                );
+                assert_eq!(
+                    store.doc_get(PRESET_KIND, preset).unwrap().as_deref(),
+                    Some(raw_preset.as_str())
+                );
+                failed.is_empty() && result.old_tags.is_empty()
+            },
+        );
+        assert!(
+            card_ok && preset_ok,
+            "workbench acceptance: card={card_ok}, preset={preset_ok}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "plays ten paid DeepSeek turns using previously generated Dragon Raja workbench artifacts"]
+    async fn live_dragon_raja_ten_floors() {
+        use gorp_core::cardsetup::CardSettings;
+        use gorp_core::novel::{self, ExportOptions};
+        use gorp_core::preset::{build_prompt, BuildOptions};
+        use tokio_util::sync::CancellationToken;
+
+        let (store, path) = dragon_raja_test_store();
+        let card_id = std::fs::read_to_string(path.join("card-id.txt")).unwrap();
+        let model = "dragon-raja-acceptance";
+        let preset_name = "Reborn2.3.json";
+        let mut profile = crate::workbench::load_profile(&store, &card_id).unwrap();
+        assert!(!profile.analysis.is_empty() && !profile.guidance.write.is_empty());
+        let audit_only = std::env::var("GORP_DRAGON_AUDIT_ONLY").as_deref() == Ok("1");
+        if !audit_only {
+            assert!(profile
+                .step_statuses
+                .iter()
+                .any(|status| status.id == crate::workbench::STEP_REVIEW_FIX
+                    && status.state == "success"));
+            assert!(profile
+                .review
+                .iter()
+                .all(|item| item.pass || item.source == "rejected"));
+        }
+        assert!(store
+            .doc_get(PRESET_PROFILE_KIND, preset_name)
+            .unwrap()
+            .is_some());
+        assert!(
+            profile.sheets.is_none(),
+            "playthrough must use the bundled tables"
+        );
+        store
+            .set_setting("active_preset", Some(preset_name))
+            .unwrap();
+        let preset = crate::features::active_preset(&store).unwrap().unwrap();
+        let raw_card = store.read_card(&card_id).unwrap();
+        let card = crate::workbench::apply_profile_to_card(&store, &card_id, raw_card);
+        let mut write_config = resolve_model_config(&store, model, 16384).unwrap();
+        write_config.temperature = 0.75;
+        write_config.max_tokens = 32768;
+        let mut fill_config = write_config.clone();
+        fill_config.temperature = 0.1;
+        if audit_only {
+            let chat = store
+                .list_chats(&card_id)
+                .unwrap()
+                .into_iter()
+                .next()
+                .unwrap();
+            let history = store.all_messages(&chat.id).unwrap();
+            for (index, message) in history.iter().enumerate().filter(|(_, m)| m.role == "user") {
+                let prompt = build_prompt(
+                    &card,
+                    &history[..=index],
+                    &BuildOptions {
+                        note: Some("【本卡正文要求】".to_owned()),
+                        ..Default::default()
+                    },
+                    Some(&preset),
+                );
+                let fitted = gorp_core::llm::fit_context_window(
+                    &prompt.messages,
+                    write_config.context_size,
+                    write_config.max_tokens,
+                );
+                assert!(
+                    fitted
+                        .iter()
+                        .any(|p| p.role == "user" && p.content.contains(&message.content)),
+                    "Dragon Raja input lost at seq {}",
+                    message.seq
+                );
+            }
+            println!("DRAGON prompt budget verified all persisted player inputs");
+            return;
+        }
+
+        let player = "闻照夜";
+        let persona = "闻照夜，卡塞尔临时转学生，自称「路灯处处长」，能听见坏灯泡里三秒后的回声；能力只给片段，不能预知完整未来。她用风衣内袋里的欠条抵押每个承诺，嘴硬却怕别人替她受伤。";
+        let mut settings = CardSettings {
+            window: Some(24),
+            words_min: Some(650),
+            words_max: Some(1050),
+            person: Some("first".into()),
+            hijack: Some("forbid".into()),
+            paraphrase: Some("allow".into()),
+            options: Some(true),
+            prose_options: Some(false),
+            checks: Some(true),
+            summary_every: Some(5),
+            profile: Some(true),
+            max_tokens: Some(32768),
+            ..Default::default()
+        };
+        let chat = match store.list_chats(&card_id).unwrap().into_iter().next() {
+            Some(chat) => chat,
+            None => {
+                let chat = store.create_chat(&card_id, Some("alternate:0")).unwrap();
+                if let Some(text) = profile.openings.remove(&chat.opening_id) {
+                    let opening = store
+                        .all_messages(&chat.id)
+                        .unwrap()
+                        .into_iter()
+                        .find(|message| message.role == "opening")
+                        .unwrap();
+                    store.update_message(opening.id, Some(&text), None).unwrap();
+                }
+                chat
+            }
+        };
+
+        let turns = [
+            "开始。我是卡塞尔临时转学生闻照夜。让我从一处卡里已有的地点入场：给我一盏灯、一个原作人物，以及一个不能靠蛮力解决的问题。",
+            "我先不碰现场，问刚才在场的人：什么东西本不该发出刚才那种声音？我把他的回答和刚才见到的异常逐项对照。",
+            "我从内袋抽出一张空白欠条，折成两半做个记号。随后我只试一次回声，看看能不能把上一楼最可疑的细节证实。",
+            "【检定结果：感知，成功】我把证实的事实和自己的猜测分开说，问同伴有什么能推翻我的判断，再决定要不要沿线索往前走。",
+            "我留下一个能被同伴认出的记号，再沿刚刚确认的那条路前进。我不想赢得很漂亮，只想知道这件事原本是冲谁来的。",
+            "我暂时放下追踪，先确认同伴的处境。若局面逼我选，我宁可放过一条线索，也不让别人替我偿还欠条上的东西。",
+            "【检定结果：敏捷，失败】我试图在异常再次出现前确认它的边界，但慢了一拍。把失败的后果落到已经建立的人物或现场上。",
+            "我检查前几楼留下的折纸或记号，用它验证上一轮的代价到底改变了什么；如果已经拿不到，就面对这个损失，不凭空找回。",
+            "我当面说出目前最确信、也是最危险的推断，请原先在场的人用第一楼遇见的那件事反驳我。随后我们只做一件能收束事件的事。",
+            "我补上欠条的署名，承担最终选择的后果。请收束这次事件，带回开头那盏灯和第七楼付出的代价；留一道余波，不要突然开启新主线。",
+        ];
+        let previous = store.all_messages(&chat.id).unwrap();
+        let completed = previous.iter().filter(|m| m.role == "assistant").count();
+        let mut failures = Vec::new();
+        for (index, input) in turns.into_iter().enumerate() {
+            let floor = index + 1;
+            if floor == 6 {
+                settings.person = Some("third".into());
+                settings.words_min = Some(800);
+                settings.words_max = Some(1250);
+                settings.paraphrase = Some("forbid".into());
+            }
+            if index < completed {
+                let reply = &previous
+                    .iter()
+                    .filter(|m| m.role == "assistant")
+                    .nth(index)
+                    .unwrap()
+                    .content;
+                let chars = novel::story_text(reply)
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .count();
+                let (min, max) = settings.words();
+                if !reply.contains("<contents>")
+                    || !reply.contains("</contents>")
+                    || !(min as usize..=max as usize).contains(&chars)
+                {
+                    failures.push(format!("F{floor:02} prose contract: {chars} chars"));
+                }
+                continue;
+            }
+            store.save_card_settings(&card_id, &settings).unwrap();
+            let sheets = crate::features::resolve_card_sheets(&store, &card_id).unwrap();
+            assert!(!sheets.is_empty());
+            if store
+                .all_messages(&chat.id)
+                .unwrap()
+                .last()
+                .is_none_or(|m| m.role != "user" || m.content != input)
+            {
+                store.append_user(&chat.id, input).unwrap();
+            }
+            let history = store.all_messages(&chat.id).unwrap();
+            let tables = crate::features::load_memory(&store, &chat.id)
+                .unwrap()
+                .latest_tables();
+            let recent = history
+                .iter()
+                .rev()
+                .take(4)
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (min, max) = settings.words();
+            let words = format!("{min}–{max} 字");
+            let person = if floor < 6 {
+                "第一人称"
+            } else {
+                "第三人称"
+            };
+            let style = if floor < 6 {
+                "冷硬校园悬疑，短句，环境先于解释；用灯丝、口袋和金属触感推进场面。"
+            } else {
+                "贴近闻照夜的第三人称，战地纪实感；对白克制，具体描写选择带来的代价，不替人物解释情绪。"
+            };
+            let mut note = format!("【本卡正文要求】\n{}\n\n附带检定结果时按既定成败推进。正文不输出选项、SQL 或工具调用。", profile.guidance.write);
+            for (name, fallback) in [
+                ("gorp_person", settings.person_note().unwrap_or_default()),
+                (
+                    "gorp_words",
+                    format!("【正文篇幅】<contents> 正文控制在 {words}。"),
+                ),
+                ("gorp_hijack", settings.hijack_note()),
+                ("gorp_paraphrase", settings.paraphrase_note()),
+                ("gorp_style", format!("【文风】{style}")),
+            ] {
+                if !preset.uses_macro(name) {
+                    note.push_str("\n\n");
+                    note.push_str(&fallback);
+                }
+            }
+            let extra_macros = [
+                ("gorp_person", person.to_owned()),
+                ("gorp_words", words),
+                ("gorp_hijack", settings.hijack_macro().into()),
+                ("gorp_paraphrase", settings.paraphrase_macro().into()),
+                ("gorp_style", style.into()),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.into(), value))
+            .collect();
+            let prompt = build_prompt(
+                &card,
+                &history,
+                &BuildOptions {
+                    user_name: player.into(),
+                    persona: persona.into(),
+                    person: settings.person.clone(),
+                    override_words: true,
+                    override_hijack: true,
+                    note: Some(note),
+                    table_context: gorp_core::sheets::for_story(&sheets, &tables, &recent),
+                    extra_macros,
+                    ..Default::default()
+                },
+                Some(&preset),
+            );
+            let joined = prompt
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let input_exact = joined.contains(input);
+            let input_prefix = joined.contains(&input.chars().take(12).collect::<String>());
+            let style_present = joined.contains(style);
+            let unresolved = joined.contains("{{gorp_");
+            if !input_exact || !style_present || unresolved {
+                let issue = format!("F{floor:02} prompt: exact_input={input_exact} input_prefix={input_prefix} style={style_present} unresolved_macros={unresolved}");
+                println!("{issue}");
+                failures.push(issue);
+            }
+            println!(
+                "F{floor:02} prompt={} activated={} {person}",
+                joined.chars().count(),
+                prompt.activated.len()
+            );
+            let outcome = gorp_core::llm::stream_with_tools(
+                &write_config,
+                &prompt.messages,
+                &[],
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_ne!(outcome.finish_reason, "length", "truncated floor {floor}");
+            let reply = outcome.text;
+            let text = novel::story_text(&reply);
+            assert!(!text.trim().is_empty(), "blank prose at floor {floor}");
+            let chars = text.chars().filter(|c| !c.is_whitespace()).count();
+            if !reply.contains("<contents>")
+                || !reply.contains("</contents>")
+                || !(min as usize..=max as usize).contains(&chars)
+            {
+                failures.push(format!("F{floor:02} prose contract: {chars} chars"));
+            }
+            let message = store.commit_assistant(&chat.id, &reply, None).unwrap();
+            let fill = crate::commands::run_due_fill_with_config(
+                &store,
+                &chat,
+                &message,
+                &settings,
+                &fill_config,
+            )
+            .await;
+            let tables = crate::features::load_memory(&store, &chat.id)
+                .unwrap()
+                .latest_tables();
+            let counts: Vec<_> = tables
+                .iter()
+                .map(|(name, rows)| (name, rows.len()))
+                .collect();
+            let changed = match fill {
+                Ok(Some((payload, _))) => payload["changed"].as_u64(),
+                Ok(None) => None,
+                Err(error) => {
+                    failures.push(format!("F{floor:02} fill: {error}"));
+                    None
+                }
+            };
+            println!("F{floor:02} prose={chars} changed={changed:?} tables={counts:?}");
+        }
+
+        let messages = store.all_messages(&chat.id).unwrap();
+        assert_eq!(
+            messages.iter().filter(|m| m.role == "assistant").count(),
+            10
+        );
+        let options = ExportOptions::default();
+        let chapters = novel::chapters_with_options(&messages, &options);
+        let floors: Vec<_> = chapters.iter().flat_map(|c| c.floors.iter()).collect();
+        assert!(floors.iter().all(|f| !f.user));
+        assert!(floors.len() >= 10);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../exports");
+        std::fs::create_dir_all(&dir).unwrap();
+        let title = "龙族：最后一盏灯";
+        let stem = format!("龙族_最后一盏灯_十楼实测_{}", now());
+        let txt = dir.join(format!("{stem}.txt"));
+        let epub = dir.join(format!("{stem}.epub"));
+        let count =
+            novel::write_txt_with_options(&txt, title, player, &messages, &options).unwrap();
+        assert_eq!(
+            novel::write_epub_with_options(&epub, title, player, &messages, &options).unwrap(),
+            count
+        );
+        let txt_body = std::fs::read_to_string(&txt).unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&epub).unwrap()).unwrap();
+        let mut mime = String::new();
+        use std::io::Read;
+        archive
+            .by_name("mimetype")
+            .unwrap()
+            .read_to_string(&mut mime)
+            .unwrap();
+        assert_eq!(mime, "application/epub+zip");
+        let mut xhtml = String::new();
+        for index in 1..=count {
+            archive
+                .by_name(&format!("OEBPS/text/ch{index}.xhtml"))
+                .unwrap()
+                .read_to_string(&mut xhtml)
+                .unwrap();
+        }
+        for marker in [
+            "<think",
+            "<UpdateVariable",
+            "<JSONPatch",
+            "<now_plot",
+            "<story",
+            "<next",
+            "<time",
+            "INSERT INTO",
+            "{{gorp_",
+        ] {
+            assert!(!txt_body.contains(marker), "novel includes {marker}");
+            assert!(
+                !xhtml.contains(&marker.replace('<', "&lt;")),
+                "EPUB includes {marker}"
+            );
+        }
+        println!(
+            "NOVEL {stem} chapters={count} floors={} findings={failures:?}",
+            floors.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "playthrough did not meet all acceptance checks: {failures:?}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "uses the configured paid model, in an isolated temporary store"]
+    async fn live_workbench_artifact_acceptance() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let profile = gorp_core::ModelProfile {
+            id: "workbench-acceptance".into(),
+            name: "Acceptance".into(),
+            kind: "openai".into(),
+            endpoint: std::env::var("GORP_LIVE_TEST_URL").expect("set test endpoint"),
+            model: std::env::var("GORP_LIVE_TEST_MODEL").expect("set test model"),
+            max_tokens: 8192,
+            context_size: 131072,
+            ..Default::default()
+        };
+        assert!(std::env::var("GORP_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
+        store.save_profile(&profile).unwrap();
+        let model = profile.id.as_str();
+        let config = resolve_model_config(&store, model, 2048).unwrap();
+        let card = store
+            .import_card(json!({
+                "spec":"chara_card_v2",
+                "data":{"name":"灯塔管理员","description":"林澄负责维护港口灯塔，从不在暴风雨中外出。",
+                "first_mes":"<contents>林澄守着停转的灯塔齿轮，问来客是否看见港口的信号灯。</contents>"}
+            }))
+            .unwrap();
+        let chat = store.create_chat(&card.id, None).unwrap();
+        let sheet: gorp_core::sheets::Sheet = serde_json::from_value(json!({
+            "name":"线索表","ddl":"CREATE TABLE clues (\nrow_id INTEGER PRIMARY KEY,\nclue TEXT\n);",
+            "note":"记录已经确认的重要线索。","examples":"INSERT INTO clues (row_id, clue) VALUES (1, '灯塔齿轮停转');",
+            "frequency":1
+        })).unwrap();
+        apply_sheet_workbench_inner(&store, "Fill fixture", vec![sheet], true).unwrap();
+        store
+            .append_user(&chat.id, "我查看已经停转的齿轮。")
+            .unwrap();
+        let message = store
+            .commit_assistant(
+                &chat.id,
+                "林澄指着卡在齿轮之间的铜钥匙：这就是灯塔停转的原因。",
+                None,
+            )
+            .unwrap();
+        let fill = crate::commands::run_due_fill_with_config(
+            &store,
+            &chat,
+            &message,
+            &Default::default(),
+            &config,
+        )
+        .await;
+        let fill_ok = match fill {
+            Ok(Some((payload, _))) => {
+                let changed = payload["changed"].as_u64().unwrap_or(0);
+                let memory = crate::features::load_memory(&store, &chat.id).unwrap();
+                let has_key = serde_json::to_string(&memory.latest_tables())
+                    .unwrap()
+                    .contains("铜钥匙");
+                println!("AUTO_FILL changed={changed} stored_key={has_key}");
+                changed > 0 && has_key
+            }
+            other => {
+                println!("AUTO_FILL failed: {other:?}");
+                false
+            }
+        };
+        let preset = "Reborn2.3.json";
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../测试内容（卡，预设等）");
+        let raw_preset = std::fs::read_to_string(fixtures.join(preset)).unwrap();
+        let original: Value = serde_json::from_str(&raw_preset).unwrap();
+        store
+            .doc_put(PRESET_KIND, preset, preset, &raw_preset)
+            .unwrap();
+        let book = "灯塔档案";
+        let book_entries = [
+            json!({"id":1,"comment":"旧格式规则","constant":true,"enabled":true,"content":"灯塔由林澄维护，正文使用 <game> 包裹。"}),
+            json!({"id":2,"comment":"备用灯","keys":["备用灯"],"enabled":true,"content":"备用灯装在值班室的铁柜里。"}),
+        ];
+        store.worldbook_write(book, &book_entries).unwrap();
+        let source = "林澄负责维护港口灯塔。暴风雨让齿轮停转，林澄不能外出，值班室铁柜存有备用灯。来客可以决定如何调查。";
+        let (preset_result, book_result, card_draft, book_draft, sheets) = tokio::join!(
+            run_preset_workbench_inner(&store, preset, model, None),
+            run_book_workbench_inner(&store, book, model, None),
+            create_from_source_inner(&store, "card", "灯塔管理员林澄", source, model, None, false),
+            create_from_source_inner(&store, "worldbook", "港口灯塔", source, model, None, false),
+            run_sheet_workbench_inner(
+                &store,
+                None,
+                model,
+                Some(card.id.clone()),
+                Some(book.into()),
+                None
+            ),
+        );
+        let mut failures = Vec::new();
+        if !fill_ok {
+            failures.push("automatic fill");
+        }
+        match preset_result {
+            Ok(result) => {
+                let applied = apply_preset_profile(&store, preset, original.clone());
+                let parse = gorp_core::preset::Preset::parse(preset, applied).is_ok();
+                let source_unchanged = store.doc_get(PRESET_KIND, preset).unwrap().as_deref()
+                    == Some(raw_preset.as_str());
+                let failed: Vec<_> = result
+                    .profile
+                    .review
+                    .iter()
+                    .filter(|r| !r.pass)
+                    .map(|r| &r.id)
+                    .collect();
+                println!("PRESET parses={parse} source_unchanged={source_unchanged} old_tags={:?} failed_checks={failed:?}", result.old_tags);
+                if !parse || !source_unchanged || !failed.is_empty() {
+                    failures.push("preset");
+                }
+            }
+            Err(e) => {
+                println!("PRESET failed: {e}");
+                failures.push("preset");
+            }
+        }
+        match book_result {
+            Ok(result) => {
+                let source = store.worldbook_read(book).unwrap().unwrap();
+                let effective = apply_worldbook_profile(&store, book, parse_world_entries(&source));
+                let untouched = effective
+                    .iter()
+                    .any(|e| e.content == "备用灯装在值班室的铁柜里。");
+                println!(
+                    "BOOK entries={} old_tags={:?} untouched={untouched}",
+                    effective.len(),
+                    result.old_tags
+                );
+                if !result.old_tags.is_empty() || !untouched {
+                    failures.push("worldbook edit");
+                }
+            }
+            Err(e) => {
+                println!("BOOK failed: {e}");
+                failures.push("worldbook edit");
+            }
+        }
+        match book_draft {
+            Ok(draft) => {
+                let entries = draft
+                    .entries
+                    .iter()
+                    .map(|entry| serde_json::to_value(entry).unwrap())
+                    .collect::<Vec<_>>();
+                store.worldbook_write(&draft.name, &entries).unwrap();
+                let read =
+                    parse_world_entries(&store.worldbook_read(&draft.name).unwrap().unwrap());
+                let constants = read.iter().filter(|e| e.constant).count();
+                println!("NEW_BOOK entries={} constant={constants}", read.len());
+                if read.len() != entries.len() || constants == 0 {
+                    failures.push("new worldbook");
+                }
+            }
+            Err(e) => {
+                println!("NEW_BOOK failed: {e}");
+                failures.push("new worldbook");
+            }
+        }
+        match sheets {
+            Ok(draft) => {
+                apply_sheet_workbench_inner(&store, &draft.name, draft.sheets, true).unwrap();
+                let saved = crate::features::active_sheets(&store).unwrap();
+                let examples_ok = saved
+                    .iter()
+                    .filter(|s| {
+                        let result =
+                            gorp_core::sheets::apply_sql(&saved, &Default::default(), &s.examples);
+                        result.failures.is_empty() && result.changed > 0
+                    })
+                    .count();
+                let periodic = saved.iter().any(|s| {
+                    s.periodic && s.schema().is_ok_and(|schema| schema.table == "chronicle")
+                });
+                println!(
+                    "SHEETS count={} example_sql_ok={examples_ok} periodic_chronicle={periodic}",
+                    saved.len()
+                );
+                if !(3..=8).contains(&saved.len()) || saved.len() != examples_ok || !periodic {
+                    failures.push("sheets");
+                }
+            }
+            Err(e) => {
+                println!("SHEETS failed: {e}");
+                failures.push("sheets");
+            }
+        }
+        match card_draft {
+            Ok(draft) => {
+                let id = store.import_card(draft.card_raw.unwrap()).unwrap().id;
+                let read = store.read_card(&id).unwrap();
+                let ready = !read.description.is_empty()
+                    && !read.personality.is_empty()
+                    && !read.scenario.is_empty()
+                    && !read.first_mes.is_empty();
+                println!(
+                    "NEW_CARD ready={ready} opening_chars={} entries={}",
+                    read.first_mes.chars().count(),
+                    read.book.as_ref().map_or(0, |b| b.entries.len())
+                );
+                if !ready {
+                    failures.push("new card");
+                }
+                match trial_run_inner(&store, model, Some(&id), None, Some("备用灯在哪？")).await
+                {
+                    Ok(trial) => {
+                        let length = trial.reply.chars().count();
+                        let failed: Vec<_> = trial
+                            .checks
+                            .iter()
+                            .filter(|c| !c.pass)
+                            .map(|c| &c.id)
+                            .collect();
+                        println!("TRIAL chars={length} failed_checks={failed:?}");
+                        if !(180..=360).contains(&length) || !failed.is_empty() {
+                            failures.push("trial");
+                        }
+                    }
+                    Err(e) => {
+                        println!("TRIAL failed: {e}");
+                        failures.push("trial");
+                    }
+                }
+            }
+            Err(e) => {
+                println!("NEW_CARD failed: {e}");
+                failures.push("new card");
+            }
+        }
+        match crate::workbench::workbench_init_inner(&store, &card.id, model, None, true).await {
+            Ok(result) => {
+                let resumed =
+                    crate::workbench::workbench_init_inner(&store, &card.id, model, None, false)
+                        .await
+                        .unwrap();
+                println!(
+                    "CARD_INIT ran={:?} degraded={:?} resume_ran={:?}",
+                    result.ran, result.degraded, resumed.ran
+                );
+                if !result.degraded.is_empty() || !resumed.ran.is_empty() {
+                    failures.push("card initialization");
+                }
+            }
+            Err(e) => {
+                println!("CARD_INIT failed: {e}");
+                failures.push("card initialization");
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "artifact acceptance failures: {failures:?}"
+        );
+    }
 
     #[test]
     fn preset_profile_overlays_non_destructively_and_respects_enabled_toggle() {
@@ -3720,9 +4703,8 @@ mod tests {
         };
         store.save_profile(&profile).expect("save profile");
 
-        let fixture = std::path::PathBuf::from(
-            r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
-        );
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../测试内容（卡，预设等）/Reborn2.3.json");
         let raw_text = std::fs::read_to_string(&fixture).expect("read Reborn2.3.json");
         let raw_val: Value = serde_json::from_str(&raw_text).expect("parse Reborn2.3.json");
         store

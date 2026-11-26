@@ -365,7 +365,7 @@ export function ChatView(props: Props) {
     if (pinnedChat.current === props.chat.id) return;
     pinnedChat.current = props.chat.id;
     stick.current = true;
-    const jump = () => { el.scrollTop = el.scrollHeight; };
+    const jump = () => { el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); };
     jump();
     // 测试用的迷你 DOM 没有 rAF/cAF，兼容一下就跳过二次校正。
     if (typeof requestAnimationFrame !== 'function') return;
@@ -394,16 +394,18 @@ export function ChatView(props: Props) {
   const loadOlderWithAnchor = useCallback(async () => {
     if (!canLoadOlder || loadingOlderRef.current) return;
     const el = scroll.current;
+    // Chromium already anchors the visible floor when older DOM nodes are prepended.
+    const needsManualAnchor = !globalThis.CSS?.supports('overflow-anchor', 'auto');
     const prevHeight = el?.scrollHeight ?? 0;
     const prevTop = el?.scrollTop ?? 0;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
       await props.onLoadOlder();
-      if (el && typeof requestAnimationFrame === 'function') {
+      if (el && needsManualAnchor && typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
           const delta = el.scrollHeight - prevHeight;
-          if (delta > 0) el.scrollTop = prevTop + delta;
+          if (delta > 0) el.scrollTo({ top: prevTop + delta, behavior: 'instant' });
         });
       }
     } finally {

@@ -49,8 +49,8 @@ fn model_config(
         model: profile.model,
         api_key: read_secret(&profile.id)?,
         temperature,
-        max_tokens: max_tokens.max(profile.max_tokens).max(8192),
-        reasoning: None,
+        max_tokens: max_tokens.max(profile.max_tokens).max(16384),
+        reasoning: profile.reasoning.or_else(|| Some("low".into())),
         context_size: profile.context_size,
     })
 }

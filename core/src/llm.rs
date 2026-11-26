@@ -92,7 +92,7 @@ pub fn guess_context_size(model: &str) -> i64 {
 }
 
 /// 上下文窗口裁剪：对齐 Kotlin `ContextWindow.fit`（`Thinking.kt`）。
-/// `context_size <= 0` 时不裁剪；否则超出 `context_size - max_tokens` 时从最早的非 `system` 消息开始删，始终保留末尾 2 条。
+/// 保留系统消息、末尾两条和最后一条用户消息。
 pub fn fit_context_window(
     messages: &[PromptMessage],
     context_size: i64,
@@ -109,7 +109,9 @@ pub fn fit_context_window(
         .sum();
     while total > budget {
         let protected_tail_start = list.len().saturating_sub(2);
-        let Some(remove_at) = (0..protected_tail_start).find(|&idx| list[idx].role != "system")
+        let latest_user = list.iter().rposition(|message| message.role == "user");
+        let Some(remove_at) = (0..protected_tail_start)
+            .find(|&idx| list[idx].role != "system" && Some(idx) != latest_user)
         else {
             break;
         };
@@ -1785,6 +1787,24 @@ mod tests {
         assert_eq!(fitted.last().unwrap().content, "最后两句之一");
         assert_eq!(fitted[fitted.len() - 2].content, "丁".repeat(100));
         assert!(fitted.len() < messages.len());
+    }
+
+    #[test]
+    fn fit_context_window_keeps_user_before_tail_injections() {
+        use crate::model::PromptMessage;
+
+        let messages = [
+            PromptMessage::user("old input"),
+            PromptMessage::assistant("old reply"),
+            PromptMessage::user("current input"),
+            PromptMessage::system("system tail ".repeat(100)),
+            PromptMessage::assistant("preset prefill"),
+        ];
+        let fitted = super::fit_context_window(&messages, 100, 50);
+        assert!(fitted
+            .iter()
+            .any(|message| message.content == "current input"));
+        assert!(!fitted.iter().any(|message| message.content == "old input"));
     }
 
     #[test]

@@ -791,7 +791,7 @@ pub(crate) fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
         api_key: read_secret(&profile.id).unwrap_or_default(),
         temperature: profile.temperature,
         max_tokens: profile.max_tokens,
-        reasoning: profile.reasoning.clone(),
+        reasoning: profile.reasoning.clone().or_else(|| Some("low".into())),
         context_size: profile.context_size,
     }
 }
@@ -1724,7 +1724,18 @@ pub(crate) async fn run_due_fill_with_config(
         settings,
     )
     .await?;
-    Ok(Some(result))
+    checked_auto_fill(result).map(Some)
+}
+
+fn checked_auto_fill((payload, usage): (Value, Usage)) -> Result<(Value, Usage), String> {
+    if let Some(failures) = payload["failures"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        let details: Vec<_> = failures.iter().filter_map(Value::as_str).collect();
+        return Err(format!("修复重试后仍未写入：{}", details.join("；")));
+    }
+    Ok((payload, usage))
 }
 
 /// 填表阶段：只跑到期记录表（含按各自频率到期的纪要表），与 Kotlin `TableSchedule`/`Stages.update`
@@ -1780,6 +1791,7 @@ async fn run_due_fill(
         settings,
     )
     .await
+    .and_then(checked_auto_fill)
     {
         Ok((payload, usage)) => {
             table_span
@@ -2260,7 +2272,7 @@ pub async fn generate(
                     };
                 let mut review_config = config_for_profile(&review_profile);
                 review_config.temperature = 0.2;
-                review_config.max_tokens = review_config.max_tokens.max(8192);
+                review_config.max_tokens = review_config.max_tokens.max(16384);
                 let review_skills =
                     crate::extras::skills_for_card_stage(&store, &settings, "review");
                 let mut review_rules = String::new();
@@ -2684,8 +2696,8 @@ pub async fn settle_variables(
         model: profile.model,
         api_key: read_secret(&profile.id)?,
         temperature: 0.1,
-        max_tokens: profile.max_tokens.max(8192),
-        reasoning: None,
+        max_tokens: profile.max_tokens.max(16384),
+        reasoning: profile.reasoning.clone().or_else(|| Some("low".into())),
         context_size: profile.context_size,
     };
     let prompt = mvu::request(&rules, &stat, &last.content, None);
@@ -4049,6 +4061,8 @@ mod tests {
         // 假 HTTP 模型服务：记录收到的每个请求，按请求里是否含「纪要表」返回对应 SQL（或模拟失败）。
         let requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let bad_reply = Arc::new(Mutex::new(None::<&str>));
+        let scripted_reply = bad_reply.clone();
         let recorded = requests.clone();
         let fail_flag = fail_next.clone();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4102,7 +4116,10 @@ mod tests {
                                 r#"{"error":{"message":"boom"}}"#.to_owned(),
                             )
                         } else {
-                            let sql = if user_prompt.contains("【定期更新的表】纪要表") {
+                            let scripted = *scripted_reply.lock().unwrap();
+                            let sql = if let Some(reply) = scripted {
+                                reply.to_owned()
+                            } else if user_prompt.contains("【定期更新的表】纪要表") {
                                 format!(
                                         "<tableEdit>INSERT OR REPLACE INTO actors (row_id, 内容) VALUES (1, '角色第{turn}轮'); INSERT INTO chronicle (row_id, 内容) VALUES ({turn}, '纪要第{turn}轮');</tableEdit>"
                                     )
@@ -4252,6 +4269,21 @@ mod tests {
             "失败不得推进 last_filled"
         );
         assert_eq!(mem5_err.latest_tables()["chronicle"].len(), 1);
+
+        for (reply, expected) in [
+            ("<tableEdit>INSERT INTO actors (row_id, missing_column) VALUES (77, 'bad');</tableEdit>", "missing_column"),
+            ("<tableEdit>INSERT INTO actors (row_id, 内容) VALUES (77, 'valid');", "语句不完整"),
+        ] {
+            *bad_reply.lock().unwrap() = Some(reply);
+            let requests_before = requests.lock().unwrap().len();
+            let result = super::run_due_fill_with_config(&store, &chat, &msg5, &settings, &config).await;
+            assert_eq!(requests.lock().unwrap().len() - requests_before, 2);
+            let memory = crate::features::load_memory(&store, &chat.id).unwrap();
+            assert_eq!(memory.latest_tables(), mem5_err.latest_tables());
+            assert_eq!(memory.tables.last().unwrap().at, mem5_err.tables.last().unwrap().at);
+            assert!(result.unwrap_err().contains(expected));
+        }
+        *bad_reply.lock().unwrap() = None;
 
         // 重试成功：覆盖 2 生效，同一请求写出第 2 条纪要；旧纪要与长期摘要都还在。
         super::run_due_fill_with_config(&store, &chat, &msg5, &settings, &config)

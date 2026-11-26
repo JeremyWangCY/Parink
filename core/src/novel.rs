@@ -125,6 +125,7 @@ pub fn story_text(raw: &str) -> String {
         "disclaimer",
         "safety_check",
         "tableEdit",
+        "JSONPatch",
     ];
     for tag in hidden {
         if let Ok(pattern) = Regex::new(&format!(
@@ -153,6 +154,20 @@ pub fn story_text(raw: &str) -> String {
     out = content_tags.replace_all(&out, "").into_owned();
     let image = Regex::new(r"(?is)image###[\s\S]*?###").unwrap();
     out = image.replace_all(&out, "").into_owned();
+    // Dragon Raja uses these sibling blocks as routing metadata beside now_plot.
+    let plot = Regex::new(r"(?is)<now_plot\s*>([\s\S]*?)</now_plot\s*>").unwrap();
+    let parts: Vec<&str> = plot
+        .captures_iter(&out)
+        .filter_map(|capture| capture.get(1).map(|body| body.as_str().trim()))
+        .filter(|body| !body.is_empty())
+        .collect();
+    if !parts.is_empty() {
+        out = parts.join("\n\n");
+    }
+    let plot_markup =
+        Regex::new(r"(?is)</?(?:now_plot|scene|yanling|authority|check)(?:\s[^<>]*)?\s*/?>")
+            .unwrap();
+    out = plot_markup.replace_all(&out, "").into_owned();
 
     // 4. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记）
     let dice_prefix = Regex::new(r"^【检定结果：[^】]*】\s*").unwrap();
@@ -645,6 +660,12 @@ mod tests {
         assert_eq!(book[0].title, "第一章 旧馆探查");
         assert_eq!(book[1].title, "第二章 四〇四室");
         assert!(book[0].floors.iter().all(|f| !f.user));
+    }
+
+    #[test]
+    fn story_text_extracts_dragon_raja_prose_without_routing_metadata() {
+        let raw = "<contents><story>这一幕</story><next>下一幕</next><time>今日</time><now_plot><scene location=\"西廊\">灯灭了。</scene>\n\n她推开门。</now_plot></contents><JSONPatch>[]</JSONPatch>";
+        assert_eq!(story_text(raw), "灯灭了。\n\n她推开门。");
     }
 
     #[test]

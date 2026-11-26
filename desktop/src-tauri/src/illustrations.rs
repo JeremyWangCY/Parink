@@ -1086,8 +1086,8 @@ async fn call_storyboard_planner(
         model: profile.model,
         api_key,
         temperature: 0.4,
-        max_tokens: profile.max_tokens.max(8192),
-        reasoning: None,
+        max_tokens: profile.max_tokens.max(16384),
+        reasoning: profile.reasoning.or_else(|| Some("low".into())),
         context_size: profile.context_size,
     };
     gorp_core::llm::stream_model(&config, messages, CancellationToken::new(), |_| {})

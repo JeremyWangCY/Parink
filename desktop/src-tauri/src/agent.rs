@@ -114,6 +114,8 @@ pub trait ToolDispatcher: Send + Sync {
 #[serde(rename_all = "camelCase")]
 pub struct AgentOutcome {
     pub text: String,
+    #[serde(skip)]
+    pub finish_reason: String,
     pub tool_calls: u64,
     pub rounds: u32,
     pub usage: Usage,
@@ -179,6 +181,7 @@ where
     let mut rounds: u32 = 0;
     let mut first_token_millis: u64 = 0;
     let final_text: String;
+    let finish_reason: String;
 
     loop {
         // 轮次用完后不再给工具；其余按预算过滤：查书/一般/本地各自到上限的工具剔除，联网、插件等仍保留。
@@ -210,6 +213,7 @@ where
 
         if outcome.calls.is_empty() || offer.is_empty() {
             final_text = outcome.text;
+            finish_reason = outcome.finish_reason;
             break;
         }
 
@@ -269,6 +273,7 @@ where
 
     Ok(AgentOutcome {
         text: final_text,
+        finish_reason,
         tool_calls: total_calls,
         rounds,
         usage,

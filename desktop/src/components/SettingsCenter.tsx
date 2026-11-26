@@ -82,9 +82,9 @@ const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
 
 const emptyProfile: ModelProfile = {
   id: '', name: '默认模型', kind: 'openai', endpoint: 'https://api.openai.com/v1',
-  model: '', temperature: 0.8, maxTokens: 8192, updatedAt: 0,
+  model: '', temperature: 0.8, maxTokens: 16384, updatedAt: 0,
   serviceId: '', serviceName: '', size: '1024x1024', style: '', voice: '',
-  reasoning: null, contextSize: 0,
+  reasoning: 'low', contextSize: 0,
 };
 const endpoints: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -229,25 +229,23 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       await refreshPresets();
     } catch (reason) { setError(String(reason)); }
   };
-  const pendingTogglesRef = useRef<Map<string, boolean>>(new Map());
+  const pendingTogglesRef = useRef<Map<string, Map<string, boolean>>>(new Map());
   const toggleTimerRef = useRef<number | null>(null);
-  const togglePresetNameRef = useRef<string>('');
 
   const flushPendingToggles = useCallback(async () => {
     if (toggleTimerRef.current !== null) {
       window.clearTimeout(toggleTimerRef.current);
       toggleTimerRef.current = null;
     }
-    const name = togglePresetNameRef.current;
-    if (!name || pendingTogglesRef.current.size === 0) return;
+    if (pendingTogglesRef.current.size === 0) return;
     const batch = [...pendingTogglesRef.current.entries()];
     pendingTogglesRef.current.clear();
     try {
-      let latest: Preset | null = null;
-      for (const [identifier, enabled] of batch) {
-        latest = await api.togglePresetItem(name, identifier, enabled);
+      for (const [name, toggles] of batch) {
+        for (const [identifier, enabled] of toggles) {
+          await api.togglePresetItem(name, identifier, enabled);
+        }
       }
-      if (latest) setPreset(latest);
       await refreshPresets();
     } catch (reason) {
       setError(String(reason));
@@ -264,12 +262,13 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
   const togglePrompt = async (identifier: string, enabled: boolean) => {
     if (!preset) return;
     // Optimistic UI：先立即更新本地条目开关状态，250ms 防抖单飞落盘，避免连续点开关卡顿。
-    togglePresetNameRef.current = preset.name;
     setPreset((current) => (current ? {
       ...current,
       prompts: current.prompts.map((item) => (item.identifier === identifier ? { ...item, enabled } : item)),
     } : current));
-    pendingTogglesRef.current.set(identifier, enabled);
+    const toggles = pendingTogglesRef.current.get(preset.name) ?? new Map<string, boolean>();
+    toggles.set(identifier, enabled);
+    pendingTogglesRef.current.set(preset.name, toggles);
     if (toggleTimerRef.current !== null) window.clearTimeout(toggleTimerRef.current);
     toggleTimerRef.current = window.setTimeout(() => {
       void flushPendingToggles();

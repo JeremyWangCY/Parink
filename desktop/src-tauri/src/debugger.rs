@@ -500,7 +500,7 @@ pub async fn run_debugger(
         api_key: read_secret(&profile.id)?,
         temperature: 0.2,
         max_tokens: profile.max_tokens.max(8192),
-        reasoning: profile.reasoning,
+        reasoning: profile.reasoning.or_else(|| Some("low".into())),
         context_size: profile.context_size,
     };
     let preview = build_preview_prompt(&app, &state, &chat_id).await.ok();

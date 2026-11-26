@@ -474,7 +474,7 @@ pub fn build_prompt(
     }
 }
 
-/// 按字符预算整段裁剪消息：system 消息与最后两轮（最后两条）永不裁掉；
+/// 按字符预算整段裁剪消息：保护 system、末尾两条以及最后一条 user 消息。
 /// 非保护消息按 user/assistant 成对整组裁。返回 `(裁剪后消息, 被裁掉的字符数)`。
 pub fn fit_budget(messages: Vec<PromptMessage>, char_budget: usize) -> (Vec<PromptMessage>, usize) {
     let total: usize = messages
@@ -485,10 +485,13 @@ pub fn fit_budget(messages: Vec<PromptMessage>, char_budget: usize) -> (Vec<Prom
         return (messages, 0);
     }
     let count = messages.len();
+    let latest_user = messages.iter().rposition(|message| message.role == "user");
     let protected: Vec<bool> = messages
         .iter()
         .enumerate()
-        .map(|(index, message)| message.role == "system" || index >= count - 2)
+        .map(|(index, message)| {
+            message.role == "system" || index >= count - 2 || Some(index) == latest_user
+        })
         .collect();
 
     // 非保护消息按成对分组：user 开新组，其余并入；满两组后再开新组。
@@ -1292,6 +1295,23 @@ mod tests {
         let (kept, trimmed) = fit_budget(messages, 48_000);
         assert_eq!(kept.len(), 2);
         assert_eq!(trimmed, 0);
+    }
+
+    #[test]
+    fn fit_budget_keeps_current_user_before_preset_tail() {
+        let messages = vec![
+            PromptMessage::user("old input"),
+            PromptMessage::assistant("old reply"),
+            PromptMessage::user("current input"),
+            PromptMessage::system("workbench instruction".repeat(10)),
+            PromptMessage::assistant("preset prefill"),
+        ];
+        let (kept, trimmed) = fit_budget(messages, 30);
+        assert!(trimmed > 0);
+        assert!(kept
+            .iter()
+            .any(|message| message.content == "current input"));
+        assert!(!kept.iter().any(|message| message.content == "old input"));
     }
 
     #[test]
