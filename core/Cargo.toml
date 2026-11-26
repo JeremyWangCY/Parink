@@ -2,7 +2,7 @@
 name = "gorp-core"
 version = "0.2.0"
 edition = "2021"
-description = "GoRP portable domain core for Windows and Android"
+description = "Parink portable domain core for Windows and Android"
 
 [lib]
 name = "gorp_core"

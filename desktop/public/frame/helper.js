@@ -1,4 +1,4 @@
-// GoRP 卡片框架运行时：卡片 HTML 里的脚本按 JS-Slash-Runner（TavernHelper）的接口读聊天和变量。
+// Parink 卡片框架运行时：卡片 HTML 里的脚本按兼容接口读聊天和变量。
 // 数据由宿主在页面加载前放进 window.__gorp，之后通过 __gorpUpdate 推送新快照。写变量先改本页副本，再交给宿主存。
 (function () {
   'use strict'
@@ -140,7 +140,7 @@
     var value = variables(option)
     if (JSON.stringify(value) === JSON.stringify(snapshot(option))) return Promise.resolve()
     var id = type === 'message' ? resolveId(option.message_id) : undefined
-    return call('replaceVariables', { type: type, message_id: id, value: plain(value) }).catch(function (error) { console.warn('[GoRP] 变量没存上：' + error.message) })
+    return call('replaceVariables', { type: type, message_id: id, value: plain(value) }).catch(function (error) { console.warn('[Parink] 变量没存上：' + error.message) })
   }
   window.getVariables = function (option) { return clone(variables(option)) }
   window.replaceVariables = function (value, option) {
@@ -209,7 +209,7 @@
       parts.forEach(dispatchAudioSlash)
       return ''
     }
-    console.warn('[GoRP] 不支持的命令：' + text)
+    console.warn('[Parink] 不支持的命令：' + text)
     return ''
   }
   window.createChatMessages = async function (messages) {
@@ -234,8 +234,8 @@
   // ---- 卡、正则、脚本库：只读。GoRP 的卡由工作台改造，脚本写卡的接口一律拒绝 ----
   function readOnly(name) {
     return function () {
-      console.warn('[GoRP] ' + name + ' 不可用：卡由工作台改造，脚本不能直接改卡')
-      return Promise.reject(new Error('GoRP 不支持脚本改卡（' + name + '）'))
+      console.warn('[Parink] ' + name + ' 不可用：卡由工作台改造，脚本不能直接改卡')
+      return Promise.reject(new Error('Parink 不支持脚本改卡（' + name + '）'))
     }
   }
   window.getCurrentCharacterName = function () { return state.charName }

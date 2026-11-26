@@ -245,7 +245,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
 
   const importSheets = async () => {
     try {
-      const path = await pickFile({ multiple: false, filters: [{ name: 'TavernDB 表格模板', extensions: ['json'] }] });
+      const path = await pickFile({ multiple: false, filters: [{ name: '表格模板', extensions: ['json'] }] });
       if (!path) return;
       const imported = await api.importSheetsFile(path);
       setSheetName(imported.name);
@@ -283,7 +283,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
     setTab('models');
     if (isMobile) setMobilePage('models');
   };
-  return <div className={`settings-center${isMobile ? ' mobile-settings' : ''}`} role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'GoRP 设置中心')}>
+  return <div className={`settings-center${isMobile ? ' mobile-settings' : ''}`} role="dialog" aria-modal="true" {...uia(UIA_IDS.settings.root, 'Parink 设置中心')}>
     {!isMobile && (
       <aside className="settings-rail">
         <header><h1>设置中心</h1></header>
@@ -511,7 +511,7 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
       <div className="key-import">
         <div className="key-import-row">
           <button className="secondary" onClick={async () => {
-            const picked = await pickFile({ multiple: false, filters: [{ name: 'GoRP Key 文件', extensions: ['enc'] }] });
+            const picked = await pickFile({ multiple: false, filters: [{ name: 'Parink Key 文件', extensions: ['enc'] }] });
             if (typeof picked === 'string') { setKeyPath(picked); setKeyMessage(''); }
           }}><KeyRound size={15} />导入 Android Key 文件</button>
           {' '}
@@ -1333,7 +1333,7 @@ gorp.on('prompt', function (turn) {
   };
   const importPluginFromFile = async () => {
     if (typeof api.inspectPluginFile !== 'function') return;
-    const picked = await pickFile({ multiple: false, filters: [{ name: 'GoRP 插件脚本', extensions: ['js'] }] });
+    const picked = await pickFile({ multiple: false, filters: [{ name: 'Parink 插件脚本', extensions: ['js'] }] });
     if (typeof picked !== 'string') return;
     setImporting(true);
     try {
@@ -1598,14 +1598,14 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   const [backupPassword, setBackupPassword] = useState('');
   useEffect(() => { void getVersion().then(setVersion).catch(() => {}); }, []);
   const exportBackup = async () => {
-    const path = await saveDialog({ defaultPath: `GoRP-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'GoRP 全量备份（Windows / Android 通用）', extensions: ['zip'] }] });
+    const path = await saveDialog({ defaultPath: `Parink-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'Parink 全量备份（Windows / Android 通用）', extensions: ['zip'] }] });
     if (!path) return;
     if (backupPassword.length < 6) { notify('备份密码至少 6 位'); return; }
     try { const bytes = await api.exportBackup(path, backupPassword); notify(`全量备份已导出（${(bytes / 1024).toFixed(1)} KB），包含角色卡、对话、插图、API 配置与 Key`); }
     catch (reason) { notify(`备份失败：${String(reason)}`); }
   };
   const restoreBackup = async () => {
-    const path = await pickFile({ multiple: false, filters: [{ name: 'GoRP 全量备份（Windows / Android 通用）', extensions: ['zip', 'gorpbackup'] }] });
+    const path = await pickFile({ multiple: false, filters: [{ name: 'Parink 全量备份（Windows / Android 通用）', extensions: ['zip', 'gorpbackup'] }] });
     if (!path) return;
     const confirmed = await confirm({
       title: '恢复全量备份',
@@ -1620,7 +1620,7 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   const checkUpdate = async () => {
     setChecking(true); setMessage('');
     try {
-      const response = await fetch('https://api.github.com/repos/JeremyWangCY/GoRP/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+      const response = await fetch('https://api.github.com/repos/JeremyWangCY/Parink/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
       if (!response.ok) throw new Error(`GitHub 返回 ${response.status}`);
       const release = await response.json() as { tag_name?: string; html_url?: string; name?: string };
       const tag = (release.tag_name || release.name || '').replace(/^v/i, '');
@@ -1631,8 +1631,8 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   };
   return <section className="settings-section two-column about-section">
     <div className="settings-form">
-      <div className="about-hero"><h2>GoRP</h2><p className="about-version">版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
-      <div className="diagnostic-card"><h4>更新检查</h4><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/GoRP/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
+      <div className="about-hero"><h2>Parink</h2><p className="about-version">版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
+      <div className="diagnostic-card"><h4>更新检查</h4><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/Parink/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
       <div className="diagnostic-card"><h4>备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复（全量/分项）</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
       <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>

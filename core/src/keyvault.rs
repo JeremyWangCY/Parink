@@ -21,7 +21,7 @@ const NONCE_BYTES: usize = 12;
 
 #[derive(Debug, Error)]
 pub enum KeyVaultError {
-    #[error("不是 GoRP 的 Key 文件")]
+    #[error("不是 Parink 的 Key 文件")]
     NotKeyFile,
     #[error("Key 文件头不完整")]
     Truncated,

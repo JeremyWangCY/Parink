@@ -92,7 +92,7 @@ export function TopBar(props: Props) {
   return <header className="app-topbar" {...uia(UIA_IDS.topbar.root, '顶栏')} data-tauri-drag-region>
     <div className="topbar-brand" {...uia(UIA_IDS.topbar.brand)} data-tauri-drag-region>
       <span className="brand-mark">G</span>
-      <div><strong>GoRP</strong><small>桌面写作台</small></div>
+      <div><strong>Parink</strong><small>桌面写作台</small></div>
     </div>
     <div className="topbar-context" {...uia(UIA_IDS.topbar.context)} data-tauri-drag-region>
       <strong>{props.chat?.title ?? (props.card ? `${props.card.name} · 选择对话` : '选择角色卡开始')}</strong>

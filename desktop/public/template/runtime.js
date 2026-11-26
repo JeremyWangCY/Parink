@@ -1,7 +1,5 @@
 /*
- * GoRP 模板运行时：在独立 JS 隔离环境里执行 ST-Prompt-Template 风格的 EJS 模板。
- * 行为对照 ST-Prompt-Template（AGPL-3.0, github.com/zonde306/ST-Prompt-Template）的
- * prepareContext / variables / worldinfo / inject，按 GoRP 的需要做了裁剪：
+ * Parink 模板运行时：在独立 JS 隔离环境里执行 EJS 模板、变量、世界书查询与注入。
  * 一次调用就是一个自包含的任务，输入 JSON 进，输出 JSON 出，不回调宿主。
  *
  * 依赖：先加载 lodash（全局 _）和 ejs（全局 ejs）。
@@ -47,7 +45,7 @@
             has('@@generate_before') || has('@@generate_after') || has('@@render_before') || has('@@render_after');
     }
 
-    // 与 dsh-tavern 默认的“旧设定兼容模式”一致：特殊条目在“禁用”时才算启用。
+    // 兼容旧设定模式：特殊条目在“禁用”标记时才算启用。
     function isEnabled(entry) {
         if (decoratorNames(entry).indexOf('@@always_enabled') !== -1) return true;
         return isSpecialEntry(entry) ? !!entry.disable : !entry.disable;

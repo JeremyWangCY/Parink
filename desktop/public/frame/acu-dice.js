@@ -3,12 +3,12 @@
 // 把宿主给的结果再分发成本页的事件。页面里一行掷骰逻辑都没有，卡的脚本换不了骰子。
 //
 // 和上游 AcuDice 的关系：只照它的 API 文档对齐方法名和字段名；上游是 AFPL，代码没有搬过来。
-// gacha / profiles 在 GoRP 里没有对应功能（要数据库表格和商店），方法留着但明确返回"未支持"，不抛未捕获异常。
+// gacha / profiles 在 Parink 里没有对应功能（要数据库表格和商店），方法留着但明确返回"未支持"，不抛未捕获异常。
 (function () {
   'use strict'
 
   var VERSION = '1.3.0'
-  var UI_TEXT = 'GoRP 未支持'
+  var UI_TEXT = 'Parink 未支持'
 
   if (window.AcuDice && window.AcuDice.__gorp) return
 
@@ -83,7 +83,7 @@
 
   function unsupported(feature) {
     return function () {
-      var message = UI_TEXT + '：' + feature + '（GoRP 没有骰子商店、卡池与配置方案）'
+      var message = UI_TEXT + '：' + feature + '（Parink 没有骰子商店、卡池与配置方案）'
       console.warn('[AcuDice] ' + message)
       return Promise.resolve({ supported: false, reason: message, message: message })
     }

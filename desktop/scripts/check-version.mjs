@@ -2,9 +2,7 @@
 /**
  * 版本号 / 产品名一致性护栏。
  *
- * issue #12：tauri.conf.json 是 0.2.0，但 package.json、Cargo.toml、package-lock.json 曾各写各的，
- * 安装包产品名还出现过 `GoRP` 和 `GoRP Studio` 两种写法。这里把唯一来源钉成
- * `desktop/src-tauri/tauri.conf.json`，其余文件必须跟它一致，CI 和本地都跑这个脚本。
+ * 将唯一来源钉在 `desktop/src-tauri/tauri.conf.json`，其余文件必须与它一致，CI 与本地统一执行。
  *
  * 用法：node scripts/check-version.mjs
  */
@@ -30,7 +28,7 @@ if (!version) problems.push('src-tauri/tauri.conf.json 缺少 version');
 if (!productName) problems.push('src-tauri/tauri.conf.json 缺少 productName');
 
 if (version && productName) {
-  check('tauri.conf.json productName', productName, 'GoRP');
+  check('tauri.conf.json productName', productName, 'Parink');
   check('窗口标题 app.windows[0].title', conf.app?.windows?.[0]?.title, productName);
   check('bundle.publisher', conf.bundle?.publisher, productName);
 

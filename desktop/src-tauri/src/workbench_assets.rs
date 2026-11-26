@@ -712,7 +712,7 @@ pub async fn workbench_sheet_run(
         .unwrap_or_else(|| "定制表格".to_owned());
 
     let prompt = format!(
-        "你是 GoRP 的独立表格工作台助手。请根据下方基础表格模板与参考角色卡/世界书，设计或改造一套可直接用于 SQLite 填表的记录表模板。\n\
+        "你是 Parink 的独立表格工作台助手。请根据下方基础表格模板与参考角色卡/世界书，设计或改造一套可直接用于 SQLite 填表的记录表模板。\n\
         要求：\n\
         1. 输出 3–8 张表；每张表 ddl 必须是合法 SQLite CREATE TABLE 语句，表名和列名用英文 snake_case，第一列固定 `row_id INTEGER PRIMARY KEY`，每列行尾用 `-- 中文列名` 写清楚中文展示名；\n\
         2. 除非用户明确不要，请保留「主角信息(protagonist_info)」「重要角色表(important_npc)」「纪要表(chronicle, periodic=true)」「检定建议表(check_suggestions)」等核心表，或按参考卡/世界书机制定制专属字段；\n\
@@ -852,7 +852,7 @@ pub async fn run_book_workbench_inner(
         .unwrap_or_default();
 
     let prompt = format!(
-        "请对独立世界书「{name}」做独立工作台改造，使其适配 GoRP 统一标签规范与多阶段生成：\n\
+        "请对独立世界书「{name}」做独立工作台改造，使其适配 Parink 统一标签规范与多阶段生成：\n\
         - 核心统一标签：正文 <contents>…</contents>、思维链 <thinkings>…</thinkings>、构思 <plans>…</plans>、总结 <summarys>…</summarys>、状态栏 <status>…</status>、选项 <options>…</options>；小众自定义标签保持原样。\n\
         - 只修改包含旧格式标签、过宽单字触发词或明显格式冲突的条目，保留全部世界观、人物与剧情设定事实；未改动的条目不要输出。\n\n\
         【世界书条目】\n{summary}{extra}\n\n\
@@ -1494,7 +1494,7 @@ pub fn build_external_card_v2(fallback_name: &str, val: &Value, entries: &[World
             "post_history_instructions": "",
             "alternate_greetings": [],
             "tags": tags,
-            "creator": "GoRP 工作台",
+            "creator": "Parink 工作台",
             "character_version": "1.0",
             "character_book": character_book,
             "extensions": {}
@@ -1551,7 +1551,7 @@ pub async fn create_from_source_inner(
     let is_card = kind == "card";
     let prompt = if is_card {
         format!(
-            "请依据以下素材构建一张 GoRP 角色卡「{trimmed_name}」。\n\
+            "请依据以下素材构建一张 Parink 角色卡「{trimmed_name}」。\n\
             动手前请先按需调用 read_skill 查阅 card-design 与 opening-craft 规范（如需联网查证原作或背景也可自主调用 web_search）。\n\n\
             【输入素材】\n{source_block}{extra_block}\n\n\
             最终只输出单个合法 JSON：\n\
@@ -1559,7 +1559,7 @@ pub async fn create_from_source_inner(
         )
     } else {
         format!(
-            "请依据以下素材构建一套 GoRP 分层世界书「{trimmed_name}」。\n\
+            "请依据以下素材构建一套 Parink 分层世界书「{trimmed_name}」。\n\
             动手前请先按需调用 read_skill 查阅 worldbook-design 规范（如需联网查证原作或背景也可自主调用 web_search）。\n\n\
             【输入素材】\n{source_block}{extra_block}\n\n\
             最终只输出单个合法 JSON：\n\

@@ -17,7 +17,7 @@
 | `tsc` | `ubuntu-latest` | `npm ci`、`npm run check:version`、`npx tsc --noEmit` | 版本/产品名一致性漂移（`desktop/scripts/check-version.mjs`）或 TypeScript 类型错误 |
 | `vitest` | `ubuntu-latest` | `npm ci`、`npx vitest run` | 桌面前端 Vitest 单元测试失败 |
 | `cargo-test` | `windows-latest` | `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` | Rust 格式不符、workspace 单测失败或 Clippy lint 告警 |
-| `release` | `windows-latest`（`needs: [tsc, vitest, cargo-test]`） | `npm ci`、`npm run tauri build`（NSIS）、校验产物名为 `GoRP_<version>_x64-setup.exe`、上传 Artifact | 前三项全部通过后才执行；失败代表 Vite 生产构建、Tauri/NSIS 打包或安装包命名校验异常 |
+| `release` | `windows-latest`（`needs: [tsc, vitest, cargo-test]`） | `npm ci`、`npm run tauri build`（NSIS）、校验产物名为 `Parink_<version>_x64-setup.exe`、上传 Artifact | 前三项全部通过后才执行；失败代表 Vite 生产构建、Tauri/NSIS 打包或安装包命名校验异常 |
 
 > 说明：`cargo-test` 使用 `windows-latest` 与既有的 Windows CI 保持一致；Linux 无 DBus Secret Service 时，全量 `cargo test -p gorp-desktop` 中的 `plugin::tests::web_search_config_round_trips_non_secret_fields` 可能因缺少系统凭据服务而失败。
 
@@ -25,7 +25,7 @@
 
 1. 打开仓库页面的 **Actions** 标签页，点进对应的 **desktop** 工作流运行记录。
 2. 等待 `tsc`、`vitest`、`cargo-test` 与 `release` 全部变绿。
-3. 在运行详情页底部 **Artifacts** 区域下载 `GoRP-<version>-windows-x64`（内含 `GoRP_<version>_x64-setup.exe`，保留 14 天）。
+3. 在运行详情页底部 **Artifacts** 区域下载 `Parink-<version>-windows-x64`（内含 `Parink_<version>_x64-setup.exe`，保留 14 天）。
 
 ## 3. 本地轻量快速检查
 

@@ -1,12 +1,10 @@
-assets/template 下的第三方代码
+assets/template 下的第三方组件说明
 
 ejs.js
   EJS（Embedded JavaScript templates），Apache License 2.0，https://github.com/mde/ejs
-  取自 ST-Prompt-Template（AGPL-3.0，https://github.com/zonde306/ST-Prompt-Template）的 src/3rdparty/ejs.js，
-  经 dsh-tavern（AGPL-3.0）提交 d6f520d 引入，未改动。
 
 lodash.min.js
   Lodash，MIT License，Copyright OpenJS Foundation and other contributors，https://lodash.com/
 
 runtime.js
-  GoRP 自写。模板 API 的行为对照 ST-Prompt-Template（AGPL-3.0）的 prepareContext、变量、世界书和注入实现。
+  Parink 自写模板运行时，负责在独立 JS 沙箱中执行 EJS 模板、变量读写、世界书查询与注入。

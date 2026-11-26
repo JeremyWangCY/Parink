@@ -516,7 +516,7 @@ impl Store {
     /// Replace this store with a snapshot. Destructive; callers must confirm in UI.
     pub fn restore_json(&self, snapshot: &Value) -> Result<()> {
         if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
-            return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
+            return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
         }
         let cards = snapshot_array(snapshot, "cards");
         let chats = snapshot_array(snapshot, "chats");
@@ -565,7 +565,7 @@ impl Store {
         selection: &ExportSelection,
     ) -> Result<()> {
         if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
-            return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
+            return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
         }
         let cards = snapshot_array(snapshot, "cards");
         let chats = snapshot_array(snapshot, "chats");

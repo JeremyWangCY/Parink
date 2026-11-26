@@ -1,4 +1,4 @@
-// GoRP 插件运行时。隔离环境里没有回调宿主的通道，所以按“让出—恢复”来：
+// Parink 插件运行时。隔离环境里没有回调宿主的通道，所以按“让出—恢复”来：
 // 插件 await gorp.fetch / gorp.ask 时请求先排队，__gorpStart / __gorpResume 一旦有请求或处理函数结束就返回；
 // 宿主做完请求，带着结果调 __gorpResume，插件从 await 处接着跑。
 (function () {

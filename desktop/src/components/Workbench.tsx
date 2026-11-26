@@ -28,7 +28,7 @@ const BUILTIN_WB_PRESETS: WorkbenchPresetItem[] = [
     id: 'builtin:default',
     name: '默认规范（内置）',
     builtin: true,
-    prompt: '遵循 GoRP 工作台内置规范：先立目标/红线/验收，严守原素材事实与零抢话底线，按任务按需调用 read_skill 查阅对应专项规范并执行无损改造。',
+    prompt: '遵循 Parink 工作台内置规范：先立目标/红线/验收，严守原素材事实与零抢话底线，按任务按需调用 read_skill 查阅对应专项规范并执行无损改造。',
   },
   {
     id: 'builtin:none',
@@ -876,7 +876,7 @@ function GuideEditor({ profile, onChange }: { profile: CardProfile; onChange: (n
 
 function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (next: Partial<CardProfile>) => void }) {
   return <section className="workbench-panel"><header><div><h3>记录表方案</h3><p className="muted">当前角色卡数据表方案（不替换全局模板）</p></div></header>
-    {profile?.sheets?.length ? <div className="sheet-plan-list">{profile.sheets.map((sheet) => <article key={sheet.name}><strong>{sheet.name}</strong><p>{sheet.note}</p><pre>{sheet.ddl}</pre></article>)}</div> : <div className="empty-state"><h3>暂无记录表方案</h3><p>运行当前步骤由模型为当前角色卡设计 TavernDB 表；保存后可用于填表。</p></div>}
+    {profile?.sheets?.length ? <div className="sheet-plan-list">{profile.sheets.map((sheet) => <article key={sheet.name}><strong>{sheet.name}</strong><p>{sheet.note}</p><pre>{sheet.ddl}</pre></article>)}</div> : <div className="empty-state"><h3>暂无记录表方案</h3><p>运行当前步骤由模型为当前角色卡设计记录表；保存后可用于填表。</p></div>}
     {profile?.sheets?.length ? <div className="section-actions"><button className="secondary" onClick={() => onChange({ sheets: null })}>清空方案，沿用全局表格</button></div> : null}
   </section>;
 }

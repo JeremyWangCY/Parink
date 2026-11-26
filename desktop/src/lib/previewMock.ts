@@ -18,7 +18,7 @@ const DEMO_CARDS: CardSummary[] = [
   {
     id: 'demo-card-1',
     name: '林雾 · 雨夜茶馆',
-    creator: 'GoRP Studio',
+    creator: 'Parink',
     tags: ['奇幻', '悬疑', '慢热'],
     hasCover: false,
     sourceSha256: 'demo1',
@@ -29,7 +29,7 @@ const DEMO_CARDS: CardSummary[] = [
   {
     id: 'demo-card-2',
     name: '苏砚 · 轨交零号线',
-    creator: 'GoRP Studio',
+    creator: 'Parink',
     tags: ['都市', '怪谈'],
     hasCover: false,
     sourceSha256: 'demo2',
@@ -40,7 +40,7 @@ const DEMO_CARDS: CardSummary[] = [
   {
     id: 'demo-card-3',
     name: '白鸦 · 钟楼档案馆',
-    creator: 'GoRP Studio',
+    creator: 'Parink',
     tags: ['蒸汽朋克', '推理'],
     hasCover: false,
     sourceSha256: 'demo3',
@@ -473,7 +473,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       } as unknown as T;
     }
     case 'import_card':
-      return { id: `demo-${Date.now()}`, name: String((args?.raw as { data?: { name?: string } })?.data?.name ?? '新角色卡'), creator: 'GoRP 工作台', tags: ['工作台新建'], version: '1.0', hasCover: false, updatedAt: Date.now() } as unknown as T;
+      return { id: `demo-${Date.now()}`, name: String((args?.raw as { data?: { name?: string } })?.data?.name ?? '新角色卡'), creator: 'Parink 工作台', tags: ['工作台新建'], version: '1.0', hasCover: false, updatedAt: Date.now() } as unknown as T;
     case 'workbench_trial_run':
       return {
         reply: '油灯在雨夜里微微晃动，他将半枚怀表往前推了半寸，指节在桌面轻敲三下，抬眼打量着门口的来人：“先坐，把伞靠在门外，再说你带着这只表来找我的理由。”',

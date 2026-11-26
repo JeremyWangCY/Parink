@@ -58,7 +58,7 @@ pub fn builtins() -> Vec<Skill> {
             "正文的输出格式和统一标签。",
             "write",
             r#"- 小说正文包在 <contents></contents> 里；要先想就把思考写在最前面的 <thinkings></thinkings> 里，界面不显示也不回传；需要附前情总结时包在 <summarys></summarys> 里。
-- 若预设里的格式标签与 GoRP 统一标签（<contents> / <thinkings> / <plans> / <summarys> / <status> / <options>）冲突，一律以 GoRP 统一标签为准。
+- 若预设里的格式标签与 Parink 统一标签（<contents> / <thinkings> / <plans> / <summarys> / <status> / <options>）冲突，一律以 Parink 统一标签为准。
 - 候选行动由填表写进记录表，正文里不输出 <options>；变量更新、状态栏、出图块照卡的规则写，名字不改。
 - 不输出标题、说明、免责声明，也不替玩家说话或做决定。"#,
         ),

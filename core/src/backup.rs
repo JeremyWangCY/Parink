@@ -500,7 +500,7 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
         let mut snapshot = snapshot;
         merge_extras(&work.join(EXTRAS), &mut snapshot)?;
         if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
-            return Err(CoreError::Invalid("不是 GoRP 1 版备份".into()));
+            return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
         }
         Ok((snapshot, marker))
     })();

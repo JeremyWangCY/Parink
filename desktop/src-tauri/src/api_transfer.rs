@@ -239,7 +239,7 @@ pub fn import_api_bundle(
     let mut zip = ZipArchive::new(file).map_err(|error| format!("分享包无效：{error}"))?;
     let manifest = read_json(&mut zip, "gorp-export.json")?;
     if manifest.get("format").and_then(Value::as_str) != Some("gorp-selective") {
-        return Err("不是 GoRP 选择性导出包".into());
+        return Err("不是 Parink 选择性导出包".into());
     }
     let root = read_json(&mut zip, "api/services.json")?;
     let services = root

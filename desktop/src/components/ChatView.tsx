@@ -138,7 +138,7 @@ function IllustrationStrip({ chatId, records, busy, onRegenerate, onRedraw, onRe
     if (!src) return;
     const anchor = document.createElement('a');
     anchor.href = src;
-    anchor.download = `GoRP-${current.slot}-${current.id}.png`;
+    anchor.download = `Parink-${current.slot}-${current.id}.png`;
     anchor.click();
   };
   const remove = async () => {

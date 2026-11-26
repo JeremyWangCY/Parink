@@ -18,7 +18,7 @@ const MAX_VALIDATION_RETRIES: usize = 2;
 const PAGE: usize = 6_000;
 const VARIABLES: usize = 4_000;
 
-const SYSTEM: &str = "你是 GoRP 的游玩调试员。GoRP 是原生的互动小说应用：正文由模型写，卡的正则在显示时把格式标记渲染成 HTML，\n\
+const SYSTEM: &str = "你是 Parink 的游玩调试员。Parink 是原生的互动小说应用：正文由模型写，卡的正则在显示时把格式标记渲染成 HTML，\n\
 MVU 变量由后台模型结算，变量宏 {{xxx}} 在显示时展开，<UpdateVariable> 这类变量块在显示和发送时自动去掉。\n\
 按证据闭环工作：确定具体症状 → 读现场找到可判定的证据 → 对照正则、请求和变量定位到具体环节 → 给出最小修复。\n\
 先判断问题出在哪：卡（正则、状态栏、世界书、变量规则）、App 本身、模型服务（空回复、截断、拒答、格式没写对）还是使用方式。\n\

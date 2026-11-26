@@ -1,9 +1,9 @@
-// GoRP template sandbox bridge. Kept in a separate file so the main app CSP
+// Parink template sandbox bridge. Kept in a separate file so the main app CSP
 // does not need to allow inline scripts just for this hidden window.
 (function () {
   const bridge = window.__TAURI_INTERNALS__;
   if (!bridge || typeof bridge.invoke !== 'function') {
-    document.title = 'GoRP Template Sandbox — no IPC bridge';
+    document.title = 'Parink Template Sandbox — no IPC bridge';
     return;
   }
   const hostInvoke = bridge.invoke.bind(bridge);
@@ -85,7 +85,7 @@
         if (name === 'template_result' || name === 'sandbox_debug' || name === 'plugin_result' || name === 'plugin_requests') {
           return hostInvoke(name, args, options);
         }
-        return Promise.reject(new Error('GoRP sandbox: host command blocked'));
+        return Promise.reject(new Error('Parink sandbox: host command blocked'));
       };
     } catch (_) {}
     debug('sandbox-ready; invoke=' + typeof bridge.invoke + '; keys=' + Object.keys(bridge).join(','));

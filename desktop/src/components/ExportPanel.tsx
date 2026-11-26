@@ -36,8 +36,8 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
     if (!confirmed) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const path = await saveDialog({
-      defaultPath: `GoRP-export-${stamp}.zip`,
-      filters: [{ name: 'GoRP 选择性备份', extensions: ['zip'] }],
+      defaultPath: `Parink-export-${stamp}.zip`,
+      filters: [{ name: 'Parink 选择性备份', extensions: ['zip'] }],
     });
     if (!path) return;
     setBusy(true);

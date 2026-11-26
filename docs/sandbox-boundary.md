@@ -6,7 +6,7 @@
 
 1. `capabilities/main.json` 把 `main` 和 `gorp-template-sandbox` 放进同一个 capability，沙箱窗口拿到 `core:default` + `dialog:default`（能弹宿主身份的系统对话框）。
 2. 唯一拦阻是 `public/sandbox.js` 在 `sandbox_ready` 之后把 `__TAURI_INTERNALS__.invoke` 换成窄白名单。这层 JS 白名单和插件代码跑在同一个 JS 上下文里，插件可以用 `postMessage` / 重取原始引用等方式绕过。
-3. Tauri 2 只对 **core / plugin** 命令做 ACL；应用自定义命令仅在「声明了 app ACL manifest」或「来源是非本地 URL」时才校验（`tauri-2.12.5/src/webview/mod.rs` 的 `has_app_acl_manifest` 分支）。GoRP 没有声明 app manifest，所以 162 个自定义命令对任何有 IPC 的 webview 都敞开：`import_card_file`（读任意路径）、`run_table_sql`（任意 SQL）、`generate`（花用户 API Key）、`restore_backup`、`setting_set`……全在内。
+3. Tauri 2 只对 **core / plugin** 命令做 ACL；应用自定义命令仅在「声明了 app ACL manifest」或「来源是非本地 URL」时才校验（`tauri-2.12.5/src/webview/mod.rs` 的 `has_app_acl_manifest` 分支）。Parink 没有声明 app manifest，所以 162 个自定义命令对任何有 IPC 的 webview 都敞开：`import_card_file`（读任意路径）、`run_table_sql`（任意 SQL）、`generate`（花用户 API Key）、`restore_backup`、`setting_set`……全在内。
 
 ## 二、本次改动
 

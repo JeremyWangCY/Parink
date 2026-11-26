@@ -408,7 +408,7 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         return Err("插件太大（上限 1MB）".into());
     }
     let raw = header(source)
-        .ok_or_else(|| "文件开头没有 /*@gorp { ... } */ 清单，不是 GoRP 插件".to_owned())?;
+        .ok_or_else(|| "文件开头没有 /*@gorp { ... } */ 清单，不是 Parink 插件".to_owned())?;
     let value: Value = serde_json::from_str(raw).map_err(|_| "插件清单不是合法 JSON".to_owned())?;
     let strings = |key: &str| -> Vec<String> {
         value

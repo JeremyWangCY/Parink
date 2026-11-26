@@ -1,8 +1,8 @@
-assets/frame 下的第三方代码
+assets/frame 下的第三方组件说明
 
 jquery.min.js
   jQuery 3.7.1，MIT License，Copyright OpenJS Foundation and other contributors，https://jquery.org/license
 
 helper.js
-  GoRP 自写。接口形状对照 JS-Slash-Runner（TavernHelper）与 MagVarUpdate 的 Mvu 对象，行为对照 dsh-tavern 的 tavern-helper 实现。
+  Parink 自写卡片框架运行时，提供兼容角色卡脚本与变量的宿主桥接接口。
   页面同时加载 assets/template/lodash.min.js（MIT）。

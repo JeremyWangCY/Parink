@@ -47,7 +47,7 @@ pub fn invoke_guard<R: tauri::Runtime>(
         let command = invoke.message.command().to_owned();
         invoke
             .resolver
-            .reject(format!("GoRP 沙箱：命令 {command} 被拒绝"));
+            .reject(format!("Parink 沙箱：命令 {command} 被拒绝"));
         return true;
     }
     handler(invoke)
@@ -80,7 +80,7 @@ pub fn create(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, SANDBOX_LABEL, WebviewUrl::App("sandbox.html".into()))
-        .title("GoRP Template Sandbox")
+        .title("Parink Template Sandbox")
         .visible(false)
         .focused(false)
         .skip_taskbar(true)
@@ -103,7 +103,7 @@ async fn wait_ready(state: &AppState) -> Result<(), String> {
         }
     })
     .await
-    .map_err(|_| "模板沙箱启动超时，请重启 GoRP".to_owned())
+    .map_err(|_| "模板沙箱启动超时，请重启 Parink".to_owned())
 }
 
 #[cfg(desktop)]

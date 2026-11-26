@@ -81,10 +81,10 @@ function handleFrameAudio(msg: Record<string, unknown>): void {
     ensureGestureResume();
     slot.pendingPlay = false;
     void slot.el.play().then(() => {
-      console.info(`[GoRP Audio] playing ${channel}: ${slot.url}`);
+      console.info(`[Parink Audio] playing ${channel}: ${slot.url}`);
     }).catch((err: unknown) => {
       slot.pendingPlay = true;
-      console.warn(`[GoRP Audio] deferred ${channel} until gesture:`, err instanceof Error ? err.message : String(err));
+      console.warn(`[Parink Audio] deferred ${channel} until gesture:`, err instanceof Error ? err.message : String(err));
     });
   } else if (action === 'pause') {
     slot.pendingPlay = false;

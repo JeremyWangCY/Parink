@@ -2205,7 +2205,7 @@ pub fn import_android_backup(path: String, state: State<'_, AppState>) -> Result
     }
     let database = staging.join("databases").join("gorp.db");
     if !database.exists() {
-        return Err("不是 GoRP Android 备份：缺少 databases/gorp.db".into());
+        return Err("不是 Parink 备份：缺少 databases/gorp.db".into());
     }
     // Stage in a separate Store root with the database moved up one level.
     let library = staging.join("library");

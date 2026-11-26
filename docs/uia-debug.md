@@ -1,6 +1,6 @@
 # UIA 控制树与截图调试指南（#23）
 
-GoRP 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automation（UIA）树：
+Parink 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automation（UIA）树：
 
 - HTML `id` 映射为 UIA `AutomationId`
 - `aria-label` 或按钮可见文案映射为 UIA `Name`
@@ -19,7 +19,7 @@ GoRP 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automation�
 
 ## Windows 本机使用方式
 
-启动 GoRP 桌面端（开发态或安装包）后，在仓库根目录执行：
+启动 Parink 桌面端（开发态或安装包）后，在仓库根目录执行：
 
 ```powershell
 # 1. 列出所有已挂载的 gorp-* 控件与边界
@@ -28,7 +28,7 @@ pwsh -File desktop/scripts/uia-debug.ps1 -Action list
 # 2. 导出完整 UIA 控制树 JSON
 pwsh -File desktop/scripts/uia-debug.ps1 -Action tree -MaxDepth 8 -OutFile .verify-win/uia-tree.json
 
-# 3. 截取整个 GoRP 主窗口（自动拉到前台）
+# 3. 截取整个 Parink 主窗口（自动拉到前台）
 pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -FocusWindow -OutFile .verify-win/main.png
 
 # 4. 按 AutomationId 定位截取子区域

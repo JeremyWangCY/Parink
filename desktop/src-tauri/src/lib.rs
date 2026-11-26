@@ -298,5 +298,5 @@ pub fn run() {
             )
         })
         .run(tauri::generate_context!())
-        .expect("error while running GoRP");
+        .expect("error while running Parink");
 }
