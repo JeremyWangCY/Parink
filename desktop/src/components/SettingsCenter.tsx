@@ -8,7 +8,7 @@ import {
 import { useMobile } from '../lib/useMobile';
 import { api } from '../lib/api';
 import { formatCostUsd, stageColor, stageLabel as usageStageLabel, summarizeUsage } from '../lib/usage';
-import { APP_VERSION } from '../lib/version';
+import { APP_VERSION, checkGithubUpdate, RELEASES_PAGE_URL, type UpdateCheckResult } from '../lib/version';
 import { watchTheme } from '../lib/theme';
 import type {
   DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, PluginSourcePreview, Preset, PresetListEntry, RollbackSnapshotSummary, Sheet,
@@ -399,7 +399,7 @@ export function SettingsCenter({ open, profiles, chatId, profileId, onProfileCha
       {activeTab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => openModelsOn('text')} chatId={chatId} onChatRestored={onChatRestored} notify={notify} />}
       {activeTab === 'usage' && <UsagePanel notify={notify} />}
       {activeTab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
-      {activeTab === 'about' && <AboutPanel notify={notify} />}
+      {activeTab === 'about' && <AboutPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'logs' && <LogsPanel chatId={chatId} notify={notify} />}
     </main>
     )}
@@ -1631,14 +1631,15 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
   </section>;
 }
 
-function AboutPanel({ notify }: { notify: (message: string) => void }) {
+function AboutPanel({ settings, saveSetting, notify }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void }) {
   const confirm = useConfirm();
   // 兜底值来自 tauri.conf.json（构建时注入），Tauri 窗口里再被 getVersion() 覆盖成安装包实际版本。
   const [version, setVersion] = useState(APP_VERSION);
-  const [latest, setLatest] = useState('');
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState('');
   const [backupPassword, setBackupPassword] = useState('');
+  const autoCheck = settings.auto_check_update !== 'false';
   useEffect(() => { void getVersion().then(setVersion).catch(() => {}); }, []);
   const exportBackup = async () => {
     const path = await saveDialog({ defaultPath: `Parink-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'Parink 全量备份（Windows / Android 通用）', extensions: ['zip'] }] });
@@ -1663,19 +1664,37 @@ function AboutPanel({ notify }: { notify: (message: string) => void }) {
   const checkUpdate = async () => {
     setChecking(true); setMessage('');
     try {
-      const response = await fetch('https://api.github.com/repos/JeremyWangCY/Parink/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
-      if (!response.ok) throw new Error(`GitHub 返回 ${response.status}`);
-      const release = await response.json() as { tag_name?: string; html_url?: string; name?: string };
-      const tag = (release.tag_name || release.name || '').replace(/^v/i, '');
-      setLatest(tag);
-      setMessage(tag && tag !== version ? `发现新版本 ${tag}，可打开发布页下载。` : `已是最新版本（${version}）。`);
-    } catch (reason) { setMessage(`检查更新失败：${String(reason)}。可手动打开 GitHub 发布页。`); }
+      const result = await checkGithubUpdate(version);
+      setUpdateInfo(result);
+      setMessage(
+        result.hasUpdate
+          ? `发现新版本 v${result.latestVersion}${result.assetName ? `（${result.assetName}）` : ''}`
+          : `已是最新版本（v${version}）。`,
+      );
+    } catch (reason) { setMessage(`检查更新失败：${String(reason)}`); }
     finally { setChecking(false); }
   };
   return <section className="settings-section two-column about-section">
     <div className="settings-form">
-      <div className="about-hero"><h2>Parink</h2><p className="about-version">版本 {version}{latest ? ` · 远端 ${latest}` : ''}</p></div>
-      <div className="diagnostic-card"><h4>更新检查</h4><div className="backup-actions"><button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button><button onClick={() => void window.open('https://github.com/JeremyWangCY/Parink/releases', '_blank')}>打开发布页</button></div>{message && <p className="key-import-note">{message}</p>}</div>
+      <div className="about-hero"><h2>Parink</h2><p className="about-version mono">v{version}{updateInfo?.latestVersion && updateInfo.hasUpdate ? ` → v${updateInfo.latestVersion}` : ''}</p></div>
+      <div className="diagnostic-card">
+        <h4>更新检查</h4>
+        <div className="backup-actions">
+          <button onClick={() => void checkUpdate()} disabled={checking}>{checking ? <RefreshCw size={14} className="spin" /> : <RefreshCw size={14} />}{checking ? '检查中…' : '检查更新'}</button>
+          {updateInfo?.hasUpdate && updateInfo.downloadUrl && (
+            <button className="primary" onClick={() => void window.open(updateInfo.downloadUrl!, '_blank')}><Download size={14} />下载安装包</button>
+          )}
+          <button onClick={() => void window.open(updateInfo?.releaseUrl || RELEASES_PAGE_URL, '_blank')}>打开发布页</button>
+        </div>
+        <label className="switch-inline" style={{ marginTop: 8 }}>
+          <Switch checked={autoCheck} onChange={(v) => void saveSetting('auto_check_update', v ? 'true' : 'false')} label="启动时自动检查更新" />
+          <span>启动时自动检查更新</span>
+        </label>
+        {message && <p className="key-import-note">{message}</p>}
+        {updateInfo?.hasUpdate && updateInfo.notes && (
+          <pre className="logs-pre mono" style={{ marginTop: 6, maxHeight: 140 }}>{updateInfo.notes}</pre>
+        )}
+      </div>
       <div className="diagnostic-card"><h4>备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复（全量/分项）</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
       <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>

@@ -23,6 +23,7 @@ import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
 import { parseReplyTags } from './lib/tags';
 import { isBrowserPreview } from './lib/previewMock';
+import { APP_VERSION, checkGithubUpdate } from './lib/version';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
 import type { CardSummary, CharacterCard, ChatSummary, DocumentSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
@@ -195,6 +196,20 @@ function AppContent() {
     }).catch(() => { if (active) setCovers({}); });
     return () => { active = false; };
   }, [cards]);
+
+  useEffect(() => {
+    if (isBrowserPreview()) return;
+    const timer = window.setTimeout(() => {
+      void api.settingsBundle().then(async (bundle) => {
+        if (bundle.auto_check_update === 'false') return;
+        const result = await checkGithubUpdate(APP_VERSION);
+        if (result.hasUpdate) {
+          setNotice(`发现新版本 Parink v${result.latestVersion}，可到「设置 → 关于」下载更新`);
+        }
+      }).catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const unlisten = onGeneration((event) => {

@@ -405,11 +405,11 @@ pub async fn run_preset_workbench_inner(
         .unwrap_or_default();
 
     let prompt = format!(
-        "请对预设「{name}」做无损独立工作台改造，使其适配 GoRP 多阶段生成与统一标签规范。动手前请先调用 read_skill 查阅 lossless-refactor 与 tags-regex。\n\
+        "请对预设「{name}」做无损独立工作台改造，使其适配 Parink 多阶段生成与统一标签规范。动手前请先调用 read_skill 查阅 lossless-refactor 与 tags-regex。\n\
         核心硬约束：\n\
-        - 仅将原预设实际存在的旧核心标签改写为 GoRP 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
-        - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 GoRP 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
-        - 通用可配置项（人称控制、字数/篇幅要求、AI 抢话、转述输入、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（{setting_macros}），直接映射到 GoRP 设置实时生效。必须逐字保留每个宏的两层花括号，不能仅追加宏而留下与其冲突的硬编码值。\n\
+        - 仅将原预设实际存在的旧核心标签改写为 Parink 对应标签（<contents>/<thinkings>/<summarys>/<status>/<options>），**严禁凭空新增原预设本不存在的标签**（例如原设无 <plans> 或 <status> 时绝不可新增）。\n\
+        - 保持原预设各条目的开关解耦：严禁把单一职责的可开关条目（如正文标签条目）扩写成全局格式总纲；与 Parink 冲突的工具调用防截断条目优先输出 action=\"disable\"，严禁重写成覆盖其他开关的全局指令。\n\
+        - 通用可配置项（人称控制、字数/篇幅要求、AI 抢话、转述输入、通用文风与 NSFW 开关）保留原条目位置与口吻，将其中的硬编码值替换为 Parink 宏（{setting_macros}），直接映射到 Parink 设置实时生效。必须逐字保留每个宏的两层花括号，不能仅追加宏而留下与其冲突的硬编码值。\n\
         - 修改或删除任意标签/子标签（如 <option>）前，必须同步核对并适配全部关联正则；同族正则（如全部思考链正则）统一开闭容错子模式，reason 必须严格与最终 findRegex 字面量一致。\n\
         - 保留小众自定义标签、HTML <details><summary> 负向后顾保护与原设文风；无需改动的条目不要输出。\n\n\
         【预设提示词条目】\n{prompt_summary}\n\
@@ -1013,7 +1013,7 @@ pub async fn run_book_workbench_inner(
             format!("{prompt}\n\n【上次验收未通过】\n{feedback}\n只输出完整修正后的 JSON 对象。")
         };
         let (reply, _, _) =
-            call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 6144).await?;
+            call_workbench_agent(store, profile_id, BENCH, &req_prompt, false, 32768).await?;
         let parsed = parse_json_reply(&reply);
         let (Some(analysis), Some(edits)) = (
             parsed
@@ -1106,7 +1106,7 @@ pub fn extract_search_query(name: &str, hint: &str) -> String {
         .filter(|line| {
             !line.is_empty()
                 && !line.starts_with("【允许联网检索】")
-                && !line.starts_with("按 GoRP 标准")
+                && !line.starts_with("按 Parink 标准")
                 && !line.starts_with("将外部素材")
         })
         .collect::<Vec<_>>()
@@ -1230,9 +1230,9 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
     },
     WorkbenchSkillDoc {
         name: "tags-regex",
-        summary: "GoRP 核心统一标签语义归类（零凭空新增）与正则闭环兼容原则",
+        summary: "Parink 核心统一标签语义归类（零凭空新增）与正则闭环兼容原则",
         body: "【Skill: tags-regex】\n\
-1. 按语义功能归类 GoRP 六类核心标签（由语义判断，不拘泥于原标签字面长相）：\n\
+1. 按语义功能归类 Parink 六类核心标签（由语义判断，不拘泥于原标签字面长相）：\n\
    - 叙事正文 → <contents>\n\
    - 思考链/推理过程 → <thinkings>\n\
    - 剧情构思/规划 → <plans>\n\
@@ -1253,10 +1253,10 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
     },
     WorkbenchSkillDoc {
         name: "sheets-mechanics",
-        summary: "GoRP 六维 5-95 阶梯与 1d100 检定接口规范（严禁自编公式）",
+        summary: "Parink 六维 5-95 阶梯与 1d100 检定接口规范（严禁自编公式）",
         body: "【Skill: sheets-mechanics】\n\
 1. 六维基础属性（力量/敏捷/体质/智力/感知/魅力）严格落在 5-95 阶梯：5-14 缺失、15-41 弱项、42-59 平均、60-77 精英、78-86 极限、87-95 破格；强弱项须转化为具体玩法约束，避免全员高数值。\n\
-2. GoRP 1d100 检定规则与接口（必须放 constant=true 常驻机制条，严禁自编折算倍率）：\n\
+2. Parink 1d100 检定规则与接口（必须放 constant=true 常驻机制条，严禁自编折算倍率）：\n\
    - 掷 1d100：常规 ≤ 目标值、困难 ≤ 目标值/2、极难 ≤ 目标值/5。\n\
    - 触发接口：需判定时单独输出 `<check 属性=<名> DC=<原始目标值> 难度=<常规|困难|极难>>`（DC 统一填未折算的原始目标值），并立即停笔等待程序掷骰回填，模型不自报骰点。\n\
    - 主体清晰：明确区分 NPC 与玩家检定时的属性来源与执行主体；只对有风险或对抗的行动检定，叙事描述不得与真实成功率矛盾。",
@@ -1281,7 +1281,7 @@ const WORKBENCH_SKILLS: &[WorkbenchSkillDoc] = &[
         name: "lossless-refactor",
         summary: "已有角色卡/预设/世界书的无损局部改造、开关解耦与原协议保护原则",
         body: "【Skill: lossless-refactor】\n\
-1. 最小改动与开关解耦：只输出确实存在旧核心语义标签冲突或格式错误的条目；未改动条目不输出。与本次改动无关的自定义标签关联正则一律不顺手“美化”。严禁把单一职责的可开关条目扩写成全局格式总纲；与新体系根本冲突的旧防截断条目优先输出 action=\"disable\"。若原预设存在通用的可配置选项条目（人称控制、字数/篇幅要求、抢话与转述、含 NSFW 在内的文风与风格开关），保留该条目位置与口吻，将其中的硬编码值替换为 GoRP 宏（`{{gorp_person}}`、`{{gorp_words}}`、`{{gorp_hijack}}`、`{{gorp_style}}`，其中 `{{gorp_style}}` 承接多选文风及 NSFW 文风开关），直接映射到 GoRP 设置实时生效。\n\
+1. 最小改动与开关解耦：只输出确实存在旧核心语义标签冲突或格式错误的条目；未改动条目不输出。与本次改动无关的自定义标签关联正则一律不顺手“美化”。严禁把单一职责的可开关条目扩写成全局格式总纲；与新体系根本冲突的旧防截断条目优先输出 action=\"disable\"。若原预设存在通用的可配置选项条目（人称控制、字数/篇幅要求、抢话与转述、含 NSFW 在内的文风与风格开关），保留该条目位置与口吻，将其中的硬编码值替换为 Parink 宏（`{{gorp_person}}`、`{{gorp_words}}`、`{{gorp_hijack}}`、`{{gorp_style}}`，其中 `{{gorp_style}}` 承接多选文风及 NSFW 文风开关），直接映射到 Parink 设置实时生效。\n\
 2. 机制保护：EJS 模板、HTML 状态栏、脚本钩子、变量协议与原文口癖必须原样保留。\n\
 3. 透明可审计：在 analysis 中逐条列出全部未改正则的编号、用途与无需改动原因；每条改动 reason 写清改前问题与改后变化，并与实际 findRegex 字面量严格一致。",
     },
@@ -1756,7 +1756,7 @@ pub async fn create_from_source_inner(
             format!("{prompt}\n\n【注意】上一次输出 JSON 无法解析，请只输出一个完整的合法 JSON 对象，不要包含多余解释。")
         };
         let (reply, skills, used_web_now) =
-            call_workbench_agent(store, profile_id, BENCH, &req_prompt, web_search, 6144).await?;
+            call_workbench_agent(store, profile_id, BENCH, &req_prompt, web_search, 32768).await?;
         for s in skills {
             if !used_skills.contains(&s) {
                 used_skills.push(s);
