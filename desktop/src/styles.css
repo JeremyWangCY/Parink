@@ -4436,6 +4436,12 @@ html[data-theme="light"] .var-group-card {
     border-radius: 0 !important;
     border: 0 !important;
   }
+  .workbench-dialog > header,
+  .story-dialog > header,
+  .dice-dialog > header,
+  .review-dialog > header {
+    padding-top: calc(var(--mobile-safe-top) + 8px) !important;
+  }
 
   /* 方案 A：Kotlin 原生两级推入页 + 通栏发丝线清单 (Group / GroupRow) */
   .mobile-push-page {

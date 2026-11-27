@@ -62,7 +62,7 @@ const DEMO_CARD_DETAIL: CharacterCard = {
   systemPrompt: '',
   postHistoryInstructions: '',
   creatorNotes: '示例角色卡（浏览器设计预览模式）',
-  creator: 'GoRP Studio',
+  creator: 'Parink',
   characterVersion: '3.0',
   tags: ['奇幻', '悬疑', '慢热'],
   alternateGreetings: ['她把刚沏好的岩茶推到桌沿，指节轻轻叩了叩桌面。'],

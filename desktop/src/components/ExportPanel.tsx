@@ -14,7 +14,7 @@ const OPTIONS: { key: keyof ExportSelection; label: string; description: string 
   { key: 'cards', label: '角色卡', description: '角色卡与封面（含旧版卡级设置）。' },
 ];
 
-export function ExportPanel({ notify }: { notify: (message: string) => void }) {
+export function ExportPanel({ notify, embedded = false }: { notify: (message: string) => void; embedded?: boolean }) {
   const confirm = useConfirm();
   const [selection, setSelection] = useState<ExportSelection>({
     settings: false, texts: false, illustrations: false, api: false, cards: false,
@@ -52,6 +52,28 @@ export function ExportPanel({ notify }: { notify: (message: string) => void }) {
   };
 
   const selectedKeys = OPTIONS.filter(({ key }) => selection[key]).map(({ key }) => key);
+
+  if (embedded) {
+    return <>
+      <h4 style={{ margin: '12px 0 6px' }}>选择性导出</h4>
+      <MultiSelect
+        ariaLabel="选择性导出分类"
+        values={selectedKeys}
+        options={OPTIONS.map(({ key, label, description }) => ({
+          value: key,
+          label,
+          description,
+        }))}
+        onChange={(_nextValues, changedKey, checked) => toggle(changedKey as keyof ExportSelection, checked)}
+      />
+      <div className="backup-actions" style={{ marginTop: 10 }}>
+        <button onClick={() => void exportSelected()} disabled={!anySelected || busy}>
+          {busy ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}
+          {busy ? '导出中…' : '导出所选内容'}
+        </button>
+      </div>
+    </>;
+  }
 
   return <div className="settings-form">
     <h3>选择性导出</h3>
