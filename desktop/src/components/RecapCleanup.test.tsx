@@ -493,6 +493,12 @@ describe('#18 前端清理与填表周期入口回归', () => {
     act(() => { sheetsTab.click(); });
     await flush();
 
+    // 默认不直接展开默认表格内容，点击模板后才展示子表
+    expect(container.textContent).not.toContain('每 5 层');
+    const templateRow = container.querySelector('.sheet-template-main');
+    act(() => { templateRow.click(); });
+    await flush();
+
     expect(container.textContent).toContain('每 5 层');
     const freqInput = container.querySelectorAll('input').find((el: any) => el.getAttribute('aria-label') === '纪要表 更新频率');
     expect(freqInput).toBeTruthy();

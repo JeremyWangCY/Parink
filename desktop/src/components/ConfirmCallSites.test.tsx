@@ -756,15 +756,19 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     });
     await flush();
 
-    // Path 10: ModelsPanel 删除模型
-    const delModelBtn = container.querySelectorAll('.text-model-form button').find((b: any) => b.textContent.includes('删除模型'));
+    // Path 10: ModelsPanel 删除模型（先从列表点进编辑页，再点删除）
+    const firstModelCard = container.querySelector('.model-overview-card');
+    act(() => { firstModelCard.click(); });
+    await flush();
+
+    const delModelBtn = container.querySelectorAll('.models-subbar button').find((b: any) => b.textContent.includes('删除'));
     act(() => { delModelBtn.click(); });
     assertConfirmCancelDefault(doc, '删除模型');
     act(() => { doc.querySelector('.confirm-cancel').click(); });
     await flush();
     expect(apiMocks.deleteProfile).not.toHaveBeenCalled();
 
-    act(() => { container.querySelectorAll('.text-model-form button').find((b: any) => b.textContent.includes('删除模型')).click(); });
+    act(() => { container.querySelectorAll('.models-subbar button').find((b: any) => b.textContent.includes('删除')).click(); });
     act(() => { assertConfirmCancelDefault(doc, '删除模型').confirmBtn.click(); });
     await flush();
     expect(apiMocks.deleteProfile).toHaveBeenCalledWith('prof-1');
@@ -790,14 +794,14 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     act(() => { sheetsNav.click(); });
     await flush();
 
-    const sheetDelBtn = container.querySelectorAll('.sheets-workspace .preset-list .tiny-actions button')[1];
-    act(() => { sheetDelBtn.click(); });
+    const findSheetDelBtn = () => container.querySelectorAll('.sheet-template-actions button').find((b: any) => b.getAttribute('aria-label') === '删除 状态表');
+    act(() => { findSheetDelBtn().click(); });
     assertConfirmCancelDefault(doc, '删除表格模板');
     act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
     await flush();
     expect(apiMocks.deleteSheets).not.toHaveBeenCalled();
 
-    act(() => { container.querySelectorAll('.sheets-workspace .preset-list .tiny-actions button')[1].click(); });
+    act(() => { findSheetDelBtn().click(); });
     act(() => { assertConfirmCancelDefault(doc, '删除表格模板').confirmBtn.click(); });
     await flush();
     expect(apiMocks.deleteSheets).toHaveBeenCalledWith('状态表');

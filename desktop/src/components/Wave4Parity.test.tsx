@@ -418,17 +418,9 @@ describe('Wave 4 parity helpers & components', () => {
     });
     await flush();
 
-    expect(rootEl.textContent).toContain('绑定剧本 · 雨夜车站');
-    expect(rootEl.textContent).toContain('#2');
-    const chunks = rootEl.querySelectorAll('.script-chunk');
-    expect(chunks.length).toBe(2);
-    act(() => { chunks[1].click(); });
-    await flush();
-
-    const seekBtn = rootEl.querySelectorAll('button').find((b: any) => b.textContent === '从这里继续');
-    expect(seekBtn).toBeTruthy();
-    await act(async () => { seekBtn.click(); await Promise.resolve(); });
-    expect(apiMocks.seekChatScript).toHaveBeenCalledWith('c1', 7);
+    expect(rootEl.textContent).toContain('剧情线程');
+    expect(rootEl.textContent).toContain('伏笔与线索');
+    expect(rootEl.textContent).not.toContain('绑定剧本');
 
     act(() => root.unmount());
   });

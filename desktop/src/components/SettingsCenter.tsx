@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  ChevronLeft, ChevronRight, Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
+  ChevronDown, ChevronLeft, ChevronRight, Database, Download, GalleryVerticalEnd, Import, Info, KeyRound, Palette, Plug, Plus, RefreshCw, Save, Activity,
   ScrollText, Settings2, Sparkles, Terminal, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { useMobile } from '../lib/useMobile';
@@ -13,7 +13,7 @@ import { APP_VERSION, checkGithubUpdate, RELEASES_PAGE_URL, type UpdateCheckResu
 import { watchTheme } from '../lib/theme';
 import type {
   DocumentSummary, GalleryGroup, Illustration, ImageFamily, ImagePreset, ModelProfile, PluginSourcePreview, Preset, PresetListEntry, RollbackSnapshotSummary, Sheet,
-  SheetExport, SheetListEntry, Sampling, StoryScriptSummary, TableData, UsageSummary, WritingSkill,
+  SheetExport, SheetListEntry, Sampling, TableData, UsageSummary, WritingSkill,
 } from '../types';
 import { describeColumn, summarizeEntry } from '../lib/sheets';
 import { rowLight, sheetLightState, shortLightLabel, toggleRowLight, toggleSheetLight } from '../lib/sheetLights';
@@ -30,12 +30,13 @@ import { WEB_SEARCH_PLUGIN_ID } from '../lib/webSearch';
 import { isBuiltinPluginId } from '../lib/plugins';
 import { ExportPanel } from './ExportPanel';
 import { LogsPanel } from './LogsPanel';
+import { ModelsPanel } from './ModelsPanel';
+import { PersonaPanel } from './PersonaPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { Select } from './Select';
 import { Chips } from './Chips';
 import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
-import { SliderField } from './SliderField';
 import { Switch } from './Switch';
 import { MultiSelect } from './MultiSelect';
 import { useConfirm } from './ConfirmDialog';
@@ -55,18 +56,8 @@ interface Props {
   notify: (message: string) => void;
 }
 
-type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'usage' | 'gallery' | 'about' | 'logs';
+type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'usage' | 'about' | 'logs';
 
-/** 上下文长度常用档位（chips），下面仍保留数字输入做自定义。 */
-const CONTEXT_CHIPS = [
-  { value: '0', label: '不限' },
-  { value: '8192', label: '8K' },
-  { value: '16384', label: '16K' },
-  { value: '32768', label: '32K' },
-  { value: '65536', label: '64K' },
-  { value: '128000', label: '128K' },
-  { value: '200000', label: '200K' },
-];
 const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
   { id: 'models', label: '模型', icon: KeyRound },
   { id: 'presets', label: '预设', icon: ScrollText },
@@ -74,28 +65,12 @@ const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
   { id: 'illustration', label: '插图', icon: Palette },
   { id: 'writing', label: '写作', icon: Wand2 },
   { id: 'plugins', label: '插件', icon: Plug },
-  { id: 'user', label: '用户', icon: UserRound },
+  { id: 'user', label: '人设', icon: UserRound },
   { id: 'general', label: '通用', icon: Settings2 },
   { id: 'usage', label: '用量', icon: Activity },
-  { id: 'gallery', label: '图库', icon: GalleryVerticalEnd },
   { id: 'about', label: '关于', icon: Info },
   { id: 'logs', label: '日志', icon: Terminal },
 ];
-
-const emptyProfile: ModelProfile = {
-  id: '', name: '默认模型', kind: 'openai', endpoint: 'https://api.openai.com/v1',
-  model: '', temperature: 0.8, maxTokens: 16384, updatedAt: 0,
-  serviceId: '', serviceName: '', size: '1024x1024', style: '', voice: '',
-  reasoning: 'low', contextSize: 0,
-};
-const endpoints: Record<string, string> = {
-  openai: 'https://api.openai.com/v1',
-  responses: 'https://api.openai.com/v1',
-  claude: 'https://api.anthropic.com/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta',
-  embedding: 'https://api.openai.com/v1',
-  rerank: 'https://api.openai.com/v1',
-};
 
 type MediaService = { id: string; name: string; endpoint: string; model: string; size?: string; style?: string; voice?: string; vendor?: string; api?: string; workflow?: string; negative?: string; steps?: number; cfg?: number; sampler?: string };
 
@@ -120,13 +95,6 @@ function parsePresetFamilyMap(text: string | undefined): Record<string, ImageFam
     }
   } catch { /* 映射表损坏时按未知归属处理 */ }
   return {};
-}
-
-function newMedia(kind: 'image' | 'tts'): MediaService {
-  const id = `${kind}-${Date.now().toString(36)}`;
-  return kind === 'image'
-    ? { id, name: '新图片服务', endpoint: 'https://image.novelai.net', model: 'nai-diffusion-4-5-full', size: '1024x1024', style: '' }
-    : { id, name: '新语音服务', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voice: 'alloy', vendor: 'openai' };
 }
 
 export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, onChatRestored, notify }: Props) {
@@ -181,13 +149,13 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
     }
   }, []);
 
-  const refreshSheets = useCallback(async () => {
+  const refreshSheets = useCallback(async (keepSelected?: string) => {
     const next = await api.listSheets();
     setSheets(next);
-    const active = next.find((item) => item.active) ?? next[0];
-    if (active) {
-      setSheetName(active.name);
-      setSheetDetail(await api.sheetDetail(active.name));
+    const target = keepSelected && next.some((item) => item.name === keepSelected) ? keepSelected : '';
+    if (target) {
+      setSheetName(target);
+      setSheetDetail(await api.sheetDetail(target));
     } else {
       setSheetName('');
       setSheetDetail([]);
@@ -315,7 +283,7 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
       if (activate) await api.selectSheets(name);
       setSheetName(name);
       setSheetDetail(await api.sheetDetail(name));
-      await refreshSheets();
+      await refreshSheets(name);
     } catch (reason) { setError(String(reason)); }
   };
   const saveSheetLight = async (sheet: Sheet, exportConfig: SheetExport) => {
@@ -391,7 +359,7 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
         try { await api.deletePreset(name); await refreshPresets(); notify('预设已删除'); } catch (reason) { setError(String(reason)); }
       }} />}
       {activeTab === 'sheets' && <SheetsPanel list={sheets} detail={sheetDetail} selected={sheetName} chatId={chatId} tableData={tableData}
-        onImport={importSheets} onChoose={chooseSheets} onLight={saveSheetLight} onFrequency={saveSheetFrequency} onDelete={async (name) => {
+        onImport={importSheets} onChoose={chooseSheets} onBack={() => { setSheetName(''); setSheetDetail([]); }} onLight={saveSheetLight} onFrequency={saveSheetFrequency} onDelete={async (name) => {
           const confirmed = await confirm({
             title: '删除表格模板',
             message: `删除表格模板「${name}」？`,
@@ -410,202 +378,14 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
         onReload={refreshDocs}
         onSavePlugin={async (name, data) => { try { await api.savePlugin(name, data); await refreshDocs(); notify('插件配置已保存'); } catch (reason) { setError(String(reason)); throw reason; } }}
         onDeletePlugin={async (name) => { await api.deletePlugin(name); await refreshDocs(); }} />}
-      {activeTab === 'user' && <UserPanel settings={settings} saveSetting={saveSetting} />}
+      {activeTab === 'user' && <PersonaPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'general' && <GeneralPanel settings={settings} saveSetting={saveSetting} profiles={profiles} profileId={profileId} onProfileChange={onProfileChange} onOpenModels={() => openModelsOn('text')} chatId={chatId} onChatRestored={onChatRestored} notify={notify} />}
       {activeTab === 'usage' && <UsagePanel notify={notify} />}
-      {activeTab === 'gallery' && <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'about' && <AboutPanel settings={settings} saveSetting={saveSetting} notify={notify} />}
       {activeTab === 'logs' && <LogsPanel chatId={chatId} notify={notify} />}
     </main>
     )}
   </div>;
-}
-
-function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, notify, onSaved, onProfilesChanged }: { initialKind?: 'text' | 'image' | 'tts'; profiles: ModelProfile[]; settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; notify: (message: string) => void; onSaved: (profile: ModelProfile) => void; onProfilesChanged: () => void }) {
-  const confirm = useConfirm();
-  const [profile, setProfile] = useState<ModelProfile>(profiles[0] ?? emptyProfile);
-  const [modelKind, setModelKind] = useState<'text' | 'image' | 'tts'>(initialKind);
-  useEffect(() => { setModelKind(initialKind); }, [initialKind]);
-  const [apiKey, setApiKey] = useState('');
-  const [imageServices, setImageServices] = useState<MediaService[]>(() => parseMedia(settings.image_services));
-  const [ttsServices, setTtsServices] = useState<MediaService[]>(() => parseMedia(settings.tts_services));
-  const [serviceKeys, setServiceKeys] = useState<Record<string, string>>({});
-  const [mediaKeyState, setMediaKeyState] = useState<Record<string, boolean>>({});
-  const refreshMediaKey = useCallback(async (kind: 'image' | 'tts', id: string) => {
-    if (!id) return;
-    try { const present = await api.mediaKeyPresent(kind, id); setMediaKeyState((state) => ({ ...state, [`${kind}:${id}`]: present })); }
-    catch { setMediaKeyState((state) => ({ ...state, [`${kind}:${id}`]: false })); }
-  }, []);
-  useEffect(() => { setImageServices(parseMedia(settings.image_services)); setTtsServices(parseMedia(settings.tts_services)); }, [settings.image_services, settings.tts_services]);
-  useEffect(() => {
-    for (const service of parseMedia(settings.image_services)) void refreshMediaKey('image', service.id);
-    for (const service of parseMedia(settings.tts_services)) void refreshMediaKey('tts', service.id);
-  }, [settings.image_services, settings.tts_services, refreshMediaKey]);
-  const [creating, setCreating] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState('');
-  const [showKey, setShowKey] = useState(false);
-  const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [keyPresent, setKeyPresent] = useState<boolean | null>(null);
-  const refreshKeyState = useCallback(async (id: string) => {
-    if (!id) { setKeyPresent(null); return; }
-    try { setKeyPresent(await api.profileKeyPresent(id)); } catch { setKeyPresent(null); }
-  }, []);
-  useEffect(() => { void refreshKeyState(profile.id); }, [profile.id, refreshKeyState]);
-  useEffect(() => { if (!creating && profiles.length && !profile.id) setProfile(profiles[0]); }, [profiles, creating, profile.id]);
-  const update = <K extends keyof ModelProfile>(key: K, value: ModelProfile[K]) => setProfile((current) => ({ ...current, [key]: value }));
-  const save = async () => {
-    setSaving(true);
-    try {
-      const saved = await api.saveProfile(profile, apiKey || undefined);
-      onSaved(saved);
-      setCreating(false);
-      if (apiKey) setKeyPresent(true); else void refreshKeyState(saved.id);
-    } catch (reason) { setTestResult(`保存失败：${String(reason)}`); }
-    finally { setSaving(false); }
-  };
-  const mediaServices = modelKind === 'image' ? imageServices : ttsServices;
-  const setMediaServices = modelKind === 'image' ? setImageServices : setTtsServices;
-  const updateMedia = (id: string, patch: Partial<MediaService>) => setMediaServices((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
-  const [testingMediaId, setTestingMediaId] = useState<string | null>(null);
-  const [mediaTestNotice, setMediaTestNotice] = useState('');
-  const testMedia = async (kind: 'image' | 'tts', service: MediaService) => {
-    setTestingMediaId(service.id);
-    setMediaTestNotice(`正在测试「${service.name || kind}」…`);
-    try {
-      await saveSetting(kind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(kind === 'image' ? imageServices : ttsServices));
-      const msg = await api.testMediaService(kind, service.id);
-      setMediaTestNotice(msg);
-      notify(msg);
-    } catch (reason) {
-      const err = `测试失败：${String(reason)}`;
-      setMediaTestNotice(err);
-      notify(err);
-    } finally {
-      setTestingMediaId(null);
-    }
-  };
-  const serviceGroups = profiles.reduce<{ id: string; name: string; models: ModelProfile[] }[]>((groups, item) => {    const id = item.serviceId || item.id;
-    let group = groups.find((entry) => entry.id === id);
-    if (!group) { group = { id, name: item.serviceName || item.name, models: [] }; groups.push(group); }
-    group.models.push(item);
-    return groups;
-  }, []);
-  return <section className="settings-section models-section">
-    <div className="settings-kind-tabs">
-      <button className={modelKind === 'text' ? 'active' : ''} onClick={() => setModelKind('text')}>文本模型</button>
-      <button className={modelKind === 'image' ? 'active' : ''} onClick={() => setModelKind('image')}>生图服务</button>
-      <button className={modelKind === 'tts' ? 'active' : ''} onClick={() => setModelKind('tts')}>语音服务</button>
-    </div>
-    {modelKind === 'text' ? <div className="split">
-    <nav className="settings-subnav"><button className={creating || !profile.id ? 'active' : ''} onClick={() => { setCreating(true); setProfile(emptyProfile); setApiKey(''); }}><Plus size={15} />新服务</button>
-      {serviceGroups.map((group) => <div key={group.id} className="service-nav-group">
-        <button className={!creating && (profile.serviceId || profile.id) === group.id ? 'active' : ''} onClick={() => { const first = group.models[0]; setCreating(false); setProfile(first); setApiKey(''); }}><KeyRound size={14} /><span>{group.name}</span><small>{group.models.length} 个模型</small></button>
-        <div className="service-model-list">{group.models.map((item) => <button key={item.id} className={!creating && profile.id === item.id ? 'active' : ''} onClick={() => { setCreating(false); setProfile(item); setApiKey(''); }}><span>{item.name}</span><small>{item.model || item.kind}</small></button>)}</div>
-      </div>)}
-    </nav>
-    <div className="models-pane">
-    <div className="settings-form text-model-form">
-      <div className="toolbar-row">{profile.id && <><button className="secondary" onClick={() => { const sid = profile.serviceId || profile.id; setCreating(true); setProfile({ ...emptyProfile, id: '', serviceId: sid, serviceName: profile.serviceName || profile.name, endpoint: profile.endpoint, kind: profile.kind }); setApiKey(''); }}><Plus size={15} />添加模型到本服务</button><button className="tiny danger" onClick={async () => { const confirmed = await confirm({ title: '删除模型', message: `删除模型「${profile.name}」？同服务下最后一个模型被删除时，服务 Key 也会清理。`, confirmLabel: '确认删除', tone: 'danger' }); if (!confirmed) return; try { await api.deleteProfile(profile.id); onProfilesChanged(); setCreating(true); setProfile(emptyProfile); setApiKey(''); notify('模型已删除'); } catch (reason) { notify(`删除失败：${String(reason)}`); } }}><Trash2 size={14} />删除模型</button></>}</div>
-      <div className="form-grid two"><label>服务名称<input value={profile.serviceName ?? ''} onChange={(event) => update('serviceName', event.target.value)} placeholder="例如：基元律动" /></label><label>模型备注<input value={profile.name} onChange={(event) => update('name', event.target.value)} placeholder="例如：正文 / 填表" /></label></div>
-      <div className="form-grid two"><label>协议<Select value={profile.kind} ariaLabel="协议" onChange={(val) => { update('kind', val); update('endpoint', endpoints[val]); }} options={[
-        { value: 'openai', label: 'OpenAI 兼容' },
-        { value: 'responses', label: 'OpenAI Responses' },
-        { value: 'claude', label: 'Claude' },
-        { value: 'gemini', label: 'Gemini' },
-        { value: 'embedding', label: '向量（Embedding）' },
-        { value: 'rerank', label: '重排（Rerank）' },
-      ]} /></label><label>API 地址<input value={profile.endpoint} onChange={(event) => update('endpoint', event.target.value)} spellCheck={false} /></label></div>
-      <div className="form-grid two">
-        <label>模型<span className="model-fetch-row"><button type="button" className="tiny" disabled={fetchingModels || !profile.endpoint.trim()} onClick={async (event) => {
-          event.preventDefault(); event.stopPropagation();
-          setFetchingModels(true); setTestResult('正在获取模型列表…');
-          try { const names = await api.listProfileModels(profile.id, profile.endpoint, profile.kind, apiKey || undefined); setAvailableModels(names); setTestResult(`已获取 ${names.length} 个模型`); }
-          catch (reason) { setTestResult(`获取模型列表失败：${String(reason)}`); }
-          finally { setFetchingModels(false); }
-        }}>{fetchingModels ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />}获取模型列表</button></span><input list="profile-model-options" value={profile.model} onChange={(event) => update('model', event.target.value)} placeholder="例如 gpt-4o-mini / deepseek-v4.1" spellCheck={false} /></label>
-        <label>服务 API Key<span className="model-fetch-row"><span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '已保存 Key' : '未配置 Key'}</span><button type="button" className="tiny" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空保留原 Key' : '输入 API Key'} autoComplete="off" /></label>
-      </div>
-      <datalist id="profile-model-options">{availableModels.map((name) => <option key={name} value={name} />)}</datalist>
-      {profile.kind === 'embedding' || profile.kind === 'rerank' ? (
-        <div className="form-grid two">
-          <label>检索服务商<Select value={profile.style ?? ''} ariaLabel="检索服务商" onChange={(val) => update('style', val)} options={[
-            { value: '', label: '自动识别' },
-            { value: 'openai', label: 'OpenAI / 硅基 / Jina' },
-            { value: 'gemini', label: 'Gemini' },
-            { value: 'cohere', label: 'Cohere' },
-            { value: 'voyage', label: 'Voyage' },
-          ]} /></label>
-        </div>
-      ) : <>
-        <div className="form-grid two">
-          <div className="choice-chips-field"><SliderField label="温度" min={0} max={2} step={0.1} value={profile.temperature} displayValue={profile.temperature.toFixed(1)} minLabel="严谨 0.0" maxLabel="发散 2.0" onChange={(value) => update('temperature', value)} /></div>
-          <label>最大输出 Token<div className="choice-chips-field"><Chips ariaLabel="最大输出 Token" value={String(profile.maxTokens)} onChange={(val) => update('maxTokens', Number(val))} options={[
-            { value: '2048', label: '2K' },
-            { value: '4096', label: '4K' },
-            { value: '8192', label: '8K' },
-            { value: '16384', label: '16K' },
-            { value: '32768', label: '32K' },
-          ]} /><input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(event) => update('maxTokens', Number(event.target.value))} /></div></label>
-        </div>
-        <div className="form-grid two">
-          <label>思考强度<div className="choice-chips-field"><Chips ariaLabel="思考强度" value={profile.reasoning ?? ''} onChange={(val) => update('reasoning', val || null)} options={[
-            { value: '', label: '自动' },
-            { value: 'minimal', label: '最低' },
-            { value: 'low', label: '低' },
-            { value: 'medium', label: '中' },
-            { value: 'high', label: '高' },
-            { value: 'max', label: '最高' },
-          ]} /></div></label>
-          <label>上下文长度（0 不限）<div className="choice-chips-field"><Chips ariaLabel="上下文长度" value={String(profile.contextSize ?? 0)} onChange={(value) => update('contextSize', Number(value))} options={CONTEXT_CHIPS} /><input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></div></label>
-        </div>
-      </>}
-      {testResult && <p className="test-banner">{testResult}</p>}
-      <footer className="section-actions"><button disabled={testing || !profile.id} onClick={async () => { setTesting(true); setTestResult('正在连接…'); try { const answer = await api.testProfile(profile.id); setTestResult(`连通成功，模型回复：${answer || '(空)'}`); } catch (reason) { setTestResult(`连接失败：${String(reason)}`); } finally { setTesting(false); } }}>{testing ? <RefreshCw size={14} className="spin" /> : <Activity size={15} />}测试连接</button><button className="primary" disabled={saving} onClick={() => void save()}><Save size={16} />{saving ? '保存中…' : '保存配置'}</button></footer>
-    </div>
-    </div>
-    </div> : <div className="models-pane"><div className="settings-form media-kind-panel">
-      <div className="media-service-list">
-      {mediaServices.map((service) => {
-        const svcApi = modelKind === 'image' ? (imageApiFromString(service.api) ?? imageApiOf(service)) : 'openai';
-        const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
-        const svcPresets = IMAGE_MODEL_PRESETS[svcApi] ?? [svcInfo.defaultModel];
-        return <div key={service.id} className="diagnostic-card service-card">
-        <div className="toolbar-row"><strong>{service.name || (modelKind === 'image' ? '生图服务' : '语音服务')}</strong><span className={`key-state ${mediaKeyState[`${modelKind}:${service.id}`] ? 'ok' : ''}`}>{mediaKeyState[`${modelKind}:${service.id}`] ? '已保存 Key' : '未配置 Key'}</span><button className="tiny" onClick={() => setMediaServices((items) => items.filter((item) => item.id !== service.id))}>删除</button></div>
-        {modelKind === 'image' && <label>图片后端<Chips value={svcApi} ariaLabel="图片后端" onChange={(val) => {
-          const nextApi = val as ImageApi;
-          const nextInfo = IMAGE_APIS.find((item) => item.id === nextApi) ?? IMAGE_APIS[0];
-          const isDefaultEndpoint = !service.endpoint.trim() || IMAGE_APIS.some((item) => item.defaultEndpoint === service.endpoint.trim());
-          const isDefaultModel = !service.model.trim() || IMAGE_APIS.some((item) => item.defaultModel === service.model.trim()) || Object.values(IMAGE_MODEL_PRESETS).some((list) => list.includes(service.model.trim()));
-          updateMedia(service.id, {
-            api: nextApi,
-            ...(isDefaultEndpoint ? { endpoint: nextInfo.defaultEndpoint } : {}),
-            ...(isDefaultModel ? { model: nextInfo.defaultModel } : {}),
-          });
-        }} options={IMAGE_APIS.map((item) => ({ value: item.id, label: item.label }))} /></label>}
-        <div className="form-grid two"><label>名称<input value={service.name} onChange={(event) => updateMedia(service.id, { name: event.target.value })} /></label><label>API 地址<input value={service.endpoint} onChange={(event) => updateMedia(service.id, { endpoint: event.target.value })} placeholder={modelKind === 'image' ? svcInfo.defaultEndpoint : 'https://api.openai.com/v1'} spellCheck={false} /></label></div>
-        {modelKind === 'image'
-          ? <label>生图模型<div className="choice-chips-field"><Chips value={service.model} ariaLabel="常用生图模型" onChange={(model) => updateMedia(service.id, { model })} options={svcPresets.map((item) => ({ value: item, label: item }))} /><input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder={svcInfo.defaultModel} spellCheck={false} /></div></label>
-          : <div className="form-grid two"><label>模型<input value={service.model} onChange={(event) => updateMedia(service.id, { model: event.target.value })} placeholder="gpt-4o-mini-tts" spellCheck={false} /></label><label>音色<input value={service.voice ?? ''} onChange={(event) => updateMedia(service.id, { voice: event.target.value })} placeholder="alloy / Kore" /></label></div>}
-        <div className="form-grid two"><label>API Key<input type="password" value={serviceKeys[service.id] ?? ''} onChange={(event) => setServiceKeys((keys) => ({ ...keys, [service.id]: event.target.value }))} autoComplete="off" /></label><div className="key-import-row"><button className="secondary" disabled={!(serviceKeys[service.id] ?? '').trim()} onClick={async () => {
-          try {
-            await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices));
-            if (modelKind === 'image') await api.saveImageServiceKey(service.id, (serviceKeys[service.id] ?? '').trim());
-            else await api.saveTtsServiceKey(service.id, (serviceKeys[service.id] ?? '').trim());
-            setServiceKeys((keys) => ({ ...keys, [service.id]: '' }));
-            void refreshMediaKey(modelKind, service.id);
-            notify('服务与 Key 已保存');
-          } catch (reason) { notify(`保存失败：${String(reason)}`); }
-        }}><KeyRound size={15} />保存 Key</button><button className="secondary" disabled={testingMediaId === service.id} onClick={() => void testMedia(modelKind, service)}><Activity size={14} />{testingMediaId === service.id ? '测试中…' : '测试连接'}</button></div></div>
-      </div>;
-      })}
-      </div>
-      {mediaTestNotice && <p className="test-banner">{mediaTestNotice}</p>}
-      <div className="key-import-row"><button className="secondary" onClick={() => setMediaServices((items) => [...items, newMedia(modelKind)])}><Plus size={15} />添加{modelKind === 'image' ? '生图' : '语音'}服务</button><button className="primary" onClick={async () => { await saveSetting(modelKind === 'image' ? 'image_services' : 'tts_services', JSON.stringify(mediaServices)); notify('服务列表已保存'); }}><Save size={16} />保存服务列表</button></div>
-    </div></div>}
-  </section>;
 }
 
 function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggle, onMove, onSampling, onRaw, onDelete }: {
@@ -654,39 +434,112 @@ function PresetsPanel({ presets, preset, presetName, onImport, onChoose, onToggl
   </section>;
 }
 
-function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onLight, onFrequency, onDelete, onRefreshData }: {
+function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onChoose, onBack, onLight, onFrequency, onDelete, onRefreshData }: {
   list: SheetListEntry[]; detail: Sheet[]; selected: string; chatId: string | null;
   tableData: TableData; onImport: () => void; onChoose: (name: string, activate: boolean) => void;
+  onBack: () => void;
   onLight: (sheet: Sheet, exportConfig: SheetExport) => Promise<void>;
   onFrequency: (sheet: Sheet, frequency: number) => Promise<void>;
   onDelete: (name: string) => void; onRefreshData: () => Promise<void>;
 }) {
   const [refillSheet, setRefillSheet] = useState<Sheet | null>(null);
   const selectedActive = list.some((item) => item.name === selected && item.active);
+
+  // 未点击任何模板时，仅展示模板列表（不直接展开默认表格内部子表）
+  if (!selected) {
+    return (
+      <section className="settings-section sheets-workspace">
+        <div className="toolbar-row">
+          <button type="button" className="primary" onClick={onImport}><Plus size={15} />导入表格模板</button>
+          {chatId && <button type="button" className="secondary" onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}
+        </div>
+        {list.length === 0 ? (
+          <div className="empty-state"><Database size={30} /><p>暂无表格模板，可导入自定义 JSON 模板。</p></div>
+        ) : (
+          <div className="model-overview-list">
+            {list.map((item) => (
+              <div key={item.name} className="sheet-template-row">
+                <button type="button" className="sheet-template-main" onClick={() => onChoose(item.name, false)}>
+                  <div className="model-overview-title">
+                    <strong>{item.name}</strong>
+                    {item.active && <span className="pill">启用中</span>}
+                  </div>
+                  <small>{summarizeEntry(item)}</small>
+                </button>
+                <div className="sheet-template-actions">
+                  {!item.active && (
+                    <button type="button" className="tiny" onClick={() => onChoose(item.name, true)}>启用</button>
+                  )}
+                  <button type="button" className="icon-button" aria-label={`删除 ${item.name}`} onClick={() => onDelete(item.name)}><Trash2 size={14} /></button>
+                  <ChevronRight size={16} className="muted" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return <section className="settings-section sheets-workspace">
-    <div className="toolbar-row"><button onClick={onImport}><Plus size={15} />导入表格模板</button>{chatId && <button onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}</div>
-    <div className="preset-layout">
-      <aside className="preset-list">{list.length === 0 && <div className="empty-state"><Database size={30} /><p>导入表格模板后，生成会注入 DDL 与当前表数据，并解析 SQL 填表。</p></div>}
-        {list.map((item) => <article key={item.name} className={item.name === selected ? 'active' : ''}><button className="preset-main" onClick={() => onChoose(item.name, true)}><span>{item.name}{item.active && <span className="pill">启用中</span>}</span><small>{summarizeEntry(item)}</small></button><div className="tiny-actions"><button onClick={() => onChoose(item.name, false)}>查看</button><button onClick={() => onDelete(item.name)}><Trash2 size={13} /></button></div></article>)}</aside>
-      <div className="sheet-editor">{detail.length === 0 ? <div className="empty-state"><Database size={32} /><h3>暂无表格模板</h3></div> : <>
-        {detail.map((sheet) => {
-          const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
-          const light = sheetLightState(sheet, rows);
-          const freqValue = sheet.frequency && sheet.frequency > 0 ? sheet.frequency : '';
-          return <article key={sheet.name} className="sheet-card">
-          <header><div><h3>{sheet.name}</h3><p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.keyed ? ' · keyed' : ''}{sheet.periodic ? ' · periodic' : ''}{sheet.frequency && sheet.frequency > 0 ? ` · 每 ${sheet.frequency} 层` : ''}</p></div><div className="sheet-card-actions">{chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}<span className="pill">{sheet.schema?.label ?? sheet.name}</span></div></header>
-          <div className="sheet-light-head">
-            <StatusLight light={light.light} label={shortLightLabel(light.light)}
-              onClick={light.light === 'off' ? undefined : () => void onLight(sheet, toggleSheetLight(sheet))}
-              title={light.light === 'off' ? '该表按 Kotlin 规则不进入世界书' : `点击切换为${light.light === 'blue' ? '关键词触发' : '常驻'}`} />
-            <span className="muted small">{light.light === 'off' ? '不参与注入' : '点击状态灯切换'}</span>
-            <label className="muted small" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              更新频率（层）
+    <div className="models-subbar">
+      <button type="button" className="secondary" onClick={onBack}><ChevronLeft size={15} />返回模板列表</button>
+      <strong>{selected}</strong>
+      {selectedActive ? <span className="pill">启用中</span> : (
+        <button type="button" className="tiny" onClick={() => onChoose(selected, true)}>设为当前启用</button>
+      )}
+      {chatId && <button type="button" className="secondary" style={{ marginLeft: 'auto' }} onClick={() => void onRefreshData()}><RefreshCw size={14} />刷新数据</button>}
+    </div>
+    <div className="sheet-editor">
+      {detail.length === 0 ? <div className="empty-state"><Database size={32} /><h3>该模板暂无子表</h3></div> : detail.map((sheet) => {
+        const rows = chatId ? tableData[sheet.schema?.table ?? ''] ?? [] : [];
+        const light = sheetLightState(sheet, rows);
+        const freqValue = sheet.frequency && sheet.frequency > 0 ? sheet.frequency : '';
+        return <article key={sheet.name} className="sheet-card">
+          <header>
+            <div>
+              <h3>{sheet.name}</h3>
+              <p>{sheet.schema?.table} · {sheet.schema?.columns.length ?? 0} 列{sheet.schema?.maxRows ? ` · 最多 ${sheet.schema.maxRows} 行` : ''}{sheet.frequency && sheet.frequency > 0 ? ` · 每 ${sheet.frequency} 层` : ''}</p>
+            </div>
+            <div className="sheet-card-actions">
+              {chatId && selectedActive && <button className="text-button" onClick={() => setRefillSheet(sheet)}><RefreshCw size={13} />重填此表</button>}
+              <StatusLight light={light.light} label={shortLightLabel(light.light)} />
+            </div>
+          </header>
+          <details className="sql-details">
+            <summary>查看建表结构（DDL）与字段说明</summary>
+            <pre className="ddl-block">{sheet.ddl}</pre>
+            {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
+          </details>
+          {sheet.note && <p className="muted">{sheet.note}</p>}
+          {chatId && <TablePreview data={rows} sheet={sheet} onLight={(next) => void onLight(sheet, next)} />}
+          <footer className="sheet-card-footer">
+            {light.light !== 'off' && (
+              <label className="sheet-footer-field">
+                <span>注入方式</span>
+                <Segmented
+                  compact
+                  value={light.light === 'blue' ? 'blue' : 'green'}
+                  ariaLabel={`${sheet.name} 注入方式`}
+                  onChange={(val) => {
+                    if ((val === 'blue' && light.light !== 'blue') || (val === 'green' && light.light !== 'green')) {
+                      void onLight(sheet, toggleSheetLight(sheet));
+                    }
+                  }}
+                  options={[
+                    { value: 'blue', label: '常驻（蓝灯）' },
+                    { value: 'green', label: '触发（绿灯）' },
+                  ]}
+                />
+              </label>
+            )}
+            <label className="sheet-footer-field">
+              <span>更新频率（层）</span>
               <input
                 type="number"
                 min="1"
                 max="100"
-                style={{ width: 84 }}
+                style={{ width: 92 }}
                 value={freqValue}
                 placeholder={sheet.periodic ? '跟随卡周期' : '每层(1)'}
                 aria-label={`${sheet.name} 更新频率`}
@@ -697,17 +550,9 @@ function SheetsPanel({ list, detail, selected, chatId, tableData, onImport, onCh
                 }}
               />
             </label>
-          </div>
-          <details className="sql-details">
-            <summary>查看建表结构（DDL）与字段说明</summary>
-            <pre className="ddl-block">{sheet.ddl}</pre>
-            {sheet.schema && sheet.schema.columns.length > 0 && <div className="sheet-column-list">{sheet.schema.columns.map((column) => <p key={column.name} className="muted">{describeColumn(column)}</p>)}</div>}
-          </details>
-          {sheet.note && <p className="muted">{sheet.note}</p>}
-          {chatId && <TablePreview data={rows} sheet={sheet} onLight={(next) => void onLight(sheet, next)} />}
+          </footer>
         </article>;
-        })}
-      </>}</div>
+      })}
     </div>
     {refillSheet && chatId && <SheetRefillDialog chatId={chatId} sheet={refillSheet}
       rows={tableData[refillSheet.schema?.table ?? refillSheet.name] ?? []}
@@ -761,14 +606,6 @@ function TablePreview({ sheet, data, onLight }: {
   );
 }
 
-const IMAGE_MODEL_PRESETS: Record<ImageApi, string[]> = {
-  openai: ['gpt-image-1', 'dall-e-3'],
-  novelai: ['nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated', 'nai-diffusion-4-full', 'nai-diffusion-3'],
-  gemini: ['gemini-2.5-flash-image', 'imagen-3.0-generate-002'],
-  sd_webui: ['sd_xl_base_1.0'],
-  comfyui: ['sd_xl_base_1.0.safetensors'],
-};
-
 function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify, onOpenModels, onSaveStyle, onDeleteStyle }: {
   settings: Record<string, string>; styles: DocumentSummary[]; stylePresets: ImagePreset[];
   saveSetting: (key: string, value: string | null) => Promise<void>;
@@ -777,6 +614,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
   onSaveStyle: (name: string, data: unknown) => Promise<void>;
   onDeleteStyle: (name: string) => Promise<void>;
 }) {
+  const [subTab, setSubTab] = useState<'settings' | 'gallery'>('settings');
   const imageServices = parseMedia(settings.image_services);
   const [services, setServices] = useState<MediaService[]>(imageServices);
   useEffect(() => setServices(parseMedia(settings.image_services)), [settings.image_services]);
@@ -804,7 +642,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
   const promptParams = paramSetForFamily(family);
   const params = paramSetForApi(backend);
   const slot = backendMap[backend];
-  const info = IMAGE_APIS.find((item) => item.id === backend) ?? IMAGE_APIS[0];
   const sizeOptions = ['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'];
 
   const persistBackendMap = async (next: Record<ImageApi, BackendSettings>, api: ImageApi) => {
@@ -989,13 +826,29 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
 
   const selectedMatch = activePreset ? matches.find((item) => item.preset.name === activePreset) : null;
 
-  return <section className="settings-section two-column illustration-section">
+  return <div className="illustration-merged-wrap">
+    <div className="illustration-subnav">
+      <Segmented
+        value={subTab}
+        ariaLabel="插图视图"
+        onChange={(v) => setSubTab(v as 'settings' | 'gallery')}
+        options={[
+          { value: 'settings', label: '生图设置' },
+          { value: 'gallery', label: '图库' },
+        ]}
+      />
+    </div>
+    {subTab === 'gallery' ? (
+      <GalleryPanel settings={settings} saveSetting={saveSetting} notify={notify} />
+    ) : (
+  <section className="settings-section two-column illustration-section">
     <div className="settings-form">
-      <div className="unified-route-bar">
-        <span>
-          <strong>{info.label} · {slot.model || info.defaultModel}</strong>
-        </span>
-        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理服务 →</button>
+      <div className="toolbar-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} />
+          <strong>启用插图</strong>
+        </div>
+        <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理生图服务 →</button>
       </div>
       <label>生图模型<Select
         value={services.length > 0 ? activeServiceId : ''}
@@ -1007,7 +860,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
             const svcInfo = IMAGE_APIS.find((item) => item.id === svcApi) ?? IMAGE_APIS[0];
             return { value: service.id, label: `${service.name || svcInfo.label} · ${service.model || svcInfo.defaultModel}` };
           })
-          : [{ value: '', label: '未配置，点右上角「管理服务 →」添加' }]}
+          : [{ value: '', label: '未配置，点「管理生图服务 →」添加' }]}
       /></label>
       <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
@@ -1025,7 +878,6 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
         <label>超时等待<Stepper value={Number(settings.illustration_timeout ?? 90)} min={15} max={300} step={15} unit="秒" ariaLabel="超时等待" onChange={(v) => void saveSetting('illustration_timeout', String(v))} /></label>
         <label>失败重试<Stepper value={Number(settings.illustration_retry ?? 1)} min={0} max={5} step={1} unit="次" ariaLabel="失败重试" onChange={(v) => void saveSetting('illustration_retry', String(v))} /></label>
       </div>
-      <label className="switch-row"><strong>启用插图</strong><Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
       <div className="form-grid two">
         <label>前置正面提示词<textarea rows={2} value={styleFront} onChange={(event) => { const value = event.target.value; setStyleFront(value); void persistWorking(value, styleBack, styleNegative); }} placeholder={promptParams.naturalLanguage ? '加在画面描述之前：画风、镜头与整体氛围' : 'masterpiece, best quality, illustration'} /></label>
         <label>后置正面提示词<textarea rows={2} value={styleBack} onChange={(event) => { const value = event.target.value; setStyleBack(value); void persistWorking(styleFront, value, styleNegative); }} placeholder="detailed background, cinematic lighting, depth of field" /></label>
@@ -1033,7 +885,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
       <label>负面提示词<textarea rows={2} value={styleNegative} onChange={(event) => { const value = event.target.value; setStyleNegative(value); void persistWorking(styleFront, styleBack, value); }} placeholder="lowres, bad anatomy, bad hands, text, watermark" /></label>
     </div>
     <div className="settings-form">
-      <h3>预设</h3>
+      <h3>画风预设</h3>
       <input
         ref={importInputRef}
         type="file"
@@ -1091,17 +943,17 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
         )}
       </div>
     </div>
-  </section>;
+  </section>
+    )}
+  </div>;
 }
 
 const stageLabels: Record<string, string> = { write: '正文', review: '评审', plan: '构思', update: '填表', image: '插图' };
 const stageOrder = ['write', 'review', 'plan', 'update', 'image'];
 
 function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void>; profileId: string }) {
-  const confirm = useConfirm();
   const [catalog, setCatalog] = useState<WritingSkill[]>([]);
   const [enabled, setEnabled] = useState<string[]>([]);
-  const [scripts, setScripts] = useState<StoryScriptSummary[]>([]);
   const [stage, setStage] = useState('write');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -1111,7 +963,6 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
   const [distillRequest, setDistillRequest] = useState('');
   const [distilling, setDistilling] = useState(false);
   const [distillError, setDistillError] = useState('');
-  const [importingScript, setImportingScript] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const load = useCallback(async () => {
@@ -1120,52 +971,8 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
       setCatalog(value.catalog);
       setEnabled(value.enabled);
     } catch (reason) { setMessage(`读取 Skill 失败：${String(reason)}`); }
-    if (typeof api.listStoryScripts === 'function') {
-      try {
-        setScripts(await api.listStoryScripts());
-      } catch {
-        setScripts([]);
-      }
-    }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const importScript = async () => {
-    if (typeof api.importStoryScriptFile !== 'function') return;
-    try {
-      const selected = await pickFile({
-        multiple: false,
-        filters: [{ name: '剧本 / 小说文本', extensions: ['txt', 'md', 'markdown', 'epub'] }],
-      });
-      const path = Array.isArray(selected) ? selected[0] : selected;
-      if (!path) return;
-      setImportingScript(true);
-      setMessage('');
-      const created = await api.importStoryScriptFile(path);
-      setScripts(await api.listStoryScripts());
-      setMessage(`已导入剧本「${created.name}」（${created.chars} 字）`);
-    } catch (reason) {
-      setMessage(`导入剧本失败：${String(reason)}`);
-    } finally {
-      setImportingScript(false);
-    }
-  };
-  const removeScript = async (scriptName: string) => {
-    if (typeof api.deleteStoryScript !== 'function') return;
-    const confirmed = await confirm({
-      title: '删除剧本',
-      message: `删除剧本「${scriptName}」？绑定它的卡会变回自由游玩。`,
-      confirmLabel: '确认删除',
-      tone: 'danger',
-    });
-    if (!confirmed) return;
-    try {
-      await api.deleteStoryScript(scriptName);
-      setScripts(await api.listStoryScripts());
-      setMessage(`已删除剧本「${scriptName}」`);
-    } catch (reason) {
-      setMessage(`删除剧本失败：${String(reason)}`);
-    }
-  };
   const save = async (nextCustom: WritingSkill[], nextEnabled: string[]) => {
     setBusy(true); setMessage('');
     try {
@@ -1247,26 +1054,6 @@ function WritingPanel({ settings, saveSetting, profileId }: { settings: Record<s
         <label>每轮楼层上限<input type="number" min="1" max="20" value={settings.writing_floor_limit ?? '4'} onChange={(event) => void saveSetting('writing_floor_limit', event.target.value)} /></label>
         <label className="switch-row"><span><strong>启用审稿</strong><small>生成后复核</small></span><Switch label="启用审稿" checked={settings.writing_review === 'true'} onChange={(checked) => void saveSetting('writing_review', checked ? 'true' : 'false')} /></label>
       </div>
-      <div className="toolbar-row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
-        <h3>剧本库</h3>
-        <button type="button" className="secondary" disabled={importingScript} onClick={() => void importScript()}>
-          <Plus size={14} />{importingScript ? '导入中…' : '导入剧本（TXT / Markdown / EPUB）'}
-        </button>
-      </div>
-      {scripts.length === 0 ? (
-        <p className="muted">暂无独立剧本。可在卡片设置里为任意角色卡绑定剧本并按楼推进。</p>
-      ) : (
-        <div className="script-library-list">
-          {scripts.map((item) => (
-            <div key={item.name} className="script-library-row">
-              <span><strong>{item.name}</strong><small>{item.chars} 字</small></span>
-              <button type="button" className="icon-button danger" aria-label={`删除剧本 ${item.name}`} onClick={() => void removeScript(item.name)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   </section>;
 }
@@ -1300,8 +1087,9 @@ gorp.on('prompt', function (turn) {
       }
       try {
         const raw = await api.readPlugin(item.id);
-        const doc = JSON.parse(raw) as { enabled?: boolean };
-        setEnabledMap((current) => ({ ...current, [item.id]: typeof doc.enabled === 'boolean' ? doc.enabled : null }));
+        const doc = typeof raw === 'string' && raw ? (JSON.parse(raw) as { enabled?: boolean } | null) : null;
+        const enabledVal = doc && typeof doc.enabled === 'boolean' ? doc.enabled : null;
+        setEnabledMap((current) => ({ ...current, [item.id]: enabledVal }));
       } catch {
         setEnabledMap((current) => ({ ...current, [item.id]: null }));
       }
@@ -1333,8 +1121,9 @@ gorp.on('prompt', function (turn) {
   const toggleEnabled = async (item: DocumentSummary, next: boolean) => {
     try {
       const updated = await api.pluginSetEnabled(item.id, next);
-      const maybe = updated as DocumentSummary & { enabled?: boolean };
-      setEnabledMap((current) => ({ ...current, [item.id]: typeof maybe.enabled === 'boolean' ? maybe.enabled : next }));
+      const maybe = updated as (DocumentSummary & { enabled?: boolean }) | null | undefined;
+      const enabledVal = maybe && typeof maybe.enabled === 'boolean' ? maybe.enabled : next;
+      setEnabledMap((current) => ({ ...current, [item.id]: enabledVal }));
       await onReload();
     } catch (reason) { setResult(`切换启用状态失败：${String(reason)}`); }
   };
@@ -1387,47 +1176,96 @@ gorp.on('prompt', function (turn) {
       setImporting(false);
     }
   };
+  const [expandedPluginId, setExpandedPluginId] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
+
   return <section className="settings-section two-column plugins-section">
     <div className="settings-form">
-      <label className="switch-row"><strong>剧本</strong><Switch label="剧本" checked={settings.plugin_script !== 'false'} onChange={(checked) => void saveSetting('plugin_script', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><strong>插图</strong><Switch label="插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><strong>骰子工具</strong><Switch label="骰子工具" checked={settings.plugin_dice === 'true'} onChange={(checked) => void saveSetting('plugin_dice', checked ? 'true' : 'false')} /></label>
-      <label className="switch-row"><strong>记录表工具</strong><Switch label="记录表工具" checked={settings.plugin_sheets === 'true'} onChange={(checked) => void saveSetting('plugin_sheets', checked ? 'true' : 'false')} /></label>
-    </div>
-    <div className="settings-form">
-      <h3>插件列表</h3>
-      <div className="doc-list plugin-list">{plugins.map((item) => {
+      <h3>核心工具开关</h3>
+      <label className="switch-row"><strong>记录表工具</strong><Switch label="记录表工具" checked={settings.plugin_sheets !== 'false'} onChange={(checked) => void saveSetting('plugin_sheets', checked ? 'true' : 'false')} /></label>
+      <label className="switch-row"><strong>骰子工具</strong><Switch label="骰子工具" checked={settings.plugin_dice !== 'false'} onChange={(checked) => void saveSetting('plugin_dice', checked ? 'true' : 'false')} /></label>
+      {plugins.filter((item) => item.id === WEB_SEARCH_PLUGIN_ID).map((item) => {
         const state = enabledMap[item.id];
-        return <Fragment key={item.id}>
-          <article className={name === item.id ? 'active' : ''}>
-            <div className="plugin-row-main">
+        const expanded = expandedPluginId === item.id;
+        return (
+          <div key={item.id} className="plugin-collapsible-card">
+            <div className="plugin-collapsible-head">
               <Switch
                 className="prompt-switch"
                 label={`启用 ${item.name}`}
                 checked={state === true}
                 onChange={(checked) => void toggleEnabled(item, checked)}
               />
-              <span className="plugin-row-copy">
-                <button type="button" className="link" onClick={() => void load(item.id)}>{item.name}</button>
-                <small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small>
-              </span>
+              <button type="button" className="plugin-collapsible-title" onClick={() => setExpandedPluginId(expanded ? null : item.id)}>
+                <strong>{item.name}</strong>
+                <small>{expanded ? '收起配置' : '展开配置'}</small>
+              </button>
+              {expanded ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
             </div>
-            <button type="button" aria-label={`删除 ${item.name}`} onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
-          </article>
-          {item.id === WEB_SEARCH_PLUGIN_ID && <WebSearchPluginConfig enabled={state} notify={notify} />}
-        </Fragment>;
-      })}</div>
-      <div className="plugin-import-box">
-        <div className="button-row">
-          <button type="button" className="secondary" disabled={importing} onClick={() => void importPluginFromFile()}>从本地 .js 导入</button>
-          <input value={importUrl} onChange={(event) => setImportUrl(event.target.value)} placeholder="https://…/plugin.js" spellCheck={false} />
-          <button type="button" className="secondary" disabled={importing || !importUrl.trim()} onClick={() => void importPluginFromUrl()}>{importing ? '下载中…' : '从网址安装'}</button>
+            {expanded && <WebSearchPluginConfig enabled={state} notify={notify} />}
+          </div>
+        );
+      })}
+    </div>
+    <div className="settings-form">
+      <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
+        <h3>扩展插件</h3>
+        <div className="tiny-actions">
+          <button type="button" className="secondary" onClick={() => setShowImport((v) => !v)}><Plus size={14} />导入插件</button>
+          <button type="button" className="secondary" onClick={() => setShowEditor((v) => !v)}>{showEditor ? '收起示例' : '插件示例'}</button>
         </div>
       </div>
-      <label>插件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="默认取清单 id" /></label>
-      <label>插件源码<textarea className="code-input" rows={7} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false} /></label>
-      <p className="muted">清单：{manifest.name || '未识别'} · id={manifest.id || '缺失'} · 权限={manifest.permissions?.join('、') || '无'} · 钩子={manifest.hooks?.join('、') || '无'}</p>
-      <div className="button-row"><button className="primary" onClick={() => void save()}><Save size={15} />保存插件</button><button className="secondary" onClick={() => void run()}><Activity size={15} />运行一次</button></div>
+      {showImport && (
+        <div className="plugin-import-box">
+          <div className="button-row">
+            <button type="button" className="secondary" disabled={importing} onClick={() => void importPluginFromFile()}>从本地 .js 导入</button>
+            <input value={importUrl} onChange={(event) => setImportUrl(event.target.value)} placeholder="https://…/plugin.js" spellCheck={false} />
+            <button type="button" className="secondary" disabled={importing || !importUrl.trim()} onClick={() => void importPluginFromUrl()}>{importing ? '下载中…' : '安装'}</button>
+          </div>
+        </div>
+      )}
+      <div className="doc-list plugin-list">
+        {plugins.filter((item) => item.id !== WEB_SEARCH_PLUGIN_ID).length === 0 ? (
+          <div className="plugin-collapsible-card">
+            <div className="plugin-collapsible-head">
+              <Plug size={16} className="muted" />
+              <button type="button" className="plugin-collapsible-title" onClick={() => setShowEditor((v) => !v)}>
+                <strong>示例：自定义提示词钩子插件</strong>
+                <small>点击查看扩展接口与示例脚本（默认未安装任何第三方插件）</small>
+              </button>
+              {showEditor ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
+            </div>
+          </div>
+        ) : plugins.filter((item) => item.id !== WEB_SEARCH_PLUGIN_ID).map((item) => {
+          const state = enabledMap[item.id];
+          return (
+            <article key={item.id} className={name === item.id ? 'active' : ''}>
+              <div className="plugin-row-main">
+                <Switch
+                  className="prompt-switch"
+                  label={`启用 ${item.name}`}
+                  checked={state === true}
+                  onChange={(checked) => void toggleEnabled(item, checked)}
+                />
+                <span className="plugin-row-copy">
+                  <button type="button" className="link" onClick={() => { void load(item.id); setShowEditor(true); }}>{item.name}</button>
+                  <small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small>
+                </span>
+              </div>
+              <button type="button" aria-label={`删除 ${item.name}`} onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
+            </article>
+          );
+        })}
+      </div>
+      {showEditor && (
+        <div className="plugin-editor-fold">
+          <label>插件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="默认取清单 id" /></label>
+          <label>插件源码<textarea className="code-input" rows={7} value={source} onChange={(event) => setSource(event.target.value)} spellCheck={false} /></label>
+          <p className="muted">清单：{manifest.name || '未识别'} · id={manifest.id || '缺失'} · 权限={manifest.permissions?.join('、') || '无'} · 钩子={manifest.hooks?.join('、') || '无'}</p>
+          <div className="button-row"><button className="primary" onClick={() => void save()}><Save size={15} />保存插件</button><button className="secondary" onClick={() => void run()}><Activity size={15} />运行一次</button></div>
+        </div>
+      )}
       {result && <pre className="code-output">{result}</pre>}
     </div>
   </section>;
@@ -1501,24 +1339,6 @@ function WebSearchPluginConfig({ enabled, notify }: { enabled: boolean | null; n
     </div>
     {testResult && <p className={testOk ? 'muted' : 'error-banner'}>{testResult}</p>}
   </div>;
-}
-
-function UserPanel({ settings, saveSetting }: { settings: Record<string, string>; saveSetting: (key: string, value: string | null) => Promise<void> }) {
-  const [name, setName] = useState(settings.user_name ?? '你');
-  const [persona, setPersona] = useState(settings.persona ?? '');
-  useEffect(() => { setName(settings.user_name ?? '你'); setPersona(settings.persona ?? ''); }, [settings.user_name, settings.persona]);
-  return <section className="settings-section two-column">
-    <div className="settings-form">
-      <h3>玩家身份</h3>
-      <label>显示名称<input value={name} onChange={(event) => setName(event.target.value)} /></label>
-      <button className="primary" onClick={() => void saveSetting('user_name', name || '你')}><Save size={15} />保存名称</button>
-    </div>
-    <div className="settings-form">
-      <h3>玩家人设</h3>
-      <label>Persona<textarea rows={12} value={persona} onChange={(event) => setPersona(event.target.value)} placeholder="外貌、身份、能力、说话方式" /></label>
-      <button className="primary" onClick={() => void saveSetting('persona', persona || null)}><Save size={15} />保存人设</button>
-    </div>
-  </section>;
 }
 
 function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileChange, onOpenModels, chatId, onChatRestored, notify }: {

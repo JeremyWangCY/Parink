@@ -5079,3 +5079,316 @@ button.logs-metric-card { cursor: pointer; }
   padding: 10px;
   border-top: 1px solid var(--line);
 }
+
+
+/* ---- 模型总览与分步添加向导 / 人设 / 表格底部编辑 / 插件折叠 ---- */
+.models-list-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.models-list-topbar .settings-kind-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.models-list-topbar .settings-kind-tabs button {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.models-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.model-overview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.model-overview-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  background: var(--panel);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.model-overview-card:hover {
+  border-color: var(--accent-border);
+  background: var(--hover);
+}
+.model-overview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.model-overview-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.model-overview-title strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-overview-main small {
+  color: var(--muted);
+  font-size: var(--fs-help);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wizard-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.wizard-type-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.wizard-type-card:hover {
+  border-color: var(--accent-border);
+  background: var(--hover);
+}
+.wizard-type-card strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.wizard-type-card small {
+  color: var(--muted);
+  font-size: var(--fs-help);
+}
+
+.sheet-template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  padding-right: 10px;
+}
+.sheet-template-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.sheet-template-main small {
+  color: var(--muted);
+  font-size: var(--fs-help);
+}
+.sheet-template-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.sheet-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--soft-line);
+}
+.sheet-footer-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-help);
+  color: var(--muted);
+}
+
+.illustration-merged-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.illustration-subnav {
+  padding: 12px 20px 0;
+  max-width: 320px;
+}
+@media (max-width: 768px) {
+  .illustration-subnav {
+    padding: 10px 14px 0;
+    max-width: none;
+  }
+}
+
+.persona-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.persona-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+}
+.persona-row.selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.persona-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.persona-avatar {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 50%;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--muted);
+}
+.persona-avatar.large {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  font-size: var(--fs-title);
+}
+.persona-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.persona-avatar-editor {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.persona-avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.persona-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.persona-row-copy strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.persona-row-copy small {
+  color: var(--muted);
+  font-size: var(--fs-help);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.persona-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.plugin-collapsible-card {
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plugin-collapsible-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plugin-collapsible-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.plugin-collapsible-title strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.plugin-collapsible-title small {
+  color: var(--muted);
+  font-size: var(--fs-help);
+}
+.plugin-editor-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--soft-line);
+}

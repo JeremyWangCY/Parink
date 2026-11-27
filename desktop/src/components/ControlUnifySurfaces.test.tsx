@@ -389,11 +389,11 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     const switches = container.querySelectorAll('[role="switch"]');
     expect(switches.map((s: any) => s.getAttribute('aria-label'))).toEqual([
-      '剧本', '插图', '骰子工具', '记录表工具', '启用 联网搜索', '启用 自定义便签',
+      '记录表工具', '骰子工具', '启用 联网搜索', '启用 自定义便签',
     ]);
 
-    const linkBtn = container.querySelectorAll('.plugin-row-copy .link').find((b: any) => b.textContent === '联网搜索');
-    act(() => { linkBtn.click(); });
+    const expandBtn = container.querySelectorAll('.plugin-collapsible-title').find((b: any) => b.textContent.includes('联网搜索'));
+    act(() => { expandBtn.click(); });
     await flush();
     expect(apiMocks.pluginSetEnabled).not.toHaveBeenCalled();
 
