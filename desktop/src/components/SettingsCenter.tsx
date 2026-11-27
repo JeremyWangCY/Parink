@@ -1327,7 +1327,7 @@ function PluginDetailFold({
         { key: 'composerStrip', label: '输入框状态条', count: contrib.contributes.composerStrip.length },
         { key: 'composerTools', label: '加号工具栏', count: contrib.contributes.composerTools.length },
         { key: 'messageActions', label: '消息菜单项', count: contrib.contributes.messageActions.length },
-        { key: 'sessionActions', label: '舞台对话操作', count: contrib.contributes.sessionActions.length },
+        { key: 'sessionActions', label: '对话详情操作', count: contrib.contributes.sessionActions.length },
         { key: 'turnNote', label: '楼层尾注', count: contrib.contributes.turnNote.length },
         { key: 'panels', label: '交互面板', count: contrib.contributes.panels.length },
       ].filter((s) => s.count > 0)

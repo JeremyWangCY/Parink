@@ -5,7 +5,7 @@ import { Select } from './Select';
 import { api } from '../lib/api';
 import type { CharacterCard, ChatSummary, GenerationEvent, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 
-export type StageTab = 'session' | 'state' | 'director' | 'turn';
+export type StageTab = 'session' | 'state' | 'turn';
 
 interface Props {
   open: boolean;
@@ -109,10 +109,10 @@ export function StageDrawer(props: Props) {
 
   return (
     <div className="stage-drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <aside className="stage-drawer" role="dialog" aria-modal="true" aria-label="舞台">
+      <aside className="stage-drawer" role="dialog" aria-modal="true" aria-label="对话详情">
         <header className="stage-drawer-head">
-          <strong>舞台 · {props.card?.name || props.chat.title}</strong>
-          <button type="button" className="icon-button" aria-label="关闭舞台" onClick={props.onClose}>
+          <strong>{props.card?.name || props.chat.title}</strong>
+          <button type="button" className="icon-button" aria-label="关闭对话详情" onClick={props.onClose}>
             <X size={18} />
           </button>
         </header>
@@ -121,8 +121,7 @@ export function StageDrawer(props: Props) {
           {([
             ['session', '本局'],
             ['state', '状态'],
-            ['director', '导演'],
-            ['turn', '本回合'],
+            ['turn', '本轮'],
           ] as Array<[StageTab, string]>).map(([id, label]) => (
             <button
               key={id}
@@ -155,12 +154,14 @@ export function StageDrawer(props: Props) {
               <div className="stage-action-grid">
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenSearch(); }}><Search size={14} />搜索正文</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenGallery(); }}><Images size={14} />插图库</button>
+                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenStory(); }}><Sparkles size={14} />剧情与伏笔</button>
+                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenDice(); }}><Dices size={14} />骰子检定</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenCardStudio(); }}><Settings2 size={14} />卡级设置</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenWorldbooks(); }}><BookOpen size={14} />世界书</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onFork(); }}><GitBranch size={14} />创建分支</button>
-                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onExportChat(); }}><Download size={14} />导出 JSONL</button>
+                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onExportChat(); }}><Download size={14} />导出对话</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onExportNovel(); }}><BookOpen size={14} />导出 EPUB</button>
-                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenSettings(); }}><Settings2 size={14} />全局设置</button>
+                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenPlugins(); }}><Database size={14} />插件面板</button>
               </div>
 
               {sessionPluginGroups.length > 0 && (
@@ -201,40 +202,6 @@ export function StageDrawer(props: Props) {
               onCardUpdated={props.onCardUpdated}
               onDiceOutcome={props.onDiceOutcome}
             />
-          )}
-
-          {tab === 'director' && (
-            <div className="stage-section-list">
-              <div className="stage-action-grid">
-                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenStory(); }}>
-                  <Sparkles size={14} />剧情线程与伏笔
-                </button>
-                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenDice(); }}>
-                  <Dices size={14} />骰子与检定
-                </button>
-                <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenPlugins(); }}>
-                  <Database size={14} />插件面板
-                </button>
-              </div>
-              {props.memoryOptions.length > 0 && (
-                <div className="stage-block">
-                  <small className="muted">本轮候选行动（点击填入输入框）</small>
-                  <div className="stage-options-list">
-                    {props.memoryOptions.map((opt, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        className="secondary"
-                        style={{ textAlign: 'left', justifyContent: 'flex-start' }}
-                        onClick={() => { props.onFillDraft(opt); props.onClose(); }}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
           )}
 
           {tab === 'turn' && (

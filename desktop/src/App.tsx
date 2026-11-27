@@ -691,7 +691,7 @@ function AppContent() {
                 <button
                   type="button"
                   className={`icon-button${stageOpen ? ' active' : ''}`}
-                  aria-label="舞台"
+                  aria-label="对话详情"
                   onClick={() => { setMobileChatMenuOpen(false); setStageTab('session'); setStageOpen(true); }}
                 >
                   <Database size={18} />
