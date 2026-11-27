@@ -368,34 +368,32 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                                 const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
                                 const rolled = activeRoll?.key === rollKey ? activeRoll.result : undefined;
                                 return (
-                                  <label key={pair.key} className="sheet-stat-cell">
-                                    <span className="sheet-stat-head">
-                                      <span>{pair.key}</span>
-                                      <span className="sheet-stat-head-right">
-                                        {Number(pair.value) > 0 && (
-                                          <button
-                                            type="button"
-                                            className="sheet-stat-dice"
-                                            disabled={rollingKey === rollKey}
-                                            title={`按「${pair.key}」${pair.value} 掷 1d100`}
-                                            onClick={(event) => { event.preventDefault(); event.stopPropagation(); void rollAttribute(rollKey, pair.key, pair.value); }}
-                                          ><Dices size={11} /></button>
-                                        )}
-                                      </span>
+                                  <label key={pair.key} className={`sheet-stat-cell${editing ? ' is-editing' : ''}`}>
+                                    <span className="sheet-stat-name" title={pair.key}>{pair.key}</span>
+                                    <span className="sheet-stat-right">
+                                      {editing ? (
+                                        <input
+                                          value={pair.value}
+                                          placeholder="—"
+                                          onChange={(event) => {
+                                            const nextPairs = pairField.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
+                                            setCell(key, index, column.name, formatAttrPairs(nextPairs));
+                                          }}
+                                        />
+                                      ) : (
+                                        <span className="sheet-stat-value">{pair.value || '—'}</span>
+                                      )}
+                                      {Number(pair.value) > 0 && (
+                                        <button
+                                          type="button"
+                                          className="sheet-stat-dice"
+                                          disabled={rollingKey === rollKey}
+                                          title={`按「${pair.key}」${pair.value} 掷 1d100`}
+                                          onClick={(event) => { event.preventDefault(); event.stopPropagation(); void rollAttribute(rollKey, pair.key, pair.value); }}
+                                        ><Dices size={12} /></button>
+                                      )}
                                     </span>
-                                    {editing ? (
-                                      <input
-                                        value={pair.value}
-                                        placeholder="—"
-                                        onChange={(event) => {
-                                          const nextPairs = pairField.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
-                                          setCell(key, index, column.name, formatAttrPairs(nextPairs));
-                                        }}
-                                      />
-                                    ) : (
-                                      <span className="sheet-stat-value">{pair.value || '—'}</span>
-                                    )}
-                                    {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total} / {rolled.target ?? ''} · {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
+                                    {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total}/{rolled.target ?? ''} {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
                                   </label>
                                 );
                               })}

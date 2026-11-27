@@ -2827,62 +2827,73 @@ button.tiny.danger:hover {
   color: var(--faint);
 }
 .sheet-row-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .sheet-field-item {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
 }
+.sheet-field-item > .sheet-field-label {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
 .sheet-field-full {
-  grid-column: 1 / -1;
+  width: 100%;
+  border-top: 1px solid var(--soft-line);
+  padding-top: 8px;
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sheet-field-full:first-child {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 0;
 }
 .sheet-stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 8px;
+  gap: 4px 16px;
   margin-top: 2px;
 }
 .sheet-stat-cell {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  padding: 5px 7px;
-  background: var(--raised);
-  border: 1px solid var(--soft-line);
-  border-radius: var(--radius-sm);
-}
-.sheet-stat-head {
-  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: var(--fs-help);
-  color: var(--muted);
+  min-width: 0;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
-.sheet-stat-head > span:first-child {
+.sheet-stat-name {
+  font-size: 13px;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sheet-stat-tier {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--faint);
-  white-space: nowrap;
+.sheet-stat-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
-.sheet-stat-tier.is-high {
-  color: var(--accent);
-  font-weight: 600;
-}
-.sheet-stat-cell input {
+.sheet-stat-cell.is-editing input {
+  width: 56px;
   font-family: var(--font-mono);
-  text-align: center;
-  padding: 3px 4px;
+  text-align: right;
+  padding: 2px 4px;
 }
 .sheet-toolbar {
   display: flex;
@@ -3016,20 +3027,24 @@ button.tiny.danger:hover {
 }
 .sheet-stat-dice:disabled { opacity: 0.35; }
 .sheet-stat-roll {
+  flex-basis: 100%;
   font-family: var(--font-mono);
-  font-size: var(--fs-help);
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--accent);
+  text-align: right;
 }
 .sheet-stat-roll.is-fail { color: var(--danger); }
 .sheet-stat-value {
-  padding: 3px 4px;
+  padding: 0;
   font-family: var(--font-mono);
-  font-size: var(--fs-body);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
-  text-align: center;
+  text-align: right;
 }
 .sheet-field-value {
-  font-size: var(--fs-help);
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text);
   overflow-wrap: anywhere;

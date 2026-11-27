@@ -206,9 +206,9 @@ export function StageDrawer(props: Props) {
 
           {tab === 'turn' && (
             <div className="stage-section-list">
-              <div className="segmented-control">
-                <button type="button" className={turnSub === 'prompt' ? 'active' : ''} onClick={() => setTurnSub('prompt')}>实际提示词</button>
-                <button type="button" className={turnSub === 'run' ? 'active' : ''} onClick={() => setTurnSub('run')}>运行与消耗</button>
+              <div className="segmented-control compact">
+                <button type="button" className={`segmented-item${turnSub === 'prompt' ? ' is-active' : ''}`} onClick={() => setTurnSub('prompt')}>实际提示词</button>
+                <button type="button" className={`segmented-item${turnSub === 'run' ? ' is-active' : ''}`} onClick={() => setTurnSub('run')}>运行与消耗</button>
               </div>
               <Inspector
                 dialogView={turnSub}
