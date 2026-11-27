@@ -5723,18 +5723,26 @@ button.logs-metric-card { cursor: pointer; }
 .stage-drawer-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: var(--page, var(--bg));
+  flex-shrink: 0;
 }
 .stage-drawer-tabs button {
-  padding: 7px 4px;
-  border-radius: 8px;
+  min-height: 44px;
+  padding: 8px 4px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
+}
+.stage-drawer-subbar {
+  padding: 8px 12px 0;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
 }
 .stage-drawer-tabs button.active {
   background: var(--panel);
@@ -5832,15 +5840,28 @@ button.logs-metric-card { cursor: pointer; }
 /* ---- Ensure Inspector renders cleanly inline inside StageDrawer (状态 / 本轮) ---- */
 .stage-drawer-body .inspector {
   display: flex !important;
-  flex-direction: column;
+  flex-direction: column-reverse;
   width: 100% !important;
   min-width: 0 !important;
   max-width: 100% !important;
-  height: auto !important;
+  height: 100% !important;
   border: none !important;
   background: transparent !important;
   padding: 0 !important;
   position: static !important;
+}
+.stage-drawer-body .inspector-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.stage-drawer-body .inspector-tabs {
+  border-top: 1px solid var(--soft-line);
+  border-bottom: none !important;
+  padding-top: 8px;
+  margin-top: 8px;
+  flex-shrink: 0;
 }
 .stage-drawer-body .panel-dialog-backdrop {
   position: static !important;
