@@ -52,7 +52,7 @@ describe('familyOfApi / paramSetForApi', () => {
     expect(paramSetForApi('openai')).toEqual({ style: true, workflow: false, sampling: false, negative: false, naturalLanguage: true, needsKey: true });
     expect(paramSetForApi('sd_webui')).toEqual({ style: false, workflow: false, sampling: true, negative: true, naturalLanguage: false, needsKey: false });
     expect(paramSetForApi('comfyui')).toEqual({ style: false, workflow: true, sampling: true, negative: true, naturalLanguage: false, needsKey: false });
-    expect(paramSetForApi('novelai')).toEqual({ style: false, workflow: false, sampling: false, negative: true, naturalLanguage: false, needsKey: true });
+    expect(paramSetForApi('novelai')).toEqual({ style: false, workflow: false, sampling: true, negative: true, naturalLanguage: false, needsKey: true });
     expect(paramSetForApi('gemini')).toEqual({ style: false, workflow: false, sampling: false, negative: false, naturalLanguage: true, needsKey: true });
   });
 });

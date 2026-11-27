@@ -31,6 +31,10 @@ export interface BackendSettings {
   steps?: number;
   cfg?: number;
   sampler?: string;
+  cfgRescale?: number;
+  varietyPlus?: boolean;
+  qualityToggle?: boolean;
+  ucPreset?: 'heavy' | 'light' | 'none';
 }
 
 export interface BackendParamSet {
@@ -54,6 +58,10 @@ export interface ImageServiceLike {
   steps?: number;
   cfg?: number;
   sampler?: string;
+  cfgRescale?: number;
+  varietyPlus?: boolean;
+  qualityToggle?: boolean;
+  ucPreset?: 'heavy' | 'light' | 'none';
 }
 
 export function imageApiInfo(api: ImageApi): ImageApiInfo {
@@ -141,7 +149,7 @@ export function paramSetForApi(api: ImageApi): BackendParamSet {
     case 'comfyui':
       return { style: false, workflow: true, sampling: true, negative: true, naturalLanguage: false, needsKey: false };
     case 'novelai':
-      return { style: false, workflow: false, sampling: false, negative: true, naturalLanguage: false, needsKey: true };
+      return { style: false, workflow: false, sampling: true, negative: true, naturalLanguage: false, needsKey: true };
     case 'gemini':
       return { style: false, workflow: false, sampling: false, negative: false, naturalLanguage: true, needsKey: true };
   }
@@ -160,6 +168,16 @@ export function defaultBackendSettings(api: ImageApi): BackendSettings {
     settings.steps = 28;
     settings.cfg = 7;
     settings.sampler = 'euler_ancestral';
+  }
+  if (api === 'novelai') {
+    settings.size = '832x1216';
+    settings.steps = 28;
+    settings.cfg = 5;
+    settings.sampler = 'k_euler_ancestral';
+    settings.cfgRescale = 0;
+    settings.varietyPlus = false;
+    settings.qualityToggle = true;
+    settings.ucPreset = 'heavy';
   }
   return settings;
 }
@@ -185,13 +203,21 @@ export function parseOneBackendSettings(api: ImageApi, raw: unknown): BackendSet
   if (style || api === 'openai') next.style = style;
   const workflow = textField(object, 'workflow');
   if (workflow || api === 'comfyui') next.workflow = workflow;
-  if (api === 'sd_webui' || api === 'comfyui') {
+  if (api === 'sd_webui' || api === 'comfyui' || api === 'novelai') {
     const steps = object.steps;
     const cfg = object.cfg;
     const sampler = textField(object, 'sampler');
     next.steps = typeof steps === 'number' && Number.isFinite(steps) ? steps : defaults.steps;
     next.cfg = typeof cfg === 'number' && Number.isFinite(cfg) ? cfg : defaults.cfg;
     next.sampler = sampler || defaults.sampler;
+  }
+  if (api === 'novelai') {
+    const rescale = object.cfgRescale;
+    next.cfgRescale = typeof rescale === 'number' && Number.isFinite(rescale) ? rescale : defaults.cfgRescale;
+    next.varietyPlus = typeof object.varietyPlus === 'boolean' ? object.varietyPlus : defaults.varietyPlus;
+    next.qualityToggle = typeof object.qualityToggle === 'boolean' ? object.qualityToggle : defaults.qualityToggle;
+    const uc = textField(object, 'ucPreset').toLowerCase();
+    next.ucPreset = (uc === 'heavy' || uc === 'light' || uc === 'none') ? uc : defaults.ucPreset;
   }
   return next;
 }
@@ -237,6 +263,10 @@ export function migrateBackendSettingsFromServices(
       steps: service.steps,
       cfg: service.cfg,
       sampler: service.sampler,
+      cfgRescale: service.cfgRescale,
+      varietyPlus: service.varietyPlus,
+      qualityToggle: service.qualityToggle,
+      ucPreset: service.ucPreset,
     });
   }
   return next;
@@ -261,6 +291,10 @@ export function upsertBackendService(
     steps: settings.steps,
     cfg: settings.cfg,
     sampler: settings.sampler,
+    cfgRescale: settings.cfgRescale,
+    varietyPlus: settings.varietyPlus,
+    qualityToggle: settings.qualityToggle,
+    ucPreset: settings.ucPreset,
     vendor: api,
     api,
   };

@@ -1217,12 +1217,15 @@ pub fn export_novel(
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    let illustrations =
+        crate::illustrations::load_chat_illustrations_for_export(state.store.root(), &chat_id);
     let options = gorp_core::novel::ExportOptions {
         mode: gorp_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
         chronicle_titles,
         cover_png: cover_png.as_deref(),
         author: Some(&user_name),
+        illustrations,
     };
     gorp_core::novel::write_epub_with_options(
         Path::new(&path),

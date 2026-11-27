@@ -6231,6 +6231,7 @@ mod tests {
             chronicle_titles: chronicle_titles.clone(),
             cover_png: cover_png.as_deref(),
             author: Some("林砚 × DeepSeek（GoRP）"),
+            ..Default::default()
         };
         let epub_ch = gorp_core::novel::write_epub_with_options(
             &epub_path,

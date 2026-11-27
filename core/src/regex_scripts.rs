@@ -130,6 +130,75 @@ pub fn compile(source: &str) -> Result<Regex, regex::Error> {
     Regex::new(&normalize(trimmed))
 }
 
+/// 校验前端 JavaScript 正则语法：优先用 Rust `regex` 校验；
+/// 若仅因 Rust 引擎不支持 JS 原生环视（`(?=...)`/`(?!...)`/`(?<=...)`/`(?<!...)`）或反向引用（`\1`）而报错，
+/// 则做括号/字符类配对检查后放行，避免工作台改造龙族等含环视渲染正则的大卡时被误拒。
+fn validate_js_find_regex(source: &str) -> Result<(), String> {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return Err("正则表达式不能为空".into());
+    }
+    match compile(trimmed) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let msg = err.to_string();
+            let js_only = msg.contains("look-around") || msg.contains("backreference");
+            if !js_only {
+                return Err(msg);
+            }
+            let body = if let Some(rest) = trimmed.strip_prefix('/') {
+                if let Some((pat, flags)) = rest.rsplit_once('/') {
+                    if !flags.chars().all(|flag| "dgimsuvy".contains(flag)) {
+                        return Err(format!("非法正则标志：{flags}"));
+                    }
+                    pat
+                } else {
+                    trimmed
+                }
+            } else {
+                trimmed
+            };
+            let mut paren = 0i32;
+            let mut in_class = false;
+            let mut escaped = false;
+            for ch in body.chars() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if in_class {
+                    if ch == ']' {
+                        in_class = false;
+                    }
+                    continue;
+                }
+                match ch {
+                    '[' => in_class = true,
+                    '(' => paren += 1,
+                    ')' => {
+                        paren -= 1;
+                        if paren < 0 {
+                            return Err("正则括号不匹配（多余的 ')'）".into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if in_class {
+                return Err("正则字符类未闭合（缺少 ']'）".into());
+            }
+            if paren != 0 {
+                return Err("正则分组未闭合（缺少 ')'）".into());
+            }
+            Ok(())
+        }
+    }
+}
+
 /// JS regex allows lone `{` and empty character classes that ICU/the Rust engine reject.
 fn normalize(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
@@ -338,7 +407,8 @@ pub fn apply_regex_decisions(
                 if find.trim().is_empty() {
                     return Err(format!("正则 #{index} 的 findRegex 不能为空"));
                 }
-                compile(find).map_err(|error| format!("正则 #{index} 语法错误：{error}"))?;
+                validate_js_find_regex(find)
+                    .map_err(|error| format!("正则 #{index} 语法错误：{error}"))?;
                 out[index] = Value::Object(script);
             }
             "add" => {
@@ -349,7 +419,8 @@ pub fn apply_regex_decisions(
                 if find.trim().is_empty() {
                     return Err("新增正则缺 findRegex".into());
                 }
-                compile(find).map_err(|error| format!("新增正则语法错误：{error}"))?;
+                validate_js_find_regex(find)
+                    .map_err(|error| format!("新增正则语法错误：{error}"))?;
                 let mut script = serde_json::Map::new();
                 script.insert(
                     "id".into(),
@@ -468,5 +539,20 @@ mod tests {
             &current
         )
         .is_err());
+
+        // 龙族等大卡的渲染正则含 JS 负向环视 (?!...)，工作台编辑后应正常通过并落到有效卡上
+        let dragon_raja = super::apply_regex_decisions(
+            &json!([{
+                "index": 0,
+                "action": "edit",
+                "findRegex": "/<(?:contents|content)>\\s*(<story>(?:(?!<(?:contents|content)>)[\\s\\S])*?)<\\/(?:contents|content)>(?![\\s\\S]*<(?:contents|content)>\\s*<story>)/is"
+            }]),
+            &current,
+        )
+        .expect("JS lookahead regex must be preserved by apply_regex_decisions");
+        assert!(dragon_raja[0]["findRegex"]
+            .as_str()
+            .unwrap()
+            .contains("(?:contents|content)"));
     }
 }

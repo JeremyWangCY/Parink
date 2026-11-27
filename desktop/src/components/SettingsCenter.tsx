@@ -868,7 +868,32 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
       ]} /></label>
       {params.style && <label>风格<input value={slot.style ?? ''} onChange={(event) => void updateSlot({ style: event.target.value })} placeholder="留空或 vivid / natural" /></label>}
       {params.workflow && <label>工作流<textarea rows={2} value={slot.workflow ?? ''} onChange={(event) => void updateSlot({ workflow: event.target.value })} placeholder="留空使用内置工作流" /></label>}
-      {params.sampling && <div className="form-grid three">
+      {params.sampling && backend === 'novelai' ? (
+        <>
+          <div className="form-grid three">
+            <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '23', '28'].map((item) => ({ value: item, label: item }))} /></label>
+            <label>提示词引导<Chips value={String(slot.cfg ?? 5)} ariaLabel="提示词引导" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['4.5', '5', '5.5', '6'].map((item) => ({ value: item, label: item }))} /></label>
+            <label>采样器<Chips value={slot.sampler ?? 'k_euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={[
+              { value: 'k_euler', label: 'k_euler' },
+              { value: 'k_euler_ancestral', label: 'k_euler_a' },
+              { value: 'k_dpmpp_2s_ancestral', label: '2s_a' },
+              { value: 'k_dpmpp_2m_sde', label: '2m_sde' },
+            ]} /></label>
+          </div>
+          <div className="form-grid two">
+            <label>引导重缩放<Chips value={String(slot.cfgRescale ?? 0)} ariaLabel="引导重缩放" onChange={(val) => void updateSlot({ cfgRescale: Number(val) })} options={['0', '0.1', '0.2', '0.35'].map((item) => ({ value: item, label: item }))} /></label>
+            <label>负面预设<Segmented value={slot.ucPreset ?? 'heavy'} ariaLabel="负面预设" onChange={(val) => void updateSlot({ ucPreset: val as 'heavy' | 'light' | 'none' })} options={[
+              { value: 'heavy', label: 'Heavy' },
+              { value: 'light', label: 'Light' },
+              { value: 'none', label: '关闭' },
+            ]} /></label>
+          </div>
+          <div className="form-grid two">
+            <label className="switch-row"><span><strong>自动质量词</strong><small>追加 very aesthetic, masterpiece, no text</small></span><Switch label="自动质量词" checked={slot.qualityToggle !== false} onChange={(checked) => void updateSlot({ qualityToggle: checked })} /></label>
+            <label className="switch-row"><span><strong>Variety+</strong><small>增强构图多样性</small></span><Switch label="Variety+" checked={Boolean(slot.varietyPlus)} onChange={(checked) => void updateSlot({ varietyPlus: checked })} /></label>
+          </div>
+        </>
+      ) : params.sampling && <div className="form-grid three">
         <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
         <label>CFG<Chips value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
         <label>采样器<Chips value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>

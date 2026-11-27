@@ -183,6 +183,23 @@ fn image_options(
         .unwrap_or_default()
         .trim()
         .to_owned();
+    if let Some(rescale) = service.get("cfgRescale").and_then(Value::as_f64) {
+        options.cfg_rescale = rescale;
+    }
+    if let Some(vp) = service.get("varietyPlus").and_then(Value::as_bool) {
+        options.variety_plus = vp;
+    }
+    if let Some(qt) = service.get("qualityToggle").and_then(Value::as_bool) {
+        options.quality_toggle = Some(qt);
+    }
+    if let Some(uc) = service.get("ucPreset").and_then(Value::as_str) {
+        options.uc_preset = Some(match uc.trim().to_ascii_lowercase().as_str() {
+            "heavy" => 0,
+            "light" => 1,
+            "human" | "human_focus" => 2,
+            _ => 3,
+        });
+    }
     options
 }
 
@@ -279,6 +296,63 @@ fn resolve_style_prompts(
         negative = service_negative.to_owned();
     }
     (positive, negative)
+}
+
+/// 读取某段对话里全部「当前显示中（已选中）」的楼层插图，供 EPUB 导出内嵌到对应章节。
+/// 同一个槽位（`slot_id`）生成多版切换时，严格只导出当前 `selected == true` 的那一版，
+/// 避免把未选中的备选图一并塞进书里。
+pub(crate) fn load_chat_illustrations_for_export(
+    root: &std::path::Path,
+    chat_id: &str,
+) -> std::collections::HashMap<i64, Vec<gorp_core::novel::NovelIllustration>> {
+    let mut map: std::collections::HashMap<i64, Vec<gorp_core::novel::NovelIllustration>> =
+        std::collections::HashMap::new();
+    let Ok(records) = read_index(root, chat_id) else {
+        return map;
+    };
+    let Ok(dir) = directory(root, chat_id) else {
+        return map;
+    };
+    // 按 (message_id, slot_id) 分组，每个槽位只取当前选中的那一版（若历史旧数据全未标记 selected，兜底取最后一张）
+    let mut slot_order: Vec<(i64, String)> = Vec::new();
+    let mut groups: std::collections::HashMap<(i64, String), Vec<Illustration>> =
+        std::collections::HashMap::new();
+    for rec in records {
+        let Some(msg_id) = rec.message_id else {
+            continue;
+        };
+        let key = (msg_id, rec.slot_id.clone());
+        if !groups.contains_key(&key) {
+            slot_order.push(key.clone());
+        }
+        groups.entry(key).or_default().push(rec);
+    }
+    for key in slot_order {
+        let Some(candidates) = groups.get(&key) else {
+            continue;
+        };
+        let picked = candidates
+            .iter()
+            .rev()
+            .find(|r| r.selected)
+            .or_else(|| candidates.last());
+        let Some(rec) = picked else {
+            continue;
+        };
+        let png_path = dir.join(format!("{}.png", rec.id));
+        if let Ok(bytes) = fs::read(&png_path) {
+            if !bytes.is_empty() {
+                map.entry(key.0)
+                    .or_default()
+                    .push(gorp_core::novel::NovelIllustration {
+                        filename: format!("ill_{}.png", rec.id),
+                        mime: "image/png".into(),
+                        bytes,
+                    });
+            }
+        }
+    }
+    map
 }
 
 #[tauri::command]

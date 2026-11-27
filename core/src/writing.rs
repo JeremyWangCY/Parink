@@ -145,6 +145,18 @@ pub fn builtins() -> Vec<Skill> {
 - 质量词由预设按模型版本自动加，不要自己写；negative 只补这张图特有的要避开的东西。
 - 每段别写太长：scene 一两句加几个标签，每个人物三四十到一百字，越重要的越靠前。"#,
         ),
+        Skill::builtin_for_family(
+            "NAI V4.5 提示词",
+            "仅 NovelAI V4.5 生效：纯英文小写 danbooru 标签、分角色栏、V4.5 正负数值权重；其他后端自动不套用。",
+            "image",
+            "novelai",
+            r#"- 纯英文小写 danbooru 标签，逗号分隔，不在 prompt 里混写中文或长篇自然语言散文。
+- 推荐语序：人数（1girl / 1boy / 2girls）→ 景别与构图（upper body / cowboy shot / from below / cinematic composition）→ 画风与光影（dramatic lighting / rim light / rain）→ 场景与环境（gothic courtyard / night / wet cobblestone）。
+- 人数标签只写在 scene；每个人物各写一行 characters，用 boy / girl 开头，只写自己的外貌、发色瞳色、服装、动作、表情和朝向，不重复写人数。人物间互动用 source# / target# / mutual# 标明方向。
+- 人物外观每次写全、同一角色英文特征前后一致，不进 scene 和负面词。
+- V4.5 数值权重：强调常用 1.1~1.5（如 1.2::detailed eyes::），必须写闭合 ::；支持 V4.5 负权重直接抑制不想要的元素（如 -1.5::hat::、-2::flat color::）；{} 约 ×1.05，[] 约 ×0.95。
+- 质量词（very aesthetic, masterpiece, no text）由预设/后端自动追加，不要重复手写；negative 只补本图特有的避雷标签。"#,
+        ),
     ]
 }
 
@@ -214,7 +226,7 @@ pub fn for_image_stage(skills: &[Skill], family: &str) -> Vec<Skill> {
 }
 
 /// 组装插图阶段上下文包：仅包含已启用且匹配当前生图家族的插图 Skill（如「挑镜头」与仅对
-/// NovelAI 生效的「NAI V5 提示词」）。该包专供插图阶段内部使用，不进正文提示词，
+/// NovelAI 生效的「NAI V4.5 提示词」）。该包专供插图阶段内部使用，不进正文提示词，
 /// 也不作为生图底层 API 的正向 Tag。
 pub fn image_stage_pack(skills: &[Skill], family: &str) -> Option<String> {
     let image_skills = for_image_stage(skills, family);
@@ -364,7 +376,7 @@ mod tests {
         let write_prompt = prompt(&write_only, false).unwrap();
         assert!(write_prompt.contains("## 文风·克制"));
         assert!(!write_prompt.contains("挑镜头"));
-        assert!(!write_prompt.contains("NAI V5 提示词"));
+        assert!(!write_prompt.contains("NAI V4.5 提示词"));
         assert!(!write_prompt.contains("评审只改硬伤"));
     }
 
@@ -384,7 +396,7 @@ mod tests {
         assert_eq!(shot.family, "");
         let nai = items
             .iter()
-            .find(|item| item.name == "NAI V5 提示词")
+            .find(|item| item.name == "NAI V4.5 提示词")
             .unwrap();
         assert_eq!(nai.stage, "image");
         assert_eq!(nai.family, "novelai");
@@ -417,7 +429,7 @@ mod tests {
         assert!(write_names.contains(&"文风·克制".to_owned()));
         assert!(write_names.contains(&"默认阶段自定义".to_owned()));
         assert!(!write_names.contains(&"挑镜头".to_owned()));
-        assert!(!write_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!write_names.contains(&"NAI V4.5 提示词".to_owned()));
         assert!(!write_names.contains(&"评审范围".to_owned()));
 
         let nai_names: Vec<_> = for_image_stage(&skills, "novelai")
@@ -425,7 +437,7 @@ mod tests {
             .map(|s| s.name)
             .collect();
         assert!(nai_names.contains(&"挑镜头".to_owned()));
-        assert!(nai_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(nai_names.contains(&"NAI V4.5 提示词".to_owned()));
         assert!(nai_names.contains(&"自定义 NAI 光影".to_owned()));
         assert!(!nai_names.contains(&"文风·克制".to_owned()));
 
@@ -434,7 +446,7 @@ mod tests {
             .map(|s| s.name)
             .collect();
         assert!(openai_names.contains(&"挑镜头".to_owned()));
-        assert!(!openai_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!openai_names.contains(&"NAI V4.5 提示词".to_owned()));
         assert!(!openai_names.contains(&"自定义 NAI 光影".to_owned()));
 
         let sd_names: Vec<_> = for_image_stage(&skills, "sd")
@@ -442,7 +454,7 @@ mod tests {
             .map(|s| s.name)
             .collect();
         assert!(sd_names.contains(&"挑镜头".to_owned()));
-        assert!(!sd_names.contains(&"NAI V5 提示词".to_owned()));
+        assert!(!sd_names.contains(&"NAI V4.5 提示词".to_owned()));
         assert!(!sd_names.contains(&"自定义 NAI 光影".to_owned()));
     }
 
@@ -452,14 +464,14 @@ mod tests {
         let pack_nai = image_stage_pack(&skills, "novelai").unwrap();
         assert!(pack_nai.contains("【插图 Skills】"));
         assert!(pack_nai.contains("挑镜头"));
-        assert!(pack_nai.contains("NAI V5 提示词"));
+        assert!(pack_nai.contains("NAI V4.5 提示词"));
         assert!(!pack_nai.contains("分镜世界书"));
         assert!(!pack_nai.contains("每轮必出图"));
         assert!(!pack_nai.contains("文风·克制"));
 
         let pack_openai = image_stage_pack(&skills, "openai").unwrap();
         assert!(pack_openai.contains("挑镜头"));
-        assert!(!pack_openai.contains("NAI V5 提示词"));
+        assert!(!pack_openai.contains("NAI V4.5 提示词"));
         assert!(!pack_openai.contains("分镜世界书"));
         assert!(!pack_openai.contains("每轮必出图"));
 

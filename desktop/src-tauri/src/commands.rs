@@ -4967,6 +4967,7 @@ fi
         assert!(prompt.contains("文风·克制"));
         assert!(!prompt.contains("挑镜头"));
         assert!(!prompt.contains("NAI V5 提示词"));
+        assert!(!prompt.contains("NAI V4.5 提示词"));
         assert!(!prompt.contains("评审只改硬伤"));
     }
 

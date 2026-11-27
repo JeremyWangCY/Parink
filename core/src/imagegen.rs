@@ -200,6 +200,14 @@ pub struct ImageOptions {
     pub seed: Option<i64>,
     /// 带独立负向词和中心坐标的角色栏列表；非空时优先于纯字符串 `characters`。
     pub char_captions: Vec<CharCaption>,
+    /// NovelAI 引导重缩放（0.0–1.0，默认 0.0）。
+    pub cfg_rescale: f64,
+    /// NovelAI V4.5 Variety+（开启后写入 `skip_cfg_above_sigma: 58.0` 增强构图多样性）。
+    pub variety_plus: bool,
+    /// NovelAI 自动质量词开关（默认 Some(true)）。
+    pub quality_toggle: Option<bool>,
+    /// NovelAI 负面预设编号（0=Heavy, 1=Light, 2=Human Focus, 3=None；默认 None 沿用 3）。
+    pub uc_preset: Option<u8>,
 }
 
 impl Default for ImageOptions {
@@ -216,6 +224,10 @@ impl Default for ImageOptions {
             characters: Vec::new(),
             seed: None,
             char_captions: Vec::new(),
+            cfg_rescale: 0.0,
+            variety_plus: false,
+            quality_toggle: None,
+            uc_preset: None,
         }
     }
 }
@@ -594,7 +606,14 @@ fn nai_body_with_options(
     } else {
         options.negative.trim()
     };
-    let prompt = if v4 {
+    let quality_toggle = options.quality_toggle.unwrap_or(true);
+    let uc_preset = options.uc_preset.unwrap_or(3).min(3);
+    let cfg_rescale = if options.cfg_rescale.is_finite() {
+        options.cfg_rescale.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let prompt = if v4 && quality_toggle {
         format!("{prompt}, very aesthetic, masterpiece, no text")
     } else {
         prompt.to_owned()
@@ -617,14 +636,17 @@ fn nai_body_with_options(
         "sampler": sampler,
         "steps": steps,
         "n_samples": 1,
-        "ucPreset": 3,
-        "qualityToggle": true,
+        "ucPreset": uc_preset,
+        "qualityToggle": quality_toggle,
         "seed": seed,
         "negative_prompt": negative,
-        "cfg_rescale": 0.0,
+        "cfg_rescale": cfg_rescale,
         "legacy": false,
         "use_coords": false,
     });
+    if options.variety_plus && v4 {
+        parameters["skip_cfg_above_sigma"] = json!(58.0);
+    }
     if v5 {
         parameters["noise_schedule"] = json!("karras");
         parameters["params_version"] = json!(4);

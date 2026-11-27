@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +17,13 @@ pub enum NovelMode {
 }
 
 #[derive(Debug, Clone)]
+pub struct NovelIllustration {
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ExportOptions<'a> {
     pub mode: NovelMode,
     /// 目标单章字数（无纪要表时按该字数合并多楼；默认约 4500 字）。
@@ -26,6 +34,8 @@ pub struct ExportOptions<'a> {
     pub cover_png: Option<&'a [u8]>,
     /// 作者/署名（留空则退回 `user_name`）。
     pub author: Option<&'a str>,
+    /// 按 message_id 归属的楼层插图列表；EPUB 导出时自动内嵌进对应章节正文。
+    pub illustrations: HashMap<i64, Vec<NovelIllustration>>,
 }
 
 impl Default for ExportOptions<'_> {
@@ -36,6 +46,7 @@ impl Default for ExportOptions<'_> {
             chronicle_titles: Vec::new(),
             cover_png: None,
             author: None,
+            illustrations: HashMap::new(),
         }
     }
 }
@@ -44,6 +55,7 @@ impl Default for ExportOptions<'_> {
 pub struct Floor {
     pub user: bool,
     pub text: String,
+    pub message_id: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,7 +101,51 @@ pub fn story_text(raw: &str) -> String {
             out = re.replace_all(&out, "").into_owned();
         }
     }
-    // 2. 剥离全部协议块与思考/总结/选项别名块
+    // 2. 先剥离外层思考/构思/总结容器，避免思考块内提及 `<options>`/`<status>` 等字面量时吞掉后面的 `<contents>` 正文
+    let outer_meta = [
+        "thinkings",
+        "think_nya~",
+        "konatan_planning~",
+        "Chain_of_Thought",
+        "thinking",
+        "reasoning",
+        "cot",
+        "think",
+        "plans",
+        "plan",
+        "summarys",
+        "summaries",
+        "summary",
+        "recap",
+        "summarization",
+        "current_event",
+        "imgthink",
+        "disclaimer",
+        "safety_check",
+    ];
+    for tag in outer_meta {
+        if let Ok(pattern) = Regex::new(&format!(
+            r"(?is)<{}(?:\s[^<>]*)?>[\s\S]*?(?:</{}\s*>|$)",
+            regex::escape(tag),
+            regex::escape(tag)
+        )) {
+            out = pattern.replace_all(&out, "").into_owned();
+        }
+    }
+    // 3. 若存在 <contents> / <content> / <game_content>，优先提取块内正文（彻底隔离块外的 <options>/<UpdateVariable> 等）
+    if let Ok(c_re) = Regex::new(
+        r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>",
+    ) {
+        let blocks: Vec<String> = c_re
+            .captures_iter(&out)
+            .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !blocks.is_empty() {
+            out = blocks.join("\n\n");
+        }
+    }
+    // 4. 再剥离其余协议块与状态/选项块
     let hidden = [
         "UpdateVariable",
         "updatevariable",
@@ -104,26 +160,7 @@ pub fn story_text(raw: &str) -> String {
         "choices",
         "act_options",
         "actions",
-        "thinkings",
-        "think_nya~",
-        "konatan_planning~",
-        "Chain_of_Thought",
-        "thinking",
-        "reasoning",
-        "cot",
-        "think",
-        "plans",
-        "plan",
         "plot",
-        "summarys",
-        "summaries",
-        "summary",
-        "recap",
-        "summarization",
-        "current_event",
-        "imgthink",
-        "disclaimer",
-        "safety_check",
         "tableEdit",
         "JSONPatch",
     ];
@@ -134,19 +171,6 @@ pub fn story_text(raw: &str) -> String {
             regex::escape(tag)
         )) {
             out = pattern.replace_all(&out, "").into_owned();
-        }
-    }
-    // 3. 若存在 <contents> / <content> / <game_content>，优先提取块内正文
-    if let Ok(c_re) = Regex::new(
-        r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>",
-    ) {
-        let blocks: Vec<String> = c_re
-            .captures_iter(&out)
-            .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !blocks.is_empty() {
-            out = blocks.join("\n\n");
         }
     }
     let content_tags =
@@ -248,6 +272,7 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
                 floors: vec![Floor {
                     user: true,
                     text: text.clone(),
+                    message_id: Some(message.id),
                 }],
             });
             if current
@@ -259,11 +284,19 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
                 // A very long player turn still belongs to its own chapter.
             }
         } else if let Some(chapter) = current.as_mut() {
-            chapter.floors.push(Floor { user: false, text });
+            chapter.floors.push(Floor {
+                user: false,
+                text,
+                message_id: Some(message.id),
+            });
         } else {
             current = Some(Chapter {
                 title: "序章".into(),
-                floors: vec![Floor { user: false, text }],
+                floors: vec![Floor {
+                    user: false,
+                    text,
+                    message_id: Some(message.id),
+                }],
             });
         }
     }
@@ -297,6 +330,7 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
                 opening_floors.push(Floor {
                     user: false,
                     text: plain,
+                    message_id: Some(message.id),
                 });
             }
             continue;
@@ -311,6 +345,7 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
                     current_turn.push(Floor {
                         user: true,
                         text: raw_user,
+                        message_id: Some(message.id),
                     });
                 }
             }
@@ -318,7 +353,11 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
         }
         let text = story_text(&message.content);
         if !text.is_empty() {
-            current_turn.push(Floor { user: false, text });
+            current_turn.push(Floor {
+                user: false,
+                text,
+                message_id: Some(message.id),
+            });
         }
     }
     if !current_turn.is_empty() {
@@ -407,7 +446,11 @@ fn xhtml_head() -> &'static str {
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"zh\">"
 }
 
-fn chapter_xhtml(chapter: &Chapter, speaker: &str) -> String {
+fn chapter_xhtml(
+    chapter: &Chapter,
+    speaker: &str,
+    illustrations: &HashMap<i64, Vec<NovelIllustration>>,
+) -> String {
     let mut body = String::new();
     body.push_str(xhtml_head());
     body.push_str(&format!(
@@ -430,6 +473,16 @@ fn chapter_xhtml(chapter: &Chapter, speaker: &str) -> String {
                 let paragraph = paragraph.trim();
                 if !paragraph.is_empty() {
                     body.push_str(&format!("<p>{}</p>\n", escape(paragraph)));
+                }
+            }
+            if let Some(msg_id) = floor.message_id {
+                if let Some(items) = illustrations.get(&msg_id) {
+                    for ill in items {
+                        body.push_str(&format!(
+                            "<figure class=\"illus\"><img src=\"../images/{}\" alt=\"插图\"/></figure>\n",
+                            escape(&ill.filename)
+                        ));
+                    }
                 }
             }
         }
@@ -534,6 +587,32 @@ pub fn write_epub_with_options(
         );
         spine.push_str("<itemref idref=\"cover-page\"/>\n");
     }
+    // 收集本次实际被引用的楼层插图，去重后写入 OEBPS/images/ 与 manifest
+    let mut embedded_images: Vec<&NovelIllustration> = Vec::new();
+    let mut seen_filenames = std::collections::HashSet::new();
+    for chapter in &book {
+        for floor in &chapter.floors {
+            if !floor.user {
+                if let Some(msg_id) = floor.message_id {
+                    if let Some(items) = options.illustrations.get(&msg_id) {
+                        for ill in items {
+                            if !ill.bytes.is_empty() && seen_filenames.insert(ill.filename.clone()) {
+                                embedded_images.push(ill);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (idx, ill) in embedded_images.iter().enumerate() {
+        manifest.push_str(&format!(
+            "<item id=\"ill-{}\" href=\"images/{}\" media-type=\"{}\"/>\n",
+            idx + 1,
+            escape(&ill.filename),
+            escape(&ill.mime)
+        ));
+    }
     for index in 0..book.len() {
         manifest.push_str(&format!(
             "<item id=\"ch{}\" href=\"text/ch{}.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
@@ -569,9 +648,14 @@ pub fn write_epub_with_options(
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
 
-    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.scene-break,.cover .author{color:#999}}";
+    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.illus{text-align:center;margin:1.5em 0}.illus img{max-width:100%;height:auto;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.scene-break,.cover .author{color:#999}}";
     zip.start_file("OEBPS/style.css", deflated)?;
     zip.write_all(css.as_bytes())?;
+
+    for ill in &embedded_images {
+        zip.start_file(format!("OEBPS/images/{}", ill.filename), stored)?;
+        zip.write_all(&ill.bytes)?;
+    }
 
     if let Some(cover_bytes) = options.cover_png.filter(|b| !b.is_empty()) {
         zip.start_file("OEBPS/cover.png", stored)?;
@@ -589,7 +673,7 @@ pub fn write_epub_with_options(
 
     for (index, chapter) in book.iter().enumerate() {
         zip.start_file(format!("OEBPS/text/ch{}.xhtml", index + 1), deflated)?;
-        zip.write_all(chapter_xhtml(chapter, speaker).as_bytes())?;
+        zip.write_all(chapter_xhtml(chapter, speaker, &options.illustrations).as_bytes())?;
     }
     zip.finish()?;
     Ok(book.len())
@@ -686,5 +770,42 @@ mod tests {
         assert!(zip.by_name("OEBPS/content.opf").is_ok());
         assert!(zip.by_name("OEBPS/cover.png").is_ok());
         assert!(zip.by_name("OEBPS/text/cover.xhtml").is_ok());
+    }
+
+    #[test]
+    fn writes_epub_with_embedded_chapter_illustrations() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("illustrated.epub");
+        let messages = vec![
+            message(1, "user", "雨夜出发"),
+            message(2, "assistant", "<contents>黑衣少年拔刀立于雨幕之中。</contents>"),
+        ];
+        let mut illustrations = HashMap::new();
+        illustrations.insert(
+            2,
+            vec![NovelIllustration {
+                filename: "ill_rain.png".into(),
+                mime: "image/png".into(),
+                bytes: b"\x89PNG\r\n\x1a\nfake".to_vec(),
+            }],
+        );
+        let opts = ExportOptions {
+            illustrations,
+            ..Default::default()
+        };
+        write_epub_with_options(&path, "雨夜物语", "陆沉", &messages, &opts).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert!(zip.by_name("OEBPS/images/ill_rain.png").is_ok());
+        let mut ch1 = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/text/ch1.xhtml").unwrap(), &mut ch1)
+            .unwrap();
+        assert!(ch1.contains("../images/ill_rain.png"));
+    }
+
+    #[test]
+    fn story_text_preserves_contents_when_thinkings_mentions_options_tag() {
+        let raw = "<thinkings>格式规范：使用 `<thinkings>`、`<contents>` 及 `<options>`。</thinkings>\n<contents><now_plot>三峡水下五十米，头灯光柱刺入漆黑江水。</now_plot></contents>\n<options><option>抓紧岩石</option></options>";
+        assert_eq!(story_text(raw), "三峡水下五十米，头灯光柱刺入漆黑江水。");
     }
 }

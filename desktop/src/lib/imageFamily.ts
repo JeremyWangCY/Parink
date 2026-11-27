@@ -125,7 +125,7 @@ export function paramSetForFamily(family: ImageFamily): ImageParamSet {
     case 'sd':
       return { negative: true, steps: true, cfg: true, sampler: true, naturalLanguage: false };
     case 'novelai':
-      return { negative: true, steps: false, cfg: false, sampler: false, naturalLanguage: false };
+      return { negative: true, steps: true, cfg: true, sampler: true, naturalLanguage: false };
     case 'natural':
       return { negative: false, steps: false, cfg: false, sampler: false, naturalLanguage: true };
   }

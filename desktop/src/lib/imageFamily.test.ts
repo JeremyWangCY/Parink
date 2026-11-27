@@ -87,7 +87,7 @@ describe('filterImagePresets', () => {
 describe('paramSetForFamily', () => {
   it('SD shows negative/steps/cfg/sampler; NAI shows negative only; natural hides all tag params', () => {
     expect(paramSetForFamily('sd')).toEqual({ negative: true, steps: true, cfg: true, sampler: true, naturalLanguage: false });
-    expect(paramSetForFamily('novelai')).toEqual({ negative: true, steps: false, cfg: false, sampler: false, naturalLanguage: false });
+    expect(paramSetForFamily('novelai')).toEqual({ negative: true, steps: true, cfg: true, sampler: true, naturalLanguage: false });
     expect(paramSetForFamily('natural')).toEqual({ negative: false, steps: false, cfg: false, sampler: false, naturalLanguage: true });
   });
 });
