@@ -1,37 +1,11 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Database, Dices, Download, GitBranch, Images, Search, Settings2, Sparkles, Trash2, X } from './icons';
+import { BookOpen, Database, Dices, Download, GitBranch, Images, Search, Settings2, Sparkles, X } from './icons';
 import { Inspector } from './Inspector';
 import { Select } from './Select';
 import { api } from '../lib/api';
 import type { CharacterCard, ChatSummary, GenerationEvent, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 
-export type ReadingLayout = 'bubble' | 'novel' | 'vn';
 export type StageTab = 'session' | 'state' | 'director' | 'turn';
-
-export interface FloorBookmark {
-  messageId: number;
-  seq: number;
-  snippet: string;
-  at: number;
-}
-
-export function loadBookmarks(chatId: string | null): FloorBookmark[] {
-  if (!chatId || typeof localStorage === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(`parink:bookmarks:${chatId}`);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? (parsed as FloorBookmark[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveBookmarks(chatId: string, list: FloorBookmark[]): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(`parink:bookmarks:${chatId}`, JSON.stringify(list));
-  } catch { /* ignore */ }
-}
 
 interface Props {
   open: boolean;
@@ -43,12 +17,7 @@ interface Props {
   profiles: ModelProfile[];
   profileId: string;
   onProfileChange: (id: string) => void;
-  readingLayout: ReadingLayout;
-  onReadingLayoutChange: (layout: ReadingLayout) => void;
   memoryOptions: string[];
-  bookmarks: FloorBookmark[];
-  onJumpToMessage: (messageId: number) => void;
-  onRemoveBookmark: (messageId: number) => void;
   onSaveVariables: (messageId: number, variables: string | null) => Promise<void>;
   onOpenCardStudio: () => void;
   onOpenWorldbooks: () => void;
@@ -181,25 +150,6 @@ export function StageDrawer(props: Props) {
                     options={props.profiles.map((p) => ({ value: p.id, label: p.name || p.model }))}
                   />
                 </label>
-                <div className="stage-label">
-                  <span>阅读排版</span>
-                  <div className="segmented-control">
-                    {([
-                      ['bubble', '气泡'],
-                      ['novel', '小说'],
-                      ['vn', '视觉小说'],
-                    ] as Array<[ReadingLayout, string]>).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        className={props.readingLayout === mode ? 'active' : ''}
-                        onClick={() => props.onReadingLayoutChange(mode)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
 
               <div className="stage-action-grid">
@@ -212,34 +162,6 @@ export function StageDrawer(props: Props) {
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onExportNovel(); }}><BookOpen size={14} />导出 EPUB</button>
                 <button type="button" className="secondary" onClick={() => { props.onClose(); props.onOpenSettings(); }}><Settings2 size={14} />全局设置</button>
               </div>
-
-              {props.bookmarks.length > 0 && (
-                <div className="stage-block">
-                  <small className="muted">本局书签（{props.bookmarks.length}）</small>
-                  <div className="stage-bookmarks">
-                    {props.bookmarks.map((bm) => (
-                      <div key={bm.messageId} className="stage-bookmark-row">
-                        <button
-                          type="button"
-                          className="stage-bookmark-jump"
-                          onClick={() => { props.onClose(); props.onJumpToMessage(bm.messageId); }}
-                        >
-                          <span className="mono">#{bm.seq}</span>
-                          <span>{bm.snippet}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-button"
-                          aria-label="移除书签"
-                          onClick={() => props.onRemoveBookmark(bm.messageId)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {sessionPluginGroups.length > 0 && (
                 <div className="stage-block">

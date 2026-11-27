@@ -20,7 +20,7 @@ import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
 import { PluginSheet } from './components/PluginSheet';
 import { MobilePluginBridge } from './components/MobilePluginBridge';
-import { StageDrawer, loadBookmarks, saveBookmarks, type FloorBookmark, type ReadingLayout, type StageTab } from './components/StageDrawer';
+import { StageDrawer, type StageTab } from './components/StageDrawer';
 import { pickAndSmartImport } from './lib/smartImport';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
@@ -102,10 +102,9 @@ function AppContent() {
   const [pluginDraft, setPluginDraft] = useState<{ id: number; text: string } | null>(null);
   const [externalDiceOutcome, setExternalDiceOutcome] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
-  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean; layout?: ReadingLayout }>({ fontSize: 16, lineHeight: 1.75, serif: false, layout: 'bubble' });
+  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
   const [stageOpen, setStageOpen] = useState(false);
   const [stageTab, setStageTab] = useState<StageTab>('session');
-  const [bookmarks, setBookmarks] = useState<FloorBookmark[]>([]);
   const [immersed, setImmersed] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -134,40 +133,21 @@ function AppContent() {
       setOpeningPicker(false);
     }
   });
-  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: ReadingLayout }) => {
+  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
     void api.settingSet('reading_line_height', String(next.lineHeight)).catch(() => undefined);
     void api.settingSet('reading_serif', next.serif ? 'true' : 'false').catch(() => undefined);
-    if (next.layout) void api.settingSet('reading_layout', next.layout).catch(() => undefined);
   }, []);
   const applyReadingFromSettings = useCallback((settings: Record<string, string>) => {
     const size = Number(settings.reading_font_size ?? 16);
     const line = Number(settings.reading_line_height ?? 1.75);
-    const layout: ReadingLayout = settings.reading_layout === 'novel' ? 'novel' : settings.reading_layout === 'vn' ? 'vn' : 'bubble';
     setReading({
       fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16,
       lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75,
       serif: settings.reading_serif === 'true',
-      layout,
     });
   }, []);
-  useEffect(() => {
-    setBookmarks(loadBookmarks(chat?.id ?? null));
-  }, [chat?.id]);
-  const toggleBookmark = useCallback((message: Message) => {
-    if (!chat) return;
-    setBookmarks((cur) => {
-      const exists = cur.some((b) => b.messageId === message.id);
-      const next = exists
-        ? cur.filter((b) => b.messageId !== message.id)
-        : [{ messageId: message.id, seq: message.seq, snippet: message.content.replace(/\s+/g, ' ').slice(0, 60), at: Date.now() }, ...cur];
-      saveBookmarks(chat.id, next);
-      setNotice(exists ? '已移除书签' : `已为第 ${message.seq} 楼添加书签`);
-      return next;
-    });
-  }, [chat]);
-  const bookmarkedIds = useMemo(() => new Set(bookmarks.map((b) => b.messageId)), [bookmarks]);
   const loadReading = useCallback(async () => {
     try {
       applyReadingFromSettings(await api.settingsBundle());
@@ -736,7 +716,6 @@ function AppContent() {
                     <hr />
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setSearchOpen(true); }}>搜索正文</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setGalleryOpen(true); }}>插图库</button>
-                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); changeReading({ ...reading, layout: reading.layout === 'novel' ? 'bubble' : 'novel' }); }}>{reading.layout === 'novel' ? '切换气泡排版' : '切换小说排版'}</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setImmersed((value) => !value); }}>{immersed ? '退出阅读模式' : '阅读模式'}</button>
                     {uiPlugins.length > 0 && (
                       <button type="button" onClick={() => { setMobileChatMenuOpen(false); setPluginSheetOpen(true); }}>插件面板</button>
@@ -757,7 +736,7 @@ function AppContent() {
                 onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
                 onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
                 onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} bookmarkedIds={bookmarkedIds} onToggleBookmark={toggleBookmark} onInspectTurn={() => { setStageTab('turn'); setStageOpen(true); }} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
                 galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
                 frameContext={frameContext}
                 scriptOverlayVisible={!settingsOpen && !mobileInspectorOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
@@ -862,22 +841,7 @@ function AppContent() {
       profiles={profiles}
       profileId={profileId}
       onProfileChange={chooseProfile}
-      readingLayout={reading.layout ?? 'bubble'}
-      onReadingLayoutChange={(layout) => changeReading({ ...reading, layout })}
       memoryOptions={memoryOptions}
-      bookmarks={bookmarks}
-      onJumpToMessage={(messageId) => {
-        const el = document.getElementById(`message-${messageId}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }}
-      onRemoveBookmark={(messageId) => {
-        if (!chat) return;
-        setBookmarks((cur) => {
-          const next = cur.filter((b) => b.messageId !== messageId);
-          saveBookmarks(chat.id, next);
-          return next;
-        });
-      }}
       onSaveVariables={saveVariables}
       onOpenCardStudio={() => { if (selectedCard) setCardStudioId(selectedCard.id); }}
       onOpenWorldbooks={() => setWorldbookOpen(true)}

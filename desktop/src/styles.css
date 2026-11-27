@@ -5598,22 +5598,6 @@ button.logs-metric-card { cursor: pointer; }
   color: var(--muted);
 }
 
-/* ---- 小说排版模式（去气泡全宽沉浸阅读） ---- */
-.chat-layout-novel .message {
-  background: transparent !important;
-  border: none !important;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0 !important;
-  padding: 14px 4px !important;
-  max-width: 100% !important;
-  box-shadow: none !important;
-}
-.chat-layout-novel .message.user {
-  border-left: 2px solid var(--accent);
-  padding-left: 12px !important;
-  color: var(--muted);
-}
-
 .mobile-resume-bar {
   width: 100%;
   display: flex;
@@ -5813,24 +5797,7 @@ button.logs-metric-card { cursor: pointer; }
   font-size: 12px;
 }
 
-/* ---- 视觉小说排版模式 (vn) ---- */
-.chat-layout-vn .messages {
-  padding-top: 24px;
-}
-.chat-layout-vn .message.assistant {
-  background: color-mix(in srgb, var(--panel) 88%, transparent) !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 14px !important;
-  padding: 16px 18px !important;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14);
-}
-.chat-layout-vn .message.user {
-  align-self: flex-end;
-  max-width: 82%;
-  border-radius: 14px !important;
-}
-
-/* ---- Composer + 工具抽屉与长按发送菜单 ---- */
+/* ---- Composer + 插件工具抽屉 ---- */
 .composer-tools-drawer {
   display: flex;
   flex-wrap: wrap;
@@ -5840,21 +5807,6 @@ button.logs-metric-card { cursor: pointer; }
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel);
-}
-.composer-send-menu {
-  position: absolute;
-  right: 8px;
-  bottom: 46px;
-  z-index: 30;
-  min-width: 156px;
-  padding: 6px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--raised, var(--panel));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 .plugin-turn-note {
   margin-top: 4px;

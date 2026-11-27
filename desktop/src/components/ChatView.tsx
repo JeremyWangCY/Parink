@@ -78,12 +78,9 @@ interface Props {
   onPluginDraftConsumed: () => void;
   externalDiceOutcome?: { id: number; text: string } | null;
   onExternalDiceOutcomeConsumed?: () => void;
-  reading: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' | 'vn' };
-  onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' | 'vn' }) => void;
+  reading: { fontSize: number; lineHeight: number; serif?: boolean };
+  onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean }) => void;
   onOpenPlugins?: () => void;
-  bookmarkedIds?: Set<number>;
-  onToggleBookmark?: (message: Message) => void;
-  onInspectTurn?: () => void;
   immersed: boolean;
   onToggleImmersed: () => void;
   galleryOpen: boolean;
@@ -287,9 +284,6 @@ export function ChatView(props: Props) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
-  const [sendMenuOpen, setSendMenuOpen] = useState(false);
-  const [helpingWrite, setHelpingWrite] = useState(false);
-  const sendLongPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pluginContribs, setPluginContribs] = useState<PluginContributionBundle[]>([]);
   useEffect(() => {
     if (typeof api.listPluginContributions !== 'function') return;
@@ -671,32 +665,8 @@ export function ChatView(props: Props) {
     }
   };
 
-  const helpWrite = async () => {
-    if (!props.chat || !props.profileId || helpingWrite || props.busy) return;
-    setHelpingWrite(true);
-    setToolsDrawerOpen(false);
-    try {
-      const suggestion = await api.planTurn(
-        props.chat.id,
-        props.profileId,
-        '请以玩家视角替我起草一句简短自然、可直接发送的行动或对白（1-2句，不要加解释和引号）',
-      );
-      const cleaned = suggestion.trim().replace(/^["「『]+|["」』]+$/g, '');
-      if (cleaned) fillDraft(cleaned);
-    } catch (err) {
-      props.notify?.(`帮我写失败：${String(err)}`);
-    } finally {
-      setHelpingWrite(false);
-    }
-  };
-
-  const layoutClass = props.reading.layout === 'novel'
-    ? ' chat-layout-novel'
-    : props.reading.layout === 'vn'
-      ? ' chat-layout-vn'
-      : '';
   const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
-  return <main className={`chat-workspace${layoutClass}`} {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
+  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
     '--reading-font-size': `${props.reading.fontSize}px`,
     '--reading-line-height': String(props.reading.lineHeight),
     '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : 'var(--font-ui)',
@@ -817,16 +787,6 @@ export function ChatView(props: Props) {
                   {message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onReview(message.id); }}><PenLine size={13} />审阅</button>}
                   {props.onDebug && message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onDebug!(message.id); }}><Search size={13} />调试</button>}
                   {message.role === 'assistant' && <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); void speak(message); }}><Volume2 size={13} />{speakingId === message.id ? '停止' : '朗读'}</button>}
-                  {props.onToggleBookmark && (
-                    <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); props.onToggleBookmark!(message); }}>
-                      <Check size={13} />{props.bookmarkedIds?.has(message.id) ? '取消书签' : '加书签'}
-                    </button>
-                  )}
-                  {props.onInspectTurn && message.role === 'assistant' && (
-                    <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); props.onInspectTurn!(); }}>
-                      <Info size={13} />看看发了什么
-                    </button>
-                  )}
                   {pluginContribs
                     .filter((b) => !b.disabledSlots.includes('messageActions') && b.contributes.messageActions.length > 0)
                     .map((bundle) => (
@@ -962,105 +922,60 @@ export function ChatView(props: Props) {
           </div>
         );
       })()}
-      {toolsDrawerOpen && !props.busy && (
-        <div className="composer-tools-drawer">
-          <button type="button" className="secondary" disabled={helpingWrite || !props.profileId} onClick={() => void helpWrite()}>
-            {helpingWrite ? '起草中…' : '帮我写'}
-          </button>
-          <button type="button" className="secondary" disabled={!props.profileId} onClick={() => { setToolsDrawerOpen(false); void props.onSend('（请接着上一楼自然往下续写）'); }}>
-            接着写
-          </button>
-          {pluginContribs
-            .filter((b) => !b.disabledSlots.includes('composerTools') && b.contributes.composerTools.length > 0)
-            .flatMap((b) => b.contributes.composerTools.map((tool) => ({ bundle: b, tool })))
-            .slice(0, 8)
-            .map(({ bundle, tool }) => (
-              <button
-                key={`${bundle.pluginId}:${tool.id}`}
-                type="button"
-                className="secondary"
-                onClick={() => { setToolsDrawerOpen(false); void triggerPluginAction(bundle, tool, 'composer'); }}
-              >
-                {tool.label}
-              </button>
-            ))}
-        </div>
-      )}
-      <div className="composer" style={{ position: 'relative' }}>
-        <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
-        {pendingDiceOutcome && showDiceOutcome && !props.busy && (
-          <div className="composer-dice-note" role="status" aria-live="polite">
-            <Dices size={12} />
-            <span>{pendingDiceOutcome}</span>
-            <button type="button" className="icon-button" aria-label="清除掷骰结果" onClick={() => { setPendingDiceOutcome(''); setSelectedSuggestionIdx(null); }}><X size={12} /></button>
-          </div>
-        )}
-        {sendMenuOpen && !props.busy && (
-          <div className="composer-send-menu" role="menu">
-            <button
-              type="button"
-              className="actions-menu-item"
-              disabled={!draft.trim()}
-              onClick={() => {
-                const text = draft.trim();
-                setSendMenuOpen(false);
-                if (!text) return;
-                setDraft('');
-                void props.onSend(`（旁白：${text}）`);
-              }}
-            >
-              以旁白身份发
-            </button>
-            <button
-              type="button"
-              className="actions-menu-item"
-              onClick={() => { setSendMenuOpen(false); void helpWrite(); }}
-            >
-              帮我写一句
-            </button>
-            <button
-              type="button"
-              className="actions-menu-item"
-              onClick={() => setSendMenuOpen(false)}
-            >
-              取消
-            </button>
-          </div>
-        )}
-        <div className="composer-bottom">
-          <button
-            type="button"
-            className={`icon-button${toolsDrawerOpen ? ' active' : ''}`}
-            aria-label="更多输入工具"
-            disabled={props.busy}
-            onClick={() => setToolsDrawerOpen((v) => !v)}
-          >
-            +
-          </button>
-          {shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}
-          <span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>
-          {props.busy ? (
-            <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button>
-          ) : (
-            <button
-              className="send-button"
-              {...uia(UIA_IDS.chat.send, '发送')}
-              disabled={!draft.trim() || !props.profileId}
-              onClick={submit}
-              onContextMenu={(e) => { e.preventDefault(); setSendMenuOpen((v) => !v); }}
-              onTouchStart={() => {
-                if (sendLongPressRef.current) clearTimeout(sendLongPressRef.current);
-                sendLongPressRef.current = setTimeout(() => { setSendMenuOpen(true); }, 500);
-              }}
-              onTouchEnd={() => {
-                if (sendLongPressRef.current) { clearTimeout(sendLongPressRef.current); sendLongPressRef.current = null; }
-              }}
-            >
-              <Send size={16} />发送
-            </button>
-          )}
-        </div>
-      </div>
+      {(() => {
+        const pluginTools = pluginContribs
+          .filter((b) => !b.disabledSlots.includes('composerTools') && b.contributes.composerTools.length > 0)
+          .flatMap((b) => b.contributes.composerTools.map((tool) => ({ bundle: b, tool })))
+          .slice(0, 8);
+        return (
+          <>
+            {toolsDrawerOpen && pluginTools.length > 0 && !props.busy && (
+              <div className="composer-tools-drawer">
+                {pluginTools.map(({ bundle, tool }) => (
+                  <button
+                    key={`${bundle.pluginId}:${tool.id}`}
+                    type="button"
+                    className="secondary"
+                    onClick={() => { setToolsDrawerOpen(false); void triggerPluginAction(bundle, tool, 'composer'); }}
+                  >
+                    {tool.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="composer">
+              <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
+              {pendingDiceOutcome && showDiceOutcome && !props.busy && (
+                <div className="composer-dice-note" role="status" aria-live="polite">
+                  <Dices size={12} />
+                  <span>{pendingDiceOutcome}</span>
+                  <button type="button" className="icon-button" aria-label="清除掷骰结果" onClick={() => { setPendingDiceOutcome(''); setSelectedSuggestionIdx(null); }}><X size={12} /></button>
+                </div>
+              )}
+              <div className="composer-bottom">
+                {pluginTools.length > 0 && (
+                  <button
+                    type="button"
+                    className={`icon-button${toolsDrawerOpen ? ' active' : ''}`}
+                    aria-label="插件工具"
+                    disabled={props.busy}
+                    onClick={() => setToolsDrawerOpen((v) => !v)}
+                  >
+                    +
+                  </button>
+                )}
+                {shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}
+                <span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>
+                {props.busy ? (
+                  <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button>
+                ) : (
+                  <button className="send-button" {...uia(UIA_IDS.chat.send, '发送')} disabled={!draft.trim() || !props.profileId} onClick={submit}><Send size={16} />发送</button>
+                )}
+              </div>
+            </div>
+          </>
+        );
+      })()}
     </div>
     {props.frameContext && props.frameContext.scripts.length > 0 && (
       <ScriptOverlay
