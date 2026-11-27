@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::backup::{ExportSelection, GALLERY_DOC_KIND, SETTINGS_DOC_KINDS, TEXT_DOC_KINDS};
+use crate::backup::{selected_document, ExportSelection};
 
 use crate::card::parse_card;
 use crate::card_file::decode_card_bytes;
@@ -639,10 +639,7 @@ impl Store {
                 .get("kind")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let selected = (selection.settings && SETTINGS_DOC_KINDS.contains(&kind))
-                || (selection.texts && TEXT_DOC_KINDS.contains(&kind))
-                || (selection.illustrations && kind == GALLERY_DOC_KIND);
-            if selected {
+            if selected_document(kind, selection) {
                 upsert_snapshot_document(&tx, value)?;
             }
         }

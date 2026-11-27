@@ -162,11 +162,21 @@ pub struct ExportReport {
 }
 
 /// 配置类文档 kind：随 `settings` 分类导出。
-pub(crate) const SETTINGS_DOC_KINDS: [&str; 4] = ["preset", "sheet", "style", "plugin"];
+pub(crate) const SETTINGS_DOC_KINDS: [&str; 5] =
+    ["preset", "preset_profile", "sheet", "style", "plugin"];
+pub(crate) const CARD_DOC_KINDS: [&str; 3] = ["card_profile", "worldbook_profile", "setup"];
 /// 文本类文档 kind：随 `texts` 分类导出。
-pub(crate) const TEXT_DOC_KINDS: [&str; 4] = ["memory", "story", "review", "dice"];
+pub(crate) const TEXT_DOC_KINDS: [&str; 5] = ["memory", "story", "review", "dice", "threads"];
 /// 图库索引文档 kind：随 `illustrations` 分类导出。
 pub(crate) const GALLERY_DOC_KIND: &str = "gallery";
+const CARD_DIRS: &[&str] = &["cards", "setups", "worldbooks"];
+
+pub(crate) fn selected_document(kind: &str, selection: &ExportSelection) -> bool {
+    (selection.settings && SETTINGS_DOC_KINDS.contains(&kind))
+        || (selection.cards && CARD_DOC_KINDS.contains(&kind))
+        || (selection.texts && TEXT_DOC_KINDS.contains(&kind))
+        || (selection.illustrations && kind == GALLERY_DOC_KIND)
+}
 
 /// 设置表键名命中这些敏感词时整条跳过，不进导出包。
 fn sensitive_setting(key: &str) -> bool {
@@ -245,8 +255,18 @@ fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Valu
             if sensitive_setting(key) {
                 continue;
             }
-            if let Some(value) = setting.get_mut("value") {
-                redact_value(value);
+            if matches!(
+                key,
+                "image_services" | "tts_services" | "plugin_storage:web-search"
+            ) {
+                let Some(mut value) = setting["value"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                else {
+                    continue;
+                };
+                redact_value(&mut value);
+                setting["value"] = Value::String(value.to_string());
             }
             settings.push(setting);
         }
@@ -255,21 +275,7 @@ fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Valu
     let mut documents: Vec<Value> = Vec::new();
     for doc in array("documents") {
         let kind = doc.get("kind").and_then(Value::as_str).unwrap_or_default();
-        let keep = if SETTINGS_DOC_KINDS.contains(&kind) {
-            selection.settings
-        } else if TEXT_DOC_KINDS.contains(&kind) {
-            selection.texts
-        } else if kind == GALLERY_DOC_KIND {
-            selection.illustrations
-        } else {
-            // 未归类文档不进任何分类，避免漏出。
-            false
-        };
-        if keep {
-            let mut doc = doc;
-            if let Some(data) = doc.get_mut("data") {
-                redact_value(data);
-            }
+        if selected_document(kind, selection) {
             documents.push(doc);
         }
     }
@@ -387,7 +393,7 @@ pub fn export_selected(
             &mut zip,
             options,
             &mut written,
-            &["cards", "setups"],
+            CARD_DIRS,
         )?;
         let covers = add_android_covers(root, &mut zip, options)?;
         files + covers
@@ -635,8 +641,7 @@ fn restore_selective(
 
     let mut touched_dirs = Vec::new();
     if selection.cards {
-        touched_dirs.push("cards");
-        touched_dirs.push("setups");
+        touched_dirs.extend_from_slice(CARD_DIRS);
     }
     if selection.texts {
         touched_dirs.push("scripts");
@@ -657,8 +662,9 @@ fn restore_selective(
         store.restore_selective_json(snapshot, selection)?;
         if selection.cards {
             normalize_android_cards(work)?;
-            copy_files(&work.join("cards"), &store.root().join("cards"))?;
-            copy_files(&work.join("setups"), &store.root().join("setups"))?;
+            for dir in CARD_DIRS {
+                copy_files(&work.join(dir), &store.root().join(dir))?;
+            }
         }
         if selection.texts {
             copy_files(&work.join("scripts"), &store.root().join("scripts"))?;
@@ -724,7 +730,9 @@ fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
             || work.join("illustrations").is_dir()
             || work.join("images").is_dir(),
         api: has_items("profiles"),
-        cards: has_items("cards") || work.join("cards").is_dir() || work.join("setups").is_dir(),
+        cards: has_items("cards")
+            || has_doc_kind(&CARD_DOC_KINDS)
+            || CARD_DIRS.iter().any(|dir| work.join(dir).is_dir()),
     }
 }
 
@@ -2377,6 +2385,60 @@ mod tests {
         restore_backup(&dst, archive.to_str().unwrap()).unwrap();
         assert_eq!(fs::read_to_string(target_vault).unwrap(), "test-local-vault");
         assert_eq!(dst.profiles().unwrap().len(), 1);
+        assert_eq!(
+            dst.setting("image_services").unwrap().as_deref(),
+            Some(r#"[{"model":"keep"}]"#)
+        );
+    }
+
+    #[test]
+    fn all_selected_round_trip_preserves_workbench_and_keeps_other_cards() {
+        let source = tempfile::tempdir().unwrap();
+        let src = Store::open(source.path()).unwrap();
+        let (card, chat) = seed_selective_data(&src, source.path());
+        let docs = [
+            ("card_profile", card.id.as_str()),
+            ("preset_profile", "preset-mod"),
+            ("worldbook_profile", "linked-book"),
+            ("setup", card.id.as_str()),
+            ("threads", chat.id.as_str()),
+        ];
+        for (kind, id) in docs {
+            src.doc_put(kind, id, id, r#"{"key":"literal-rule"}"#)
+                .unwrap();
+        }
+        let binding = format!("worldbooks/bindings/{}.json", card.id);
+        fs::create_dir_all(source.path().join("worldbooks/bindings")).unwrap();
+        fs::write(source.path().join(&binding), r#"{"primary":"linked-book"}"#).unwrap();
+        src.set_setting(
+            "image_services",
+            Some(r#"[{"model":"keep","apiKey":"test-source-key"}]"#),
+        )
+        .unwrap();
+        let path = source.path().join("selected.zip");
+        let selection = ExportSelection {
+            cards: true,
+            texts: true,
+            illustrations: true,
+            api: true,
+            settings: true,
+        };
+        export_selected(source.path(), &source.path().join("gorp.db"), &selection, &path).unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let dst = Store::open(target.path()).unwrap();
+        let unrelated = dst.import_card(json!({"name":"Unrelated"})).unwrap();
+        assert!(inspect_backup(&dst, path.to_str().unwrap()).unwrap().selection.is_some());
+        restore_backup(&dst, path.to_str().unwrap()).unwrap();
+        assert_eq!(dst.list_cards().unwrap().len(), 2);
+        assert!(dst.read_card(&unrelated.id).is_ok());
+        for (kind, id) in docs {
+            assert_eq!(dst.doc_get(kind, id).unwrap(), src.doc_get(kind, id).unwrap());
+        }
+        assert_eq!(
+            fs::read(target.path().join(&binding)).unwrap(),
+            fs::read(source.path().join(&binding)).unwrap()
+        );
         assert_eq!(
             dst.setting("image_services").unwrap().as_deref(),
             Some(r#"[{"model":"keep"}]"#)
