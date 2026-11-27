@@ -17,6 +17,8 @@ import type { WorldEntry, WorldbookBinding, WorldbookDetail, WorldbookSummary, W
 
 interface Props {
   open: boolean;
+  initialBookName?: string | null;
+  onBooksChanged?: () => void;
   onClose: () => void;
   notify: (message: string) => void;
 }
@@ -24,7 +26,7 @@ interface Props {
 type Tab = 'entries' | 'bindings';
 type MobileStep = 'books' | 'entries' | 'detail';
 
-export function WorldbookLibrary({ open, onClose, notify }: Props) {
+export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClose, notify }: Props) {
   const confirm = useConfirm();
   const isMobile = useMobile();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -42,19 +44,38 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const refreshBooks = async () => setBooks(await api.listWorldbooks());
+  const refreshBooks = async () => {
+    setBooks(await api.listWorldbooks());
+    onBooksChanged?.();
+  };
 
   useEffect(() => {
     if (!open) return;
     setError(''); setDetail(null); setUsage(null); setNewName(''); setTab('entries');
-    setSearch(''); setFilter('all'); setDirty(false); setMobileStep('books');
-    void refreshBooks().catch((reason) => setError(`读取世界书列表失败：${String(reason)}`));
-  }, [open]);
+    setSearch(''); setFilter('all'); setDirty(false);
+    setMobileStep(initialBookName ? 'entries' : 'books');
+    void api.listWorldbooks().then(setBooks).catch((reason) => setError(`读取世界书列表失败：${String(reason)}`));
+    if (initialBookName) {
+      setBusy(true);
+      void Promise.all([api.readWorldbook(initialBookName), api.worldbookUsage(initialBookName)])
+        .then(([next, nextUsage]) => {
+          if (!next) {
+            setError(`世界书「${initialBookName}」不存在`);
+            setMobileStep('books');
+            return;
+          }
+          setDetail(next); setEntries(next.entries); setSelectedEntry(0); setDirty(false);
+          setUsage(nextUsage); setTab('entries'); setMobileStep('entries');
+        })
+        .catch((reason) => setError(`读取世界书失败：${String(reason)}`))
+        .finally(() => setBusy(false));
+    }
+  }, [open, initialBookName]);
 
   useBackHandler(open, () => {
     if (isMobile && mobileStep === 'detail') {
       setMobileStep('entries');
-    } else if (isMobile && mobileStep === 'entries') {
+    } else if (isMobile && mobileStep === 'entries' && !initialBookName) {
       setMobileStep('books');
     } else {
       onClose();
@@ -262,7 +283,7 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
             </div>)}
             {!books.length && <div className="sidebar-empty"><BookOpen size={22} /><span>新建或导入世界书 JSON</span></div>}
           </div>
-          <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
+          {!isMobile && <footer><button onClick={onClose}><X size={15} />关闭</button></footer>}
         </aside>
       )}
       {showMain && (
@@ -270,7 +291,15 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
           <header className="settings-title worldbook-appbar">
             <div className="worldbook-appbar-left">
               {isMobile && (
-                <button className="icon-button" aria-label="返回" onClick={() => setMobileStep(mobileStep === 'detail' ? 'entries' : 'books')}>
+                <button
+                  className="icon-button"
+                  aria-label="返回"
+                  onClick={() => {
+                    if (mobileStep === 'detail') setMobileStep('entries');
+                    else if (initialBookName) onClose();
+                    else setMobileStep('books');
+                  }}
+                >
                   <ChevronLeft size={18} />
                 </button>
               )}

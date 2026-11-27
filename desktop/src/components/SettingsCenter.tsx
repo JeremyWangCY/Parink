@@ -448,10 +448,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
   const [showKey, setShowKey] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
-  const [keyPath, setKeyPath] = useState('');
-  const [keyPassword, setKeyPassword] = useState('');
-  const [keyMessage, setKeyMessage] = useState('');
-  const [importing, setImporting] = useState(false);
   const [keyPresent, setKeyPresent] = useState<boolean | null>(null);
   const refreshKeyState = useCallback(async (id: string) => {
     if (!id) { setKeyPresent(null); return; }
@@ -530,7 +526,7 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
           catch (reason) { setTestResult(`获取模型列表失败：${String(reason)}`); }
           finally { setFetchingModels(false); }
         }}>{fetchingModels ? <RefreshCw size={13} className="spin" /> : <RefreshCw size={13} />}获取模型列表</button></span><input list="profile-model-options" value={profile.model} onChange={(event) => update('model', event.target.value)} placeholder="例如 gpt-4o-mini / deepseek-v4.1" spellCheck={false} /></label>
-        <label>服务 API Key<span className="model-fetch-row"><span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '已保存 Key' : '未配置 Key'}</span><button type="button" className="tiny" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空保留原密钥' : '写入系统凭据库'} autoComplete="off" /></label>
+        <label>服务 API Key<span className="model-fetch-row"><span className={`key-state ${keyPresent ? 'ok' : ''}`}>{keyPresent === null ? '' : keyPresent ? '已保存 Key' : '未配置 Key'}</span><button type="button" className="tiny" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setShowKey((value) => !value); }}>{showKey ? '隐藏' : '显示'}</button></span><input type={showKey ? 'text' : 'password'} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile.id ? '留空保留原 Key' : '输入 API Key'} autoComplete="off" /></label>
       </div>
       <datalist id="profile-model-options">{availableModels.map((name) => <option key={name} value={name} />)}</datalist>
       {profile.kind === 'embedding' || profile.kind === 'rerank' ? (
@@ -566,31 +562,6 @@ function ModelsPanel({ initialKind = 'text', profiles, settings, saveSetting, no
           <label>上下文长度（0 不限）<div className="choice-chips-field"><Chips ariaLabel="上下文长度" value={String(profile.contextSize ?? 0)} onChange={(value) => update('contextSize', Number(value))} options={CONTEXT_CHIPS} /><input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(event) => update('contextSize', Math.max(0, Number(event.target.value) || 0))} /></div></label>
         </div>
       </>}
-      <div className="key-import">
-        <div className="key-import-row">
-          <button className="secondary" onClick={async () => {
-            const picked = await pickFile({ multiple: false, filters: [{ name: 'Parink Key 文件', extensions: ['enc'] }] });
-            if (typeof picked === 'string') { setKeyPath(picked); setKeyMessage(''); }
-          }}><KeyRound size={15} />导入 Android Key 文件</button>
-          {' '}
-          <span className="key-path">{keyPath ? keyPath.split(/[\\/]/).pop() : '选择 keys.enc；解密后写入系统凭据库'}</span>
-        </div>
-        {keyPath && <div className="key-import-row">
-          <input type="password" value={keyPassword} onChange={(event) => setKeyPassword(event.target.value)} placeholder="导出 Key 文件时设置的密码" autoComplete="off" />
-          <button className="primary" disabled={importing || !keyPassword} onClick={async () => {
-            setImporting(true); setKeyMessage('正在解密…');
-            try {
-              const result = await api.importKeyFile(keyPath, keyPassword, profile.id || undefined);
-              setKeyMessage(result.message);
-              setKeyPassword('');
-              if (result.appliedText) setApiKey('');
-              void refreshKeyState(profile.id);
-            } catch (reason) { setKeyMessage(`导入失败：${String(reason)}`); }
-            finally { setImporting(false); }
-          }}>{importing ? '解密中…' : '解密并写入'}</button>
-        </div>}
-        {keyMessage && <p className="key-import-note">{keyMessage}</p>}
-      </div>
       {testResult && <p className="test-banner">{testResult}</p>}
       <footer className="section-actions"><button disabled={testing || !profile.id} onClick={async () => { setTesting(true); setTestResult('正在连接…'); try { const answer = await api.testProfile(profile.id); setTestResult(`连通成功，模型回复：${answer || '(空)'}`); } catch (reason) { setTestResult(`连接失败：${String(reason)}`); } finally { setTesting(false); } }}>{testing ? <RefreshCw size={14} className="spin" /> : <Activity size={15} />}测试连接</button><button className="primary" disabled={saving} onClick={() => void save()}><Save size={16} />{saving ? '保存中…' : '保存配置'}</button></footer>
     </div>
@@ -1653,14 +1624,12 @@ function AboutPanel({ settings, saveSetting, notify }: { settings: Record<string
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState('');
-  const [backupPassword, setBackupPassword] = useState('');
   const autoCheck = settings.auto_check_update !== 'false';
   useEffect(() => { void getVersion().then(setVersion).catch(() => {}); }, []);
   const exportBackup = async () => {
     const path = await saveDialog({ defaultPath: `Parink-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'Parink 全量备份（Windows / Android 通用）', extensions: ['zip'] }] });
     if (!path) return;
-    if (backupPassword.length < 6) { notify('备份密码至少 6 位'); return; }
-    try { const bytes = await api.exportBackup(path, backupPassword); notify(`全量备份已导出（${(bytes / 1024).toFixed(1)} KB），包含角色卡、对话、插图、API 配置与 Key`); }
+    try { const bytes = await api.exportBackup(path); notify(`全量备份已导出（${(bytes / 1024).toFixed(1)} KB），包含角色卡、对话、插图与配置`); }
     catch (reason) { notify(`备份失败：${String(reason)}`); }
   };
   const restoreBackup = async () => {
@@ -1668,12 +1637,12 @@ function AboutPanel({ settings, saveSetting, notify }: { settings: Record<string
     if (!path) return;
     const confirmed = await confirm({
       title: '恢复全量备份',
-      message: '恢复全量备份将覆盖当前角色卡、对话、插图、预设、表格、记忆、API 配置与凭据。支持恢复 Windows / Android 导出的 .zip 备份包，建议先导出当前备份。是否继续？',
+      message: '恢复全量备份将覆盖当前角色卡、对话、插图、预设、表格、记忆与模型配置。支持恢复 Windows / Android 导出的 .zip 备份包，是否继续？',
       confirmLabel: '确认恢复',
       tone: 'danger',
     });
     if (!confirmed) return;
-    try { await api.restoreBackup(path, backupPassword || undefined); notify('恢复完成（旧数据已备份至 rollback 目录），正在重新载入…'); setTimeout(() => window.location.reload(), 900); }
+    try { await api.restoreBackup(path); notify('恢复完成（旧数据已备份至 rollback 目录），正在重新载入…'); setTimeout(() => window.location.reload(), 900); }
     catch (reason) { notify(`恢复失败：${String(reason)}`); }
   };
   const checkUpdate = async () => {
@@ -1710,8 +1679,8 @@ function AboutPanel({ settings, saveSetting, notify }: { settings: Record<string
           <pre className="logs-pre mono" style={{ marginTop: 6, maxHeight: 140 }}>{updateInfo.notes}</pre>
         )}
       </div>
-      <div className="diagnostic-card"><h4>备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复（全量/分项）</button></div><label>备份密码<input type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} placeholder="至少 6 位" autoComplete="off" /></label></div>
-      <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL / 系统凭据库</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
+      <div className="diagnostic-card"><h4>备份与恢复</h4><div className="backup-actions"><button onClick={() => void exportBackup()}><Save size={14} />导出全量备份</button><button onClick={() => void restoreBackup()}><RefreshCw size={14} />导入并恢复（全量/分项）</button></div></div>
+      <div className="diagnostic-card"><h4>运行信息</h4><p>核心：Rust / SQLite WAL</p><button onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}><RefreshCw size={14} />查看数据目录</button></div>
     </div>
     <ExportPanel notify={notify} />
   </section>;

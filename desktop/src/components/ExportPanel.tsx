@@ -10,7 +10,7 @@ const OPTIONS: { key: keyof ExportSelection; label: string; description: string 
   { key: 'settings', label: '设置', description: '全局设置、预设、记录表模板、文风与插件等配置类文档。' },
   { key: 'texts', label: '文本 / 对话', description: '对话与消息、记忆纪要、剧情 / 评审 / 掷骰等文本文档。' },
   { key: 'illustrations', label: '插图', description: '插图目录、图库图片与图库索引。' },
-  { key: 'api', label: 'API 配置', description: '模型服务参数；不含明文 Key，Key 留在系统凭据库。' },
+  { key: 'api', label: 'API 配置', description: '模型服务地址与参数配置。' },
   { key: 'cards', label: '角色卡', description: '角色卡与封面（含旧版卡级设置）。' },
 ];
 

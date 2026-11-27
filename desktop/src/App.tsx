@@ -64,6 +64,12 @@ function AppContent() {
   }, []);
   const [cardStudioId, setCardStudioId] = useState<string | null>(null);
   const [worldbookOpen, setWorldbookOpen] = useState(false);
+  const [worldbookInitialName, setWorldbookInitialName] = useState<string | null>(null);
+  const [worldbooksRevision, setWorldbooksRevision] = useState(0);
+  const openWorldbooks = useCallback((bookName: string | null = null) => {
+    setWorldbookInitialName(bookName);
+    setWorldbookOpen(true);
+  }, []);
   const [openingPicker, setOpeningPicker] = useState(false);
   const [previewOpeningIndex, setPreviewOpeningIndex] = useState<number | null>(null);
   const [frameContext, setFrameContext] = useState<FrameContext | null>(null);
@@ -558,6 +564,7 @@ function AppContent() {
             covers={covers}
             recentChats={recentChats}
             selectedCardId={selectedCard?.id ?? null}
+            worldbooksRevision={worldbooksRevision}
             onOpenCard={(target) => {
               void (async () => {
                 setSelectedCard(target);
@@ -586,8 +593,9 @@ function AppContent() {
               void selectCard(target);
             }}
             onDeleteCard={(target) => void deleteCard(target)}
-            onOpenWorldbooks={() => setWorldbookOpen(true)}
+            onOpenWorldbook={(bookName) => openWorldbooks(bookName)}
             onOpenSettings={(initialTab) => openSettings(initialTab ?? null)}
+            notify={setNotice}
           />
         ) : (
           <div className="mobile-chat-screen">
@@ -769,7 +777,13 @@ function AppContent() {
       onOpenWorkbench={() => { const id = cardStudioId; setCardStudioId(null); if (id) setWorkbenchId(id); }}
       onChanged={(summary) => setCards((current) => current.map((item) => item.id === summary.id ? summary : item))}
       onReload={async () => { if (cardStudioId) setCard(await api.readCard(cardStudioId)); }} />
-    <WorldbookLibrary open={worldbookOpen} onClose={() => setWorldbookOpen(false)} notify={setNotice} />
+    <WorldbookLibrary
+      open={worldbookOpen}
+      initialBookName={worldbookInitialName}
+      onBooksChanged={() => setWorldbooksRevision((v) => v + 1)}
+      onClose={() => { setWorldbookOpen(false); setWorldbookInitialName(null); }}
+      notify={setNotice}
+    />
     {openingPicker && card && (() => {
       const openings = [{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim());
       const previewing = previewOpeningIndex !== null ? openings[previewOpeningIndex] : null;

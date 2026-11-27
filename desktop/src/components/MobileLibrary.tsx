@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-  BookOpen, Import, Info, KeyRound, Layers, Menu, MessageSquare, Pencil, Search, Settings2, Terminal, Trash2, Wand2, X,
+  BookOpen, ChevronRight, Import, Info, KeyRound, Layers, Menu, MessageSquare, Pencil, Plus, Search, Settings2, Terminal, Trash2, Upload, Wand2, X,
 } from './icons';
+import { useConfirm } from './ConfirmDialog';
+import { api } from '../lib/api';
 import { useBackHandler } from '../lib/backStack';
 import { APP_VERSION } from '../lib/version';
-import type { CardSummary, ChatSummary } from '../types';
+import { parseImportedWorldbookJson } from '../lib/worldbook';
+import type { CardSummary, ChatSummary, WorldbookSummary } from '../types';
 
-type HomeTab = 'chats' | 'cards' | 'bench';
+type HomeTab = 'chats' | 'cards' | 'bench' | 'books';
 export type MobileSettingsTab = 'models' | 'logs' | 'about' | null;
 
 interface Props {
@@ -14,6 +17,7 @@ interface Props {
   covers: Record<string, string>;
   recentChats: ChatSummary[];
   selectedCardId: string | null;
+  worldbooksRevision?: number;
   onOpenCard: (card: CardSummary) => void;
   onSelectChat: (chat: ChatSummary) => void;
   onNewChat: (card: CardSummary) => void;
@@ -21,15 +25,39 @@ interface Props {
   onImport: () => void;
   onEditCard: (card: CardSummary) => void;
   onDeleteCard: (card: CardSummary) => void;
-  onOpenWorldbooks: () => void;
+  onOpenWorldbook: (bookName: string | null) => void;
   onOpenSettings: (initialTab?: MobileSettingsTab) => void;
+  notify?: (message: string) => void;
 }
 
-/** 移动端主界面：左上角侧拉抽屉（总设置与快捷入口）+ 顶栏 + 四分页底栏（对话 / 角色卡 / 工作台 / 世界书）。 */
+/** 移动端主界面：左上角侧拉抽屉（全局设置与次级入口）+ 顶栏 + 四分页底栏（对话 / 角色卡 / 工作台 / 世界书，全部内联常驻底栏）。 */
 export function MobileLibrary(props: Props) {
+  const confirm = useConfirm();
   const [homeTab, setHomeTab] = useState<HomeTab>('cards');
   const [query, setQuery] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // 内联「世界书」一级页状态
+  const [books, setBooks] = useState<WorldbookSummary[]>([]);
+  const [newBookName, setNewBookName] = useState('');
+  const [booksBusy, setBooksBusy] = useState(false);
+  const [booksError, setBooksError] = useState('');
+  const bookFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshBooks = useCallback(async () => {
+    try {
+      setBooks(await api.listWorldbooks());
+      setBooksError('');
+    } catch (reason) {
+      setBooksError(`读取世界书失败：${String(reason)}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (homeTab === 'books') {
+      void refreshBooks();
+    }
+  }, [homeTab, props.worldbooksRevision, refreshBooks]);
 
   // Android 返回键：先关左侧抽屉，再从非首页 tab 退回角色卡首页
   useBackHandler(homeTab !== 'cards', () => setHomeTab('cards'));
@@ -54,19 +82,98 @@ export function MobileLibrary(props: Props) {
     ? '对话'
     : homeTab === 'bench'
       ? '工作台'
-      : '角色卡';
+      : homeTab === 'books'
+        ? '世界书'
+        : '角色卡';
   const recentChats = props.recentChats ?? [];
   const countBadge = homeTab === 'chats'
     ? (recentChats.length ? `${recentChats.length}` : '')
-    : (props.cards.length ? `${props.cards.length}` : '');
+    : homeTab === 'books'
+      ? (books.length ? `${books.length}` : '')
+      : (props.cards.length ? `${props.cards.length}` : '');
 
   const openFromDrawer = (action: () => void) => {
     setDrawerOpen(false);
     action();
   };
 
+  const createBook = async () => {
+    const name = newBookName.trim();
+    if (!name) {
+      setBooksError('世界书名字不能为空');
+      return;
+    }
+    setBooksBusy(true);
+    setBooksError('');
+    try {
+      if (books.some((item) => item.name === name)) {
+        setNewBookName('');
+        props.notify?.(`世界书「${name}」已存在，已打开`);
+        props.onOpenWorldbook(name);
+        return;
+      }
+      await api.writeWorldbook(name, []);
+      setNewBookName('');
+      await refreshBooks();
+      props.notify?.(`已创建世界书「${name}」`);
+      props.onOpenWorldbook(name);
+    } catch (reason) {
+      setBooksError(`创建世界书失败：${String(reason)}`);
+    } finally {
+      setBooksBusy(false);
+    }
+  };
+
+  const importBookJson = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBooksBusy(true);
+    setBooksError('');
+    try {
+      const text = await file.text();
+      const parsed = parseImportedWorldbookJson(text, file.name);
+      await api.writeWorldbook(parsed.name, parsed.entries);
+      await refreshBooks();
+      props.notify?.(`已导入世界书「${parsed.name}」（${parsed.entries.length} 条）`);
+      props.onOpenWorldbook(parsed.name);
+    } catch (reason) {
+      setBooksError(`导入世界书 JSON 失败：${String(reason)}`);
+    } finally {
+      setBooksBusy(false);
+    }
+  };
+
+  const deleteBook = async (name: string) => {
+    const confirmed = await confirm({
+      title: '删除世界书',
+      message: `删除世界书「${name}」及其全部条目？角色卡上的关联绑定将变为无效引用。`,
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setBooksBusy(true);
+    setBooksError('');
+    try {
+      await api.deleteWorldbook(name);
+      await refreshBooks();
+      props.notify?.(`已删除世界书「${name}」`);
+    } catch (reason) {
+      setBooksError(`删除世界书失败：${String(reason)}`);
+    } finally {
+      setBooksBusy(false);
+    }
+  };
+
   return (
     <div className="mobile-library">
+      <input
+        ref={bookFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={(event) => void importBookJson(event)}
+      />
       <header className="mobile-appbar">
         <div className="mobile-appbar-left">
           <button
@@ -84,9 +191,22 @@ export function MobileLibrary(props: Props) {
           </span>
         </div>
         <div className="mobile-appbar-actions">
-          <button type="button" className="icon-button" aria-label="导入角色卡" onClick={props.onImport}>
-            <Import size={19} />
-          </button>
+          {homeTab === 'cards' && (
+            <button type="button" className="icon-button" aria-label="导入角色卡" onClick={props.onImport}>
+              <Import size={19} />
+            </button>
+          )}
+          {homeTab === 'books' && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="导入世界书 JSON"
+              disabled={booksBusy}
+              onClick={() => bookFileInputRef.current?.click()}
+            >
+              <Upload size={19} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -207,6 +327,66 @@ export function MobileLibrary(props: Props) {
             </div>
           )
         )}
+
+        {homeTab === 'books' && (
+          <>
+            <div className="mobile-book-create">
+              <input
+                value={newBookName}
+                onChange={(event) => setNewBookName(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }}
+                placeholder="新世界书名字"
+              />
+              <button type="button" className="primary" disabled={booksBusy} onClick={() => void createBook()}>
+                <Plus size={15} />新建
+              </button>
+            </div>
+            {booksError && (
+              <p className="error-banner" style={{ margin: 0 }}>
+                {booksError}
+                <button type="button" onClick={() => setBooksError('')}>×</button>
+              </p>
+            )}
+            {books.length === 0 ? (
+              <div className="mobile-empty-home">
+                <BookOpen size={36} />
+                <strong>暂无世界书</strong>
+                <div className="mobile-empty-actions">
+                  <button type="button" className="primary" disabled={booksBusy} onClick={() => bookFileInputRef.current?.click()}>
+                    <Upload size={16} />导入世界书 JSON
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mobile-chat-list">
+                {books.map((book) => (
+                  <div key={book.name} className="mobile-book-row">
+                    <button
+                      type="button"
+                      className="mobile-book-row-main"
+                      onClick={() => props.onOpenWorldbook(book.name)}
+                    >
+                      <span className="mobile-chat-row-main">
+                        <strong>{book.name}</strong>
+                        <small className="mono">{book.entries} 条</small>
+                      </span>
+                      <ChevronRight size={16} className="muted" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button mobile-book-delete"
+                      aria-label={`删除世界书 ${book.name}`}
+                      disabled={booksBusy}
+                      onClick={() => void deleteBook(book.name)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       <nav className="mobile-bottom-nav" aria-label="主导航">
@@ -222,7 +402,7 @@ export function MobileLibrary(props: Props) {
           <span className="mobile-nav-pill"><Wand2 size={19} /></span>
           <span>工作台</span>
         </button>
-        <button type="button" onClick={props.onOpenWorldbooks}>
+        <button type="button" className={homeTab === 'books' ? 'active' : ''} onClick={() => setHomeTab('books')}>
           <span className="mobile-nav-pill"><BookOpen size={19} /></span>
           <span>世界书</span>
         </button>
@@ -251,10 +431,6 @@ export function MobileLibrary(props: Props) {
               <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings('models'))}>
                 <KeyRound size={18} />
                 <span>模型与 API Key</span>
-              </button>
-              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(props.onOpenWorldbooks)}>
-                <BookOpen size={18} />
-                <span>世界书库</span>
               </button>
               <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(props.onImport)}>
                 <Import size={18} />

@@ -1088,14 +1088,12 @@ fn collect_backup_keys(state: &State<'_, AppState>) -> Result<Map<String, Value>
     Ok(keys)
 }
 
-fn add_keys_to_zip(path: &str, keys: &Map<String, Value>, password: &str) -> Result<(), String> {
+fn add_keys_to_zip(path: &str, keys: &Map<String, Value>) -> Result<(), String> {
     if keys.is_empty() {
         return Ok(());
     }
-    let payload = serde_json::to_vec(&json!({ "services": keys }))
+    let payload = serde_json::to_vec_pretty(&json!({ "services": keys }))
         .map_err(|error| format!("Key 打包失败：{error}"))?;
-    let encrypted = gorp_core::keyvault::encrypt(&payload, password)
-        .map_err(|error| format!("Key 加密失败：{error}"))?;
     let source_path = format!("{path}.source");
     fs::rename(path, &source_path).map_err(error_text)?;
     let result = (|| -> Result<(), String> {
@@ -1118,9 +1116,9 @@ fn add_keys_to_zip(path: &str, keys: &Map<String, Value>, password: &str) -> Res
             writer.write_all(&data).map_err(error_text)?;
         }
         writer
-            .start_file("keys.enc", options)
+            .start_file("keys.json", options)
             .map_err(|error| format!("写入 Key 失败：{error}"))?;
-        writer.write_all(&encrypted).map_err(error_text)?;
+        writer.write_all(&payload).map_err(error_text)?;
         writer
             .finish()
             .map_err(|error| format!("完成备份失败：{error}"))?;
@@ -1138,6 +1136,12 @@ fn read_keys_from_zip(path: &str, password: &str) -> Result<Vec<(String, String)
     let source = fs::File::open(path).map_err(error_text)?;
     let mut archive =
         ZipArchive::new(source).map_err(|error| format!("备份不是有效 zip：{error}"))?;
+    if let Ok(mut entry) = archive.by_name("keys.json") {
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).map_err(error_text)?;
+        return gorp_core::keyvault::parse_services(&data)
+            .map_err(|error| format!("Key 内容无效：{error}"));
+    }
     let mut entry = match archive.by_name("keys.enc") {
         Ok(entry) => entry,
         Err(zip::result::ZipError::FileNotFound) => return Ok(Vec::new()),
@@ -1181,16 +1185,13 @@ fn restore_backup_keys(entries: Vec<(String, String)>) -> Result<usize, String> 
 #[tauri::command]
 pub fn export_backup(
     path: String,
-    password: Option<String>,
+    _password: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
     let bytes = gorp_core::backup::export_backup(&state.store, &path).map_err(error_text)?;
     let keys = collect_backup_keys(&state)?;
     if !keys.is_empty() {
-        let password = password
-            .filter(|value| value.len() >= 6)
-            .ok_or_else(|| "全量备份包含 Key，需要至少 6 位密码".to_owned())?;
-        add_keys_to_zip(&path, &keys, &password)?;
+        add_keys_to_zip(&path, &keys)?;
     }
     Ok(bytes)
 }

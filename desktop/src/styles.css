@@ -4222,6 +4222,56 @@ html[data-theme="light"] .var-group-card {
     text-align: left;
   }
   .mobile-chat-row:last-child { border-bottom: 0; }
+  .mobile-book-create {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mobile-book-create input {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    color: var(--text);
+    font-size: var(--fs-body);
+  }
+  .mobile-book-create button {
+    height: 40px;
+    padding: 0 14px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .mobile-book-row {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--soft-line);
+  }
+  .mobile-book-row:last-child {
+    border-bottom: 0;
+  }
+  .mobile-book-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 10px 12px 14px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+  }
+  .mobile-book-delete {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+    color: var(--muted);
+  }
   .mobile-chat-row strong {
     font-size: var(--fs-body);
     font-weight: 500;

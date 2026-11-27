@@ -820,7 +820,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
     act(() => { assertConfirmCancelDefault(doc, '恢复全量备份').confirmBtn.click(); });
     await flush();
-    expect(apiMocks.restoreBackup).toHaveBeenCalledWith('/tmp/full-backup.zip', undefined);
+    expect(apiMocks.restoreBackup).toHaveBeenCalledWith('/tmp/full-backup.zip');
 
     act(() => { root.unmount(); });
   });
