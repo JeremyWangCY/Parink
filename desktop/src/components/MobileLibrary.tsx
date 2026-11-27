@@ -166,7 +166,24 @@ export function MobileLibrary(props: Props) {
   };
 
   return (
-    <div className="mobile-library">
+    <div
+      className="mobile-library"
+      onTouchStart={(ev) => {
+        const t = ev.touches[0];
+        if (t && t.clientX <= 24) {
+          (ev.currentTarget as HTMLElement & { __leftEdge?: { x: number; y: number } }).__leftEdge = { x: t.clientX, y: t.clientY };
+        }
+      }}
+      onTouchEnd={(ev) => {
+        const el = ev.currentTarget as HTMLElement & { __leftEdge?: { x: number; y: number } };
+        const s = el.__leftEdge;
+        el.__leftEdge = undefined;
+        const t = ev.changedTouches[0];
+        if (s && t && t.clientX - s.x >= 56 && Math.abs(t.clientY - s.y) < 40) {
+          setDrawerOpen(true);
+        }
+      }}
+    >
       <input
         ref={bookFileInputRef}
         type="file"

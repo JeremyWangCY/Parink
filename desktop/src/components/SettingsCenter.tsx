@@ -1240,22 +1240,35 @@ gorp.on('prompt', function (turn) {
           </div>
         ) : plugins.filter((item) => item.id !== WEB_SEARCH_PLUGIN_ID).map((item) => {
           const state = enabledMap[item.id];
+          const expanded = expandedPluginId === item.id;
           return (
-            <article key={item.id} className={name === item.id ? 'active' : ''}>
-              <div className="plugin-row-main">
+            <div key={item.id} className="plugin-collapsible-card">
+              <div className="plugin-collapsible-head">
                 <Switch
                   className="prompt-switch"
                   label={`启用 ${item.name}`}
                   checked={state === true}
                   onChange={(checked) => void toggleEnabled(item, checked)}
                 />
-                <span className="plugin-row-copy">
-                  <button type="button" className="link" onClick={() => { void load(item.id); setShowEditor(true); }}>{item.name}</button>
+                <button
+                  type="button"
+                  className="plugin-collapsible-title"
+                  onClick={() => setExpandedPluginId(expanded ? null : item.id)}
+                >
+                  <strong>{item.name}</strong>
                   <small>{(isBuiltinPluginId(item.id) ? '内置' : '自定义') + ' · '}{state == null ? '未知' : state ? '已启用' : '已禁用'}</small>
-                </span>
+                </button>
+                <button type="button" className="icon-button" aria-label={`删除 ${item.name}`} onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
+                {expanded ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
               </div>
-              <button type="button" aria-label={`删除 ${item.name}`} onClick={() => void onDeletePlugin(item.id)}><Trash2 size={13} /></button>
-            </article>
+              {expanded && (
+                <PluginDetailFold
+                  pluginId={item.id}
+                  onEditSource={() => { void load(item.id); setShowEditor(true); }}
+                  notify={notify}
+                />
+              )}
+            </div>
           );
         })}
       </div>
@@ -1270,6 +1283,175 @@ gorp.on('prompt', function (turn) {
       {result && <pre className="code-output">{result}</pre>}
     </div>
   </section>;
+}
+
+function PluginDetailFold({
+  pluginId,
+  onEditSource,
+  notify,
+}: {
+  pluginId: string;
+  onEditSource: () => void;
+  notify: (message: string) => void;
+}) {
+  const [configBundle, setConfigBundle] = useState<import('../types').PluginConfigBundle | null>(null);
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [contrib, setContrib] = useState<import('../types').PluginContributionBundle | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    if (typeof api.readPluginConfig === 'function') {
+      void api.readPluginConfig(pluginId)
+        .then((bundle) => {
+          if (!alive) return;
+          setConfigBundle(bundle);
+          setValues(bundle.values || {});
+        })
+        .catch(() => undefined);
+    }
+    if (typeof api.listPluginContributions === 'function') {
+      void api.listPluginContributions()
+        .then((list) => {
+          if (!alive) return;
+          setContrib(list.find((item) => item.pluginId === pluginId) ?? null);
+        })
+        .catch(() => undefined);
+    }
+    return () => { alive = false; };
+  }, [pluginId]);
+
+  const slotEntries: Array<{ key: string; label: string; count: number }> = contrib
+    ? [
+        { key: 'composerActions', label: '输入框胶囊', count: contrib.contributes.composerActions.length },
+        { key: 'composerStrip', label: '输入框状态条', count: contrib.contributes.composerStrip.length },
+        { key: 'composerTools', label: '加号工具栏', count: contrib.contributes.composerTools.length },
+        { key: 'messageActions', label: '消息菜单项', count: contrib.contributes.messageActions.length },
+        { key: 'sessionActions', label: '舞台对话操作', count: contrib.contributes.sessionActions.length },
+        { key: 'turnNote', label: '楼层尾注', count: contrib.contributes.turnNote.length },
+        { key: 'panels', label: '交互面板', count: contrib.contributes.panels.length },
+      ].filter((s) => s.count > 0)
+    : [];
+
+  const toggleSlot = async (slotKey: string, enabled: boolean) => {
+    if (typeof api.setPluginSlotEnabled !== 'function') return;
+    try {
+      const disabledSlots = await api.setPluginSlotEnabled(pluginId, slotKey, enabled);
+      setContrib((cur) => (cur ? { ...cur, disabledSlots } : cur));
+    } catch (err) {
+      notify(`切换插槽失败：${String(err)}`);
+    }
+  };
+
+  const saveConfig = async () => {
+    if (typeof api.savePluginConfig !== 'function') return;
+    setSaving(true);
+    try {
+      const updated = await api.savePluginConfig(pluginId, values);
+      setConfigBundle(updated);
+      setValues(updated.values || {});
+      notify('插件配置已保存');
+    } catch (err) {
+      notify(`保存失败：${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="plugin-detail-fold">
+      {slotEntries.length > 0 && (
+        <div className="plugin-slot-switches">
+          <small className="muted">界面插槽开关</small>
+          {slotEntries.map((slot) => {
+            const on = !contrib?.disabledSlots.includes(slot.key);
+            return (
+              <label key={slot.key} className="switch-row">
+                <span>{slot.label}（{slot.count}）</span>
+                <Switch
+                  label={slot.label}
+                  checked={on}
+                  onChange={(next) => void toggleSlot(slot.key, next)}
+                />
+              </label>
+            );
+          })}
+        </div>
+      )}
+      {configBundle && configBundle.schema.length > 0 && (
+        <div className="plugin-config-form">
+          <small className="muted">插件配置</small>
+          {configBundle.schema.map((field) => {
+            const cur = values[field.key];
+            if (field.type === 'toggle') {
+              return (
+                <label key={field.key} className="switch-row">
+                  <span>{field.label}</span>
+                  <Switch
+                    label={field.label}
+                    checked={Boolean(cur)}
+                    onChange={(next) => setValues((prev) => ({ ...prev, [field.key]: next }))}
+                  />
+                </label>
+              );
+            }
+            if (field.type === 'select' && field.options?.length) {
+              return (
+                <label key={field.key}>
+                  {field.label}
+                  <Select
+                    ariaLabel={field.label}
+                    value={String(cur ?? field.options[0])}
+                    onChange={(next) => setValues((prev) => ({ ...prev, [field.key]: next }))}
+                    options={field.options.map((opt) => ({ value: opt, label: opt }))}
+                  />
+                </label>
+              );
+            }
+            if (field.type === 'number') {
+              return (
+                <label key={field.key}>
+                  {field.label}
+                  <input
+                    type="number"
+                    value={typeof cur === 'number' ? cur : Number(cur ?? 0)}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: Number(e.target.value) }))}
+                  />
+                </label>
+              );
+            }
+            if (field.type === 'textarea') {
+              return (
+                <label key={field.key}>
+                  {field.label}
+                  <textarea
+                    rows={3}
+                    value={String(cur ?? '')}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                  />
+                </label>
+              );
+            }
+            return (
+              <label key={field.key}>
+                {field.label}
+                <input
+                  value={String(cur ?? '')}
+                  onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                />
+              </label>
+            );
+          })}
+          <button type="button" className="primary" disabled={saving} onClick={() => void saveConfig()}>
+            <Save size={14} />{saving ? '保存中…' : '保存配置'}
+          </button>
+        </div>
+      )}
+      <div className="button-row">
+        <button type="button" className="secondary" onClick={onEditSource}>编辑源码</button>
+      </div>
+    </div>
+  );
 }
 
 function WebSearchPluginConfig({ enabled, notify }: { enabled: boolean | null; notify: (message: string) => void }) {

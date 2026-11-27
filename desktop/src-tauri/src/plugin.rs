@@ -1217,6 +1217,16 @@ pub struct PanelKeyValueItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelStepItem {
+    pub label: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PanelNode {
     Text {
@@ -1290,6 +1300,15 @@ pub enum PanelNode {
     Table {
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
+    },
+    Steps {
+        items: Vec<PanelStepItem>,
+    },
+    Confirm {
+        id: String,
+        label: String,
+        confirm_label: String,
+        cancel_label: String,
     },
     Card {
         title: String,
@@ -1548,6 +1567,35 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                     })
                     .unwrap_or_default();
                 Some(PanelNode::Table { columns, rows })
+            }
+            Some("steps") => {
+                let items = obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(20)
+                            .filter_map(|item| {
+                                let o = item.as_object()?;
+                                Some(PanelStepItem {
+                                    label: o.get("label").and_then(Value::as_str).unwrap_or_default().chars().take(120).collect(),
+                                    status: o.get("status").and_then(Value::as_str).unwrap_or("todo").to_owned(),
+                                    detail: o.get("detail").and_then(Value::as_str).unwrap_or_default().chars().take(200).collect(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(PanelNode::Steps { items })
+            }
+            Some("confirm") => {
+                let id = s("id")?;
+                Some(PanelNode::Confirm {
+                    id,
+                    label: s("label").unwrap_or_default().chars().take(200).collect(),
+                    confirm_label: s("confirmLabel").unwrap_or_else(|| "确认".into()),
+                    cancel_label: s("cancelLabel").unwrap_or_else(|| "取消".into()),
+                })
             }
             Some("card") => Some(PanelNode::Card {
                 title: s("title").unwrap_or_default(),

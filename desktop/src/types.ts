@@ -421,6 +421,12 @@ export interface PanelKeyValueItem {
   tone?: string;
 }
 
+export interface PanelStepItem {
+  label: string;
+  status: 'done' | 'current' | 'todo' | 'failed' | string;
+  detail?: string;
+}
+
 export interface PluginStaticEffect {
   type: 'insert' | 'command' | 'open' | 'copy' | 'toast' | string;
   text?: string;
@@ -487,6 +493,8 @@ export type PanelNode =
   | { type: 'keyValue'; items: PanelKeyValueItem[] }
   | { type: 'callout'; text: string; tone: string }
   | { type: 'table'; columns: string[]; rows: string[][] }
+  | { type: 'steps'; items: PanelStepItem[] }
+  | { type: 'confirm'; id: string; label: string; confirmLabel: string; cancelLabel: string }
   | { type: 'card'; title: string; subtitle: string; children: PanelNode[] }
   | { type: 'list'; items: PanelListItem[] }
   | { type: 'row'; children: PanelNode[] }

@@ -20,6 +20,8 @@ import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
 import { PluginSheet } from './components/PluginSheet';
 import { MobilePluginBridge } from './components/MobilePluginBridge';
+import { StageDrawer, loadBookmarks, saveBookmarks, type FloorBookmark, type ReadingLayout, type StageTab } from './components/StageDrawer';
+import { pickAndSmartImport } from './lib/smartImport';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
@@ -100,7 +102,10 @@ function AppContent() {
   const [pluginDraft, setPluginDraft] = useState<{ id: number; text: string } | null>(null);
   const [externalDiceOutcome, setExternalDiceOutcome] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
-  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' }>({ fontSize: 16, lineHeight: 1.75, serif: false, layout: 'bubble' });
+  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean; layout?: ReadingLayout }>({ fontSize: 16, lineHeight: 1.75, serif: false, layout: 'bubble' });
+  const [stageOpen, setStageOpen] = useState(false);
+  const [stageTab, setStageTab] = useState<StageTab>('session');
+  const [bookmarks, setBookmarks] = useState<FloorBookmark[]>([]);
   const [immersed, setImmersed] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -119,6 +124,7 @@ function AppContent() {
   useBackHandler(storyOpen, () => setStoryOpen(false));
   useBackHandler(diceOpen, () => setDiceOpen(false));
   useBackHandler(pluginSheetOpen, () => setPluginSheetOpen(false));
+  useBackHandler(stageOpen, () => setStageOpen(false));
   useBackHandler(debugMessageId !== null, () => setDebugMessageId(null));
   useBackHandler(Boolean(reviewRecord), () => setReviewRecord(null));
   useBackHandler(openingPicker, () => {
@@ -128,7 +134,7 @@ function AppContent() {
       setOpeningPicker(false);
     }
   });
-  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' }) => {
+  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: ReadingLayout }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
     void api.settingSet('reading_line_height', String(next.lineHeight)).catch(() => undefined);
@@ -138,13 +144,30 @@ function AppContent() {
   const applyReadingFromSettings = useCallback((settings: Record<string, string>) => {
     const size = Number(settings.reading_font_size ?? 16);
     const line = Number(settings.reading_line_height ?? 1.75);
+    const layout: ReadingLayout = settings.reading_layout === 'novel' ? 'novel' : settings.reading_layout === 'vn' ? 'vn' : 'bubble';
     setReading({
       fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16,
       lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75,
       serif: settings.reading_serif === 'true',
-      layout: settings.reading_layout === 'novel' ? 'novel' : 'bubble',
+      layout,
     });
   }, []);
+  useEffect(() => {
+    setBookmarks(loadBookmarks(chat?.id ?? null));
+  }, [chat?.id]);
+  const toggleBookmark = useCallback((message: Message) => {
+    if (!chat) return;
+    setBookmarks((cur) => {
+      const exists = cur.some((b) => b.messageId === message.id);
+      const next = exists
+        ? cur.filter((b) => b.messageId !== message.id)
+        : [{ messageId: message.id, seq: message.seq, snippet: message.content.replace(/\s+/g, ' ').slice(0, 60), at: Date.now() }, ...cur];
+      saveBookmarks(chat.id, next);
+      setNotice(exists ? '已移除书签' : `已为第 ${message.seq} 楼添加书签`);
+      return next;
+    });
+  }, [chat]);
+  const bookmarkedIds = useMemo(() => new Set(bookmarks.map((b) => b.messageId)), [bookmarks]);
   const loadReading = useCallback(async () => {
     try {
       applyReadingFromSettings(await api.settingsBundle());
@@ -283,10 +306,25 @@ function AppContent() {
 
   const importCard = async () => {
     try {
-      const path = await open({ multiple: false, filters: [{ name: 'SillyTavern 角色卡', extensions: ['json', 'png'] }] });
-      if (!path) return;
-      const imported = await api.importCardFile(path);
-      setCards(await api.listCards()); await selectCard(imported); setNotice(`已导入「${imported.name}」`);
+      const report = await pickAndSmartImport({
+        activeCardId: selectedCard?.id ?? null,
+        onPluginPreview: async (preview) =>
+          confirm({
+            title: `安装插件「${preview.name}」v${preview.version}`,
+            message: `${preview.description || '无描述'}\n\n声明权限：${preview.permissions.join('、') || '无'}`,
+            confirmLabel: '确认安装',
+          }),
+      });
+      if (!report) return;
+      const nextCards = await api.listCards();
+      setCards(nextCards);
+      if (report.items.some((i) => i.ok && i.kind === 'plugin')) {
+        void refreshUiPlugins();
+      }
+      if (report.items.some((i) => i.ok && i.kind === 'card') && nextCards.length > 0) {
+        await selectCard(nextCards[0]);
+      }
+      setNotice(report.summary);
     } catch (error) { setNotice(`导入失败：${String(error)}`); }
   };
   const importChat = async () => {
@@ -654,7 +692,8 @@ function AppContent() {
               const t = ev.changedTouches[0];
               if (s && t && t.clientX - s.x <= -56 && Math.abs(t.clientY - s.y) < 40) {
                 setMobileChatMenuOpen(false);
-                setMobileInspectorOpen(true);
+                setStageTab('session');
+                setStageOpen(true);
               }
             }}
           >
@@ -663,7 +702,7 @@ function AppContent() {
                 type="button"
                 className="icon-button"
                 aria-label="返回角色卡库"
-                onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(false); setMobileRoute('library'); }}
+                onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(false); setStageOpen(false); setMobileRoute('library'); }}
               >
                 <ChevronLeft size={20} />
               </button>
@@ -671,9 +710,9 @@ function AppContent() {
               <div className="mobile-appbar-actions">
                 <button
                   type="button"
-                  className={`icon-button${mobileInspectorOpen ? ' active' : ''}`}
-                  aria-label="变量与表格"
-                  onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(true); }}
+                  className={`icon-button${stageOpen ? ' active' : ''}`}
+                  aria-label="舞台"
+                  onClick={() => { setMobileChatMenuOpen(false); setStageTab('session'); setStageOpen(true); }}
                 >
                   <Database size={18} />
                 </button>
@@ -718,7 +757,7 @@ function AppContent() {
                 onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
                 onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
                 onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} bookmarkedIds={bookmarkedIds} onToggleBookmark={toggleBookmark} onInspectTurn={() => { setStageTab('turn'); setStageOpen(true); }} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
                 galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
                 frameContext={frameContext}
                 scriptOverlayVisible={!settingsOpen && !mobileInspectorOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
@@ -813,6 +852,50 @@ function AppContent() {
     )}
     {!isMobile && <WindowGrips />}
     <MobilePluginBridge />
+    <StageDrawer
+      open={stageOpen}
+      initialTab={stageTab}
+      chat={chat}
+      card={card}
+      messages={messages}
+      generation={generation}
+      profiles={profiles}
+      profileId={profileId}
+      onProfileChange={chooseProfile}
+      readingLayout={reading.layout ?? 'bubble'}
+      onReadingLayoutChange={(layout) => changeReading({ ...reading, layout })}
+      memoryOptions={memoryOptions}
+      bookmarks={bookmarks}
+      onJumpToMessage={(messageId) => {
+        const el = document.getElementById(`message-${messageId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }}
+      onRemoveBookmark={(messageId) => {
+        if (!chat) return;
+        setBookmarks((cur) => {
+          const next = cur.filter((b) => b.messageId !== messageId);
+          saveBookmarks(chat.id, next);
+          return next;
+        });
+      }}
+      onSaveVariables={saveVariables}
+      onOpenCardStudio={() => { if (selectedCard) setCardStudioId(selectedCard.id); }}
+      onOpenWorldbooks={() => setWorldbookOpen(true)}
+      onOpenStory={() => setStoryOpen(true)}
+      onOpenDice={() => setDiceOpen(true)}
+      onOpenSearch={() => setSearchOpen(true)}
+      onOpenGallery={() => setGalleryOpen(true)}
+      onOpenPlugins={() => setPluginSheetOpen(true)}
+      onOpenSettings={() => setSettingsOpen(true)}
+      onFork={() => void fork()}
+      onExportChat={() => void exportChat()}
+      onExportNovel={() => void exportNovel()}
+      onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }}
+      onDiceOutcome={(text) => setExternalDiceOutcome({ id: Date.now(), text })}
+      onFillDraft={(text) => setPluginDraft({ id: Date.now(), text })}
+      onClose={() => setStageOpen(false)}
+      notify={setNotice}
+    />
     <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} cards={cards} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); await refreshFrameContext(); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />

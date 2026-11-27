@@ -5641,3 +5641,223 @@ button.logs-metric-card { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---- Plugin steps / confirm / detail fold ---- */
+.plugin-node-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plugin-node-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.plugin-node-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+.plugin-node-step.status-done .plugin-node-step-dot { background: var(--accent); }
+.plugin-node-step.status-current .plugin-node-step-dot { background: #d97706; }
+.plugin-node-step.status-failed .plugin-node-step-dot { background: #dc2626; }
+.plugin-node-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plugin-node-confirm {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plugin-detail-fold {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plugin-slot-switches,
+.plugin-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ---- StageDrawer (右滑四栏舞台抽屉) ---- */
+.stage-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  justify-content: flex-end;
+}
+.stage-drawer {
+  width: min(360px, 88vw);
+  height: 100%;
+  background: var(--page, var(--bg));
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.24);
+}
+.stage-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.stage-drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.stage-drawer-tabs button {
+  padding: 7px 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.stage-drawer-tabs button.active {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 600;
+}
+.stage-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+}
+.stage-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.stage-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.stage-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.stage-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.stage-action-grid button {
+  justify-content: flex-start;
+  min-height: 40px;
+}
+.stage-bookmarks,
+.stage-options-list,
+.stage-plugin-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stage-bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-bookmark-jump {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.stage-bookmark-jump span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* ---- 视觉小说排版模式 (vn) ---- */
+.chat-layout-vn .messages {
+  padding-top: 24px;
+}
+.chat-layout-vn .message.assistant {
+  background: color-mix(in srgb, var(--panel) 88%, transparent) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  padding: 16px 18px !important;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14);
+}
+.chat-layout-vn .message.user {
+  align-self: flex-end;
+  max-width: 82%;
+  border-radius: 14px !important;
+}
+
+/* ---- Composer + 工具抽屉与长按发送菜单 ---- */
+.composer-tools-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.composer-send-menu {
+  position: absolute;
+  right: 8px;
+  bottom: 46px;
+  z-index: 30;
+  min-width: 156px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raised, var(--panel));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plugin-turn-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}

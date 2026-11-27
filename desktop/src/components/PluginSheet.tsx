@@ -280,6 +280,34 @@ function PanelNodeView({
           </table>
         </div>
       );
+    case 'steps':
+      return (
+        <ol className="plugin-node-steps">
+          {node.items.map((step, idx) => (
+            <li key={idx} className={`plugin-node-step status-${step.status || 'todo'}`}>
+              <span className="plugin-node-step-dot" />
+              <div className="plugin-node-step-copy">
+                <strong>{step.label}</strong>
+                {step.detail && <small className="muted">{step.detail}</small>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      );
+    case 'confirm':
+      return (
+        <div className="plugin-node-confirm">
+          {node.label && <p>{node.label}</p>}
+          <div className="plugin-node-row">
+            <button type="button" className="primary" disabled={busy} onClick={() => onAction(`${node.id}:confirm`)}>
+              {node.confirmLabel || '确认'}
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => onAction(`${node.id}:cancel`)}>
+              {node.cancelLabel || '取消'}
+            </button>
+          </div>
+        </div>
+      );
     case 'card':
       return (
         <section className="plugin-node-card">
