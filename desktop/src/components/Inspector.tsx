@@ -286,37 +286,40 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                                 {pairs.map((pair, pairIdx) => {
                                   const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
                                   const rolled = activeRoll?.key === rollKey ? activeRoll.result : undefined;
+                                  const canRoll = !editing && Number(pair.value) > 0;
                                   return (
-                                    <label key={pair.key} className="sheet-stat-cell">
-                                      <span className="sheet-stat-head">
-                                        <span>{pair.key}</span>
-                                        <span className="sheet-stat-head-right">
-                                          <button
-                                            type="button"
-                                            className="sheet-stat-dice"
-                                            disabled={rollingKey === rollKey || !Number(pair.value)}
-                                            title={`按「${pair.key}」${pair.value || 0} 掷 1d100`}
-                                            onClick={(event) => { event.preventDefault(); event.stopPropagation(); void rollAttribute(rollKey, pair.key, pair.value); }}
-                                          ><Dices size={11} /></button>
-                                        </span>
+                                    <div
+                                      key={pair.key}
+                                      className={`sheet-stat-cell${editing ? ' is-editing' : ''}${canRoll ? ' is-rollable' : ''}`}
+                                      role={canRoll ? 'button' : undefined}
+                                      tabIndex={canRoll ? 0 : undefined}
+                                      title={canRoll ? `点击按「${pair.key}」${pair.value} 掷 1d100` : pair.key}
+                                      onClick={canRoll ? () => { if (rollingKey !== rollKey) void rollAttribute(rollKey, pair.key, pair.value); } : undefined}
+                                      onKeyDown={canRoll ? (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && rollingKey !== rollKey) { ev.preventDefault(); void rollAttribute(rollKey, pair.key, pair.value); } } : undefined}
+                                    >
+                                      <span className="sheet-stat-name" title={pair.key}>{pair.key}</span>
+                                      <span className="sheet-stat-right">
+                                        {editing ? (
+                                          <input
+                                            type={numeric ? 'number' : 'text'}
+                                            min={numeric ? 5 : undefined}
+                                            max={numeric ? 95 : undefined}
+                                            value={pair.value}
+                                            placeholder={numeric ? '50' : '—'}
+                                            onChange={(event) => {
+                                              const nextPairs = pairs.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
+                                              setCell(key, index, column.name, formatAttrPairs(nextPairs));
+                                            }}
+                                          />
+                                        ) : (
+                                          <span className="sheet-stat-value">{pair.value || '—'}</span>
+                                        )}
+                                        {canRoll && (
+                                          <span className="sheet-stat-dice" aria-hidden="true"><Dices size={14} /></span>
+                                        )}
                                       </span>
-                                      {editing ? (
-                                        <input
-                                          type={numeric ? 'number' : 'text'}
-                                          min={numeric ? 5 : undefined}
-                                          max={numeric ? 95 : undefined}
-                                          value={pair.value}
-                                          placeholder={numeric ? '50' : '—'}
-                                          onChange={(event) => {
-                                            const nextPairs = pairs.map((p, i) => (i === pairIdx ? { ...p, value: event.target.value } : p));
-                                            setCell(key, index, column.name, formatAttrPairs(nextPairs));
-                                          }}
-                                        />
-                                      ) : (
-                                        <span className="sheet-stat-value">{pair.value || '—'}</span>
-                                      )}
-                                      {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total} / {rolled.target ?? ''} · {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
-                                    </label>
+                                      {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total}/{rolled.target ?? ''} {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
+                                    </div>
                                   );
                                 })}
                               </div>
