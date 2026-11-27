@@ -32,9 +32,9 @@
     const policy = JSON.parse(policyText || '{}');
     Promise.resolve()
       .then(function () {
-        const factory = new Function('gorp', 'console', String(source) + '\n//# sourceURL=gorp-plugin-' + id + '.js');
-        factory(window.gorp, window.console);
-        return window.__gorpStart(event, JSON.stringify(payload || {}), storage || '{}');
+        const factory = new Function('gorp', 'parink', 'console', String(source) + '\n//# sourceURL=parink-plugin-' + id + '.js');
+        factory(window.gorp, window.parink || window.gorp, window.console);
+        return window.__gorpStart(event, JSON.stringify(payload || {}), storage || '{}', JSON.stringify(policy.config || {}));
       })
       .then(async function (first) {
         let reply = String(first);

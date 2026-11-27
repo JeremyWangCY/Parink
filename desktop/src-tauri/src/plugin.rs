@@ -20,6 +20,109 @@ const MAX_ASKS: usize = 5;
 const NOTES_LIMIT: usize = 4000;
 const ASK_LIMIT: usize = 20_000;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCommandSpec {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub usage: String,
+    #[serde(default)]
+    pub plugin_id: String,
+    #[serde(default)]
+    pub plugin_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginConfigField {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type", default = "default_config_type")]
+    pub kind: String,
+    #[serde(default)]
+    pub default: Value,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+fn default_config_type() -> String {
+    "text".into()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginStaticEffect {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSlotAction {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub panel: Option<String>,
+    #[serde(default)]
+    pub effect: Option<PluginStaticEffect>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginStripSpec {
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub panel: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPanelSpec {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub placement: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTurnNoteSpec {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+/// dsh-go 风格的 7 大原生界面贡献点（每项带严格数量上限，避免刷屏）。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginContributes {
+    pub composer_actions: Vec<PluginSlotAction>,
+    pub composer_strip: Vec<PluginStripSpec>,
+    pub composer_tools: Vec<PluginSlotAction>,
+    pub message_actions: Vec<PluginSlotAction>,
+    pub session_actions: Vec<PluginSlotAction>,
+    pub turn_note: Vec<PluginTurnNoteSpec>,
+    pub panels: Vec<PluginPanelSpec>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Manifest {
     pub id: String,
@@ -30,6 +133,9 @@ pub struct Manifest {
     pub hooks: HashSet<String>,
     pub hosts: Vec<String>,
     pub tools: Vec<ToolSpec>,
+    pub commands: Vec<PluginCommandSpec>,
+    pub config: Vec<PluginConfigField>,
+    pub contributes: PluginContributes,
 }
 
 /// 内置工具名，插件清单不得占用（对齐 Kotlin `Plugin.kt` RESERVED_TOOLS）。
@@ -58,13 +164,30 @@ impl Manifest {
             "permissions": self.permissions,
             "hosts": self.hosts,
             "tools": self.tools,
+            "commands": self.commands,
         })
+    }
+
+    fn policy_with_context(&self, store: &gorp_core::Store, chat_id: Option<&str>) -> Value {
+        let mut p = self.policy();
+        if let Some(obj) = p.as_object_mut() {
+            if let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) {
+                obj.insert("chatId".into(), Value::String(cid.to_owned()));
+            }
+            obj.insert("config".into(), read_plugin_config_values(store, self));
+        }
+        p
     }
 }
 
 fn header(source: &str) -> Option<&str> {
-    let start = source.find("/*@gorp")?;
-    let rest = &source[start + "/*@gorp".len()..];
+    let (start, marker_len) = if let Some(pos) = source.find("/*@parink") {
+        (pos, "/*@parink".len())
+    } else {
+        let pos = source.find("/*@gorp")?;
+        (pos, "/*@gorp".len())
+    };
+    let rest = &source[start + marker_len..];
     let end = rest.find("*/")?;
     Some(rest[..end].trim())
 }
@@ -395,7 +518,9 @@ fn host_ok(hosts: &[String], url: &str) -> bool {
         return false;
     }
     hosts.iter().any(|pattern| {
-        if let Some(suffix) = pattern.strip_prefix("*.") {
+        if pattern == "*" {
+            true
+        } else if let Some(suffix) = pattern.strip_prefix("*.") {
             host.ends_with(&format!(".{suffix}"))
         } else {
             host == *pattern
@@ -451,11 +576,24 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         .ok_or_else(|| "插件清单缺 name".to_owned())?;
     let permissions = strings("permissions").into_iter().collect::<HashSet<_>>();
     let hooks = strings("hooks").into_iter().collect::<HashSet<_>>();
-    if hooks
-        .iter()
-        .any(|hook| hook != "prompt" && hook != "reply" && hook != "panel")
-    {
-        return Err("只支持 prompt、reply 和 panel 钩子".into());
+    const ALLOWED_HOOKS: &[&str] = &[
+        "prompt",
+        "reply",
+        "panel",
+        "beforeSend",
+        "afterGenerate",
+        "onChatOpen",
+        "onFloorRollback",
+        "command",
+        "action",
+        "strip",
+        "turnNote",
+    ];
+    if hooks.iter().any(|hook| !ALLOWED_HOOKS.contains(&hook.as_str())) {
+        return Err(
+            "不支持的钩子名（支持 prompt、reply、panel、beforeSend、afterGenerate、onChatOpen、onFloorRollback、command、action、strip、turnNote）"
+                .into(),
+        );
     }
     if hooks.contains("prompt") && !permissions.contains("prompt") {
         return Err("prompt 钩子要声明 prompt 权限".into());
@@ -468,6 +606,9 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         .map(|item| item.to_lowercase())
         .collect::<Vec<_>>();
     if hosts.iter().any(|host| {
+        if host == "*" {
+            return false;
+        }
         let bare = host.trim_start_matches("*.");
         bare.is_empty()
             || !bare
@@ -481,7 +622,7 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         return Err("列了 hosts 要声明 net 权限".into());
     }
     if permissions.contains("net") && hosts.is_empty() {
-        return Err("net 权限要在 hosts 里列出能访问的域名".into());
+        return Err("net 权限要在 hosts 里列出能访问的域名（或写 \"*\"）".into());
     }
     let version = value
         .get("version")
@@ -502,6 +643,12 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
     if !tools.is_empty() && !permissions.contains("tools") {
         return Err("提供工具要声明 tools 权限".into());
     }
+    let commands = parse_commands(&value, &id, &name)?;
+    if !commands.is_empty() && !permissions.contains("commands") {
+        return Err("注册斜杠命令要声明 commands 权限".into());
+    }
+    let config = parse_config_schema(&value);
+    let contributes = parse_contributes(&value)?;
     Ok(Manifest {
         id,
         name,
@@ -511,7 +658,169 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         hooks,
         hosts,
         tools,
+        commands,
+        config,
+        contributes,
     })
+}
+
+fn parse_contributes(value: &Value) -> Result<PluginContributes, String> {
+    let Some(obj) = value.get("contributes").and_then(Value::as_object) else {
+        return Ok(PluginContributes::default());
+    };
+    let parse_actions = |key: &str, max_items: usize, max_label: usize| -> Result<Vec<PluginSlotAction>, String> {
+        let Some(arr) = obj.get(key).and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for item in arr.iter().take(max_items) {
+            let mut act: PluginSlotAction = serde_json::from_value(item.clone())
+                .map_err(|e| format!("contributes.{key} 格式无效：{e}"))?;
+            act.id = act.id.trim().chars().take(40).collect();
+            act.label = act.label.trim().chars().take(max_label).collect();
+            if act.id.is_empty() || act.label.is_empty() {
+                return Err(format!("contributes.{key} 每项必须包含非空 id 和 label"));
+            }
+            if let Some(eff) = act.effect.as_ref() {
+                if !matches!(eff.kind.as_str(), "insert" | "command" | "open" | "copy" | "toast") {
+                    return Err(format!("静态 effect 不支持类型：{}", eff.kind));
+                }
+            }
+            out.push(act);
+        }
+        Ok(out)
+    };
+    let composer_actions = parse_actions("composerActions", 2, 12)?;
+    let composer_tools = parse_actions("composerTools", 2, 12)?;
+    let message_actions = parse_actions("messageActions", 2, 14)?;
+    let session_actions = parse_actions("sessionActions", 2, 14)?;
+
+    let composer_strip: Vec<PluginStripSpec> = obj
+        .get("composerStrip")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(1)
+                .filter_map(|v| serde_json::from_value::<PluginStripSpec>(v.clone()).ok())
+                .filter(|s| !s.id.trim().is_empty())
+                .map(|mut s| {
+                    s.text = s.text.chars().take(36).collect();
+                    s
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let turn_note: Vec<PluginTurnNoteSpec> = obj
+        .get("turnNote")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(1)
+                .filter_map(|v| serde_json::from_value::<PluginTurnNoteSpec>(v.clone()).ok())
+                .filter(|s| !s.id.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let panels: Vec<PluginPanelSpec> = obj
+        .get("panels")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(4)
+                .filter_map(|v| serde_json::from_value::<PluginPanelSpec>(v.clone()).ok())
+                .filter(|p| !p.id.trim().is_empty() && !p.title.trim().is_empty())
+                .map(|mut p| {
+                    p.title = p.title.chars().take(20).collect();
+                    if p.placement.is_empty() {
+                        p.placement = vec!["chat".into(), "stage".into()];
+                    }
+                    p
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(PluginContributes {
+        composer_actions,
+        composer_strip,
+        composer_tools,
+        message_actions,
+        session_actions,
+        turn_note,
+        panels,
+    })
+}
+
+fn parse_commands(
+    value: &Value,
+    plugin_id: &str,
+    plugin_name: &str,
+) -> Result<Vec<PluginCommandSpec>, String> {
+    let Some(items) = value.get("commands").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err("commands 里每项要是对象".into());
+        };
+        let raw_name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .trim_start_matches('/')
+            .to_lowercase();
+        let ok = !raw_name.is_empty()
+            && raw_name.len() <= 32
+            && raw_name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !ok {
+            return Err(format!("命令名「{raw_name}」只能用小写字母、数字、- 和 _"));
+        }
+        if !seen.insert(raw_name.clone()) {
+            return Err(format!("命令名「/{raw_name}」重复"));
+        }
+        let description = obj
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        let usage = obj
+            .get("usage")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
+        out.push(PluginCommandSpec {
+            name: raw_name,
+            description,
+            usage,
+            plugin_id: plugin_id.to_owned(),
+            plugin_name: plugin_name.to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+fn parse_config_schema(value: &Value) -> Vec<PluginConfigField> {
+    let Some(items) = value.get("config").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| serde_json::from_value::<PluginConfigField>(item.clone()).ok())
+        .filter(|f| !f.key.trim().is_empty())
+        .collect()
 }
 
 fn parse_tools(value: &Value) -> Result<Vec<ToolSpec>, String> {
@@ -817,6 +1126,7 @@ pub async fn plugin_run(
         .flatten()
         .unwrap_or_else(|| "{}".into());
     let pid = profile_id.unwrap_or_default();
+    let chat_id = payload.get("chatId").and_then(Value::as_str);
     let result = crate::sandbox::run_plugin(
         &app,
         &state,
@@ -824,7 +1134,7 @@ pub async fn plugin_run(
         &event,
         &payload,
         &storage,
-        &manifest.policy(),
+        &manifest.policy_with_context(&state.store, chat_id),
         &pid,
         &manifest.id,
     )
@@ -886,6 +1196,27 @@ const PANEL_MAX_DEPTH: usize = 6;
 const PANEL_TEXT_LIMIT: usize = 4000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelListItem {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub badge: String,
+    #[serde(default)]
+    pub action_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelKeyValueItem {
+    pub label: String,
+    pub value: String,
+    #[serde(default)]
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PanelNode {
     Text {
@@ -913,6 +1244,61 @@ pub enum PanelNode {
         options: Vec<String>,
         value: String,
     },
+    Badge {
+        text: String,
+        tone: String,
+    },
+    Progress {
+        label: String,
+        value: f64,
+        max: f64,
+    },
+    Slider {
+        id: String,
+        label: String,
+        value: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Number {
+        id: String,
+        label: String,
+        value: f64,
+        min: Option<f64>,
+        max: Option<f64>,
+        step: Option<f64>,
+    },
+    Image {
+        src: String,
+        alt: String,
+        caption: String,
+    },
+    Metric {
+        label: String,
+        value: String,
+        tone: String,
+        caption: String,
+    },
+    KeyValue {
+        items: Vec<PanelKeyValueItem>,
+    },
+    Callout {
+        text: String,
+        tone: String,
+    },
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Card {
+        title: String,
+        subtitle: String,
+        children: Vec<PanelNode>,
+    },
+    List {
+        items: Vec<PanelListItem>,
+    },
     Row {
         children: Vec<PanelNode>,
     },
@@ -934,6 +1320,8 @@ pub struct PluginSourcePreview {
     pub hooks: Vec<String>,
     pub hosts: Vec<String>,
     pub tools: Vec<String>,
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 /// 将插件 `panel` 钩子返回的 JSON 解析为原生声明式节点树。
@@ -1021,6 +1409,192 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                     options,
                     value,
                 })
+            }
+            Some("badge") => Some(PanelNode::Badge {
+                text: s("text")
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect(),
+                tone: s("tone").unwrap_or_else(|| "default".into()),
+            }),
+            Some("progress") => {
+                let value = obj.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                let max = obj
+                    .get("max")
+                    .and_then(Value::as_f64)
+                    .filter(|m| *m > 0.0)
+                    .unwrap_or(100.0);
+                Some(PanelNode::Progress {
+                    label: s("label").unwrap_or_default(),
+                    value,
+                    max,
+                })
+            }
+            Some("slider") => {
+                let id = s("id")?;
+                let min = obj.get("min").and_then(Value::as_f64).unwrap_or(0.0);
+                let max = obj.get("max").and_then(Value::as_f64).unwrap_or(100.0);
+                let step = obj
+                    .get("step")
+                    .and_then(Value::as_f64)
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(1.0);
+                let value = obj.get("value").and_then(Value::as_f64).unwrap_or(min);
+                Some(PanelNode::Slider {
+                    id,
+                    label: s("label").unwrap_or_default(),
+                    value,
+                    min,
+                    max,
+                    step,
+                })
+            }
+            Some("number") => {
+                let id = s("id")?;
+                let value = obj.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                Some(PanelNode::Number {
+                    id,
+                    label: s("label").unwrap_or_default(),
+                    value,
+                    min: obj.get("min").and_then(Value::as_f64),
+                    max: obj.get("max").and_then(Value::as_f64),
+                    step: obj.get("step").and_then(Value::as_f64),
+                })
+            }
+            Some("image") => {
+                let src = s("src")?;
+                if !(src.starts_with("https://")
+                    || src.starts_with("data:image/")
+                    || src.starts_with("http://localhost")
+                    || src.starts_with("http://127.0.0.1"))
+                {
+                    return None;
+                }
+                Some(PanelNode::Image {
+                    src,
+                    alt: s("alt").unwrap_or_default(),
+                    caption: s("caption").unwrap_or_default(),
+                })
+            }
+            Some("metric") => Some(PanelNode::Metric {
+                label: s("label").unwrap_or_default().chars().take(60).collect(),
+                value: s("value")
+                    .or_else(|| obj.get("value").map(Value::to_string))
+                    .unwrap_or_else(|| "—".into())
+                    .chars()
+                    .take(60)
+                    .collect(),
+                tone: s("tone").unwrap_or_else(|| "default".into()),
+                caption: s("caption").unwrap_or_default().chars().take(120).collect(),
+            }),
+            Some("keyValue") => {
+                let items = obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(24)
+                            .filter_map(|item| {
+                                let o = item.as_object()?;
+                                Some(PanelKeyValueItem {
+                                    label: o.get("label").and_then(Value::as_str).unwrap_or_default().chars().take(80).collect(),
+                                    value: o.get("value").and_then(Value::as_str).unwrap_or_default().chars().take(200).collect(),
+                                    tone: o.get("tone").and_then(Value::as_str).unwrap_or("default").to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(PanelNode::KeyValue { items })
+            }
+            Some("callout") => Some(PanelNode::Callout {
+                text: s("text").unwrap_or_default().chars().take(PANEL_TEXT_LIMIT).collect(),
+                tone: s("tone").unwrap_or_else(|| "info".into()),
+            }),
+            Some("table") => {
+                let columns = obj
+                    .get("columns")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(8)
+                            .filter_map(Value::as_str)
+                            .map(|c| c.chars().take(40).collect())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let rows = obj
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(50)
+                            .filter_map(Value::as_array)
+                            .map(|r| {
+                                r.iter()
+                                    .take(8)
+                                    .map(|cell| {
+                                        cell.as_str()
+                                            .map(str::to_owned)
+                                            .unwrap_or_else(|| cell.to_string())
+                                            .chars()
+                                            .take(120)
+                                            .collect()
+                                    })
+                                    .collect()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(PanelNode::Table { columns, rows })
+            }
+            Some("card") => Some(PanelNode::Card {
+                title: s("title").unwrap_or_default(),
+                subtitle: s("subtitle").unwrap_or_default(),
+                children: parse_children(budget),
+            }),
+            Some("list") => {
+                let items = obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(60)
+                            .filter_map(|item| {
+                                let o = item.as_object()?;
+                                Some(PanelListItem {
+                                    title: o
+                                        .get("title")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(200)
+                                        .collect(),
+                                    subtitle: o
+                                        .get("subtitle")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(300)
+                                        .collect(),
+                                    badge: o
+                                        .get("badge")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(60)
+                                        .collect(),
+                                    action_id: o
+                                        .get("actionId")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(PanelNode::List { items })
             }
             Some("row") => Some(PanelNode::Row {
                 children: parse_children(budget),
@@ -1133,7 +1707,7 @@ pub async fn run_plugin_panel(
         "panel",
         &Value::Object(payload),
         &storage,
-        &manifest.policy(),
+        &manifest.policy_with_context(&state.store, chat_id.as_deref()),
         &pid,
         &manifest.id,
     )
@@ -1186,6 +1760,7 @@ pub fn preview_from_source(source: String) -> Result<PluginSourcePreview, String
     let mut hooks: Vec<String> = manifest.hooks.into_iter().collect();
     hooks.sort();
     let tools = manifest.tools.into_iter().map(|t| t.name).collect();
+    let commands = manifest.commands.into_iter().map(|c| c.name).collect();
     Ok(PluginSourcePreview {
         source,
         id: manifest.id,
@@ -1196,6 +1771,7 @@ pub fn preview_from_source(source: String) -> Result<PluginSourcePreview, String
         hooks,
         hosts: manifest.hosts,
         tools,
+        commands,
     })
 }
 
@@ -1351,7 +1927,7 @@ pub async fn run_tool(
         &format!("tool:{tool_name}"),
         &payload,
         &storage,
-        &manifest.policy(),
+        &manifest.policy_with_context(&state.store, Some(chat_id)),
         profile_id,
         &manifest.id,
     )
@@ -1420,6 +1996,15 @@ pub async fn plugin_requests(
             reasoning: profile.reasoning.or_else(|| Some("low".into())),
             context_size: profile.context_size,
         });
+    let plugin_id = policy
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or(&id)
+        .to_owned();
+    let default_chat_id = policy
+        .get("chatId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let (mut fetches, mut asks) = {
         let mut budgets = state
             .plugin_budget
@@ -1448,20 +2033,57 @@ pub async fn plugin_requests(
             "ask" => {
                 if !permissions.contains("model") || asks >= MAX_ASKS {
                     Err("没有调用模型权限或调用次数太多".to_owned())
-                } else if let Some(config) = config.as_ref() {
-                    asks += 1;
-                    ask_model(
-                        config,
-                        &request.get("messages").cloned().unwrap_or(Value::Null),
-                        request.get("system").and_then(Value::as_str),
-                    )
-                    .await
-                    .map(Value::String)
                 } else {
-                    Err("还没有配置模型".to_owned())
+                    let custom_cfg = request
+                        .get("profileId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .and_then(|pid| state.store.profile(pid).ok().flatten())
+                        .map(|profile| ModelConfig {
+                            kind: profile.kind,
+                            endpoint: profile.endpoint,
+                            model: profile.model,
+                            api_key: crate::commands::read_secret(&profile.id).unwrap_or_default(),
+                            temperature: profile.temperature,
+                            max_tokens: profile.max_tokens,
+                            reasoning: profile.reasoning.or_else(|| Some("low".into())),
+                            context_size: profile.context_size,
+                        });
+                    let mut chosen = custom_cfg.or_else(|| config.clone());
+                    if let Some(cfg) = chosen.as_mut() {
+                        if let Some(temp) = request.get("temperature").and_then(Value::as_f64) {
+                            cfg.temperature = temp.clamp(0.0, 2.0);
+                        }
+                        if let Some(mt) = request.get("maxTokens").and_then(Value::as_i64) {
+                            cfg.max_tokens = mt.clamp(64, 65536);
+                        }
+                        asks += 1;
+                        ask_model(
+                            cfg,
+                            &request.get("messages").cloned().unwrap_or(Value::Null),
+                            request.get("system").and_then(Value::as_str),
+                        )
+                        .await
+                        .map(Value::String)
+                    } else {
+                        Err("还没有配置模型".to_owned())
+                    }
                 }
             }
-            _ => Err("不认识的请求".to_owned()),
+            other => {
+                if let Some(res) = crate::plugin_api::handle_request(
+                    other,
+                    &request,
+                    &plugin_id,
+                    default_chat_id.as_deref(),
+                    &permissions,
+                    &state,
+                ) {
+                    res
+                } else {
+                    Err(format!("不认识的请求：{other}"))
+                }
+            }
         };
         out.push(match value {
             Ok(value) => json!({ "id": request_id, "value": value }),
@@ -1534,7 +2156,7 @@ pub async fn prompt_notes(
             "prompt",
             &payload,
             &storage,
-            &manifest.policy(),
+            &manifest.policy_with_context(&state.store, Some(chat_id)),
             profile_id,
             &manifest.id,
         )
@@ -1624,7 +2246,7 @@ pub async fn after_reply(
             "reply",
             &payload,
             &storage,
-            &manifest.policy(),
+            &manifest.policy_with_context(&state.store, Some(chat_id)),
             profile_id,
             &manifest.id,
         )
@@ -1654,6 +2276,619 @@ pub async fn after_reply(
             }
         }
     }
+}
+
+// =========================================================================
+// SDK v2：插件配置、斜杠命令、beforeSend / afterGenerate / 生命周期钩子
+// =========================================================================
+
+fn config_key(id: &str) -> String {
+    format!("plugin_config:{id}")
+}
+
+/// 读取插件的合并配置（清单默认值 + 用户保存覆盖值）。
+pub fn read_plugin_config_values(store: &gorp_core::Store, manifest: &Manifest) -> Value {
+    let mut map = serde_json::Map::new();
+    for field in &manifest.config {
+        map.insert(field.key.clone(), field.default.clone());
+    }
+    if let Ok(Some(raw)) = store.setting(&config_key(&manifest.id)) {
+        if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&raw) {
+            for (k, v) in saved {
+                map.insert(k, v);
+            }
+        }
+    }
+    Value::Object(map)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginConfigBundle {
+    pub id: String,
+    pub schema: Vec<PluginConfigField>,
+    pub values: Value,
+}
+
+#[tauri::command]
+pub fn read_plugin_config(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<PluginConfigBundle, String> {
+    let (source, _enabled) =
+        plugin_doc(&state.store, &id)?.ok_or_else(|| "插件不存在".to_owned())?;
+    let manifest = parse(&source)?;
+    let values = read_plugin_config_values(&state.store, &manifest);
+    Ok(PluginConfigBundle {
+        id: manifest.id,
+        schema: manifest.config,
+        values,
+    })
+}
+
+#[tauri::command]
+pub fn save_plugin_config(
+    id: String,
+    values: Value,
+    state: State<'_, AppState>,
+) -> Result<PluginConfigBundle, String> {
+    let (source, _enabled) =
+        plugin_doc(&state.store, &id)?.ok_or_else(|| "插件不存在".to_owned())?;
+    let manifest = parse(&source)?;
+    if !values.is_object() {
+        return Err("插件配置必须是 JSON 对象".into());
+    }
+    let encoded = serde_json::to_string(&values).map_err(|e| e.to_string())?;
+    state
+        .store
+        .set_setting(&config_key(&manifest.id), Some(&encoded))
+        .map_err(|e| e.to_string())?;
+    let merged = read_plugin_config_values(&state.store, &manifest);
+    Ok(PluginConfigBundle {
+        id: manifest.id,
+        schema: manifest.config,
+        values: merged,
+    })
+}
+
+/// 列出所有已启用插件声明的斜杠命令。
+pub fn list_plugin_commands_inner(store: &gorp_core::Store) -> Vec<PluginCommandSpec> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (_id, source, enabled) in enabled_plugins(store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        if !manifest.allows("commands") {
+            continue;
+        }
+        for cmd in manifest.commands {
+            if seen.insert(cmd.name.clone()) {
+                out.push(cmd);
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn list_plugin_commands(state: State<'_, AppState>) -> Result<Vec<PluginCommandSpec>, String> {
+    Ok(list_plugin_commands_inner(&state.store))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCommandResult {
+    pub handled: bool,
+    pub plugin_name: String,
+    pub output: Option<String>,
+}
+
+/// 执行插件注册的 `/斜杠命令`。
+#[tauri::command]
+pub async fn run_plugin_command(
+    command: String,
+    args: String,
+    chat_id: Option<String>,
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PluginCommandResult, String> {
+    let cmd_name = command.trim().trim_start_matches('/').to_lowercase();
+    for (_id, source, enabled) in enabled_plugins(&state.store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        if !manifest.allows("commands") || !manifest.commands.iter().any(|c| c.name == cmd_name) {
+            continue;
+        }
+        let payload = json!({
+            "command": cmd_name,
+            "args": args,
+            "chatId": chat_id,
+        });
+        let storage = state
+            .store
+            .setting(&storage_key(&manifest.id))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".into());
+        let pid = profile_id.unwrap_or_default();
+        let done = crate::sandbox::run_plugin(
+            &app,
+            &state,
+            &source,
+            &format!("command:{cmd_name}"),
+            &payload,
+            &storage,
+            &manifest.policy_with_context(&state.store, chat_id.as_deref()),
+            &pid,
+            &manifest.id,
+        )
+        .await?;
+        if manifest.allows("storage") {
+            if let Some(next) = done.get("storage").map(Value::to_string) {
+                if next != storage {
+                    let _ = state
+                        .store
+                        .set_setting(&storage_key(&manifest.id), Some(&next));
+                }
+            }
+        }
+        notify_effects(
+            &app,
+            &manifest.name,
+            chat_id.as_deref(),
+            manifest.allows("send"),
+            &done,
+        );
+        if done.get("ok").and_then(Value::as_bool) == Some(false) {
+            let err = done
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("命令执行出错");
+            return Err(err.to_owned());
+        }
+        let output = done.get("result").and_then(|v| match v {
+            Value::Null => None,
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            other => Some(other.to_string()),
+        });
+        return Ok(PluginCommandResult {
+            handled: true,
+            plugin_name: manifest.name,
+            output,
+        });
+    }
+    Ok(PluginCommandResult {
+        handled: false,
+        plugin_name: String::new(),
+        output: None,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeforeSendOutcome {
+    pub text: String,
+    pub cancelled: bool,
+    pub reply: Option<String>,
+}
+
+/// 玩家发消息前：`beforeSend` 钩子链，可改写文本、拦截发送或直接返回本地回复。
+#[tauri::command]
+pub async fn plugin_before_send(
+    chat_id: String,
+    text: String,
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BeforeSendOutcome, String> {
+    let mut current = text;
+    let pid = profile_id.unwrap_or_default();
+    for (id, source, enabled) in enabled_plugins(&state.store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        if !manifest.hooks.contains("beforeSend") {
+            continue;
+        }
+        let payload = json!({ "chatId": chat_id, "text": current });
+        let storage = state
+            .store
+            .setting(&storage_key(&manifest.id))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".into());
+        match crate::sandbox::run_plugin(
+            &app,
+            &state,
+            &source,
+            "beforeSend",
+            &payload,
+            &storage,
+            &manifest.policy_with_context(&state.store, Some(&chat_id)),
+            &pid,
+            &manifest.id,
+        )
+        .await
+        {
+            Ok(done) => {
+                notify_effects(
+                    &app,
+                    &manifest.name,
+                    Some(&chat_id),
+                    manifest.allows("send"),
+                    &done,
+                );
+                if manifest.allows("storage") {
+                    if let Some(next) = done.get("storage").map(Value::to_string) {
+                        if next != storage {
+                            let _ = state
+                                .store
+                                .set_setting(&storage_key(&manifest.id), Some(&next));
+                        }
+                    }
+                }
+                if let Some(res) = done.get("result") {
+                    if let Some(s) = res.as_str() {
+                        current = s.to_owned();
+                    } else if let Some(obj) = res.as_object() {
+                        if let Some(t) = obj.get("text").and_then(Value::as_str) {
+                            current = t.to_owned();
+                        }
+                        if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
+                            let reply = obj
+                                .get("reply")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned);
+                            return Ok(BeforeSendOutcome {
+                                text: current,
+                                cancelled: true,
+                                reply,
+                            });
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("plugin {id} beforeSend failed: {error}");
+                notify_error(&app, &manifest.name, Some(&chat_id), &error);
+            }
+        }
+    }
+    Ok(BeforeSendOutcome {
+        text: current,
+        cancelled: false,
+        reply: None,
+    })
+}
+
+/// 正文生成完毕、落楼前：`afterGenerate` 钩子链，可清洗/重写/美化输出文本。
+pub async fn after_generate(
+    app: &AppHandle,
+    state: &AppState,
+    chat_id: &str,
+    text: String,
+    profile_id: &str,
+) -> String {
+    let mut current = text;
+    for (id, source, enabled) in enabled_plugins(&state.store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        if !manifest.hooks.contains("afterGenerate") {
+            continue;
+        }
+        let payload = json!({ "chatId": chat_id, "text": current });
+        let storage = state
+            .store
+            .setting(&storage_key(&manifest.id))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".into());
+        match crate::sandbox::run_plugin(
+            app,
+            state,
+            &source,
+            "afterGenerate",
+            &payload,
+            &storage,
+            &manifest.policy_with_context(&state.store, Some(chat_id)),
+            profile_id,
+            &manifest.id,
+        )
+        .await
+        {
+            Ok(done) => {
+                notify_effects(
+                    app,
+                    &manifest.name,
+                    Some(chat_id),
+                    manifest.allows("send"),
+                    &done,
+                );
+                if manifest.allows("storage") {
+                    if let Some(next) = done.get("storage").map(Value::to_string) {
+                        if next != storage {
+                            let _ = state
+                                .store
+                                .set_setting(&storage_key(&manifest.id), Some(&next));
+                        }
+                    }
+                }
+                if let Some(res) = done.get("result") {
+                    if let Some(s) = res.as_str() {
+                        current = s.to_owned();
+                    } else if let Some(t) = res.get("text").and_then(Value::as_str) {
+                        current = t.to_owned();
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("plugin {id} afterGenerate failed: {error}");
+                notify_error(app, &manifest.name, Some(chat_id), &error);
+            }
+        }
+    }
+    current
+}
+
+/// 通知已启用插件：对话已打开或楼层已回滚（异步旁路，不阻塞交互）。
+pub async fn notify_lifecycle(
+    app: &AppHandle,
+    state: &AppState,
+    hook: &str,
+    chat_id: &str,
+    extra: Value,
+    profile_id: &str,
+) {
+    let mut payload = match extra {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    payload.insert("chatId".into(), Value::String(chat_id.to_owned()));
+    let payload_val = Value::Object(payload);
+    for (id, source, enabled) in enabled_plugins(&state.store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        if !manifest.hooks.contains(hook) {
+            continue;
+        }
+        let storage = state
+            .store
+            .setting(&storage_key(&manifest.id))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "{}".into());
+        match crate::sandbox::run_plugin(
+            app,
+            state,
+            &source,
+            hook,
+            &payload_val,
+            &storage,
+            &manifest.policy_with_context(&state.store, Some(chat_id)),
+            profile_id,
+            &manifest.id,
+        )
+        .await
+        {
+            Ok(done) => {
+                notify_effects(
+                    app,
+                    &manifest.name,
+                    Some(chat_id),
+                    manifest.allows("send"),
+                    &done,
+                );
+                if manifest.allows("storage") {
+                    if let Some(next) = done.get("storage").map(Value::to_string) {
+                        if next != storage {
+                            let _ = state
+                                .store
+                                .set_setting(&storage_key(&manifest.id), Some(&next));
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("plugin {id} {hook} failed: {error}");
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn plugin_notify_chat_open(
+    chat_id: String,
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    notify_lifecycle(
+        &app,
+        &state,
+        "onChatOpen",
+        &chat_id,
+        json!({}),
+        profile_id.as_deref().unwrap_or_default(),
+    )
+    .await;
+    Ok(())
+}
+
+// =========================================================================
+// 原生 UI 贡献点（Contributes）与单插槽独立开关
+// =========================================================================
+
+fn slot_disabled_key(id: &str) -> String {
+    format!("plugin_slot_disabled:{id}")
+}
+
+fn read_disabled_slots(store: &gorp_core::Store, id: &str) -> Vec<String> {
+    store
+        .setting(&slot_disabled_key(id))
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginContributionBundle {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub contributes: PluginContributes,
+    pub disabled_slots: Vec<String>,
+}
+
+#[tauri::command]
+pub fn list_plugin_contributions(
+    state: State<'_, AppState>,
+) -> Result<Vec<PluginContributionBundle>, String> {
+    let mut out = Vec::new();
+    for (_id, source, enabled) in enabled_plugins(&state.store) {
+        if !enabled {
+            continue;
+        }
+        let Ok(manifest) = parse(&source) else {
+            continue;
+        };
+        let c = &manifest.contributes;
+        let has_any = !c.composer_actions.is_empty()
+            || !c.composer_strip.is_empty()
+            || !c.composer_tools.is_empty()
+            || !c.message_actions.is_empty()
+            || !c.session_actions.is_empty()
+            || !c.turn_note.is_empty()
+            || !c.panels.is_empty();
+        if !has_any {
+            continue;
+        }
+        let disabled_slots = read_disabled_slots(&state.store, &manifest.id);
+        out.push(PluginContributionBundle {
+            plugin_id: manifest.id,
+            plugin_name: manifest.name,
+            contributes: manifest.contributes,
+            disabled_slots,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn set_plugin_slot_enabled(
+    plugin_id: String,
+    slot: String,
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let mut disabled = read_disabled_slots(&state.store, &plugin_id);
+    if enabled {
+        disabled.retain(|s| s != &slot);
+    } else if !disabled.contains(&slot) {
+        disabled.push(slot);
+    }
+    let encoded = serde_json::to_string(&disabled).map_err(|e| e.to_string())?;
+    state
+        .store
+        .set_setting(&slot_disabled_key(&plugin_id), Some(&encoded))
+        .map_err(|e| e.to_string())?;
+    Ok(disabled)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn run_plugin_action(
+    plugin_id: String,
+    action_id: String,
+    surface: String,
+    chat_id: Option<String>,
+    message: Option<Value>,
+    draft: Option<String>,
+    profile_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let (source, enabled) =
+        plugin_doc(&state.store, &plugin_id)?.ok_or_else(|| "插件不存在".to_owned())?;
+    if !enabled {
+        return Err("插件未启用".into());
+    }
+    let manifest = parse(&source)?;
+    let event = match surface.as_str() {
+        "strip" => format!("strip:{action_id}"),
+        "turnNote" => format!("turnNote:{action_id}"),
+        _ => format!("action:{action_id}"),
+    };
+    let payload = json!({
+        "actionId": action_id,
+        "surface": surface,
+        "chatId": chat_id,
+        "message": message,
+        "draft": draft,
+    });
+    let storage = state
+        .store
+        .setting(&storage_key(&manifest.id))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "{}".into());
+    let pid = profile_id.unwrap_or_default();
+    let done = crate::sandbox::run_plugin(
+        &app,
+        &state,
+        &source,
+        &event,
+        &payload,
+        &storage,
+        &manifest.policy_with_context(&state.store, chat_id.as_deref()),
+        &pid,
+        &manifest.id,
+    )
+    .await?;
+    if manifest.allows("storage") {
+        if let Some(next) = done.get("storage").map(Value::to_string) {
+            if next != storage {
+                let _ = state
+                    .store
+                    .set_setting(&storage_key(&manifest.id), Some(&next));
+            }
+        }
+    }
+    notify_effects(
+        &app,
+        &manifest.name,
+        chat_id.as_deref(),
+        manifest.allows("send"),
+        &done,
+    );
+    if done.get("ok").and_then(Value::as_bool) == Some(false) {
+        let err = done
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("插件动作执行失败");
+        return Err(err.to_owned());
+    }
+    Ok(done.get("result").cloned().unwrap_or(Value::Null))
 }
 
 #[cfg(test)]

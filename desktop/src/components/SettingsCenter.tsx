@@ -1098,7 +1098,7 @@ gorp.on('prompt', function (turn) {
 
   useEffect(() => { void hydrate(); }, [hydrate]);
 
-  const header = source.match(/^[\s]*\/\*@gorp\s*([\s\S]*?)\*\//);
+  const header = source.match(/^[\s]*\/\*@(?:parink|gorp)\s*([\s\S]*?)\*\//);
   let manifest: { id?: string; name?: string; permissions?: string[]; hooks?: string[] } = {};
   try { manifest = header ? JSON.parse(header[1]) : {}; } catch { manifest = {}; }
   const load = async (id: string) => {
@@ -1138,9 +1138,10 @@ gorp.on('prompt', function (turn) {
     const permText = preview.permissions.length ? preview.permissions.join('、') : '无特殊权限';
     const hostText = preview.hosts.length ? `\n可访问域名：${preview.hosts.join('、')}` : '';
     const toolText = preview.tools.length ? `\n提供工具：${preview.tools.join('、')}` : '';
+    const cmdText = preview.commands?.length ? `\n注册命令：${preview.commands.map((c) => `/${c}`).join('、')}` : '';
     const ok = await confirm({
       title: `${existing ? '更新' : '安装'}插件「${preview.name}」v${preview.version}`,
-      message: `${preview.description || '无描述'}\n\n声明权限：${permText}${hostText}${toolText}`,
+      message: `${preview.description || '无描述'}\n\n声明权限：${permText}${hostText}${toolText}${cmdText}`,
       confirmLabel: existing ? '确认更新' : '确认安装',
     });
     if (!ok) return;

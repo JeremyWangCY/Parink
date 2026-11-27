@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-#[cfg(desktop)]
 use std::time::Duration;
 
 use serde_json::Value;
 #[cfg(desktop)]
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[cfg(mobile)]
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{oneshot, Notify};
 
 use crate::AppState;
@@ -236,17 +235,54 @@ pub async fn run_plugin(
 #[cfg(mobile)]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_plugin(
-    _app: &AppHandle,
-    _state: &AppState,
-    _source: &str,
-    _event: &str,
-    _payload: &Value,
-    _storage: &str,
-    _policy: &Value,
-    _profile_id: &str,
-    _plugin_id: &str,
+    app: &AppHandle,
+    state: &AppState,
+    source: &str,
+    event: &str,
+    payload: &Value,
+    storage: &str,
+    policy: &Value,
+    profile_id: &str,
+    plugin_id: &str,
 ) -> Result<Value, String> {
-    Err("移动端暂不支持隐藏 JS 插件沙箱".to_owned())
+    let id = uuid::Uuid::new_v4().to_string();
+    let (sender, receiver) = oneshot::channel();
+    state
+        .sandbox
+        .plugin_pending
+        .lock()
+        .map_err(|_| "插件沙箱状态锁失效".to_owned())?
+        .insert(id.clone(), sender);
+
+    let mut policy = policy.clone();
+    if let Some(object) = policy.as_object_mut() {
+        object.insert("profileId".into(), Value::String(profile_id.to_owned()));
+    }
+    let job = serde_json::json!({
+        "id": id,
+        "pluginId": plugin_id,
+        "source": source,
+        "event": event,
+        "payload": payload,
+        "storage": storage,
+        "policy": policy,
+    });
+    if let Err(error) = app.emit("parink-mobile-plugin-run", job) {
+        if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
+            pending.remove(&id);
+        }
+        return Err(format!("移动端插件通道派发失败：{error}"));
+    }
+    match tokio::time::timeout(Duration::from_secs(60), receiver).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("移动端插件沙箱没有返回结果".to_owned()),
+        Err(_) => {
+            if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
+                pending.remove(&id);
+            }
+            Err("插件运行超时（60 秒）".to_owned())
+        }
+    }
 }
 
 #[tauri::command]

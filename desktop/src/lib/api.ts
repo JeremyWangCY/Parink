@@ -255,12 +255,44 @@ export const api = {
   frameSetMessage: (chatId: string, index: number, content?: string, swipe?: number) =>
     invoke<Message | null>('frame_set_message', { chatId, index, content: content ?? null, swipe: swipe ?? null }),
 
-  // ---- 插件面板与文件/URL 导入 ----
+  // ---- 插件面板、配置、命令与文件/URL 导入 ----
   listUiPlugins: () => invoke<DocumentSummary[]>('list_ui_plugins'),
   runPluginPanel: (id: string, chatId: string | null, action: string | null, values: Record<string, unknown>, profileId?: string) =>
     invoke<PanelNode[]>('run_plugin_panel', { id, chatId, action, values, profileId: profileId || null }),
   inspectPluginFile: (path: string) => invoke<PluginSourcePreview>('inspect_plugin_file', { path }),
   inspectPluginUrl: (url: string) => invoke<PluginSourcePreview>('inspect_plugin_url', { url }),
+  readPluginConfig: (id: string) => invoke<import('../types').PluginConfigBundle>('read_plugin_config', { id }),
+  savePluginConfig: (id: string, values: Record<string, unknown>) =>
+    invoke<import('../types').PluginConfigBundle>('save_plugin_config', { id, values }),
+  listPluginCommands: () => invoke<import('../types').PluginCommandSpec[]>('list_plugin_commands'),
+  runPluginCommand: (command: string, args: string, chatId: string | null, profileId?: string) =>
+    invoke<import('../types').PluginCommandResult>('run_plugin_command', { command, args, chatId, profileId: profileId || null }),
+  pluginBeforeSend: (chatId: string, text: string, profileId?: string) =>
+    invoke<import('../types').BeforeSendOutcome>('plugin_before_send', { chatId, text, profileId: profileId || null }),
+  pluginNotifyChatOpen: (chatId: string, profileId?: string) =>
+    invoke<void>('plugin_notify_chat_open', { chatId, profileId: profileId || null }),
+  listPluginContributions: () =>
+    invoke<import('../types').PluginContributionBundle[]>('list_plugin_contributions'),
+  setPluginSlotEnabled: (pluginId: string, slot: string, enabled: boolean) =>
+    invoke<string[]>('set_plugin_slot_enabled', { pluginId, slot, enabled }),
+  runPluginAction: (params: {
+    pluginId: string;
+    actionId: string;
+    surface: string;
+    chatId?: string | null;
+    message?: unknown;
+    draft?: string | null;
+    profileId?: string;
+  }) =>
+    invoke<unknown>('run_plugin_action', {
+      pluginId: params.pluginId,
+      actionId: params.actionId,
+      surface: params.surface,
+      chatId: params.chatId ?? null,
+      message: params.message ?? null,
+      draft: params.draft ?? null,
+      profileId: params.profileId || null,
+    }),
 
   // ---- 运行日志与诊断中心 ----
   getLogConfig: () => invoke<RuntimeLogConfig>('get_log_config'),

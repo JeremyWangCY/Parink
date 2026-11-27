@@ -19,6 +19,7 @@ import { DicePanel } from './components/DicePanel';
 import { DebugDialog } from './components/DebugDialog';
 import { ReviewDialog } from './components/ReviewDialog';
 import { PluginSheet } from './components/PluginSheet';
+import { MobilePluginBridge } from './components/MobilePluginBridge';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { api, onGeneration } from './lib/api';
@@ -99,7 +100,7 @@ function AppContent() {
   const [pluginDraft, setPluginDraft] = useState<{ id: number; text: string } | null>(null);
   const [externalDiceOutcome, setExternalDiceOutcome] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
-  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
+  const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' }>({ fontSize: 16, lineHeight: 1.75, serif: false, layout: 'bubble' });
   const [immersed, setImmersed] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -127,11 +128,12 @@ function AppContent() {
       setOpeningPicker(false);
     }
   });
-  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean }) => {
+  const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
     void api.settingSet('reading_line_height', String(next.lineHeight)).catch(() => undefined);
     void api.settingSet('reading_serif', next.serif ? 'true' : 'false').catch(() => undefined);
+    if (next.layout) void api.settingSet('reading_layout', next.layout).catch(() => undefined);
   }, []);
   const applyReadingFromSettings = useCallback((settings: Record<string, string>) => {
     const size = Number(settings.reading_font_size ?? 16);
@@ -140,6 +142,7 @@ function AppContent() {
       fontSize: Number.isFinite(size) && size >= 12 && size <= 24 ? size : 16,
       lineHeight: Number.isFinite(line) && line >= 1.2 && line <= 2.4 ? line : 1.75,
       serif: settings.reading_serif === 'true',
+      layout: settings.reading_layout === 'novel' ? 'novel' : 'bubble',
     });
   }, []);
   const loadReading = useCallback(async () => {
@@ -323,13 +326,51 @@ function AppContent() {
   };
   const runGeneration = async (input?: string, replaceMessageId?: number, note?: string) => {
     if (!chat) return;
+    let finalInput = input;
+    // 1. 插件斜杠命令（/cmd args）优先拦截处理
+    if (finalInput && !replaceMessageId && finalInput.trimStart().startsWith('/') && typeof api.runPluginCommand === 'function') {
+      const trimmed = finalInput.trim();
+      const spaceIdx = trimmed.indexOf(' ');
+      const cmdName = (spaceIdx > 0 ? trimmed.slice(1, spaceIdx) : trimmed.slice(1)).trim();
+      const cmdArgs = spaceIdx > 0 ? trimmed.slice(spaceIdx + 1).trim() : '';
+      if (cmdName) {
+        try {
+          const res = await api.runPluginCommand(cmdName, cmdArgs, chat.id, profileId || undefined);
+          if (res?.handled) {
+            if (res.output) setNotice(`${res.pluginName}：${res.output}`);
+            await reloadMessages();
+            void refreshFrameContext(chat.id);
+            return;
+          }
+        } catch (err) {
+          setNotice(`命令 /${cmdName} 出错：${String(err)}`);
+          return;
+        }
+      }
+    }
+    // 2. 插件 beforeSend 钩子：允许改写用户输入或拦截发送
+    if (finalInput && !replaceMessageId && typeof api.pluginBeforeSend === 'function') {
+      try {
+        const outcome = await api.pluginBeforeSend(chat.id, finalInput, profileId || undefined);
+        if (outcome?.cancelled) {
+          if (outcome.reply) setNotice(outcome.reply);
+          await reloadMessages();
+          return;
+        }
+        if (typeof outcome?.text === 'string') {
+          finalInput = outcome.text;
+        }
+      } catch {
+        // 钩子异常不阻塞正常发言
+      }
+    }
     if (!profileId) { setSettingsOpen(true); return; }
     setBusy(true); setGeneration(null); setRegeneratingId(replaceMessageId ?? null);
-    if (input) {
-      const optimistic: Message = { id: -Date.now(), chatId: chat.id, seq: (messages.at(-1)?.seq ?? -1) + 1, role: 'user', content: input, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 };
+    if (finalInput) {
+      const optimistic: Message = { id: -Date.now(), chatId: chat.id, seq: (messages.at(-1)?.seq ?? -1) + 1, role: 'user', content: finalInput, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 };
       setMessages((current) => [...current, optimistic]);
     }
-    try { await api.generate(chat.id, profileId, input, replaceMessageId, note); }
+    try { await api.generate(chat.id, profileId, finalInput, replaceMessageId, note); }
     catch (error) { setNotice(String(error)); }
     finally {
       setBusy(false); setRegeneratingId(null);
@@ -598,7 +639,25 @@ function AppContent() {
             notify={setNotice}
           />
         ) : (
-          <div className="mobile-chat-screen">
+          <div
+            className="mobile-chat-screen"
+            onTouchStart={(ev) => {
+              const t = ev.touches[0];
+              if (t && t.clientX >= window.innerWidth - 28) {
+                (ev.currentTarget as HTMLElement & { __edgeStart?: { x: number; y: number } }).__edgeStart = { x: t.clientX, y: t.clientY };
+              }
+            }}
+            onTouchEnd={(ev) => {
+              const el = ev.currentTarget as HTMLElement & { __edgeStart?: { x: number; y: number } };
+              const s = el.__edgeStart;
+              el.__edgeStart = undefined;
+              const t = ev.changedTouches[0];
+              if (s && t && t.clientX - s.x <= -56 && Math.abs(t.clientY - s.y) < 40) {
+                setMobileChatMenuOpen(false);
+                setMobileInspectorOpen(true);
+              }
+            }}
+          >
             <header className="mobile-appbar">
               <button
                 type="button"
@@ -638,7 +697,11 @@ function AppContent() {
                     <hr />
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setSearchOpen(true); }}>搜索正文</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setGalleryOpen(true); }}>插图库</button>
+                    <button type="button" onClick={() => { setMobileChatMenuOpen(false); changeReading({ ...reading, layout: reading.layout === 'novel' ? 'bubble' : 'novel' }); }}>{reading.layout === 'novel' ? '切换气泡排版' : '切换小说排版'}</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setImmersed((value) => !value); }}>{immersed ? '退出阅读模式' : '阅读模式'}</button>
+                    {uiPlugins.length > 0 && (
+                      <button type="button" onClick={() => { setMobileChatMenuOpen(false); setPluginSheetOpen(true); }}>插件面板</button>
+                    )}
                     <hr />
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); void fork(); }}>创建分支</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); void exportChat(); }}>导出对话</button>
@@ -655,7 +718,7 @@ function AppContent() {
                 onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
                 onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
                 onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
                 galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
                 frameContext={frameContext}
                 scriptOverlayVisible={!settingsOpen && !mobileInspectorOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
@@ -749,6 +812,7 @@ function AppContent() {
     </div>
     )}
     {!isMobile && <WindowGrips />}
+    <MobilePluginBridge />
     <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
     <Workbench open={Boolean(workbenchId)} cardId={workbenchId} cards={cards} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); await refreshFrameContext(); }} />
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />

@@ -242,6 +242,23 @@ export function MobileLibrary(props: Props) {
 
         {homeTab === 'cards' && (
           <>
+            {recentChats.length > 0 && (() => {
+              const latest = recentChats[0];
+              const owner = cardById.get(latest.cardId);
+              return (
+                <button
+                  type="button"
+                  className="mobile-resume-bar"
+                  onClick={() => props.onSelectChat(latest)}
+                >
+                  <span className="mobile-resume-copy">
+                    <small className="muted">继续上次</small>
+                    <strong>{owner ? `${owner.name} · ${latest.title}` : latest.title}</strong>
+                  </span>
+                  <ChevronRight size={16} className="muted" />
+                </button>
+              );
+            })()}
             {props.cards.length > 0 && (
               <div className="mobile-search-box">
                 <Search size={15} />

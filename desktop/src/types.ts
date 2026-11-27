@@ -408,15 +408,125 @@ export interface FrameContext {
   displayRegexScripts?: Record<string, unknown>[];
 }
 
+export interface PanelListItem {
+  title: string;
+  subtitle: string;
+  badge: string;
+  actionId?: string | null;
+}
+
+export interface PanelKeyValueItem {
+  label: string;
+  value: string;
+  tone?: string;
+}
+
+export interface PluginStaticEffect {
+  type: 'insert' | 'command' | 'open' | 'copy' | 'toast' | string;
+  text?: string;
+  target?: string;
+  command?: string;
+}
+
+export interface PluginSlotAction {
+  id: string;
+  label: string;
+  icon?: string;
+  panel?: string | null;
+  effect?: PluginStaticEffect | null;
+}
+
+export interface PluginStripSpec {
+  id: string;
+  text?: string;
+  icon?: string;
+  panel?: string | null;
+}
+
+export interface PluginPanelSpec {
+  id: string;
+  title: string;
+  icon?: string;
+  placement?: string[];
+}
+
+export interface PluginTurnNoteSpec {
+  id: string;
+  label?: string;
+}
+
+export interface PluginContributes {
+  composerActions: PluginSlotAction[];
+  composerStrip: PluginStripSpec[];
+  composerTools: PluginSlotAction[];
+  messageActions: PluginSlotAction[];
+  sessionActions: PluginSlotAction[];
+  turnNote: PluginTurnNoteSpec[];
+  panels: PluginPanelSpec[];
+}
+
+export interface PluginContributionBundle {
+  pluginId: string;
+  pluginName: string;
+  contributes: PluginContributes;
+  disabledSlots: string[];
+}
+
 export type PanelNode =
   | { type: 'text'; text: string; style: string }
   | { type: 'button'; id: string; label: string }
   | { type: 'input'; id: string; label: string; value: string; lines: number }
   | { type: 'toggle'; id: string; label: string; value: boolean }
   | { type: 'select'; id: string; label: string; options: string[]; value: string }
+  | { type: 'badge'; text: string; tone: string }
+  | { type: 'progress'; label: string; value: number; max: number }
+  | { type: 'slider'; id: string; label: string; value: number; min: number; max: number; step: number }
+  | { type: 'number'; id: string; label: string; value: number; min?: number | null; max?: number | null; step?: number | null }
+  | { type: 'image'; src: string; alt: string; caption: string }
+  | { type: 'metric'; label: string; value: string; tone: string; caption: string }
+  | { type: 'keyValue'; items: PanelKeyValueItem[] }
+  | { type: 'callout'; text: string; tone: string }
+  | { type: 'table'; columns: string[]; rows: string[][] }
+  | { type: 'card'; title: string; subtitle: string; children: PanelNode[] }
+  | { type: 'list'; items: PanelListItem[] }
   | { type: 'row'; children: PanelNode[] }
   | { type: 'column'; children: PanelNode[] }
   | { type: 'divider' };
+
+export interface PluginCommandSpec {
+  name: string;
+  description: string;
+  usage: string;
+  pluginId: string;
+  pluginName: string;
+}
+
+export interface PluginCommandResult {
+  handled: boolean;
+  pluginName: string;
+  output?: string | null;
+}
+
+export interface BeforeSendOutcome {
+  text: string;
+  cancelled: boolean;
+  reply?: string | null;
+}
+
+export interface PluginConfigField {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'toggle' | 'select' | 'textarea' | string;
+  default?: unknown;
+  options?: string[];
+  description?: string;
+}
+
+export interface PluginConfigBundle {
+  id: string;
+  schema: PluginConfigField[];
+  values: Record<string, unknown>;
+}
 
 export interface PluginSourcePreview {
   source: string;
@@ -428,6 +538,7 @@ export interface PluginSourcePreview {
   hooks: string[];
   hosts: string[];
   tools: string[];
+  commands?: string[];
 }
 
 export interface PresetProfile {

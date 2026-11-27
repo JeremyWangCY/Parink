@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
-import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile } from '../types';
+import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 import { api } from '../lib/api';
 import { loadIllustrationData } from '../lib/illustrationCache';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
@@ -78,8 +78,9 @@ interface Props {
   onPluginDraftConsumed: () => void;
   externalDiceOutcome?: { id: number; text: string } | null;
   onExternalDiceOutcomeConsumed?: () => void;
-  reading: { fontSize: number; lineHeight: number; serif?: boolean };
-  onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean }) => void;
+  reading: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' };
+  onReadingChange: (next: { fontSize: number; lineHeight: number; serif?: boolean; layout?: 'bubble' | 'novel' }) => void;
+  onOpenPlugins?: () => void;
   immersed: boolean;
   onToggleImmersed: () => void;
   galleryOpen: boolean;
@@ -282,6 +283,15 @@ export function ChatView(props: Props) {
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [pluginContribs, setPluginContribs] = useState<PluginContributionBundle[]>([]);
+  useEffect(() => {
+    if (typeof api.listPluginContributions !== 'function') return;
+    let alive = true;
+    void api.listPluginContributions()
+      .then((list) => { if (alive) setPluginContribs(Array.isArray(list) ? list : []); })
+      .catch(() => { if (alive) setPluginContribs([]); });
+    return () => { alive = false; };
+  }, [props.chat?.id]);
   const [recomputingId, setRecomputingId] = useState<number | null>(null);
   const [speechError, setSpeechError] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
@@ -605,8 +615,57 @@ export function ChatView(props: Props) {
       await audio.play();
     } catch (reason) { setSpeechError(String(reason)); setSpeakingId(null); }
   };
+  const applyPluginEffect = (effect: { type?: string; insert?: string; copy?: string; toast?: string; open?: string; command?: string; text?: string; target?: string } | null | undefined, pluginName: string) => {
+    if (!effect || typeof effect !== 'object') return;
+    if (effect.type === 'insert' && effect.text) { fillDraft(effect.text); return; }
+    if (effect.type === 'copy' && effect.text) { void navigator.clipboard?.writeText(effect.text); props.notify?.(`${pluginName}：已复制`); return; }
+    if (effect.type === 'toast' && effect.text) { props.notify?.(`${pluginName}：${effect.text}`); return; }
+    if (effect.type === 'open') { props.onOpenPlugins?.(); return; }
+    if (effect.type === 'command' && effect.command) { void props.onSend(`/${effect.command.replace(/^\/+/, '')}`); return; }
+    if (typeof effect.insert === 'string' && effect.insert) fillDraft(effect.insert);
+    if (typeof effect.copy === 'string' && effect.copy) void navigator.clipboard?.writeText(effect.copy);
+    if (typeof effect.toast === 'string' && effect.toast) props.notify?.(`${pluginName}：${effect.toast}`);
+    if (typeof effect.open === 'string' && effect.open) props.onOpenPlugins?.();
+    if (typeof effect.command === 'string' && effect.command) void props.onSend(`/${effect.command.replace(/^\/+/, '')}`);
+  };
+
+  const triggerPluginAction = async (
+    bundle: PluginContributionBundle,
+    action: PluginSlotAction,
+    surface: 'composer' | 'message',
+    message?: Message,
+  ) => {
+    if (action.panel) {
+      props.onOpenPlugins?.();
+      return;
+    }
+    if (action.effect) {
+      applyPluginEffect(action.effect, bundle.pluginName);
+      return;
+    }
+    if (typeof api.runPluginAction !== 'function') return;
+    try {
+      const res = await api.runPluginAction({
+        pluginId: bundle.pluginId,
+        actionId: action.id,
+        surface,
+        chatId: props.chat?.id ?? null,
+        message: message ? { id: message.id, seq: message.seq, role: message.role, content: message.content } : null,
+        draft: surface === 'composer' ? draft : null,
+        profileId: props.profileId || undefined,
+      });
+      if (typeof res === 'string' && res.trim()) {
+        props.notify?.(`${bundle.pluginName}：${res}`);
+      } else if (res && typeof res === 'object') {
+        applyPluginEffect(res as Record<string, string>, bundle.pluginName);
+      }
+    } catch (err) {
+      props.notify?.(`${bundle.pluginName} 出错：${String(err)}`);
+    }
+  };
+
   const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
-  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
+  return <main className={`chat-workspace${props.reading.layout === 'novel' ? ' chat-layout-novel' : ''}`} {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
     '--reading-font-size': `${props.reading.fontSize}px`,
     '--reading-line-height': String(props.reading.lineHeight),
     '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : 'var(--font-ui)',
@@ -624,7 +683,7 @@ export function ChatView(props: Props) {
         const floorIllustrations = message.role === 'assistant' ? (illustrationsByMsg.get(message.id) ?? []) : [];
         const inlineCandidates = message.role === 'assistant' ? (inlineByMsg.get(message.id) ?? []) : [];
         const stripRecords = replaced ? floorIllustrations : (stripByMsg.get(message.id) ?? []);
-        const canSwipeGesture = isMobile && versions > 1 && !props.busy && editingId !== message.id;
+        const canSwipeGesture = isMobile && (versions > 1 || (message.role === 'assistant' && message.id === lastAssistantId)) && !props.busy && editingId !== message.id;
         return <article
           id={`message-${message.id}`}
           key={message.id}
@@ -643,8 +702,12 @@ export function ChatView(props: Props) {
               dy: t.clientY - start.y,
               msSinceVerticalScroll: Date.now() - lastVerticalScrollAtRef.current,
             });
-            if (dir === 'left' && message.swipeId < versions - 1) {
-              void props.onSwipe(message.id, message.swipeId + 1);
+            if (dir === 'left') {
+              if (message.swipeId < versions - 1) {
+                void props.onSwipe(message.id, message.swipeId + 1);
+              } else if (message.role === 'assistant' && message.id === lastAssistantId) {
+                void props.onRegenerate(message.id);
+              }
             } else if (dir === 'right' && message.swipeId > 0) {
               void props.onSwipe(message.id, message.swipeId - 1);
             }
@@ -723,6 +786,24 @@ export function ChatView(props: Props) {
                   {message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onReview(message.id); }}><PenLine size={13} />审阅</button>}
                   {props.onDebug && message.role === 'assistant' && <button className="actions-menu-item" disabled={props.busy} onClick={() => { setActionsMenuId(null); props.onDebug!(message.id); }}><Search size={13} />调试</button>}
                   {message.role === 'assistant' && <button className="actions-menu-item" onClick={() => { setActionsMenuId(null); void speak(message); }}><Volume2 size={13} />{speakingId === message.id ? '停止' : '朗读'}</button>}
+                  {pluginContribs
+                    .filter((b) => !b.disabledSlots.includes('messageActions') && b.contributes.messageActions.length > 0)
+                    .map((bundle) => (
+                      <div key={bundle.pluginId}>
+                        <div className="topbar-menu-sep" />
+                        <div className="plugin-menu-group-label">{bundle.pluginName}</div>
+                        {bundle.contributes.messageActions.map((act) => (
+                          <button
+                            key={`${bundle.pluginId}:${act.id}`}
+                            className="actions-menu-item"
+                            disabled={props.busy}
+                            onClick={() => { setActionsMenuId(null); void triggerPluginAction(bundle, act, 'message', message); }}
+                          >
+                            {act.label}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
                   <div className="topbar-menu-sep" />
                   <button className="actions-menu-item danger" disabled={props.busy} onClick={() => { setActionsMenuId(null); void props.onDeleteAfter(message.seq); }}><Trash2 size={13} />删除后续</button>
                 </div>
@@ -788,6 +869,49 @@ export function ChatView(props: Props) {
           ))}
         </div>
       )}
+      {(() => {
+        const strips = pluginContribs
+          .filter((b) => !b.disabledSlots.includes('composerStrip') && b.contributes.composerStrip.length > 0)
+          .flatMap((b) => b.contributes.composerStrip.map((s) => ({ bundle: b, strip: s })));
+        if (strips.length === 0) return null;
+        return (
+          <div className="plugin-composer-strip">
+            {strips.map(({ bundle, strip }) => (
+              <button
+                key={`${bundle.pluginId}:${strip.id}`}
+                type="button"
+                onClick={() => {
+                  if (strip.panel) props.onOpenPlugins?.();
+                  else void triggerPluginAction(bundle, { id: strip.id, label: strip.text || bundle.pluginName }, 'composer');
+                }}
+              >
+                {strip.text || bundle.pluginName}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+      {(() => {
+        const actions = pluginContribs
+          .filter((b) => !b.disabledSlots.includes('composerActions') && b.contributes.composerActions.length > 0)
+          .flatMap((b) => b.contributes.composerActions.map((a) => ({ bundle: b, action: a })))
+          .slice(0, 8);
+        if (actions.length === 0 || props.busy) return null;
+        return (
+          <div className="option-chips plugin-composer-actions">
+            {actions.map(({ bundle, action }) => (
+              <button
+                key={`${bundle.pluginId}:${action.id}`}
+                type="button"
+                className="option-chip"
+                onClick={() => void triggerPluginAction(bundle, action, 'composer')}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
       <div className="composer">
         <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
         {pendingDiceOutcome && showDiceOutcome && !props.busy && (

@@ -10,6 +10,7 @@ mod illustrations;
 mod logger;
 mod media;
 mod plugin;
+mod plugin_api;
 mod sandbox;
 mod secrets;
 mod webtools;
@@ -296,6 +297,15 @@ pub fn run() {
                     plugin::run_plugin_panel,
                     plugin::inspect_plugin_file,
                     plugin::inspect_plugin_url,
+                    plugin::read_plugin_config,
+                    plugin::save_plugin_config,
+                    plugin::list_plugin_commands,
+                    plugin::run_plugin_command,
+                    plugin::plugin_before_send,
+                    plugin::plugin_notify_chat_open,
+                    plugin::list_plugin_contributions,
+                    plugin::set_plugin_slot_enabled,
+                    plugin::run_plugin_action,
                     plugin::web_search_config,
                     plugin::web_search_save_config,
                     plugin::web_search_test,

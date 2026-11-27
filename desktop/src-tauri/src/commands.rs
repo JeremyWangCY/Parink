@@ -2346,6 +2346,14 @@ pub async fn generate(
                 &text,
                 settings.checks(),
             );
+            let text = crate::plugin::after_generate(
+                &app,
+                &state,
+                &request.chat_id,
+                text,
+                &request.profile_id,
+            )
+            .await;
             let message = finish_turn(
                 &store,
                 &request.chat_id,

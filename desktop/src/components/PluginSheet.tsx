@@ -180,6 +180,150 @@ function PanelNodeView({
         </label>
       );
     }
+    case 'badge':
+      return <span className={`plugin-node-badge tone-${node.tone || 'default'}`}>{node.text}</span>;
+    case 'progress': {
+      const pct = Math.max(0, Math.min(100, (node.value / (node.max || 100)) * 100));
+      return (
+        <div className="plugin-node-progress">
+          <div className="plugin-node-progress-head">
+            <span>{node.label}</span>
+            <span className="mono">{node.value} / {node.max}</span>
+          </div>
+          <div className="plugin-node-progress-track">
+            <div className="plugin-node-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      );
+    }
+    case 'slider': {
+      const current = typeof values[node.id] === 'number' ? (values[node.id] as number) : node.value;
+      return (
+        <label className="plugin-node-field">
+          <span className="plugin-node-progress-head">
+            <span>{node.label || node.id}</span>
+            <span className="mono">{current}</span>
+          </span>
+          <input
+            type="range"
+            min={node.min}
+            max={node.max}
+            step={node.step}
+            value={current}
+            onChange={(event) => onChange(node.id, Number(event.target.value))}
+          />
+        </label>
+      );
+    }
+    case 'number': {
+      const current = typeof values[node.id] === 'number' ? (values[node.id] as number) : node.value;
+      return (
+        <label className="plugin-node-field">
+          {node.label && <span>{node.label}</span>}
+          <input
+            type="number"
+            min={node.min ?? undefined}
+            max={node.max ?? undefined}
+            step={node.step ?? undefined}
+            value={current}
+            onChange={(event) => onChange(node.id, Number(event.target.value))}
+          />
+        </label>
+      );
+    }
+    case 'image':
+      return (
+        <figure className="plugin-node-image">
+          <img src={node.src} alt={node.alt || node.caption || '插件图片'} />
+          {node.caption && <figcaption className="muted small">{node.caption}</figcaption>}
+        </figure>
+      );
+    case 'metric':
+      return (
+        <div className={`plugin-node-metric tone-${node.tone || 'default'}`}>
+          <span className="muted small">{node.label}</span>
+          <strong className="mono">{node.value}</strong>
+          {node.caption && <small className="muted">{node.caption}</small>}
+        </div>
+      );
+    case 'keyValue':
+      return (
+        <dl className="plugin-node-kv">
+          {node.items.map((item, idx) => (
+            <div key={idx} className="plugin-node-kv-row">
+              <dt className="muted">{item.label}</dt>
+              <dd className={`mono tone-${item.tone || 'default'}`}>{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      );
+    case 'callout':
+      return <div className={`plugin-node-callout tone-${node.tone || 'info'}`}>{node.text}</div>;
+    case 'table':
+      return (
+        <div className="plugin-node-table-wrap">
+          <table className="plugin-node-table">
+            {node.columns.length > 0 && (
+              <thead>
+                <tr>
+                  {node.columns.map((col, idx) => <th key={idx}>{col}</th>)}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {node.rows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case 'card':
+      return (
+        <section className="plugin-node-card">
+          {(node.title || node.subtitle) && (
+            <header className="plugin-node-card-head">
+              {node.title && <strong>{node.title}</strong>}
+              {node.subtitle && <small className="muted">{node.subtitle}</small>}
+            </header>
+          )}
+          <div className="plugin-node-card-body">
+            {node.children.map((child, idx) => (
+              <PanelNodeView
+                key={`${child.type}-${idx}`}
+                node={child}
+                busy={busy}
+                values={values}
+                onChange={onChange}
+                onAction={onAction}
+              />
+            ))}
+          </div>
+        </section>
+      );
+    case 'list':
+      return (
+        <div className="plugin-node-list">
+          {node.items.map((item, idx) => (
+            <div key={idx} className="plugin-node-list-item">
+              <div className="plugin-node-list-copy">
+                <strong>{item.title}</strong>
+                {item.subtitle && <small className="muted">{item.subtitle}</small>}
+              </div>
+              <div className="plugin-node-list-right">
+                {item.badge && <span className="plugin-node-badge tone-default">{item.badge}</span>}
+                {item.actionId && (
+                  <button type="button" className="secondary" disabled={busy} onClick={() => onAction(item.actionId!)}>
+                    打开
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
     case 'row':
       return (
         <div className="plugin-node-row">
