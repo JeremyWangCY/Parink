@@ -40,6 +40,8 @@ pub struct ExportOptions<'a> {
     pub author: Option<&'a str>,
     /// 按 message_id 归属的楼层插图列表；EPUB 导出时自动内嵌进对应章节正文。
     pub illustrations: HashMap<i64, Vec<NovelIllustration>>,
+    /// 导出 EPUB 时是否压缩图片并去除 PNG 元数据（`tEXt`/`iTXt`/`zTXt`/`eXIf` 等）；默认开启。
+    pub compress_images: bool,
 }
 
 impl Default for ExportOptions<'_> {
@@ -51,6 +53,7 @@ impl Default for ExportOptions<'_> {
             cover_png: None,
             author: None,
             illustrations: HashMap::new(),
+            compress_images: true,
         }
     }
 }
@@ -580,6 +583,121 @@ pub fn write_txt_with_options(
     Ok(book.len())
 }
 
+fn png_crc32(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in chunk_type.iter().chain(data.iter()) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&png_crc32(chunk_type, data).to_be_bytes());
+}
+
+/// 去除 PNG 非像素元数据（`tEXt`/`iTXt`/`zTXt`/`eXIf`/`tIME`/`pHYs`/`iCCP` 等，包含角色卡 `ccv3` 与生图 prompt），
+/// 并尝试用最高压缩级别重压缩 `IDAT` 流，取更小者。非 PNG 或解析失败时原样返回。
+pub fn compress_png_strip_metadata(bytes: &[u8]) -> Vec<u8> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 16 || &bytes[..8] != SIG {
+        return bytes.to_vec();
+    }
+    let mut pos = 8usize;
+    let mut pre_idat: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+    let mut idat_concat: Vec<u8> = Vec::new();
+    let mut saw_ihdr = false;
+    let mut saw_iend = false;
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let end = pos + 12 + len;
+        if end > bytes.len() {
+            return bytes.to_vec();
+        }
+        let ct: [u8; 4] = [
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ];
+        let payload = &bytes[pos + 8..pos + 8 + len];
+        match &ct {
+            b"IHDR" => {
+                saw_ihdr = true;
+                pre_idat.push((ct, payload.to_vec()));
+            }
+            b"PLTE" | b"tRNS" => {
+                pre_idat.push((ct, payload.to_vec()));
+            }
+            b"IDAT" => {
+                idat_concat.extend_from_slice(payload);
+            }
+            b"IEND" => {
+                saw_iend = true;
+                break;
+            }
+            _ => {
+                // 丢弃 tEXt / iTXt / zTXt / eXIf / pHYs / tIME / iCCP 等所有元数据块
+            }
+        }
+        pos = end;
+    }
+    if !saw_ihdr || !saw_iend || idat_concat.is_empty() {
+        return bytes.to_vec();
+    }
+    // 尝试解压并按最高级别重压 IDAT 流，若更小则采用
+    let final_idat = {
+        use flate2::read::ZlibDecoder;
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Read;
+        let mut raw = Vec::new();
+        let recompressed = if ZlibDecoder::new(idat_concat.as_slice())
+            .read_to_end(&mut raw)
+            .is_ok()
+        {
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
+            if enc.write_all(&raw).is_ok() {
+                enc.finish().ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        match recompressed {
+            Some(smaller) if !smaller.is_empty() && smaller.len() < idat_concat.len() => smaller,
+            _ => idat_concat,
+        }
+    };
+    let mut out = Vec::with_capacity(8 + final_idat.len() + 64);
+    out.extend_from_slice(SIG);
+    for (ct, data) in &pre_idat {
+        push_png_chunk(&mut out, ct, data);
+    }
+    push_png_chunk(&mut out, b"IDAT", &final_idat);
+    push_png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn prepare_epub_image(bytes: &[u8], compress: bool) -> std::borrow::Cow<'_, [u8]> {
+    if compress {
+        std::borrow::Cow::Owned(compress_png_strip_metadata(bytes))
+    } else {
+        std::borrow::Cow::Borrowed(bytes)
+    }
+}
+
 /// Write a standards-compliant EPUB 3 file with full novel options (pure-novel mode,
 /// smart chaptering, Chinese typography normalization, and optional cover image).
 pub fn write_epub_with_options(
@@ -691,13 +809,15 @@ pub fn write_epub_with_options(
     zip.write_all(css.as_bytes())?;
 
     for ill in &embedded_images {
+        let img_bytes = prepare_epub_image(&ill.bytes, options.compress_images);
         zip.start_file(format!("OEBPS/images/{}", ill.filename), stored)?;
-        zip.write_all(&ill.bytes)?;
+        zip.write_all(&img_bytes)?;
     }
 
     if let Some(cover_bytes) = options.cover_png.filter(|b| !b.is_empty()) {
+        let prepared_cover = prepare_epub_image(cover_bytes, options.compress_images);
         zip.start_file("OEBPS/cover.png", stored)?;
-        zip.write_all(cover_bytes)?;
+        zip.write_all(&prepared_cover)?;
         let cover_html = format!(
             "{}<head><title>{}</title><link rel=\"stylesheet\" type=\"text/css\" href=\"../style.css\"/></head><body class=\"cover\"><img src=\"../cover.png\" alt=\"封面\"/><h1>{}</h1><p class=\"author\">{}</p></body></html>",
             xhtml_head(),
@@ -848,6 +968,27 @@ mod tests {
         let img = ch1.find("../images/ill_rain.png").unwrap();
         let p3 = ch1.find("远处的钟声响起").unwrap();
         assert!(p2 < img && img < p3, "illustration must be placed inline between p2 and p3");
+    }
+
+    #[test]
+    fn compress_png_strips_text_metadata_chunks_by_default() {
+        // 构造合法最小 PNG 并塞入一段 2KB tEXt 元数据
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        push_png_chunk(&mut png, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+        let secret_meta = format!("ccv3\0{}", "A".repeat(2048));
+        push_png_chunk(&mut png, b"tEXt", secret_meta.as_bytes());
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&[0, 255, 0, 0]).unwrap();
+        let idat = enc.finish().unwrap();
+        push_png_chunk(&mut png, b"IDAT", &idat);
+        push_png_chunk(&mut png, b"IEND", &[]);
+
+        let stripped = compress_png_strip_metadata(&png);
+        assert!(stripped.len() < png.len() - 2000);
+        assert!(!stripped.windows(4).any(|w| w == b"tEXt"));
+        assert!(!stripped.windows(4).any(|w| w == b"ccv3"));
+        assert!(stripped.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(stripped.windows(4).any(|w| w == b"IDAT"));
     }
 
     #[test]
