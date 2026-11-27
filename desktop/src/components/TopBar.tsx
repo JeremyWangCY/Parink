@@ -6,16 +6,8 @@ import {
 } from './icons';
 import type { CharacterCard, ChatSummary, ModelProfile } from '../types';
 import { Switch } from './Switch';
-import { Chips } from './Chips';
 import { SliderField } from './SliderField';
 import { uia, UIA_IDS } from '../lib/uia';
-
-/** 行高档位：对齐 Kotlin `Reading.Leading`（紧凑 1.5 / 标准 1.7 / 宽松 1.95）。 */
-const LEADING_CHIPS = [
-  { value: '1.5', label: '紧凑' },
-  { value: '1.7', label: '标准' },
-  { value: '1.95', label: '宽松' },
-];
 
 interface Props {
   chat: ChatSummary | null;
@@ -129,15 +121,7 @@ export function TopBar(props: Props) {
         {readingOpen && <section className="reading-popover topbar-popover" {...uia(UIA_IDS.topbar.readingPopover, '阅读排版面板')}>
           <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <div className="reading-slider"><SliderField label="正文字号" min={12} max={24} step={1} value={props.reading.fontSize} displayValue={`${props.reading.fontSize}px`} minLabel="12px" maxLabel="24px" onChange={(fontSize) => props.onReadingChange({ ...props.reading, fontSize })} /></div>
-          {/* 行距用 chips 而不是滑块：对齐 Kotlin `Reading.Leading`（紧凑 1.5 / 标准 1.7 / 宽松 1.95）。 */}
-          <div className="reading-slider"><span>行高<em>{props.reading.lineHeight.toFixed(2)}</em></span>
-            <Chips
-              ariaLabel="行高"
-              value={LEADING_CHIPS.find((chip) => Math.abs(Number(chip.value) - props.reading.lineHeight) < 0.03)?.value ?? ''}
-              options={LEADING_CHIPS}
-              onChange={(value) => props.onReadingChange({ ...props.reading, lineHeight: Number(value) })}
-            />
-          </div>
+          <div className="reading-slider"><SliderField label="行高" min={1.2} max={2.4} step={0.1} value={props.reading.lineHeight} displayValue={props.reading.lineHeight.toFixed(1)} minLabel="1.2" maxLabel="2.4" onChange={(lineHeight) => props.onReadingChange({ ...props.reading, lineHeight })} /></div>
           <label className="switch-row"><strong>宋体排版</strong><Switch label="宋体排版" checked={Boolean(props.reading.serif)} onChange={(serif) => props.onReadingChange({ ...props.reading, serif })} /></label>
           <p className="reading-preview" style={{ fontSize: `${props.reading.fontSize}px`, lineHeight: props.reading.lineHeight, fontFamily: props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : undefined }}>她把传单翻了个面，纸背面用铅笔画着草稿：一张桌子，四把椅子，桌上摆着笔和纸。</p>
           <footer><button className="secondary" onClick={() => props.onReadingChange({ fontSize: 16, lineHeight: 1.7, serif: false })}>恢复默认</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.min(24, props.reading.fontSize + 1) })}>A+</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.max(12, props.reading.fontSize - 1) })}>A−</button></footer>
