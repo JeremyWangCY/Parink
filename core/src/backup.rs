@@ -482,8 +482,7 @@ pub fn export_selected(
 /// - desktop `.gorpbackup` snapshot (old)
 /// - portable archive written above
 /// - Android's original `.zip` (`gorp-backup.json` + `databases/gorp.db` + `files/`)
-fn stage_backup(path: &str, work: &Path) -> Result<(Value, Option<ExportSelection>, bool)> {
-    let file = File::open(path)?;
+fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelection>, bool)> {
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
     let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
@@ -540,8 +539,12 @@ pub struct BackupPreview {
 }
 
 pub fn inspect_backup(store: &Store, path: &str) -> Result<BackupPreview> {
+    inspect_backup_file(store, File::open(path)?)
+}
+
+pub fn inspect_backup_file(store: &Store, file: File) -> Result<BackupPreview> {
     let staging = tempfile::Builder::new().prefix("gorp-preview-").tempdir()?;
-    let (snapshot, selection, _) = stage_backup(path, staging.path())?;
+    let (snapshot, selection, _) = stage_backup(file, staging.path())?;
     let rows = |key: &str| {
         snapshot
             .get(key)
@@ -588,9 +591,13 @@ pub fn inspect_backup(store: &Store, path: &str) -> Result<BackupPreview> {
 
 /// Restore a full or selective archive, retaining a rollback directory.
 pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
+    restore_backup_file(store, File::open(path)?)
+}
+
+pub fn restore_backup_file(store: &Store, file: File) -> Result<PathBuf> {
     let staging = tempfile::Builder::new().prefix("gorp-restore-").tempdir()?;
     let work = staging.path();
-    let (snapshot, selection, has_snapshot) = stage_backup(path, work)?;
+    let (snapshot, selection, has_snapshot) = stage_backup(file, work)?;
     if let Some(selection) = selection {
         return restore_selective(store, work, &snapshot, &selection, has_snapshot);
     }
@@ -1545,12 +1552,12 @@ mod tests {
 
         let target = tempfile::tempdir().unwrap();
         let restored = Store::open(target.path()).unwrap();
-        let preview = inspect_backup(&restored, archive.to_str().unwrap()).unwrap();
+        let preview = inspect_backup_file(&restored, File::open(&archive).unwrap()).unwrap();
         assert!(preview.selection.is_none());
         assert_eq!((preview.cards, preview.chats, preview.messages), (1, 1, 3));
         assert!(restored.list_cards().unwrap().is_empty());
         assert!(!target.path().join("rollback").exists());
-        restore_backup(&restored, archive.to_str().unwrap()).unwrap();
+        restore_backup_file(&restored, File::open(&archive).unwrap()).unwrap();
         assert_eq!(restored.list_cards().unwrap().len(), 1);
         assert_eq!(restored.all_messages(&chat.id).unwrap().len(), 3);
         assert!(target

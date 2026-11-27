@@ -36,9 +36,18 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_fs::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let cache = app.path().app_cache_dir()?;
+                std::fs::create_dir_all(&cache)?;
+                let _ = tempfile::env::override_temp_dir(&cache);
+            }
             let root = app
                 .path()
                 .app_data_dir()

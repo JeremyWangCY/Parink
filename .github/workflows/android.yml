@@ -54,6 +54,7 @@ jobs:
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           npx tauri android init --ci
           node scripts/patch-android-activity.mjs
+          npx tauri icon app-icon.svg
           npx tauri android build --apk --target aarch64
 
       - name: Verify APK metadata with aapt2

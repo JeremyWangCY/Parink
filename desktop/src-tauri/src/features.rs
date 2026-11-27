@@ -1032,19 +1032,56 @@ pub fn export_backup(path: String, state: State<'_, AppState>) -> Result<usize, 
 #[tauri::command]
 pub async fn inspect_backup(
     path: String,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<gorp_core::backup::BackupPreview, String> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || gorp_core::backup::inspect_backup(&store, &path))
-        .await
-        .map_err(error_text)?
-        .map_err(error_text)
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = open_backup_file(&app, &path)?;
+        gorp_core::backup::inspect_backup_file(&store, file).map_err(error_text)
+    })
+    .await
+    .map_err(error_text)?
 }
 
 #[tauri::command]
-pub fn restore_backup(path: String, state: State<'_, AppState>) -> Result<(), String> {
-    gorp_core::backup::restore_backup(&state.store, &path)
-        .map(|_| ())
+pub async fn restore_backup(
+    path: String,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = open_backup_file(&app, &path)?;
+        gorp_core::backup::restore_backup_file(&store, file)
+            .map(|_| ())
+            .map_err(error_text)
+    })
+    .await
+    .map_err(error_text)?
+}
+
+fn open_backup_file(_app: &tauri::AppHandle, path: &str) -> Result<fs::File, String> {
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") || path.starts_with("file://") {
+        use std::io::{Seek, SeekFrom};
+        use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+        let path = path.parse::<FilePath>().map_err(error_text)?;
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let mut source = _app.fs().open(path, options).map_err(error_text)?;
+        if source.stream_position().is_ok() {
+            return Ok(source);
+        }
+        // ZIP needs random access, but some Android providers return a pipe.
+        let mut copy = tempfile::tempfile().map_err(error_text)?;
+        std::io::copy(&mut source, &mut copy).map_err(error_text)?;
+        copy.seek(SeekFrom::Start(0)).map_err(error_text)?;
+        return Ok(copy);
+    }
+    fs::File::open(path)
+        .map_err(gorp_core::CoreError::from)
         .map_err(error_text)
 }
 
