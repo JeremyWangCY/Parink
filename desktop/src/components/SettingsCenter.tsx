@@ -871,17 +871,19 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
       {params.sampling && backend === 'novelai' ? (
         <>
           <div className="form-grid three">
-            <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '23', '28'].map((item) => ({ value: item, label: item }))} /></label>
-            <label>提示词引导<Chips value={String(slot.cfg ?? 5)} ariaLabel="提示词引导" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['4.5', '5', '5.5', '6'].map((item) => ({ value: item, label: item }))} /></label>
-            <label>采样器<Chips value={slot.sampler ?? 'k_euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={[
+            <label>采样步数<input type="number" min={1} max={50} step={1} value={slot.steps ?? 28} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) void updateSlot({ steps: v }); }} /></label>
+            <label>提示词引导<input type="number" min={1} max={20} step={0.1} value={slot.cfg ?? 5} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) void updateSlot({ cfg: v }); }} /></label>
+            <label>采样器<Select value={slot.sampler ?? 'k_euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={[
               { value: 'k_euler', label: 'k_euler' },
-              { value: 'k_euler_ancestral', label: 'k_euler_a' },
-              { value: 'k_dpmpp_2s_ancestral', label: '2s_a' },
-              { value: 'k_dpmpp_2m_sde', label: '2m_sde' },
+              { value: 'k_euler_ancestral', label: 'k_euler_ancestral' },
+              { value: 'k_dpmpp_2s_ancestral', label: 'k_dpmpp_2s_ancestral' },
+              { value: 'k_dpmpp_2m', label: 'k_dpmpp_2m' },
+              { value: 'k_dpmpp_2m_sde', label: 'k_dpmpp_2m_sde' },
+              { value: 'k_dpmpp_sde', label: 'k_dpmpp_sde' },
             ]} /></label>
           </div>
           <div className="form-grid two">
-            <label>引导重缩放<Chips value={String(slot.cfgRescale ?? 0)} ariaLabel="引导重缩放" onChange={(val) => void updateSlot({ cfgRescale: Number(val) })} options={['0', '0.1', '0.2', '0.35'].map((item) => ({ value: item, label: item }))} /></label>
+            <label>引导重缩放<input type="number" min={0} max={1} step={0.05} value={slot.cfgRescale ?? 0} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) void updateSlot({ cfgRescale: v }); }} /></label>
             <label>负面预设<Segmented value={slot.ucPreset ?? 'heavy'} ariaLabel="负面预设" onChange={(val) => void updateSlot({ ucPreset: val as 'heavy' | 'light' | 'none' })} options={[
               { value: 'heavy', label: 'Heavy' },
               { value: 'light', label: 'Light' },
@@ -894,9 +896,9 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
           </div>
         </>
       ) : params.sampling && <div className="form-grid three">
-        <label>采样步数<Chips value={String(slot.steps ?? 28)} ariaLabel="采样步数" onChange={(val) => void updateSlot({ steps: Number(val) })} options={['20', '28', '30', '40'].map((item) => ({ value: item, label: item }))} /></label>
-        <label>CFG<Chips value={String(slot.cfg ?? 7)} ariaLabel="CFG" onChange={(val) => void updateSlot({ cfg: Number(val) })} options={['6', '7', '7.5', '9'].map((item) => ({ value: item, label: item }))} /></label>
-        <label>采样器<Chips value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
+        <label>采样步数<input type="number" min={1} max={150} step={1} value={slot.steps ?? 28} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) void updateSlot({ steps: v }); }} /></label>
+        <label>CFG<input type="number" min={1} max={30} step={0.5} value={slot.cfg ?? 7} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) void updateSlot({ cfg: v }); }} /></label>
+        <label>采样器<Select value={slot.sampler ?? 'euler_ancestral'} ariaLabel="采样器" onChange={(sampler) => void updateSlot({ sampler })} options={['euler_ancestral', 'euler', 'dpmpp_2m', 'dpmpp_sde', 'DDIM'].map((item) => ({ value: item, label: item }))} /></label>
       </div>}
       <div className="form-grid three">
         <label>请求间隔<Stepper value={Number(settings.illustration_queue_delay ?? 2)} min={0} max={30} step={1} unit="秒" ariaLabel="请求间隔" onChange={(v) => void saveSetting('illustration_queue_delay', String(v))} /></label>
