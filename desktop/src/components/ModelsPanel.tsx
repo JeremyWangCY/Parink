@@ -5,7 +5,6 @@ import {
 import { api } from '../lib/api';
 import { IMAGE_APIS, imageApiFromString, imageApiOf, type ImageApi } from '../lib/imageBackend';
 import type { ModelProfile } from '../types';
-import { Chips } from './Chips';
 import { useConfirm } from './ConfirmDialog';
 import { Select } from './Select';
 import { SliderField } from './SliderField';
@@ -26,16 +25,6 @@ export type MediaService = {
   cfg?: number;
   sampler?: string;
 };
-
-const CONTEXT_CHIPS = [
-  { value: '0', label: '不限' },
-  { value: '8192', label: '8K' },
-  { value: '16384', label: '16K' },
-  { value: '32768', label: '32K' },
-  { value: '65536', label: '64K' },
-  { value: '128000', label: '128K' },
-  { value: '200000', label: '200K' },
-];
 
 const emptyProfile: ModelProfile = {
   id: '',
@@ -545,27 +534,17 @@ export function ModelsPanel({ initialKind, profiles, settings, saveSetting, noti
                   <SliderField label="温度" min={0} max={2} step={0.1} value={profile.temperature} displayValue={profile.temperature.toFixed(1)} minLabel="严谨 0.0" maxLabel="发散 2.0" onChange={(v) => updateProfile('temperature', v)} />
                 </div>
                 <label>最大输出 Token
-                  <div className="choice-chips-field">
-                    <Chips ariaLabel="最大输出 Token" value={String(profile.maxTokens)} onChange={(v) => updateProfile('maxTokens', Number(v))} options={[
-                      { value: '2048', label: '2K' }, { value: '4096', label: '4K' }, { value: '8192', label: '8K' }, { value: '16384', label: '16K' }, { value: '32768', label: '32K' },
-                    ]} />
-                    <input type="number" min="1" max="200000" value={profile.maxTokens} onChange={(e) => updateProfile('maxTokens', Number(e.target.value))} />
-                  </div>
+                  <input type="number" min="1" max="200000" step="512" value={profile.maxTokens} onChange={(e) => updateProfile('maxTokens', Number(e.target.value))} />
                 </label>
               </div>
               <div className="form-grid two">
                 <label>思考强度
-                  <div className="choice-chips-field">
-                    <Chips ariaLabel="思考强度" value={profile.reasoning ?? ''} onChange={(v) => updateProfile('reasoning', v || null)} options={[
-                      { value: '', label: '自动' }, { value: 'minimal', label: '最低' }, { value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }, { value: 'max', label: '最高' },
-                    ]} />
-                  </div>
+                  <Select ariaLabel="思考强度" value={profile.reasoning ?? ''} onChange={(v) => updateProfile('reasoning', v || null)} options={[
+                    { value: '', label: '自动' }, { value: 'minimal', label: '最低' }, { value: 'low', label: '低' }, { value: 'medium', label: '中' }, { value: 'high', label: '高' }, { value: 'max', label: '最高' },
+                  ]} />
                 </label>
                 <label>上下文长度（0 不限）
-                  <div className="choice-chips-field">
-                    <Chips ariaLabel="上下文长度" value={String(profile.contextSize ?? 0)} onChange={(v) => updateProfile('contextSize', Number(v))} options={CONTEXT_CHIPS} />
-                    <input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(e) => updateProfile('contextSize', Math.max(0, Number(e.target.value) || 0))} />
-                  </div>
+                  <input type="number" min="0" max="2000000" step="1024" value={profile.contextSize ?? 0} onChange={(e) => updateProfile('contextSize', Math.max(0, Number(e.target.value) || 0))} />
                 </label>
               </div>
             </>
@@ -620,7 +599,7 @@ export function ModelsPanel({ initialKind, profiles, settings, saveSetting, noti
       <div className="settings-form">
         {mediaKind === 'image' && (
           <label>图片后端
-            <Chips
+            <Select
               value={svcApi}
               ariaLabel="图片后端"
               onChange={(val) => {

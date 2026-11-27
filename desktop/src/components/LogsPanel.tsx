@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { AlertTriangle, Copy, Download, RefreshCw, SlidersHorizontal, Trash2 } from './icons';
 import { api, onRuntimeLog } from '../lib/api';
-import { Chips } from './Chips';
 import { Segmented } from './Segmented';
 import { Switch } from './Switch';
 import { useConfirm } from './ConfirmDialog';
@@ -26,18 +25,6 @@ const CATEGORIES: { id: LogCategory; label: string }[] = [
 ];
 
 const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
-
-const MAX_ENTRIES_CHIPS = [
-  { value: '500', label: '500 条' },
-  { value: '2000', label: '2000 条' },
-  { value: '5000', label: '5000 条' },
-];
-
-const BODY_BYTES_CHIPS = [
-  { value: '16384', label: '16 KB' },
-  { value: '65536', label: '64 KB' },
-  { value: '262144', label: '256 KB' },
-];
 
 const LEVEL_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -368,18 +355,34 @@ export function LogsPanel({ chatId, initialTraceId, notify }: Props) {
             </span>
             <div className="logs-config-inline">
               <span className="logs-config-label">保留条数</span>
-              <Chips
-                options={MAX_ENTRIES_CHIPS}
-                value={String(config.maxEntries)}
-                onChange={(v) => void updateConfig({ maxEntries: Number(v) })}
+              <input
+                type="number"
+                min={100}
+                max={50000}
+                step={100}
+                style={{ width: 92 }}
+                aria-label="保留条数"
+                value={config.maxEntries}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 100) void updateConfig({ maxEntries: v });
+                }}
               />
             </div>
             <div className="logs-config-inline">
-              <span className="logs-config-label">单条截断</span>
-              <Chips
-                options={BODY_BYTES_CHIPS}
-                value={String(config.maxBodyBytes)}
-                onChange={(v) => void updateConfig({ maxBodyBytes: Number(v) })}
+              <span className="logs-config-label">单条截断（字节）</span>
+              <input
+                type="number"
+                min={1024}
+                max={1048576}
+                step={4096}
+                style={{ width: 108 }}
+                aria-label="单条截断"
+                value={config.maxBodyBytes}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 1024) void updateConfig({ maxBodyBytes: v });
+                }}
               />
             </div>
           </div>

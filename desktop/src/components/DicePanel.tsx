@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Dices, History, ListChecks, LoaderCircle, Scale, Sigma, Trash2, X } from './icons';
 import { Select } from './Select';
-import { Chips } from './Chips';
 import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
 import { api } from '../lib/api';
@@ -316,7 +315,7 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
 
             <div className="dice-controls" style={{ marginTop: roster.length > 0 ? 12 : 0 }}>
               <label>目标值<Stepper value={target} min={1} max={100} step={5} ariaLabel="目标值" onChange={setTarget} /></label>
-              <label>难度<Chips value={difficulty} onChange={(val) => setDifficulty(val as 'normal' | 'hard' | 'extreme')} options={COC_DIFFICULTIES.map((item) => ({ value: item.value, label: item.label }))} ariaLabel="难度" /></label>
+              <label>难度<Segmented compact value={difficulty} onChange={(val) => setDifficulty(val as 'normal' | 'hard' | 'extreme')} options={COC_DIFFICULTIES.map((item) => ({ value: item.value, label: item.label }))} ariaLabel="难度" /></label>
               <button className="primary" disabled={busy} onClick={() => void runCheck()}>{busy ? <LoaderCircle size={15} className="spin" /> : <Dices size={15} />}掷骰</button>
             </div>
 

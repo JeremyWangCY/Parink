@@ -34,7 +34,6 @@ import { ModelsPanel } from './ModelsPanel';
 import { PersonaPanel } from './PersonaPanel';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { Select } from './Select';
-import { Chips } from './Chips';
 import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
@@ -642,7 +641,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
   const promptParams = paramSetForFamily(family);
   const params = paramSetForApi(backend);
   const slot = backendMap[backend];
-  const sizeOptions = ['832x1216', '1216x832', '1024x1024', '1024x1536', '1536x1024'];
+  const sizeOptions = ['832x1216', '1216x832', '1024x1024', '512x768', '1024x1536', '1536x1024'];
 
   const persistBackendMap = async (next: Record<ImageApi, BackendSettings>, api: ImageApi) => {
     setBackendMap(next);
@@ -862,7 +861,7 @@ function IllustrationPanel({ settings, styles, stylePresets, saveSetting, notify
           })
           : [{ value: '', label: '未配置，点「管理生图服务 →」添加' }]}
       /></label>
-      <label>尺寸<Chips value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
+      <label>尺寸<Select value={slot.size} ariaLabel="图片尺寸" onChange={(size) => void updateSlot({ size })} options={[
         ...(!sizeOptions.includes(slot.size) && slot.size ? [{ value: slot.size, label: slot.size }] : []),
         ...sizeOptions.map((item) => ({ value: item, label: item })),
       ]} /></label>
@@ -1604,11 +1603,7 @@ function GeneralPanel({ settings, saveSetting, profiles, profileId, onProfileCha
       ]} /></label>
       <div className="form-grid two">
         <label>正文字号<Stepper min={12} max={24} step={1} unit="px" ariaLabel="正文字号" value={Number(settings.reading_font_size ?? 16) || 16} onChange={(val) => void saveSetting('reading_font_size', String(val))} /></label>
-        <label>行高<Chips ariaLabel="行高" value={settings.reading_line_height ?? '1.7'} onChange={(val) => void saveSetting('reading_line_height', val)} options={[
-          { value: '1.5', label: '1.5' },
-          { value: '1.7', label: '1.7' },
-          { value: '1.95', label: '1.95' },
-        ]} /></label>
+        <label>行高<Stepper min={1.2} max={2.4} step={0.1} ariaLabel="行高" value={Number(settings.reading_line_height ?? 1.7) || 1.7} onChange={(val) => void saveSetting('reading_line_height', val.toFixed(1))} /></label>
       </div>
     </div>
     <div className="settings-form">
