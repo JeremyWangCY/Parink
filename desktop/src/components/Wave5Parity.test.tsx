@@ -375,19 +375,32 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
     expect(container.textContent).toContain('构思 25%');
     expect(container.textContent).toContain('正文 75%');
 
-    // 最终提示词：同为浮层，含字数统计 + 世界书过滤 + 开关切换
-    renderDialog('prompt');
+    // 最终提示词：只读查看 + 世界书命中状态 + 跳转世界书管理（不在此放开关）
+    const onOpenWorldbooks = vi.fn();
+    act(() => {
+      root.render(
+        <Inspector
+          dialogView="prompt"
+          onCloseDialog={() => undefined}
+          chat={chat}
+          card={card}
+          messages={messages}
+          generation={null}
+          onSaveVariables={async () => undefined}
+          onOpenCardStudio={() => undefined}
+          onOpenWorldbooks={onOpenWorldbooks}
+        />,
+      );
+    });
     await flush();
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(container.textContent).toContain('玩家 3 字 · 助手 4 字');
-    const toggleBtn = container.querySelectorAll('.wb-entry-row button').find((b: any) => b.getAttribute('aria-label') === '切换 常驻背景');
-    expect(toggleBtn).toBeDefined();
-    act(() => { toggleBtn.click(); });
-    await flush();
-    expect(apiMocks.updateCardBook).toHaveBeenCalledTimes(1);
-    const savedEntries = (apiMocks.updateCardBook.mock.calls as any[][])[0][1] as any[];
-    expect(savedEntries[0].enabled).toBe(false);
-    expect(savedEntries[0].disable).toBe(true);
+    expect(container.textContent).toContain('已激活');
+    expect(container.querySelectorAll('.wb-entry-row button').length).toBe(0);
+    const gotoWbBtn = container.querySelector('.wb-goto-btn');
+    expect(gotoWbBtn).not.toBeNull();
+    act(() => { (gotoWbBtn as any).click(); });
+    expect(onOpenWorldbooks).toHaveBeenCalledTimes(1);
 
     act(() => { root.unmount(); });
   });

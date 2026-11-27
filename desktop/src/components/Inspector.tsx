@@ -10,7 +10,6 @@ import type {
 } from '../types';
 import { formatAttrPairs, parseAttrPairs, parseBaseAttributes, parsePairField } from '../lib/sheetAttributes';
 import { Chips } from './Chips';
-import { Switch } from './Switch';
 import { SheetRefillDialog } from './SheetRefillDialog';
 import { useConfirm } from './ConfirmDialog';
 import { VariableEditor } from './VariableEditor';
@@ -42,7 +41,7 @@ const DIALOG_TITLES: Record<DialogView, string> = {
 
 type WorldBookFilter = 'all' | 'active' | 'inactive' | 'disabled';
 
-export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onCardUpdated, onDiceOutcome, dialogView = null, onCloseDialog }: Props) {
+export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onDiceOutcome, dialogView = null, onCloseDialog }: Props) {
   // 宿主可能没有 ConfirmProvider（例如局部渲染或测试），此时退回原生 confirm。
   let confirm: ReturnType<typeof useConfirm> | null = null;
   try { confirm = useConfirm(); } catch { confirm = null; }
@@ -167,36 +166,6 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   };
   const setCell = (table: string, index: number, column: string, value: string) => {
     setTableData((current) => ({ ...current, [table]: current[table].map((row, rowIndex) => rowIndex === index ? { ...row, [column]: value } : row) }));
-  };
-  const toggleWorldbookEntry = async (target: WorldBookPreviewEntry, nextEnabled: boolean) => {
-    if (!chat) return;
-    try {
-      const latestCard = typeof api.readCard === 'function' ? await api.readCard(chat.cardId) : card;
-      const book = latestCard?.book;
-      if (!book) return;
-      const entries = book.entries.map((entry, idx) => {
-        const matches = idx === target.index || (target.uid != null && entry.id === target.uid);
-        if (!matches) return entry.raw ?? { ...entry };
-        const rawObj = entry.raw && typeof entry.raw === 'object' ? { ...(entry.raw as Record<string, unknown>) } : {
-          uid: entry.id ?? idx,
-          comment: entry.comment,
-          key: entry.keys,
-          keysecondary: entry.secondaryKeys,
-          content: entry.content,
-          constant: entry.constant,
-          selective: entry.selective,
-          order: entry.insertionOrder,
-        };
-        return { ...rawObj, enabled: nextEnabled, disable: !nextEnabled };
-      });
-      await api.updateCardBook(chat.cardId, entries, book.name, book.scanDepth, book.tokenBudget, book.recursive);
-      const nextPreview = await api.previewPrompt(chat.id);
-      setPreview(nextPreview);
-      setPromptNotice(`已${nextEnabled ? '启用' : '停用'}世界书条目「${target.comment || `条目 ${target.index + 1}`}」`);
-      await onCardUpdated?.();
-    } catch (reason) {
-      setPromptNotice(`世界书切换失败：${String(reason)}`);
-    }
   };
   const fallbackUserChars = messages.filter((m) => m.role === 'user').reduce((sum, m) => sum + m.content.replace(/\s+/g, '').length, 0);
   const fallbackAssistantChars = messages.filter((m) => m.role !== 'user').reduce((sum, m) => sum + m.content.replace(/\s+/g, '').length, 0);
@@ -367,8 +336,17 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                               {pairField.map((pair, pairIdx) => {
                                 const rollKey = `${key}:${index}:${column.name}:${pair.key}`;
                                 const rolled = activeRoll?.key === rollKey ? activeRoll.result : undefined;
+                                const canRoll = !editing && Number(pair.value) > 0;
                                 return (
-                                  <label key={pair.key} className={`sheet-stat-cell${editing ? ' is-editing' : ''}`}>
+                                  <div
+                                    key={pair.key}
+                                    className={`sheet-stat-cell${editing ? ' is-editing' : ''}${canRoll ? ' is-rollable' : ''}`}
+                                    role={canRoll ? 'button' : undefined}
+                                    tabIndex={canRoll ? 0 : undefined}
+                                    title={canRoll ? `点击按「${pair.key}」${pair.value} 掷 1d100` : pair.key}
+                                    onClick={canRoll ? () => { if (rollingKey !== rollKey) void rollAttribute(rollKey, pair.key, pair.value); } : undefined}
+                                    onKeyDown={canRoll ? (ev) => { if ((ev.key === 'Enter' || ev.key === ' ') && rollingKey !== rollKey) { ev.preventDefault(); void rollAttribute(rollKey, pair.key, pair.value); } } : undefined}
+                                  >
                                     <span className="sheet-stat-name" title={pair.key}>{pair.key}</span>
                                     <span className="sheet-stat-right">
                                       {editing ? (
@@ -383,18 +361,12 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
                                       ) : (
                                         <span className="sheet-stat-value">{pair.value || '—'}</span>
                                       )}
-                                      {Number(pair.value) > 0 && (
-                                        <button
-                                          type="button"
-                                          className="sheet-stat-dice"
-                                          disabled={rollingKey === rollKey}
-                                          title={`按「${pair.key}」${pair.value} 掷 1d100`}
-                                          onClick={(event) => { event.preventDefault(); event.stopPropagation(); void rollAttribute(rollKey, pair.key, pair.value); }}
-                                        ><Dices size={12} /></button>
+                                      {canRoll && (
+                                        <span className="sheet-stat-dice" aria-hidden="true"><Dices size={14} /></span>
                                       )}
                                     </span>
                                     {rolled && <span className={`sheet-stat-roll${rolled.success ? '' : ' is-fail'}`}>{rolled.total}/{rolled.target ?? ''} {rolled.tier ?? (rolled.success ? '成功' : '失败')}</span>}
-                                  </label>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -467,12 +439,17 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
               <div key={`${entry.index}-${entry.uid ?? 'x'}`} className={`wb-entry-row ${entry.enabled ? (entry.activated ? 'activated' : 'inactive') : 'disabled'}`}>
                 <div className="wb-entry-copy">
                   <strong>{entry.comment || `条目 ${entry.index + 1}`}</strong>
-                  <small>{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'} · {entry.enabled ? (entry.activated ? '已激活' : '未激活') : '未启用'}</small>
+                  <small>{entry.constant ? '常驻' : entry.keys.join(', ') || '无关键词'}</small>
                 </div>
-                <Switch label={`切换 ${entry.comment || `条目 ${entry.index + 1}`}`} checked={entry.enabled} onChange={(next) => void toggleWorldbookEntry(entry, next)} />
+                <span className={`wb-entry-badge ${entry.enabled ? (entry.activated ? 'is-on' : 'is-idle') : 'is-off'}`}>
+                  {entry.enabled ? (entry.activated ? '已激活' : '未激活') : '未启用'}
+                </span>
               </div>
             ))}
           </div>
+          <button type="button" className="secondary wb-goto-btn" onClick={onOpenWorldbooks}>
+            <BookOpen size={14} />前往世界书管理
+          </button>
         </div>}
         <div className="prompt-messages">{preview.messages.map((message, index) => <details key={index} open={index === 0}><summary><span>{message.role}</span><small>{message.content.length} 字符</small></summary><pre>{message.content}</pre></details>)}</div>
       </>}

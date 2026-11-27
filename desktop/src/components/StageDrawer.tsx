@@ -117,6 +117,25 @@ export function StageDrawer(props: Props) {
           </button>
         </header>
 
+        <nav className="stage-drawer-tabs" role="tablist">
+          {([
+            ['session', '本局'],
+            ['state', '状态'],
+            ['turn', '本轮'],
+          ] as Array<[StageTab, string]>).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'active' : ''}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
         <div className="stage-drawer-body">
           {tab === 'session' && (
             <div className="stage-section-list">
@@ -187,6 +206,10 @@ export function StageDrawer(props: Props) {
 
           {tab === 'turn' && (
             <div className="stage-section-list">
+              <div className="segmented-control compact">
+                <button type="button" className={`segmented-item${turnSub === 'prompt' ? ' is-active' : ''}`} onClick={() => setTurnSub('prompt')}>实际提示词</button>
+                <button type="button" className={`segmented-item${turnSub === 'run' ? ' is-active' : ''}`} onClick={() => setTurnSub('run')}>运行与消耗</button>
+              </div>
               <Inspector
                 dialogView={turnSub}
                 onCloseDialog={props.onClose}
@@ -204,34 +227,6 @@ export function StageDrawer(props: Props) {
             </div>
           )}
         </div>
-
-        {tab === 'turn' && (
-          <div className="stage-drawer-subbar">
-            <div className="segmented-control compact">
-              <button type="button" className={`segmented-item${turnSub === 'prompt' ? ' is-active' : ''}`} onClick={() => setTurnSub('prompt')}>实际提示词</button>
-              <button type="button" className={`segmented-item${turnSub === 'run' ? ' is-active' : ''}`} onClick={() => setTurnSub('run')}>运行与消耗</button>
-            </div>
-          </div>
-        )}
-
-        <nav className="stage-drawer-tabs" role="tablist">
-          {([
-            ['session', '本局'],
-            ['state', '状态'],
-            ['turn', '本轮'],
-          ] as Array<[StageTab, string]>).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={tab === id ? 'active' : ''}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
       </aside>
     </div>
   );

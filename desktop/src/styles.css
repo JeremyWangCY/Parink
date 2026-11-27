@@ -2869,12 +2869,22 @@ button.tiny.danger:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  padding: 2px 0;
+  min-height: 36px;
+  padding: 6px 6px;
   background: transparent;
   border: none;
-  border-radius: 0;
+  border-radius: 8px;
+  transition: background 120ms ease;
+}
+.sheet-stat-cell.is-rollable {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.sheet-stat-cell.is-rollable:hover,
+.sheet-stat-cell.is-rollable:active {
+  background: var(--soft-line);
 }
 .sheet-stat-name {
   font-size: 13px;
@@ -5724,25 +5734,20 @@ button.logs-metric-card { cursor: pointer; }
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  padding: 8px 10px max(10px, env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--line);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
   background: var(--page, var(--bg));
   flex-shrink: 0;
 }
 .stage-drawer-tabs button {
-  min-height: 44px;
-  padding: 8px 4px;
-  border-radius: 10px;
+  min-height: 40px;
+  padding: 6px 4px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
-}
-.stage-drawer-subbar {
-  padding: 8px 12px 0;
-  border-top: 1px solid var(--line);
-  flex-shrink: 0;
 }
 .stage-drawer-tabs button.active {
   background: var(--panel);
@@ -5840,28 +5845,39 @@ button.logs-metric-card { cursor: pointer; }
 /* ---- Ensure Inspector renders cleanly inline inside StageDrawer (状态 / 本轮) ---- */
 .stage-drawer-body .inspector {
   display: flex !important;
-  flex-direction: column-reverse;
+  flex-direction: column;
   width: 100% !important;
   min-width: 0 !important;
   max-width: 100% !important;
-  height: 100% !important;
+  height: auto !important;
   border: none !important;
   background: transparent !important;
   padding: 0 !important;
   position: static !important;
 }
-.stage-drawer-body .inspector-content {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.stage-drawer-body .inspector-tabs {
-  border-top: 1px solid var(--soft-line);
-  border-bottom: none !important;
-  padding-top: 8px;
-  margin-top: 8px;
+.wb-entry-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
   flex-shrink: 0;
+}
+.wb-entry-badge.is-on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.wb-entry-badge.is-idle {
+  background: var(--soft-line);
+  color: var(--muted);
+}
+.wb-entry-badge.is-off {
+  background: transparent;
+  color: var(--faint);
+}
+.wb-goto-btn {
+  width: 100%;
+  margin-top: 6px;
+  min-height: 40px;
+  justify-content: center;
 }
 .stage-drawer-body .panel-dialog-backdrop {
   position: static !important;
