@@ -5827,7 +5827,7 @@ button.logs-metric-card { cursor: pointer; }
   padding: 0 !important;
   position: static !important;
 }
-.stage-drawer-body .modal-backdrop {
+.stage-drawer-body .panel-dialog-backdrop {
   position: static !important;
   inset: auto !important;
   background: transparent !important;
@@ -5835,7 +5835,7 @@ button.logs-metric-card { cursor: pointer; }
   display: block !important;
   z-index: auto !important;
 }
-.stage-drawer-body .modal-dialog {
+.stage-drawer-body .panel-dialog {
   width: 100% !important;
   max-width: 100% !important;
   max-height: none !important;
@@ -5844,6 +5844,10 @@ button.logs-metric-card { cursor: pointer; }
   background: transparent !important;
   padding: 0 !important;
 }
-.stage-drawer-body .modal-dialog > header {
+.stage-drawer-body .panel-dialog-head {
   display: none !important;
+}
+.stage-drawer-body .panel-dialog-body {
+  padding: 0 !important;
+  overflow: visible !important;
 }
