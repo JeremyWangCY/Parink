@@ -3,6 +3,7 @@ import { BookOpen, Braces, ChevronDown, ChevronLeft, ChevronRight, Copy, Downloa
 import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
+import { useBackHandler } from '../lib/backStack';
 import { WorldEntryFields } from './WorldEntryFields';
 import { Select } from './Select';
 import { Segmented } from './Segmented';
@@ -156,6 +157,14 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
   const [worldSearch, setWorldSearch] = useState('');
   const [worldFilter, setWorldFilter] = useState<WorldEntryFilter>('all');
   const filteredEntries = useMemo(() => filterWorldEntries(entries, worldSearch, worldFilter), [entries, worldSearch, worldFilter]);
+
+  useBackHandler(open, () => {
+    if (isMobile) {
+      if (mobilePage === 'models') { setMobilePage('settings'); return; }
+      if (mobilePage !== 'root') { setMobilePage('root'); return; }
+    }
+    onClose();
+  });
 
   useEffect(() => {
     if (!open || !cardId) return;

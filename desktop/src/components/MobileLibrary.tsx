@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
-  BookOpen, Import, Layers, MessageSquare, Pencil, Plus, Search, Settings2, Trash2, Wand2,
+  BookOpen, Import, Info, KeyRound, Layers, Menu, MessageSquare, Pencil, Search, Settings2, Terminal, Trash2, Wand2, X,
 } from './icons';
+import { useBackHandler } from '../lib/backStack';
+import { APP_VERSION } from '../lib/version';
 import type { CardSummary, ChatSummary } from '../types';
 
-type HomeTab = 'chats' | 'cards' | 'bench' | 'books';
+type HomeTab = 'chats' | 'cards' | 'bench';
+export type MobileSettingsTab = 'models' | 'logs' | 'about' | null;
 
 interface Props {
   cards: CardSummary[];
@@ -19,13 +22,18 @@ interface Props {
   onEditCard: (card: CardSummary) => void;
   onDeleteCard: (card: CardSummary) => void;
   onOpenWorldbooks: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (initialTab?: MobileSettingsTab) => void;
 }
 
-/** 移动端主界面（对齐 Kotlin `CardLibraryScreen`）：顶栏 + 四分页底栏（对话 / 角色卡 / 工作台 / 世界书）。 */
+/** 移动端主界面：左上角侧拉抽屉（总设置与快捷入口）+ 顶栏 + 四分页底栏（对话 / 角色卡 / 工作台 / 世界书）。 */
 export function MobileLibrary(props: Props) {
   const [homeTab, setHomeTab] = useState<HomeTab>('cards');
   const [query, setQuery] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Android 返回键：先关左侧抽屉，再从非首页 tab 退回角色卡首页
+  useBackHandler(homeTab !== 'cards', () => setHomeTab('cards'));
+  useBackHandler(drawerOpen, () => setDrawerOpen(false));
 
   const cardById = useMemo(
     () => new Map(props.cards.map((item) => [item.id, item])),
@@ -46,27 +54,38 @@ export function MobileLibrary(props: Props) {
     ? '对话'
     : homeTab === 'bench'
       ? '工作台'
-      : homeTab === 'books'
-        ? '世界书'
-        : '角色卡';
+      : '角色卡';
   const recentChats = props.recentChats ?? [];
   const countBadge = homeTab === 'chats'
     ? (recentChats.length ? `${recentChats.length}` : '')
     : (props.cards.length ? `${props.cards.length}` : '');
 
+  const openFromDrawer = (action: () => void) => {
+    setDrawerOpen(false);
+    action();
+  };
+
   return (
     <div className="mobile-library">
       <header className="mobile-appbar">
-        <span className="mobile-brand">
-          <strong style={{ fontSize: 19, letterSpacing: '-0.01em' }}>{title}</strong>
-          {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{countBadge}</small>}
-        </span>
+        <div className="mobile-appbar-left">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="打开菜单与设置"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <Menu size={20} />
+          </button>
+          <span className="mobile-brand">
+            <strong style={{ fontSize: 19, letterSpacing: '-0.01em' }}>{title}</strong>
+            {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{countBadge}</small>}
+          </span>
+        </div>
         <div className="mobile-appbar-actions">
           <button type="button" className="icon-button" aria-label="导入角色卡" onClick={props.onImport}>
             <Import size={19} />
-          </button>
-          <button type="button" className="icon-button" aria-label="设置" onClick={props.onOpenSettings}>
-            <Settings2 size={19} />
           </button>
         </div>
       </header>
@@ -122,7 +141,7 @@ export function MobileLibrary(props: Props) {
                   <button type="button" className="primary" onClick={props.onImport}>
                     <Import size={16} />导入角色卡
                   </button>
-                  <button type="button" className="secondary" onClick={props.onOpenSettings}>
+                  <button type="button" className="secondary" onClick={() => props.onOpenSettings('models')}>
                     <Settings2 size={16} />配置模型与服务
                   </button>
                 </div>
@@ -131,7 +150,7 @@ export function MobileLibrary(props: Props) {
               <div className="mobile-card-grid">
                 {filtered.map((item) => {
                   const cover = props.covers[item.id];
-                  const initial = (item.name.trim()[0] ?? 'G').toUpperCase();
+                  const initial = (item.name.trim()[0] ?? 'P').toUpperCase();
                   return (
                     <article
                       key={item.id}
@@ -188,23 +207,6 @@ export function MobileLibrary(props: Props) {
             </div>
           )
         )}
-
-        {homeTab === 'books' && (
-          <div className="mobile-empty-home">
-            <BookOpen size={36} />
-            <strong>独立世界书库</strong>
-            <div className="mobile-empty-actions">
-              <button type="button" className="primary" onClick={props.onOpenWorldbooks}>
-                <BookOpen size={16} />管理世界书
-              </button>
-              {props.cards[0] && (
-                <button type="button" className="secondary" onClick={() => props.onNewChat(props.cards[0])}>
-                  <Plus size={16} />新对话
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
       <nav className="mobile-bottom-nav" aria-label="主导航">
@@ -220,11 +222,61 @@ export function MobileLibrary(props: Props) {
           <span className="mobile-nav-pill"><Wand2 size={19} /></span>
           <span>工作台</span>
         </button>
-        <button type="button" className={homeTab === 'books' ? 'active' : ''} onClick={() => { setHomeTab('books'); props.onOpenWorldbooks(); }}>
+        <button type="button" onClick={props.onOpenWorldbooks}>
           <span className="mobile-nav-pill"><BookOpen size={19} /></span>
           <span>世界书</span>
         </button>
       </nav>
+
+      {drawerOpen && (
+        <div className="mobile-drawer-backdrop" onClick={() => setDrawerOpen(false)}>
+          <aside className="mobile-drawer" role="dialog" aria-modal="true" aria-label="主菜单" onClick={(e) => e.stopPropagation()}>
+            <header className="mobile-drawer-head">
+              <div className="mobile-drawer-brand">
+                <span className="brand-mark">P</span>
+                <div>
+                  <strong>Parink</strong>
+                  <small className="mono">v{APP_VERSION}</small>
+                </div>
+              </div>
+              <button type="button" className="icon-button" aria-label="关闭菜单" onClick={() => setDrawerOpen(false)}>
+                <X size={18} />
+              </button>
+            </header>
+            <nav className="mobile-drawer-nav">
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings(null))}>
+                <Settings2 size={18} />
+                <span>设置中心</span>
+              </button>
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings('models'))}>
+                <KeyRound size={18} />
+                <span>模型与 API Key</span>
+              </button>
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(props.onOpenWorldbooks)}>
+                <BookOpen size={18} />
+                <span>世界书库</span>
+              </button>
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(props.onImport)}>
+                <Import size={18} />
+                <span>导入角色卡</span>
+              </button>
+              <hr className="mobile-drawer-sep" />
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings('logs'))}>
+                <Terminal size={18} />
+                <span>运行日志</span>
+              </button>
+              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings('about'))}>
+                <Info size={18} />
+                <span>关于与更新</span>
+              </button>
+            </nav>
+            <footer className="mobile-drawer-footer">
+              <span className="status-dot" />
+              <span>{/Android/i.test(navigator.userAgent) ? 'Android' : 'Mobile'} · Rust Core</span>
+            </footer>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

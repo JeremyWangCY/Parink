@@ -6,6 +6,7 @@ import { Segmented } from './Segmented';
 import { StatusLight } from './StatusLight';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
+import { useBackHandler } from '../lib/backStack';
 import { WorldEntryFields } from './WorldEntryFields';
 import {
   addWorldEntry, boundUsageCards, deleteWorldEntry, duplicateWorldEntry, emptyWorldEntry,
@@ -49,6 +50,16 @@ export function WorldbookLibrary({ open, onClose, notify }: Props) {
     setSearch(''); setFilter('all'); setDirty(false); setMobileStep('books');
     void refreshBooks().catch((reason) => setError(`读取世界书列表失败：${String(reason)}`));
   }, [open]);
+
+  useBackHandler(open, () => {
+    if (isMobile && mobileStep === 'detail') {
+      setMobileStep('entries');
+    } else if (isMobile && mobileStep === 'entries') {
+      setMobileStep('books');
+    } else {
+      onClose();
+    }
+  });
 
   const loadUsage = async (name: string) => {
     setUsage(await api.worldbookUsage(name));

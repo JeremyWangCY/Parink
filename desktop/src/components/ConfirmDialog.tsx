@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle } from './icons';
+import { useBackHandler } from '../lib/backStack';
 
 export interface ConfirmOptions {
   title?: string;
@@ -34,6 +35,7 @@ export function ConfirmDialog({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
+  useBackHandler(open, () => onCancelRef.current());
 
   useEffect(() => {
     if (!open) return;

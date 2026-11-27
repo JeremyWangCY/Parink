@@ -5,10 +5,11 @@ import { ChevronLeft, Database, MoreVertical, X } from './components/icons';
 import { TopBar } from './components/TopBar';
 import { WindowGrips } from './components/WindowGrips';
 import { Sidebar } from './components/Sidebar';
-import { MobileLibrary } from './components/MobileLibrary';
+import { MobileLibrary, type MobileSettingsTab } from './components/MobileLibrary';
 import { ChatView } from './components/ChatView';
 import { Inspector } from './components/Inspector';
 import { useMobile } from './lib/useMobile';
+import { useBackHandler } from './lib/backStack';
 import { SettingsCenter } from './components/SettingsCenter';
 import { CardStudio } from './components/CardStudio';
 import { WorldbookLibrary } from './components/WorldbookLibrary';
@@ -56,12 +57,24 @@ function AppContent() {
   const [busy, setBusy] = useState(false);
   const [regeneratingId, setRegeneratingId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<MobileSettingsTab>(null);
+  const openSettings = useCallback((initialTab: MobileSettingsTab = null) => {
+    setSettingsInitialTab(initialTab);
+    setSettingsOpen(true);
+  }, []);
   const [cardStudioId, setCardStudioId] = useState<string | null>(null);
   const [worldbookOpen, setWorldbookOpen] = useState(false);
   const [openingPicker, setOpeningPicker] = useState(false);
   const [previewOpeningIndex, setPreviewOpeningIndex] = useState<number | null>(null);
   const [frameContext, setFrameContext] = useState<FrameContext | null>(null);
   const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    // 错误类提示保留直到手动关闭（符合 #138），普通状态反馈 4 秒后自动收起（符合 #82）
+    if (/失败|错误|报错|异常|error/i.test(notice)) return;
+    const timer = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const [workbenchId, setWorkbenchId] = useState<string | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
   const [diceOpen, setDiceOpen] = useState(false);
@@ -84,6 +97,30 @@ function AppContent() {
   const [immersed, setImmersed] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  // Android / 移动端系统返回栈：按层级顺序注册，最晚打开的浮层最先响应返回
+  useBackHandler(isMobile && mobileRoute === 'chat', () => {
+    setMobileChatMenuOpen(false);
+    setMobileInspectorOpen(false);
+    setMobileRoute('library');
+  });
+  useBackHandler(galleryOpen, () => setGalleryOpen(false));
+  useBackHandler(searchOpen, () => setSearchOpen(false));
+  useBackHandler(mobileInspectorOpen, () => setMobileInspectorOpen(false));
+  useBackHandler(mobileChatMenuOpen, () => setMobileChatMenuOpen(false));
+  useBackHandler(Boolean(workbenchId), () => setWorkbenchId(null));
+  useBackHandler(storyOpen, () => setStoryOpen(false));
+  useBackHandler(diceOpen, () => setDiceOpen(false));
+  useBackHandler(pluginSheetOpen, () => setPluginSheetOpen(false));
+  useBackHandler(debugMessageId !== null, () => setDebugMessageId(null));
+  useBackHandler(Boolean(reviewRecord), () => setReviewRecord(null));
+  useBackHandler(openingPicker, () => {
+    if (previewOpeningIndex !== null) {
+      setPreviewOpeningIndex(null);
+    } else {
+      setOpeningPicker(false);
+    }
+  });
   const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);
@@ -550,7 +587,7 @@ function AppContent() {
             }}
             onDeleteCard={(target) => void deleteCard(target)}
             onOpenWorldbooks={() => setWorldbookOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={(initialTab) => openSettings(initialTab ?? null)}
           />
         ) : (
           <div className="mobile-chat-screen">
@@ -720,7 +757,7 @@ function AppContent() {
       }}
     />
     <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
-    <SettingsCenter open={settingsOpen} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onChatRestored={() => {
+    <SettingsCenter open={settingsOpen} initialTab={settingsInitialTab} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { setSettingsOpen(false); setSettingsInitialTab(null); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onChatRestored={() => {
       if (chat) void openChat(chat);
     }} onProfilesChanged={() => {
       void api.listProfiles().then((next) => { setProfiles(next); setProfileId((current) => next.some((item) => item.id === current) ? current : next[0]?.id ?? ''); }).catch((error) => setNotice(String(error)));

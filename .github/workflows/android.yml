@@ -53,6 +53,7 @@ jobs:
         run: |
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
           npx tauri android init --ci
+          node scripts/patch-android-activity.mjs
           npx tauri android build --apk --target aarch64
 
       - name: Upload Android APK artifact

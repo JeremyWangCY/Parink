@@ -6,6 +6,7 @@ import {
   ScrollText, Settings2, Sparkles, Terminal, UserRound, Wand2, X, ArrowDown, ArrowUp, Trash2,
 } from './icons';
 import { useMobile } from '../lib/useMobile';
+import { useBackHandler } from '../lib/backStack';
 import { api } from '../lib/api';
 import { formatCostUsd, stageColor, stageLabel as usageStageLabel, summarizeUsage } from '../lib/usage';
 import { APP_VERSION, checkGithubUpdate, RELEASES_PAGE_URL, type UpdateCheckResult } from '../lib/version';
@@ -42,6 +43,7 @@ import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   open: boolean;
+  initialTab?: Tab | null;
   profiles: ModelProfile[];
   chatId: string | null;
   profileId: string;
@@ -127,15 +129,28 @@ function newMedia(kind: 'image' | 'tts'): MediaService {
     : { id, name: '新语音服务', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voice: 'alloy', vendor: 'openai' };
 }
 
-export function SettingsCenter({ open, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, onChatRestored, notify }: Props) {
+export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, onProfileChange, onClose, onSavedProfile, onProfilesChanged, onChatRestored, notify }: Props) {
   const confirm = useConfirm();
   const isMobile = useMobile();
   const [tab, setTab] = useState<Tab>('models');
   const [mobilePage, setMobilePage] = useState<Tab | null>(null);
   const [modelsKind, setModelsKind] = useState<'text' | 'image' | 'tts'>('text');
   useEffect(() => {
-    if (open && isMobile) setMobilePage(null);
-  }, [open, isMobile]);
+    if (!open) return;
+    if (initialTab) {
+      setTab(initialTab);
+      if (isMobile) setMobilePage(initialTab);
+    } else if (isMobile) {
+      setMobilePage(null);
+    }
+  }, [open, initialTab, isMobile]);
+  useBackHandler(open, () => {
+    if (isMobile && mobilePage !== null) {
+      setMobilePage(null);
+    } else {
+      onClose();
+    }
+  });
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [presets, setPresets] = useState<PresetListEntry[]>([]);
