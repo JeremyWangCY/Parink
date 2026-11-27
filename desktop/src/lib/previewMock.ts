@@ -397,6 +397,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'card_cover': return null as unknown as T;
     case 'read_card': return DEMO_CARD_DETAIL as unknown as T;
     case 'list_chats': return DEMO_CHATS as unknown as T;
+    case 'recent_chats':
     case 'list_recent_chats': return DEMO_CHATS.map((c) => ({ ...c, cardName: DEMO_CARDS[0].name, preview: DEMO_MESSAGES.at(-1)?.content.slice(0, 60) ?? '' })) as unknown as T;
     case 'list_messages': return DEMO_MESSAGES as unknown as T;
     case 'list_profiles': return DEMO_PROFILES as unknown as T;
@@ -433,6 +434,14 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_presets': return [] as unknown as T;
     case 'list_plugins': return DEMO_PLUGINS as unknown as T;
     case 'list_ui_plugins': return [] as unknown as T;
+    case 'list_plugin_contributions': return [] as unknown as T;
+    case 'read_plugin_config': return { id: String(args?.id ?? ''), schema: [], values: {} } as unknown as T;
+    case 'save_plugin_config': return { id: String(args?.id ?? ''), schema: [], values: args?.values ?? {} } as unknown as T;
+    case 'set_plugin_slot_enabled': return [] as unknown as T;
+    case 'list_plugin_commands': return [] as unknown as T;
+    case 'run_plugin_command': return { handled: false, pluginName: '', output: null } as unknown as T;
+    case 'plugin_before_send': return { text: String(args?.text ?? ''), cancelled: false, reply: null } as unknown as T;
+    case 'plugin_notify_chat_open': return undefined as unknown as T;
     case 'list_styles': return [] as unknown as T;
     case 'list_image_styles': return [] as unknown as T;
     case 'list_writing_skills': return { catalog: [], enabled: [] } as unknown as T;

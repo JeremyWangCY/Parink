@@ -5813,3 +5813,37 @@ button.logs-metric-card { cursor: pointer; }
   font-size: 11px;
   color: var(--muted);
 }
+
+/* ---- Ensure Inspector renders cleanly inline inside StageDrawer (状态 / 本轮) ---- */
+.stage-drawer-body .inspector {
+  display: flex !important;
+  flex-direction: column;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: auto !important;
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  position: static !important;
+}
+.stage-drawer-body .modal-backdrop {
+  position: static !important;
+  inset: auto !important;
+  background: transparent !important;
+  padding: 0 !important;
+  display: block !important;
+  z-index: auto !important;
+}
+.stage-drawer-body .modal-dialog {
+  width: 100% !important;
+  max-width: 100% !important;
+  max-height: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+.stage-drawer-body .modal-dialog > header {
+  display: none !important;
+}
