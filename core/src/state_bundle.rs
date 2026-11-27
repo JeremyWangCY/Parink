@@ -133,7 +133,7 @@ mod tests {
     use super::*;
     use crate::memory::{Options, ScriptMark, Summary, TableSnapshot};
     use crate::sheets::TableData;
-    use crate::story::{Clue, Script, Thread};
+    use crate::story::{Clue, Thread};
 
     fn sample_tables(text: &str) -> TableData {
         let mut row = BTreeMap::new();
@@ -294,11 +294,6 @@ mod tests {
                 }],
                 clues: vec![Clue::default()],
                 options: vec!["去码头".into()],
-                script: Some(Script {
-                    name: "第一章".into(),
-                    text: "下雨了".into(),
-                    progress: 10,
-                }),
             },
             threads: vec![PlotThread {
                 id: 1,

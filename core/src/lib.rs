@@ -26,7 +26,6 @@ pub mod sheets;
 pub mod state_bundle;
 pub mod store;
 pub mod story;
-pub mod story_scripts;
 pub mod threads;
 pub mod toolbudget;
 pub mod usage;

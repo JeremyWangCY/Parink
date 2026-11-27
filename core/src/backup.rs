@@ -2260,41 +2260,4 @@ mod tests {
         );
         assert!(dst_store.setting("extra_only").unwrap().is_none());
     }
-
-    #[test]
-    fn selective_texts_backup_and_restore_preserves_scripts() {
-        let source = tempfile::tempdir().unwrap();
-        let src_store = Store::open(source.path()).unwrap();
-        seed_selective_data(&src_store, source.path());
-        let saved = src_store
-            .story_scripts()
-            .import("雨夜站台.txt", "站台灯光昏黄。")
-            .unwrap();
-        assert_eq!(saved, "雨夜站台");
-
-        let archive = source.path().join("texts-scripts.zip");
-        let report = export_selected(
-            source.path(),
-            &source.path().join("gorp.db"),
-            &ExportSelection {
-                texts: true,
-                ..Default::default()
-            },
-            &archive,
-        )
-        .unwrap();
-        assert!(report.texts.entries >= 1);
-
-        let target = tempfile::tempdir().unwrap();
-        let dst_store = Store::open(target.path()).unwrap();
-        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
-        assert_eq!(
-            dst_store
-                .story_scripts()
-                .text("雨夜站台")
-                .unwrap()
-                .as_deref(),
-            Some("站台灯光昏黄。")
-        );
-    }
 }

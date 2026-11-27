@@ -142,8 +142,7 @@ export interface DiceOpposed { left: DiceCheck; right: DiceCheck; winner: string
 export interface DiceStat { expression: string; count: number; average: number; high: number; low: number }
 export interface StoryThread { id: string; title: string; status: string; note: string; next: string }
 export interface StoryClue { id: string; title: string; detail: string; state: string }
-export interface StoryScript { name: string; text: string; progress: number }
-export interface StoryState { threads: StoryThread[]; clues: StoryClue[]; options: string[]; script: StoryScript | null }
+export interface StoryState { threads: StoryThread[]; clues: StoryClue[]; options: string[] }
 export interface DiffLine { line: number; before: string; after: string }
 export interface ReviewFix { find: string; replace: string }
 export interface ReviewRecord {
@@ -383,11 +382,6 @@ export interface WebSearchConfigPayload {
   apiKey?: string;
 }
 
-// ---- 独立剧本库（core story_scripts.rs）----
-export interface StoryScriptSummary {
-  name: string;
-  chars: number;
-}
 export interface RollbackSnapshotSummary {
   id: string;
   chatId: string;
@@ -396,22 +390,6 @@ export interface RollbackSnapshotSummary {
   beforeMessageCount: number;
   afterMessageCount: number;
   preview: string;
-}
-export interface ScriptChunk {
-  index: number;
-  start: number;
-  end: number;
-  preview: string;
-  text: string;
-}
-export interface ChatScriptState {
-  name: string;
-  text: string;
-  offset: number;
-  step: number;
-  percent: number;
-  currentChunk: number;
-  chunks: ScriptChunk[];
 }
 
 // ---- CardFrames / TavernHelper 脚本层（core card_frames.rs）----

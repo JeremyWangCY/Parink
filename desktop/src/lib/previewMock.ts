@@ -271,7 +271,6 @@ const DEMO_SETTINGS: Record<string, string> = {
   mvu_enabled: 'true',
   memory_enabled: 'true',
   table_enabled: 'true',
-  plugin_script: 'true',
   plugin_dice: 'true',
   plugin_sheets: 'true',
 };
@@ -437,7 +436,6 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_styles': return [] as unknown as T;
     case 'list_image_styles': return [] as unknown as T;
     case 'list_writing_skills': return { catalog: [], enabled: [] } as unknown as T;
-    case 'list_story_scripts': return [] as unknown as T;
     case 'list_worldbooks': return [{ name: '旧城雨夜设定集', entries: 3 }] as unknown as T;
     case 'read_worldbook': return { name: '旧城雨夜设定集', entries: DEMO_CARD_DETAIL.book?.entries ?? [] } as unknown as T;
     case 'write_worldbook': {

@@ -21,8 +21,6 @@ pub const DEFAULT_SUMMARY_EVERY: u32 = 5;
 /// 篇幅默认区间（字符）。
 pub const DEFAULT_WORDS_MIN: u32 = 300;
 pub const DEFAULT_WORDS_MAX: u32 = 900;
-/// 剧本每步推进默认字数（对齐 Kotlin `StoryScripts.DEFAULT_STEP`）。
-pub const DEFAULT_SCRIPT_STEP: u32 = 1500;
 
 /// 分阶段的模型选择（存 profileId，空串/缺省表示沿用全局选中模型）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,10 +120,6 @@ pub struct CardSettings {
     pub appearances: std::collections::BTreeMap<String, String>,
     /// 各阶段单独指定的写作 Skill 名单；缺省按全局启用设置。
     pub stage_skills: StageSkills,
-    /// 绑定的剧本名称；空表示自由游玩。
-    pub script: Option<String>,
-    /// 剧本每次推进字数（默认 1500，范围 500..=6000）。
-    pub script_step: Option<u32>,
     pub stage_models: StageModels,
 }
 
@@ -162,12 +156,6 @@ impl CardSettings {
 
     pub fn stage_skills(&self, stage: &str) -> Option<&[String]> {
         self.stage_skills.get(stage)
-    }
-
-    pub fn script_step(&self) -> u32 {
-        self.script_step
-            .unwrap_or(DEFAULT_SCRIPT_STEP)
-            .clamp(500, 6000)
     }
 
     /// 篇幅区间的规范化版本，保证 min <= max。
@@ -362,11 +350,6 @@ fn legacy_setups(root: &Path, card_id: &str) -> Option<CardSettings> {
             review: stage_skill_list("review"),
             image: None,
         },
-        script: raw.get("script").and_then(Value::as_str).map(str::to_owned),
-        script_step: raw
-            .get("scriptStep")
-            .and_then(Value::as_u64)
-            .map(|n| n as u32),
         ..Default::default()
     })
 }
@@ -582,15 +565,13 @@ mod tests {
     }
 
     #[test]
-    fn stage_skills_image_overrides_appearances_and_script_round_trip() {
+    fn stage_skills_image_overrides_and_appearances_round_trip() {
         let mut settings = CardSettings {
             profile: Some(false),
             image_profile: Some("img-svc-1".into()),
             image_style: Some("厚涂".into()),
             image_budget: Some(10),
             image_seed: Some(true),
-            script: Some("雨夜孤舟".into()),
-            script_step: Some(2000),
             ..Default::default()
         };
         settings
@@ -611,7 +592,6 @@ mod tests {
         assert!(!parsed.use_profile());
         assert_eq!(parsed.image_budget(), 10);
         assert!(parsed.image_seed());
-        assert_eq!(parsed.script_step(), 2000);
         assert_eq!(
             parsed.stage_skills("plan"),
             Some(&["伏笔安排".to_owned()][..])

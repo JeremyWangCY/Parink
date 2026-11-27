@@ -2044,11 +2044,6 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&story);
     }
-    if let Some(script_note) = crate::extras::script_prompt_note(&store, &settings, &feature.memory)
-    {
-        note.push_str("\n\n");
-        note.push_str(&script_note);
-    }
     if let Some(threads_note) = load_threads(&store, &request.chat_id)?.note() {
         note.push_str("\n\n");
         note.push_str(&threads_note);
@@ -2397,7 +2392,6 @@ pub async fn generate(
                 None,
             );
             state.dice.consume(&request.chat_id);
-            crate::extras::advance_story_script(&store, &chat.id, &settings, message.id);
 
             // 落楼后三路并行（对齐 Kotlin `coroutineScope { summarize ‖ runPlugins ‖ illustrate }`）：
             // 填表/纪要、回复后插件与自动配图彼此独立，并发执行把等待时间缩短近一半。
@@ -2930,7 +2924,6 @@ fn restore_chat_state(
     if !state.story.threads.is_empty()
         || !state.story.clues.is_empty()
         || !state.story.options.is_empty()
-        || state.story.script.is_some()
     {
         let encoded_story = serde_json::to_string(&state.story).map_err(stringify)?;
         store
@@ -3292,17 +3285,12 @@ pub(crate) fn load_generation_features(
     } else {
         None
     };
-    // Kotlin 的「剧本」是内置插件，停用后这一轮不注入剧本片段。
-    let story = if store.setting("plugin_script").ok().flatten().as_deref() == Some("false") {
-        StoryState::default()
-    } else {
-        store
+    let story =         store
             .doc_get(crate::extras::STORY_KIND, chat_id)
             .map_err(stringify)?
             .as_deref()
             .and_then(|text| serde_json::from_str::<StoryState>(text).ok())
-            .unwrap_or_default()
-    };
+            .unwrap_or_default();
     let skills = crate::extras::skills_from_settings(store);
     Ok(FeatureContext {
         user_name,

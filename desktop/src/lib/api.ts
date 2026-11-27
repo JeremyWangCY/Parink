@@ -41,11 +41,11 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   }
 }
 import type {
-  AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatScriptState, ChatSummary, DebugReport,
+  AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
   ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, PanelNode, PlotThread, PluginSourcePreview, Preset, PresetListEntry, PromptPreview, ReviewRecord,
-  RollbackSnapshotSummary, Sampling, Sheet, SheetExport, SheetListEntry, StoryScriptSummary, StoryState, TableData, UsageSummary,
+  RollbackSnapshotSummary, Sampling, Sheet, SheetExport, SheetListEntry, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookBinding, WorldbookDetail,
   WorldbookSummary, WorldbookUsage, WritingSkill, SheetRefillResult,
   PresetProfile, PresetWorkbenchState, SheetWorkbenchDraft, WorldbookProfile, WorldbookWorkbenchState,
@@ -254,12 +254,6 @@ export const api = {
     invoke<unknown>('frame_call', { chatId, profileId, method, args: args ?? {} }),
   frameSetMessage: (chatId: string, index: number, content?: string, swipe?: number) =>
     invoke<Message | null>('frame_set_message', { chatId, index, content: content ?? null, swipe: swipe ?? null }),
-  listStoryScripts: () => invoke<StoryScriptSummary[]>('list_story_scripts'),
-  importStoryScriptFile: (path: string) => invoke<StoryScriptSummary>('import_story_script_file', { path }),
-  importStoryScriptText: (name: string, textBody: string) => invoke<StoryScriptSummary>('import_story_script_text', { name, textBody }),
-  deleteStoryScript: (name: string) => invoke<boolean>('delete_story_script', { name }),
-  chatScriptState: (chatId: string) => invoke<ChatScriptState | null>('chat_script_state', { chatId }),
-  seekChatScript: (chatId: string, offset: number) => invoke<ChatScriptState | null>('seek_chat_script', { chatId, offset }),
 
   // ---- 插件面板与文件/URL 导入 ----
   listUiPlugins: () => invoke<DocumentSummary[]>('list_ui_plugins'),

@@ -4,10 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
   textDiff: vi.fn(async () => []),
-  storyGet: vi.fn(async () => ({ threads: [], clues: [], options: [], script: null })),
+  storyGet: vi.fn(async () => ({ threads: [], clues: [], options: [] })),
   listPlotThreads: vi.fn(async () => []),
-  chatScriptState: vi.fn(),
-  seekChatScript: vi.fn(),
   readCard: vi.fn(),
   cardSettingsGet: vi.fn(),
   cardSettingsSave: vi.fn(),
@@ -22,7 +20,6 @@ const apiMocks = vi.hoisted(() => ({
   listWritingSkills: vi.fn(async () => ({ catalog: [], enabled: [] })),
   listImageStyles: vi.fn(async () => []),
   settingsBundle: vi.fn(async () => ({})),
-  listStoryScripts: vi.fn<() => Promise<Array<{ name: string; chars: number }>>>(async () => []),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -35,8 +32,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }));
 
 import { buildFrameDocument, hitRectsToClipPath } from '../lib/cardFrames';
-import { CardStudio } from './CardStudio';
-import { ConfirmProvider } from './ConfirmDialog';
 import { ReviewDialog } from './ReviewDialog';
 import { StoryPanel } from './StoryPanel';
 
@@ -381,36 +376,11 @@ describe('Wave 4 parity helpers & components', () => {
     act(() => root.unmount());
   });
 
-  it('renders bound library ScriptSheet chunks in StoryPanel and seeks on click', async () => {
+  it('renders StoryPanel threads and clues cleanly', async () => {
     const { body } = installMiniDom();
     const rootEl = body.ownerDocument.createElement('div');
     body.appendChild(rootEl);
     const root = createRoot(rootEl);
-
-    apiMocks.chatScriptState.mockResolvedValue({
-      name: '雨夜车站',
-      text: '第一块剧情。\n第二块剧情。',
-      offset: 0,
-      step: 500,
-      percent: 0,
-      currentChunk: 0,
-      chunks: [
-        { index: 0, start: 0, end: 6, preview: '第一块剧情。', text: '第一块剧情。' },
-        { index: 1, start: 7, end: 13, preview: '第二块剧情。', text: '第二块剧情。' },
-      ],
-    });
-    apiMocks.seekChatScript.mockResolvedValue({
-      name: '雨夜车站',
-      text: '第一块剧情。\n第二块剧情。',
-      offset: 7,
-      step: 500,
-      percent: 53,
-      currentChunk: 1,
-      chunks: [
-        { index: 0, start: 0, end: 6, preview: '第一块剧情。', text: '第一块剧情。' },
-        { index: 1, start: 7, end: 13, preview: '第二块剧情。', text: '第二块剧情。' },
-      ],
-    });
 
     const notify = vi.fn();
     act(() => {
@@ -421,68 +391,6 @@ describe('Wave 4 parity helpers & components', () => {
     expect(rootEl.textContent).toContain('剧情线程');
     expect(rootEl.textContent).toContain('伏笔与线索');
     expect(rootEl.textContent).not.toContain('绑定剧本');
-
-    act(() => root.unmount());
-  });
-
-  it('binds StoryScripts and scriptStep in CardStudio without native select or checkbox inputs', async () => {
-    const { body } = installMiniDom();
-    const rootEl = body.ownerDocument.createElement('div');
-    body.appendChild(rootEl);
-    const root = createRoot(rootEl);
-
-    apiMocks.readCard.mockResolvedValue({
-      raw: {},
-      spec: 'chara_card_v2',
-      name: '艾琳',
-      description: '',
-      personality: '',
-      scenario: '',
-      firstMes: '开场',
-      mesExample: '',
-      systemPrompt: '',
-      postHistoryInstructions: '',
-      creatorNotes: '',
-      creator: '',
-      characterVersion: '',
-      tags: [],
-      alternateGreetings: [],
-      book: null,
-      extensions: {},
-    });
-    apiMocks.cardSettingsGet.mockResolvedValue({
-      script: '雨夜车站',
-      scriptStep: 1500,
-    });
-    apiMocks.listStoryScripts.mockResolvedValue([{ name: '雨夜车站', chars: 4200 }]);
-
-    act(() => {
-      root.render(
-        <ConfirmProvider>
-          <CardStudio
-            open
-            cardId="card-1"
-            onClose={() => {}}
-            onChanged={() => {}}
-            onReload={async () => {}}
-            notify={() => {}}
-          />
-        </ConfirmProvider>,
-      );
-    });
-    await flush();
-
-    const settingsTab = rootEl.querySelectorAll('button').find((b: any) => b.textContent.includes('设置'));
-    act(() => { settingsTab.click(); });
-    await flush();
-
-    expect(rootEl.textContent).not.toContain('剧本绑定');
-    expect(rootEl.textContent).toContain('篇幅范围（字符）');
-    expect(rootEl.textContent).toContain('AI 抢话');
-    expect(rootEl.textContent).toContain('转述输入');
-    expect(rootEl.querySelectorAll('select').length).toBe(0);
-    const checkboxes = rootEl.querySelectorAll('input').filter((n: any) => n.type === 'checkbox');
-    expect(checkboxes.length).toBe(0);
 
     act(() => root.unmount());
   });

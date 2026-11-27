@@ -24,19 +24,9 @@ pub struct Clue {
     pub state: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Script {
-    pub name: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub progress: i64,
-}
-
-/// Long-running narrative tools: plot threads, clues, offered choices and an
-/// optional screenplay excerpt. It is injected into the next prompt, so the
-/// model can follow threads without re-reading the whole transcript.
+/// Long-running narrative tools: plot threads, clues, and offered choices.
+/// It is injected into the next prompt, so the model can follow threads
+/// without re-reading the whole transcript.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryState {
@@ -46,8 +36,6 @@ pub struct StoryState {
     pub clues: Vec<Clue>,
     #[serde(default)]
     pub options: Vec<String>,
-    #[serde(default)]
-    pub script: Option<Script>,
 }
 
 impl StoryState {
@@ -111,18 +99,6 @@ impl StoryState {
                         .join("\n"),
             );
         }
-        if let Some(script) = self
-            .script
-            .as_ref()
-            .filter(|item| !item.text.trim().is_empty())
-        {
-            parts.push(format!(
-                "【剧本：{}（进度 {}%）】\n下面是剧本当前进度附近的原文。本轮沿着它把接下来的情节自然地演出来，不照抄原文，不一次演完；玩家偏离剧本时尊重玩家的选择，不硬拉回主线，等合适的时机再靠拢。\n<script>\n{}\n</script>",
-                script.name.trim(),
-                script.progress.clamp(0, 100),
-                script.text.trim()
-            ));
-        }
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 }
@@ -132,7 +108,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_threads_clues_options_and_script() {
+    fn renders_threads_clues_and_options() {
         let state = StoryState {
             threads: vec![Thread {
                 id: "t1".into(),
@@ -148,16 +124,10 @@ mod tests {
                 state: "已提示".into(),
             }],
             options: vec!["去码头".into()],
-            script: Some(Script {
-                name: "序章".into(),
-                text: "雨停了。".into(),
-                progress: 20,
-            }),
         };
         let prompt = state.prompt().unwrap();
         assert!(prompt.contains("失踪的船"));
         assert!(prompt.contains("半张航海图"));
         assert!(prompt.contains("去码头"));
-        assert!(prompt.contains("<script>"));
     }
 }

@@ -97,7 +97,6 @@ function diffSettings(saved: CardSettings, reread: CardSettings): string[] {
     checks: '检定开关', summaryEvery: '纪要周期', autoIllustrate: '自动配图',
     profile: '工作台改造版', imageProfile: '插图服务', imageStyle: '插图画风',
     imageBudget: '配图预算', imageSeed: '固定角色种子',
-    script: '绑定剧本', scriptStep: '剧本步长',
   };
   const diff: string[] = [];
   for (const key of Object.keys(labels) as Array<keyof CardSettings>) {

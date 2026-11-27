@@ -6,7 +6,7 @@ import type { PlotThread, StoryState } from '../types';
 
 interface Props { open: boolean; chatId: string | null; onClose: () => void; notify: (message: string) => void }
 
-const empty: StoryState = { threads: [], clues: [], options: [], script: null };
+const empty: StoryState = { threads: [], clues: [], options: [] };
 
 export function StoryPanel({ open, chatId, onClose, notify }: Props) {
   const [story, setStory] = useState<StoryState>(empty);

@@ -77,7 +77,6 @@ pub fn settings_bundle(state: State<'_, AppState>) -> Result<HashMap<String, Str
         "plugin_dice",
         "plugin_sheets",
         "plugin_search",
-        "plugin_script",
         "general",
     ];
     let mut values = HashMap::new();
