@@ -348,6 +348,8 @@ pub(crate) fn load_chat_illustrations_for_export(
                         filename: format!("ill_{}.png", rec.id),
                         mime: "image/png".into(),
                         bytes,
+                        anchor: rec.anchor.clone(),
+                        block: rec.block,
                     });
             }
         }

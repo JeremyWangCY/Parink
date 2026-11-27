@@ -21,6 +21,10 @@ pub struct NovelIllustration {
     pub filename: String,
     pub mime: String,
     pub bytes: Vec<u8>,
+    /// 文中锚点（命中的段落正后方插入插图，与对话页文中插图位置一致）。
+    pub anchor: Option<String>,
+    /// 段落序号兜底（0-based）；未命中 `anchor` 时按段落序号插在文中对应段落之后。
+    pub block: Option<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -469,21 +473,55 @@ fn chapter_xhtml(
             if idx > 0 && !chapter.floors[idx - 1].user {
                 body.push_str("<div class=\"scene-break\">· · ·</div>\n");
             }
-            for paragraph in floor.text.split("\n\n") {
-                let paragraph = paragraph.trim();
-                if !paragraph.is_empty() {
-                    body.push_str(&format!("<p>{}</p>\n", escape(paragraph)));
+            let paragraphs: Vec<&str> = floor
+                .text
+                .split("\n\n")
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect();
+            let floor_ills: &[NovelIllustration] = floor
+                .message_id
+                .and_then(|id| illustrations.get(&id))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            // 按 anchor / block 把每张插图分配到文中对应段落之后（无锚点且无段号时再落到本楼末尾）
+            let mut after_para: Vec<Vec<&NovelIllustration>> = vec![Vec::new(); paragraphs.len()];
+            let mut trailing: Vec<&NovelIllustration> = Vec::new();
+            for ill in floor_ills {
+                if paragraphs.is_empty() {
+                    trailing.push(ill);
+                    continue;
+                }
+                let anchor_idx = ill
+                    .anchor
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                    .and_then(|a| paragraphs.iter().position(|p| p.contains(a)));
+                let block_idx = ill
+                    .block
+                    .filter(|&b| b >= 0)
+                    .map(|b| (b as usize).min(paragraphs.len() - 1));
+                if let Some(target_idx) = anchor_idx.or(block_idx) {
+                    after_para[target_idx].push(ill);
+                } else {
+                    trailing.push(ill);
                 }
             }
-            if let Some(msg_id) = floor.message_id {
-                if let Some(items) = illustrations.get(&msg_id) {
-                    for ill in items {
-                        body.push_str(&format!(
-                            "<figure class=\"illus\"><img src=\"../images/{}\" alt=\"插图\"/></figure>\n",
-                            escape(&ill.filename)
-                        ));
-                    }
+            for (p_idx, paragraph) in paragraphs.iter().enumerate() {
+                body.push_str(&format!("<p>{}</p>\n", escape(paragraph)));
+                for ill in &after_para[p_idx] {
+                    body.push_str(&format!(
+                        "<figure class=\"illus\"><img src=\"../images/{}\" alt=\"插图\"/></figure>\n",
+                        escape(&ill.filename)
+                    ));
                 }
+            }
+            for ill in trailing {
+                body.push_str(&format!(
+                    "<figure class=\"illus\"><img src=\"../images/{}\" alt=\"插图\"/></figure>\n",
+                    escape(&ill.filename)
+                ));
             }
         }
     }
@@ -778,7 +816,11 @@ mod tests {
         let path = directory.path().join("illustrated.epub");
         let messages = vec![
             message(1, "user", "雨夜出发"),
-            message(2, "assistant", "<contents>黑衣少年拔刀立于雨幕之中。</contents>"),
+            message(
+                2,
+                "assistant",
+                "<contents>第一段：雨幕笼罩卡塞尔广场。\n\n第二段：黑衣少年拔刀立于雨幕之中。\n\n第三段：远处的钟声响起。</contents>",
+            ),
         ];
         let mut illustrations = HashMap::new();
         illustrations.insert(
@@ -787,6 +829,8 @@ mod tests {
                 filename: "ill_rain.png".into(),
                 mime: "image/png".into(),
                 bytes: b"\x89PNG\r\n\x1a\nfake".to_vec(),
+                anchor: Some("黑衣少年拔刀".into()),
+                block: Some(1),
             }],
         );
         let opts = ExportOptions {
@@ -800,7 +844,10 @@ mod tests {
         let mut ch1 = String::new();
         std::io::Read::read_to_string(&mut zip.by_name("OEBPS/text/ch1.xhtml").unwrap(), &mut ch1)
             .unwrap();
-        assert!(ch1.contains("../images/ill_rain.png"));
+        let p2 = ch1.find("黑衣少年拔刀").unwrap();
+        let img = ch1.find("../images/ill_rain.png").unwrap();
+        let p3 = ch1.find("远处的钟声响起").unwrap();
+        assert!(p2 < img && img < p3, "illustration must be placed inline between p2 and p3");
     }
 
     #[test]
