@@ -1,7 +1,7 @@
 //! Windows → Android 的 API 配置分享包。
 //!
 //! 复用 Kotlin `Transfer.kt` 的 `gorp-selective` 清单：选中的模型写成 Android
-//! `api/services.json`，可选把对应服务的 Key 用 `KeyVault` 格式写进 `keys.enc`。
+//! `api/services.json`，不导出密钥。
 //! Android 原版「选择性导入」可以直接打开这个 zip。
 
 use std::fs::File;
@@ -21,7 +21,6 @@ use crate::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct ApiExportResult {
     pub services: usize,
-    pub keys: usize,
     pub bytes: u64,
     pub message: String,
 }
@@ -74,7 +73,6 @@ fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
 pub fn export_api_bundle(
     path: String,
     profile_ids: Vec<String>,
-    password: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ApiExportResult, String> {
     let profiles = state.store.profiles().map_err(|error| error.to_string())?;
@@ -85,11 +83,6 @@ pub fn export_api_bundle(
     if selected.is_empty() {
         return Err("没有选中任何 API 配置".into());
     }
-    let password = password.unwrap_or_default();
-    if !password.is_empty() && password.chars().count() < 6 {
-        return Err("导出 Key 的密码至少 6 位".into());
-    }
-
     let services: Vec<Value> = selected.iter().map(service_json).collect();
     let defaults = json!({ "chat": format!("{}-model", selected[0].id) });
     let services_text = serde_json::to_string_pretty(&json!({
@@ -112,25 +105,6 @@ pub fn export_api_bundle(
         }));
     }
 
-    let mut keys = Vec::new();
-    if !password.is_empty() {
-        for profile in &selected {
-            let key = crate::commands::read_secret(&profile.id)?;
-            if !key.trim().is_empty() {
-                keys.push((profile.id.clone(), key));
-            }
-        }
-    }
-    let key_count = keys.len();
-    let has_key_blob = !password.is_empty();
-    let key_blob = if password.is_empty() {
-        None
-    } else {
-        let payload = json!({ "services": keys.iter().cloned().collect::<std::collections::BTreeMap<_, _>>() });
-        let bytes = serde_json::to_vec(&payload).map_err(|error| error.to_string())?;
-        Some(gorp_core::keyvault::encrypt(&bytes, &password).map_err(|error| error.to_string())?)
-    };
-
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
@@ -149,11 +123,7 @@ pub fn export_api_bundle(
                 "items": items,
             },
         },
-        "keys": if has_key_blob {
-            json!({ "present": true, "kdf": "PBKDF2WithHmacSHA256", "iterations": 210000 })
-        } else {
-            json!({ "present": false, "kdf": "", "iterations": 0 })
-        },
+        "keys": { "present": false, "kdf": "", "iterations": 0 },
     });
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
 
@@ -164,12 +134,6 @@ pub fn export_api_bundle(
         .map_err(|error| format!("无法写入 API 配置：{error}"))?;
     zip.write_all(services_bytes)
         .map_err(|error| format!("无法写入 API 配置：{error}"))?;
-    if let Some(blob) = key_blob {
-        zip.start_file("keys.enc", options)
-            .map_err(|error| format!("无法写入 Key 文件：{error}"))?;
-        zip.write_all(&blob)
-            .map_err(|error| format!("无法写入 Key 文件：{error}"))?;
-    }
     zip.start_file("gorp-export.json", options)
         .map_err(|error| format!("无法写入导出清单：{error}"))?;
     zip.write_all(&manifest_bytes)
@@ -178,20 +142,10 @@ pub fn export_api_bundle(
         .map_err(|error| format!("无法完成导出：{error}"))?;
 
     let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    let message = if has_key_blob {
-        format!(
-            "已导出 {} 个 API 配置和 {} 个 Key",
-            selected.len(),
-            key_count
-        )
-    } else {
-        format!("已导出 {} 个 API 配置（未包含 Key）", selected.len())
-    };
     Ok(ApiExportResult {
         services: selected.len(),
-        keys: key_count,
         bytes,
-        message,
+        message: format!("已导出 {} 个 API 配置（未包含 Key）", selected.len()),
     })
 }
 

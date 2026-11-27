@@ -249,7 +249,8 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
 
   if (!open) return null;
   const entry = entries[selectedEntry] ?? null;
-  const boundCards = boundUsageCards(usage?.cards ?? []);
+  const usageCards = Array.isArray(usage?.cards) ? usage.cards : null;
+  const boundCards = boundUsageCards(usageCards ?? []);
   const showRail = !isMobile || mobileStep === 'books';
   const showMain = !isMobile || mobileStep !== 'books';
   const showListCol = !isMobile || mobileStep === 'entries';
@@ -396,13 +397,14 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
           {detail && tab === 'bindings' && <div className="card-studio-scroll worldbook-bindings">
             <div className="panel-heading"><span>角色卡与对话</span><span>{boundCards.length} 张卡绑定</span></div>
             {!usage && <p className="muted">正在读取绑定关系…</p>}
-            {usage && usage.cards.length === 0 && <p className="muted">暂无角色卡。</p>}
-            {usage && usage.cards.length > 0 && (
+            {usage && !usageCards && <p className="error-banner">无法读取绑定关系。</p>}
+            {usageCards?.length === 0 && <p className="muted">暂无角色卡。</p>}
+            {usageCards && usageCards.length > 0 && (
               <MultiSelect
                 variant="card"
                 ariaLabel={`绑定到世界书「${detail.name}」的角色卡`}
-                values={usage.cards.filter((card) => card.primary || card.additional).map((card) => card.cardId)}
-                options={usage.cards.map((card) => ({
+                values={usageCards.filter((card) => card.primary || card.additional).map((card) => card.cardId)}
+                options={usageCards.map((card) => ({
                   value: card.cardId,
                   label: card.cardName,
                   meta: `主世界书：${card.primaryName}`,

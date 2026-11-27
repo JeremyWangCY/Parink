@@ -354,7 +354,6 @@ describe('Wave 2 parity UI surfaces', () => {
             onFork={async () => undefined}
             onExport={async () => undefined}
             onExportNovel={async () => undefined}
-            onOpenSettings={() => undefined}
             settingsOpen={false}
             onSearch={async () => []}
             onOpenWorkbench={() => undefined}
@@ -365,7 +364,6 @@ describe('Wave 2 parity UI surfaces', () => {
             onEditMessage={async () => undefined}
             onDeleteAfter={async () => undefined}
             onForkFrom={async () => undefined}
-            onLoadOlderUpTo={async () => undefined}
             memoryOptions={[]}
             illustrations={[]}
             onIllustrate={async () => undefined}

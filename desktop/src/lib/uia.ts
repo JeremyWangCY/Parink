@@ -55,7 +55,6 @@ export const UIA_IDS = {
     composer: 'gorp-chat-composer',
     send: 'gorp-chat-send',
     stop: 'gorp-chat-stop',
-    webSearch: 'gorp-chat-web-search',
     galleryDrawer: 'gorp-chat-gallery-drawer',
   },
   inspector: {

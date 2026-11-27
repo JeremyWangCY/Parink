@@ -40,6 +40,8 @@ if (version && productName) {
   const cargo = read(`${desktop}src-tauri/Cargo.toml`);
   const cargoVersion = cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   check('src-tauri/Cargo.toml version', cargoVersion, version);
+  const coreCargo = read(`${repo}core/Cargo.toml`);
+  check('core/Cargo.toml version', coreCargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1], version);
 
   const workspaceLock = read(`${repo}Cargo.lock`);
   const lockVersions = [...workspaceLock.matchAll(/name = "(gorp-desktop|gorp-core)"\r?\nversion = "([^"]+)"/g)]
@@ -48,9 +50,9 @@ if (version && productName) {
   for (const [name, value] of lockVersions) check(`Cargo.lock ${name} version`, value, version);
 
   // 关于页兜底值来自 vite define，不允许再写死字符串。
-  const about = read(`${desktop}src/components/SettingsCenter.tsx`);
+  const about = read(`${desktop}src/components/settings/AboutPanel.tsx`);
   const hardcoded = about.match(/const \[version, setVersion\] = useState\('([^']+)'\)/);
-  if (hardcoded) problems.push(`SettingsCenter.tsx 关于页把版本写死成 '${hardcoded[1]}'，应改用 lib/version.ts 的 APP_VERSION`);
+  if (hardcoded) problems.push(`AboutPanel.tsx 关于页把版本写死成 '${hardcoded[1]}'，应改用 lib/version.ts 的 APP_VERSION`);
 
   const html = read(`${desktop}index.html`);
   const htmlTitle = html.match(/<title>([^<]+)<\/title>/)?.[1];

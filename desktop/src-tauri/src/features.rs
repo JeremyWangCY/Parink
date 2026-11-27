@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::secrets::Entry;
 use gorp_core::memory::{memory_document, ChatMemory};
 use gorp_core::model::{CardSummary, DocumentSummary, Message};
 use gorp_core::preset::{self, ImagePreset, Preset, Sampling};
@@ -13,8 +11,6 @@ use gorp_core::{CardSettings, Store, UsageSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::State;
-use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
 
 use crate::AppState;
 
@@ -1028,183 +1024,28 @@ pub fn delete_plugin(name: String, state: State<'_, AppState>) -> Result<(), Str
         .map_err(error_text)
 }
 
-fn collect_backup_keys(state: &State<'_, AppState>) -> Result<Map<String, Value>, String> {
-    let mut keys = Map::new();
-    let profiles = state.store.profiles().map_err(error_text)?;
-    for profile in &profiles {
-        let value = crate::commands::read_secret(&profile.id)?;
-        if !value.trim().is_empty() {
-            keys.insert(
-                format!("profile:{}", profile.id),
-                Value::String(value.clone()),
-            );
-            keys.insert(
-                format!("service:{}", profile.service_id),
-                Value::String(value.clone()),
-            );
-        } else if let Ok(secret) =
-            Entry::new("dev.gorp.GoRP", &format!("service:{}", profile.service_id))
-                .and_then(|entry| entry.get_password())
-        {
-            if !secret.trim().is_empty() {
-                keys.insert(
-                    format!("service:{}", profile.service_id),
-                    Value::String(secret.clone()),
-                );
-                keys.insert(format!("profile:{}", profile.id), Value::String(secret));
-            }
-        }
-    }
-    for (setting, prefix) in [("image_services", "image"), ("tts_services", "tts")] {
-        let list: Vec<Value> = state
-            .store
-            .setting(setting)
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        for service in list {
-            if let Some(id) = service.get("id").and_then(Value::as_str) {
-                if let Ok(secret) = Entry::new("dev.gorp.GoRP", &format!("{prefix}:{id}"))
-                    .and_then(|entry| entry.get_password())
-                {
-                    if !secret.trim().is_empty() {
-                        keys.insert(format!("{prefix}:{id}"), Value::String(secret));
-                    }
-                }
-            }
-        }
-    }
-    for target in ["image-service", "tts-service"] {
-        if let Ok(secret) =
-            Entry::new("dev.gorp.GoRP", target).and_then(|entry| entry.get_password())
-        {
-            if !secret.trim().is_empty() {
-                keys.insert(target.to_owned(), Value::String(secret));
-            }
-        }
-    }
-    Ok(keys)
-}
-
-fn add_keys_to_zip(path: &str, keys: &Map<String, Value>) -> Result<(), String> {
-    if keys.is_empty() {
-        return Ok(());
-    }
-    let payload = serde_json::to_vec_pretty(&json!({ "services": keys }))
-        .map_err(|error| format!("Key 打包失败：{error}"))?;
-    let source_path = format!("{path}.source");
-    fs::rename(path, &source_path).map_err(error_text)?;
-    let result = (|| -> Result<(), String> {
-        let source = fs::File::open(&source_path).map_err(error_text)?;
-        let mut archive =
-            ZipArchive::new(source).map_err(|error| format!("备份不是有效 zip：{error}"))?;
-        let target = fs::File::create(path).map_err(error_text)?;
-        let mut writer = ZipWriter::new(target);
-        let options =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for index in 0..archive.len() {
-            let mut entry = archive
-                .by_index(index)
-                .map_err(|error| format!("读取备份失败：{error}"))?;
-            writer
-                .start_file(entry.name().to_owned(), options)
-                .map_err(|error| format!("写入备份失败：{error}"))?;
-            let mut data = Vec::new();
-            entry.read_to_end(&mut data).map_err(error_text)?;
-            writer.write_all(&data).map_err(error_text)?;
-        }
-        writer
-            .start_file("keys.json", options)
-            .map_err(|error| format!("写入 Key 失败：{error}"))?;
-        writer.write_all(&payload).map_err(error_text)?;
-        writer
-            .finish()
-            .map_err(|error| format!("完成备份失败：{error}"))?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(path);
-        let _ = fs::rename(&source_path, path);
-    }
-    let _ = fs::remove_file(&source_path);
-    result
-}
-
-fn read_keys_from_zip(path: &str, password: &str) -> Result<Vec<(String, String)>, String> {
-    let source = fs::File::open(path).map_err(error_text)?;
-    let mut archive =
-        ZipArchive::new(source).map_err(|error| format!("备份不是有效 zip：{error}"))?;
-    if let Ok(mut entry) = archive.by_name("keys.json") {
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data).map_err(error_text)?;
-        return gorp_core::keyvault::parse_services(&data)
-            .map_err(|error| format!("Key 内容无效：{error}"));
-    }
-    let mut entry = match archive.by_name("keys.enc") {
-        Ok(entry) => entry,
-        Err(zip::result::ZipError::FileNotFound) => return Ok(Vec::new()),
-        Err(error) => return Err(format!("读取 Key 失败：{error}")),
-    };
-    let mut data = Vec::new();
-    entry.read_to_end(&mut data).map_err(error_text)?;
-    let plain = gorp_core::keyvault::decrypt(&data, password)
-        .map_err(|error| format!("Key 解密失败：{error}"))?;
-    gorp_core::keyvault::parse_services(&plain).map_err(|error| format!("Key 内容无效：{error}"))
-}
-
-fn restore_backup_keys(entries: Vec<(String, String)>) -> Result<usize, String> {
-    let mut written = 0;
-    for (target, value) in entries {
-        if value.trim().is_empty() {
-            continue;
-        }
-        let targets: Vec<String> = if target.starts_with("profile:")
-            || target.starts_with("service:")
-            || target.starts_with("image:")
-            || target.starts_with("tts:")
-            || target == "image-service"
-            || target == "tts-service"
-        {
-            vec![target]
-        } else {
-            vec![format!("profile:{target}"), format!("service:{target}")]
-        };
-        for name in targets {
-            Entry::new("dev.gorp.GoRP", &name)
-                .map_err(|error| format!("系统凭据库不可用：{error}"))?
-                .set_password(&value)
-                .map_err(|error| format!("Key 写入失败：{error}"))?;
-            written += 1;
-        }
-    }
-    Ok(written)
+#[tauri::command]
+pub fn export_backup(path: String, state: State<'_, AppState>) -> Result<usize, String> {
+    gorp_core::backup::export_backup(&state.store, &path).map_err(error_text)
 }
 
 #[tauri::command]
-pub fn export_backup(
+pub async fn inspect_backup(
     path: String,
-    _password: Option<String>,
     state: State<'_, AppState>,
-) -> Result<usize, String> {
-    let bytes = gorp_core::backup::export_backup(&state.store, &path).map_err(error_text)?;
-    let keys = collect_backup_keys(&state)?;
-    if !keys.is_empty() {
-        add_keys_to_zip(&path, &keys)?;
-    }
-    Ok(bytes)
+) -> Result<gorp_core::backup::BackupPreview, String> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || gorp_core::backup::inspect_backup(&store, &path))
+        .await
+        .map_err(error_text)?
+        .map_err(error_text)
 }
 
 #[tauri::command]
-pub fn restore_backup(
-    path: String,
-    password: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let keys = read_keys_from_zip(&path, password.as_deref().unwrap_or_default())?;
-    gorp_core::backup::restore_backup(&state.store, &path).map_err(error_text)?;
-    restore_backup_keys(keys)?;
-    Ok(())
+pub fn restore_backup(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    gorp_core::backup::restore_backup(&state.store, &path)
+        .map(|_| ())
+        .map_err(error_text)
 }
 
 #[tauri::command]

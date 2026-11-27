@@ -774,6 +774,17 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn messages_from(&self, chat_id: &str, from: i32, limit: u32) -> Result<Vec<Message>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(
+            "SELECT * FROM messages WHERE chatId = ?1 AND seq >= ?2 ORDER BY seq LIMIT ?3",
+        )?;
+        let rows = statement
+            .query_map(params![chat_id, from, limit], map_message)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     pub fn all_messages(&self, chat_id: &str) -> Result<Vec<Message>> {
         let conn = self.conn.lock().unwrap();
         let mut statement =
@@ -2074,6 +2085,23 @@ mod tests {
         }
         assert_eq!(store.messages_page(&chat.id, None, 2).unwrap().len(), 2);
         assert_eq!(store.all_messages(&chat.id).unwrap().len(), 9);
+    }
+
+    #[test]
+    fn history_page_starts_at_requested_floor_and_excludes_other_chats() {
+        let (_directory, store, card_id) = fixture();
+        let chat = store.create_chat(&card_id, None).unwrap();
+        let other = store.create_chat(&card_id, None).unwrap();
+        for index in 1..=6 {
+            store.append_user(&chat.id, &format!("floor {index}")).unwrap();
+            store.append_user(&other.id, "other chat").unwrap();
+        }
+        let page = store.messages_from(&chat.id, 3, 2).unwrap();
+        assert_eq!(
+            page.iter().map(|message| (message.seq, message.content.as_str())).collect::<Vec<_>>(),
+            vec![(3, "floor 3"), (4, "floor 4")],
+        );
+        assert!(store.messages_from(&chat.id, 7, 2).unwrap().is_empty());
     }
 
     #[test]

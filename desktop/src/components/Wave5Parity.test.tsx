@@ -517,7 +517,6 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
             onFork={async () => undefined}
             onExport={async () => undefined}
             onExportNovel={async () => undefined}
-            onOpenSettings={() => undefined}
             settingsOpen={false}
             onSearch={async () => []}
             onOpenWorkbench={() => undefined}
@@ -527,7 +526,6 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
             onEditMessage={async () => undefined}
             onDeleteAfter={async () => undefined}
             onForkFrom={async () => undefined}
-            onLoadOlderUpTo={async () => undefined}
             memoryOptions={[]}
             illustrations={illustrations}
             onIllustrate={async () => undefined}

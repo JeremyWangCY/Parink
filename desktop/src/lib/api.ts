@@ -43,7 +43,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 import type {
   AcuDiceState, CardProfile, CardSettings, CardSummary, CharacterCard, ChatMemory, ChatSummary, DebugReport,
   DiceCheck, DiceOpposed, DiceResult, DiceStat, DiffLine, DocumentSummary, ExportReport,
-  ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
+  BackupPreview, ExportSelection, FrameContext, FrameRuntime, GalleryGroup, GenerationEvent, Illustration, ImagePreset, Inventory,
   Message, ModelProfile, PanelNode, PlotThread, PluginSourcePreview, Preset, PresetListEntry, PromptPreview, ReviewRecord,
   RollbackSnapshotSummary, Sampling, Sheet, SheetExport, SheetListEntry, StoryState, TableData, UsageSummary,
   WebSearchConfig, WebSearchConfigPayload, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookBinding, WorldbookDetail,
@@ -69,8 +69,8 @@ export const api = {
   testMediaService: (kind: 'image' | 'tts', serviceId: string) => invoke<string>('test_media_service', { kind, serviceId }),
   importKeyFile: (path: string, password: string, profileId?: string) =>
     invoke<{ serviceCount: number; appliedText: boolean; keptExisting: boolean; message: string }>('import_key_file', { path, password, profileId }),
-  exportApiBundle: (path: string, profileIds: string[], password?: string) =>
-    invoke<{ services: number; keys: number; bytes: number; message: string }>('export_api_bundle', { path, profileIds, password }),
+  exportApiBundle: (path: string, profileIds: string[]) =>
+    invoke<{ services: number; bytes: number; message: string }>('export_api_bundle', { path, profileIds }),
   importApiBundle: (path: string, password?: string) =>
     invoke<{ services: number; models: number; keys: number; message: string }>('import_api_bundle', { path, password }),
   generateImage: (prompt: string) => invoke<DocumentSummary>('generate_image', { prompt }),
@@ -91,9 +91,11 @@ export const api = {
   renameChat: (id: string, title: string) => invoke<void>('rename_chat', { id, title }),
   deleteChat: (id: string) => invoke<void>('delete_chat', { id }),
   listMessages: (chatId: string, before?: number, limit = 80) => invoke<Message[]>('list_messages', { chatId, before, limit }),
+  listMessagesFrom: (chatId: string, from: number, limit: number) => invoke<Message[]>('list_messages', { chatId, from, limit }),
   searchMessages: (chatId: string, query: string) => invoke<Message[]>('search_messages', { chatId, query }),
-  generate: (chatId: string, profileId: string, input?: string, replaceMessageId?: number, note?: string) =>
-    invoke<Message>('generate', { request: { chatId, profileId, input, replaceMessageId, note } }),
+  saveUserMessage: (chatId: string, text: string) => invoke<Message>('save_user_message', { chatId, text }),
+  generate: (chatId: string, profileId: string, userMessageId?: number, replaceMessageId?: number, note?: string) =>
+    invoke<Message>('generate', { request: { chatId, profileId, userMessageId, replaceMessageId, note } }),
   stopGeneration: (chatId: string) => invoke<boolean>('stop_generation', { chatId }),
   selectSwipe: (messageId: number, index: number) => invoke<Message>('select_swipe', { messageId, index }),
   updateVariables: (messageId: number, variables: string | null) => invoke<void>('update_variables', { messageId, variables }),
@@ -207,10 +209,11 @@ export const api = {
   pluginRequests: (id: string, requests: unknown[], policy: unknown, profileId?: string) => invoke<unknown>('plugin_requests', { id, requests, policy, profileId }),
   deletePlugin: (name: string) => invoke<void>('delete_plugin', { name }),
   listGallery: () => invoke<DocumentSummary[]>('list_gallery'),
-  exportBackup: (path: string, password?: string) => invoke<number>('export_backup', { path, password }),
+  exportBackup: (path: string) => invoke<number>('export_backup', { path }),
   exportSelectedBundle: (selection: ExportSelection, path: string) =>
     invoke<ExportReport>('export_selected_bundle', { selection, path }),
-  restoreBackup: (path: string, password?: string) => invoke<void>('restore_backup', { path, password }),
+  restoreBackup: (path: string) => invoke<void>('restore_backup', { path }),
+  inspectBackup: (path: string) => invoke<BackupPreview>('inspect_backup', { path }),
   listWritingSkills: () => invoke<{ catalog: WritingSkill[]; enabled: string[] }>('list_writing_skills'),
   saveWritingSkills: (custom: WritingSkill[], enabled: string[]) => invoke<void>('save_writing_skills', { custom, enabled }),
   distillWritingSkill: (sample: string, request: string | null, stage: string, profileId: string) =>

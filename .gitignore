@@ -58,6 +58,7 @@ apikey*
 /*.json
 *插图*.json
 private/
+exports/
 
 # Rust / desktop frontend
 target/

@@ -2,7 +2,7 @@
 
 独立桌面 UI：React + TypeScript + Tauri 2。领域数据与生成协议位于仓库根目录的 `core/`。
 
-版本号与产品名的唯一来源是 `src-tauri/tauri.conf.json`（当前 `Parink 0.2.0`）：安装包名、关于页、窗口标题、CI 产物名均从它派生。修改版本时只改这一个文件，再跑 `node scripts/check-version.mjs` 核对 `package.json` / `package-lock.json` / `Cargo.toml` / `Cargo.lock` / `index.html` 是否一致。
+版本号与产品名以 `src-tauri/tauri.conf.json` 为准：安装包名、关于页、窗口标题、CI 产物名均从它派生。修改版本时同步 npm 与 Rust 的 manifest 和 lockfile，再跑 `node scripts/check-version.mjs` 核对。
 
 ## 环境
 

@@ -52,7 +52,25 @@ INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '__ROOM_H
 /// - `files/` cards, covers, images and every other private file
 /// - `gorp-snapshot.json` desktop's lossless snapshot
 pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
-    let snapshot = store.snapshot_json()?;
+    let mut snapshot = store.snapshot_json()?;
+    if let Some(settings) = snapshot["settings"].as_array_mut() {
+        settings.retain_mut(|setting| {
+            let key = setting["key"].as_str().unwrap_or_default();
+            if sensitive_field(key) {
+                return false;
+            }
+            if matches!(key, "image_services" | "tts_services" | "plugin_storage:web-search") {
+                if let Some(mut config) = setting["value"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                {
+                    redact_value(&mut config);
+                    setting["value"] = Value::String(config.to_string());
+                }
+            }
+            true
+        });
+    }
     let snapshot_data = serde_json::to_vec(&snapshot)?;
     let work = std::env::temp_dir().join(format!("gorp-export-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&work)?;
@@ -290,8 +308,7 @@ fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Valu
 ///
 /// **Key 策略**：模型 Key 只存在系统凭据库，不写入数据库快照；本函数导出的
 /// API 配置只含服务 / 模型参数，任何 `apiKey/key/secret/token/password` 字段
-/// 都会被剔除，设置表里键名命中敏感词的条目整条跳过。需要迁移 Key 时走
-/// `api_transfer` 的密码加密 `keys.enc` 流程，本入口不落明文。
+/// 都会被剔除，设置表里键名命中敏感词的条目整条跳过。
 pub fn export_selected(
     root: &Path,
     db_path: &Path,
@@ -459,13 +476,7 @@ pub fn export_selected(
 /// - desktop `.gorpbackup` snapshot (old)
 /// - portable archive written above
 /// - Android's original `.zip` (`gorp-backup.json` + `databases/gorp.db` + `files/`)
-///
-/// 事务安全（对齐 Kotlin `Backup.kt:148-152`）：恢复前把现有 `cards/` 目录与
-/// `gorp.db`（含 `-wal`/`-shm`/`-journal`）整体挪到 `rollback/<timestamp>/`；
-/// 任何一步失败都把 rollback 原样挪回再返回错误，不会出现“目录已删、库没换上”的空窗。
-/// 成功后保留 rollback 目录，返回其路径供调用方留存。
-pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
-    // ── 阶段一：只读校验 + 解压到临时暂存目录，不碰线上数据 ──────────────
+fn stage_backup(path: &str, work: &Path) -> Result<(Value, Option<ExportSelection>, bool)> {
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
@@ -478,53 +489,104 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
         ));
     }
 
-    let work = std::env::temp_dir().join(format!("gorp-restore-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&work)?;
-    let staged = (|| -> Result<(Value, Option<Value>)> {
-        let marker = if has_marker {
-            Some(read_entry(&mut zip, MARKER)?)
-        } else {
-            None
-        };
-        extract_files(&mut zip, &work)?;
-        let snapshot = if has_snapshot {
-            read_entry(&mut zip, SNAPSHOT)?
-        } else {
-            let database = read_bytes(&mut zip, DB_ENTRY)?;
-            let staged_db = work.join("gorp.db");
-            fs::write(&staged_db, database)?;
-            normalize_android_cards(&work)?;
-            let android = Store::open(&work)?;
-            android.snapshot_json()?
-        };
-        let mut snapshot = snapshot;
-        merge_extras(&work.join(EXTRAS), &mut snapshot)?;
-        if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
-            return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
-        }
-        Ok((snapshot, marker))
-    })();
-
-    let (snapshot, marker) = match staged {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&work);
-            return Err(error);
-        }
+    let marker: Option<Value> = if has_marker {
+        Some(read_entry(&mut zip, MARKER)?)
+    } else {
+        None
     };
+    extract_files(&mut zip, work)?;
+    let mut snapshot = if has_snapshot {
+        read_entry(&mut zip, SNAPSHOT)?
+    } else {
+        let database = read_bytes(&mut zip, DB_ENTRY)?;
+        fs::write(work.join("gorp.db"), database)?;
+        normalize_android_cards(work)?;
+        Store::open(work)?.snapshot_json()?
+    };
+    merge_extras(&work.join(EXTRAS), &mut snapshot)?;
+    if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
+        return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
+    }
 
     let is_selective = marker
         .as_ref()
         .and_then(|value| value.get("selective"))
         .and_then(Value::as_bool)
         == Some(true);
-    if is_selective {
-        let selection = marker
+    let selection = is_selective.then(|| {
+        marker
             .as_ref()
             .and_then(|value| value.get("selection"))
             .and_then(|value| serde_json::from_value::<ExportSelection>(value.clone()).ok())
-            .unwrap_or_else(|| infer_selection(&snapshot, &work));
-        return restore_selective(store, &work, &snapshot, &selection, has_snapshot);
+            .unwrap_or_else(|| infer_selection(&snapshot, work))
+    });
+    Ok((snapshot, selection, has_snapshot))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPreview {
+    pub selection: Option<ExportSelection>,
+    pub cards: usize,
+    pub chats: usize,
+    pub messages: usize,
+    pub replaced_chats: usize,
+}
+
+pub fn inspect_backup(store: &Store, path: &str) -> Result<BackupPreview> {
+    let staging = tempfile::Builder::new().prefix("gorp-preview-").tempdir()?;
+    let (snapshot, selection, _) = stage_backup(path, staging.path())?;
+    let rows = |key: &str| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut replaced_chats = 0;
+    if selection.is_some_and(|s| s.texts) {
+        let ids: HashSet<_> = rows("chats")
+            .iter()
+            .filter_map(|chat| chat.get("id").and_then(Value::as_str))
+            .chain(
+                rows("messages")
+                    .iter()
+                    .filter_map(|message| message.get("chatId").and_then(Value::as_str)),
+            )
+            .collect();
+        for id in ids {
+            if store.get_chat(id)?.is_some() {
+                replaced_chats += 1;
+            }
+        }
+    }
+    Ok(BackupPreview {
+        selection,
+        cards: if selection.is_none_or(|s| s.cards) {
+            rows("cards").len()
+        } else {
+            0
+        },
+        chats: if selection.is_none_or(|s| s.texts) {
+            rows("chats").len()
+        } else {
+            0
+        },
+        messages: if selection.is_none_or(|s| s.texts) {
+            rows("messages").len()
+        } else {
+            0
+        },
+        replaced_chats,
+    })
+}
+
+/// Restore a full or selective archive, retaining a rollback directory.
+pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
+    let staging = tempfile::Builder::new().prefix("gorp-restore-").tempdir()?;
+    let work = staging.path();
+    let (snapshot, selection, has_snapshot) = stage_backup(path, work)?;
+    if let Some(selection) = selection {
+        return restore_selective(store, work, &snapshot, &selection, has_snapshot);
     }
 
     // ── 阶段二：建立 rollback 目录，把线上 cards/ 与库文件整体挪过去 ──────
@@ -539,8 +601,8 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
         store.move_live_to_rollback(&rollback)?;
         store.reopen_connection()?;
         store.restore_json(&snapshot)?;
-        copy_files(&work, store.root())?;
-        import_android_documents(store, &work)?;
+        copy_files(work, store.root())?;
+        import_android_documents(store, work)?;
         Ok(())
     })();
 
@@ -548,11 +610,9 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
         // 补偿：装了一半的新数据清掉，rollback 里的原件原样挪回。
         let _ = store.restore_from_rollback(&rollback);
         let _ = fs::remove_dir_all(&rollback);
-        let _ = fs::remove_dir_all(&work);
         return Err(error);
     }
 
-    let _ = fs::remove_dir_all(&work);
     // 成功后保留 rollback 目录（原 cards/ 与库文件都在里面）。
     Ok(rollback)
 }
@@ -589,7 +649,6 @@ fn restore_selective(
     if let Err(error) = store.copy_live_to_rollback(&rollback, &touched_dirs) {
         let _ = store.reopen_connection();
         let _ = fs::remove_dir_all(&rollback);
-        let _ = fs::remove_dir_all(work);
         return Err(error);
     }
 
@@ -620,11 +679,9 @@ fn restore_selective(
     if let Err(error) = install {
         let _ = store.restore_selective_from_rollback(&rollback, &touched_dirs);
         let _ = fs::remove_dir_all(&rollback);
-        let _ = fs::remove_dir_all(work);
         return Err(error);
     }
 
-    let _ = fs::remove_dir_all(work);
     Ok(rollback)
 }
 
@@ -806,7 +863,7 @@ fn add_files(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if name == "android-import" || name == "restore" {
+            if matches!(name, "android-import" | "restore" | "rollback") {
                 continue;
             }
             add_files(root, &path, zip, options, written)?;
@@ -906,7 +963,15 @@ fn in_prefix(root: &Path, path: &Path, prefixes: &[&str]) -> bool {
 fn include_name(name: &str) -> bool {
     !matches!(
         name,
-        "gorp.db" | "gorp.db-wal" | "gorp.db-shm" | "gorp.db-journal"
+        "gorp.db"
+            | "gorp.db-wal"
+            | "gorp.db-shm"
+            | "gorp.db-journal"
+            | "keys.json"
+            | "keys.enc"
+            | ".vault.key"
+            | "secrets.enc"
+            | "secrets.enc.tmp"
     )
 }
 
@@ -1472,6 +1537,11 @@ mod tests {
 
         let target = tempfile::tempdir().unwrap();
         let restored = Store::open(target.path()).unwrap();
+        let preview = inspect_backup(&restored, archive.to_str().unwrap()).unwrap();
+        assert!(preview.selection.is_none());
+        assert_eq!((preview.cards, preview.chats, preview.messages), (1, 1, 3));
+        assert!(restored.list_cards().unwrap().is_empty());
+        assert!(!target.path().join("rollback").exists());
         restore_backup(&restored, archive.to_str().unwrap()).unwrap();
         assert_eq!(restored.list_cards().unwrap().len(), 1);
         assert_eq!(restored.all_messages(&chat.id).unwrap().len(), 3);
@@ -1542,6 +1612,10 @@ mod tests {
 
         let target = tempfile::tempdir().unwrap();
         let restored = Store::open(target.path()).unwrap();
+        let preview = inspect_backup(&restored, archive.to_str().unwrap()).unwrap();
+        assert!(preview.selection.is_none());
+        assert_eq!((preview.cards, preview.chats, preview.messages), (1, 1, 2));
+        assert!(!target.path().join("rollback").exists());
         restore_backup(&restored, archive.to_str().unwrap()).unwrap();
         let cards = restored.list_cards().unwrap();
         assert_eq!(cards.len(), 1);
@@ -1925,6 +1999,14 @@ mod tests {
             .commit_assistant(&chat.id, "后续回复", None)
             .unwrap();
         assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 5);
+        let preview = inspect_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+        let selection = preview.selection.unwrap();
+        assert!(selection.texts && !selection.cards);
+        assert_eq!((preview.cards, preview.chats, preview.messages), (0, 1, 3));
+        assert_eq!(preview.replaced_chats, 1);
+        assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 5);
+        restore_backup(&dst_store, archive.to_str().unwrap()).unwrap();
+        assert_eq!(dst_store.all_messages(&chat.id).unwrap().len(), 3);
     }
 
     #[test]
@@ -2259,5 +2341,45 @@ mod tests {
             Some("yes")
         );
         assert!(dst_store.setting("extra_only").unwrap().is_none());
+    }
+
+    #[test]
+    fn full_backup_omits_credentials_and_leaves_target_vault_intact() {
+        let source = tempfile::tempdir().unwrap();
+        let src = Store::open(source.path()).unwrap();
+        seed_selective_data(&src, source.path());
+        src.set_setting("api_key", Some("test-source-key")).unwrap();
+        src.set_setting(
+            "image_services",
+            Some(r#"[{"model":"keep","apiKey":"test-source-key"}]"#),
+        )
+        .unwrap();
+        let vault_files = [".vault.key", "secrets.enc", "secrets.enc.tmp", "keys.json", "keys.enc"];
+        for name in vault_files {
+            fs::write(source.path().join(name), "test-source-key").unwrap();
+        }
+        let archive = source.path().join("full.zip");
+        export_backup(&src, archive.to_str().unwrap()).unwrap();
+        let mut zip = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+        for name in vault_files {
+            assert!(zip.by_name(&format!("files/{name}")).is_err());
+        }
+        for name in [SNAPSHOT, &format!("files/{EXTRAS}")] {
+            let text = String::from_utf8(read_bytes(&mut zip, name).unwrap()).unwrap();
+            assert!(!text.contains("test-source-key"));
+        }
+        drop(zip);
+
+        let target = tempfile::tempdir().unwrap();
+        let dst = Store::open(target.path()).unwrap();
+        let target_vault = target.path().join("secrets.enc");
+        fs::write(&target_vault, "test-local-vault").unwrap();
+        restore_backup(&dst, archive.to_str().unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(target_vault).unwrap(), "test-local-vault");
+        assert_eq!(dst.profiles().unwrap().len(), 1);
+        assert_eq!(
+            dst.setting("image_services").unwrap().as_deref(),
+            Some(r#"[{"model":"keep"}]"#)
+        );
     }
 }

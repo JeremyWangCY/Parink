@@ -12,6 +12,8 @@ import type {
   Sheet,
   TableData,
   UsageSummary,
+  WorldbookBinding,
+  WorldbookUsage,
 } from '../types';
 
 const DEMO_CARDS: CardSummary[] = [
@@ -138,6 +140,13 @@ const DEMO_CHATS: ChatSummary[] = [
     floors: 12,
   },
 ];
+
+const demoWorldbookBindings = new Map<string, WorldbookBinding>();
+const demoWorldbookBinding = (cardId: string): WorldbookBinding =>
+  demoWorldbookBindings.get(cardId) ?? {
+    primary: cardId === DEMO_CARDS[0].id ? DEMO_CARD_DETAIL.book?.name ?? null : null,
+    additional: [],
+  };
 
 const DEMO_MESSAGES: Message[] = [
   {
@@ -277,7 +286,7 @@ const DEMO_SETTINGS: Record<string, string> = {
 
 const DEMO_PLUGINS: DocumentSummary[] = [
   { kind: 'plugin', id: 'web-search', name: '联网搜索', updatedAt: Date.now() },
-  { kind: 'plugin', id: 'z-illustration', name: '插图导演', updatedAt: Date.now() },
+  { kind: 'plugin', id: 'z-illustration', name: '插图生成', updatedAt: Date.now() },
 ];
 
 const DEMO_SHEETS: Sheet[] = [
@@ -399,7 +408,27 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'list_chats': return DEMO_CHATS as unknown as T;
     case 'recent_chats':
     case 'list_recent_chats': return DEMO_CHATS.map((c) => ({ ...c, cardName: DEMO_CARDS[0].name, preview: DEMO_MESSAGES.at(-1)?.content.slice(0, 60) ?? '' })) as unknown as T;
-    case 'list_messages': return DEMO_MESSAGES as unknown as T;
+    case 'list_messages': {
+      const from = args?.from;
+      if (typeof from === 'number') {
+        if (typeof args?.before === 'number') throw new Error('不能同时指定前向和后向分页');
+        return DEMO_MESSAGES.filter((m) => m.chatId === args?.chatId && m.seq >= from).slice(0, Number(args?.limit ?? 80)) as unknown as T;
+      }
+      const messages = DEMO_MESSAGES.filter((m) => m.chatId === args?.chatId && (typeof args?.before !== 'number' || m.seq < args.before));
+      return messages.slice(-Number(args?.limit ?? 80)) as unknown as T;
+    }
+    case 'search_messages': {
+      const query = String(args?.query ?? '').trim().toLowerCase();
+      return (query ? DEMO_MESSAGES.filter((m) => m.chatId === args?.chatId && m.content.toLowerCase().includes(query)).slice(0, 100) : []) as unknown as T;
+    }
+    case 'save_user_message': {
+      const chatId = String(args?.chatId ?? '');
+      const last = DEMO_MESSAGES.filter((m) => m.chatId === chatId).at(-1);
+      const message: Message = { id: Date.now(), chatId, seq: (last?.seq ?? -1) + 1, role: 'user', content: String(args?.text ?? ''), createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 };
+      DEMO_MESSAGES.push(message);
+      return message as unknown as T;
+    }
+    case 'generate': throw new Error('浏览器预览不连接模型');
     case 'list_profiles': return DEMO_PROFILES as unknown as T;
     case 'profile_key_present': return true as unknown as T;
     case 'media_key_present': return false as unknown as T;
@@ -452,7 +481,24 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       const entries = Array.isArray(args?.entries) ? args.entries : [];
       return { name, entries } as unknown as T;
     }
-    case 'worldbook_usage': return { name: '旧城雨夜设定集', primaryCards: ['demo-linwu'], extraCards: [] } as unknown as T;
+    case 'get_worldbook_binding': return demoWorldbookBinding(String(args?.cardId ?? '')) as unknown as T;
+    case 'set_worldbook_binding': {
+      const binding = args?.binding as WorldbookBinding;
+      demoWorldbookBindings.set(String(args?.cardId ?? ''), binding);
+      return binding as unknown as T;
+    }
+    case 'worldbook_usage': {
+      const name = String(args?.name ?? '');
+      const usage: WorldbookUsage = { name, cards: DEMO_CARDS.map((card) => {
+        const binding = demoWorldbookBinding(card.id);
+        return {
+          cardId: card.id, cardName: card.name, primaryName: binding.primary ?? '',
+          primary: binding.primary === name, additional: binding.additional.includes(name),
+          chats: DEMO_CHATS.filter((chat) => chat.cardId === card.id),
+        };
+      }) };
+      return usage as unknown as T;
+    }
     case 'workbench_book_profile':
       return {
         profile: { name: String(args?.name ?? '旧城雨夜设定集'), enabled: true, model: 'DeepSeek', updatedAt: Date.now(), analysis: '', bookEdits: [], review: [] },
@@ -622,6 +668,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     }
     case 'clear_runtime_logs': return 0 as unknown as T;
     case 'export_runtime_logs': return 2048 as unknown as T;
+    case 'list_rollback_snapshots': return [] as unknown as T;
     case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
     default:
       return null as unknown as T;

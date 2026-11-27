@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, Globe, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
+import { Check, ChevronLeft, ChevronRight, Dices, Download, GitBranch, ImagePlus, Images, Info, LoaderCircle, MoreHorizontal, Pencil, PenLine, RotateCcw, Search, Send, Square, Trash2, Volume2, X } from './icons';
 import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 import { api } from '../lib/api';
 import { loadIllustrationData } from '../lib/illustrationCache';
 import { shouldAutoScroll, swipeCount } from '../lib/generation';
+import { readChatDraft, useChatDraft } from '../lib/chatDraft';
 import { evaluateSwipeGesture } from '../lib/swipeGuard';
 import { weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
 import { snippetAround } from '../lib/search';
-import { shouldShowWebSearchEntry } from '../lib/webSearch';
 import { parseReplyTags } from '../lib/tags';
 import { MessageContent } from './MessageContent';
 import { stopAllFrameAudio } from './CardFrame';
@@ -16,6 +16,7 @@ import { ScriptOverlay, type ScriptButtonItem, type ScriptOverlayHandle } from '
 import { useConfirm } from './ConfirmDialog';
 import { useMobile } from '../lib/useMobile';
 import { uia, UIA_IDS } from '../lib/uia';
+import { HistoryReader } from './HistoryReader';
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   const q = query.trim();
@@ -36,6 +37,38 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   return <>{parts}</>;
 }
 
+export function FloorSearch({ onSearch, onJump, onClose }: {
+  onSearch: Props['onSearch'];
+  onJump: (message: Message) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState<{ query: string; phase: 'loading' | 'done' | 'error'; matches: Message[] } | null>(null);
+  const request = useRef(0);
+  const run = async () => {
+    const term = query.trim();
+    if (!term) return;
+    const token = ++request.current;
+    setResult({ query: term, phase: 'loading', matches: [] });
+    try {
+      const matches = await onSearch(term);
+      if (request.current === token) setResult({ query: term, phase: 'done', matches });
+    } catch {
+      if (request.current === token) setResult({ query: term, phase: 'error', matches: [] });
+    }
+  };
+  return <form className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')} onSubmit={(event) => { event.preventDefault(); void run(); }}>
+    <Search size={16} />
+    <input autoFocus aria-label="搜索正文" value={query} onChange={(event) => { ++request.current; setResult(null); setQuery(event.target.value); }} placeholder="搜索完整对话正文" />
+    <button type="submit" className="secondary" disabled={!query.trim() || result?.phase === 'loading'}>搜索</button>
+    <button type="button" className="icon-button" onClick={onClose} aria-label="关闭搜索"><X size={16} /></button>
+    {result && <div className="search-results" aria-busy={result.phase === 'loading'}>
+      <p className="search-summary" role="status">{result.phase === 'loading' ? '正在搜索…' : result.phase === 'error' ? '搜索失败，请重试。' : result.matches.length ? (result.matches.length === 100 ? '显示前 100 个结果' : `${result.matches.length} 个结果`) : '没有找到匹配的正文。'}</p>
+      {result.matches.map((message) => <button type="button" key={message.id} onClick={() => void onJump(message)}><span>#{message.seq} · {message.role === 'user' ? '玩家' : message.role === 'assistant' ? '角色' : message.role}</span><p><Highlighted text={message.content} query={result.query} /></p></button>)}
+    </div>}
+  </form>;
+}
+
 interface Props {
   chat: ChatSummary | null;
   card: CharacterCard | null;
@@ -46,7 +79,8 @@ interface Props {
   generation: GenerationEvent | null;
   busy: boolean;
   regeneratingId: number | null;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, accepted?: () => void) => Promise<void>;
+  onResume?: (messageId: number) => Promise<void>;
   onStop: () => Promise<void>;
   onRegenerate: (messageId: number) => Promise<void>;
   onSwipe: (messageId: number, index: number) => Promise<void>;
@@ -54,7 +88,6 @@ interface Props {
   onFork: () => Promise<void>;
   onExport: () => Promise<void>;
   onExportNovel: () => Promise<void>;
-  onOpenSettings: () => void;
   settingsOpen: boolean;
   onSearch: (query: string) => Promise<Message[]>;
   onOpenWorkbench: () => void;
@@ -66,7 +99,6 @@ interface Props {
   onEditMessageAndRecompute?: (messageId: number, content: string) => Promise<void>;
   onDeleteAfter: (seq: number) => Promise<void>;
   onForkFrom: (seq: number) => Promise<void>;
-  onLoadOlderUpTo: (seq: number) => Promise<void>;
   memoryOptions: string[];
   illustrations: Illustration[];
   onIllustrate: (messageId: number) => Promise<void>;
@@ -263,7 +295,9 @@ function IllustrationDrawer({ open, chatId, records, onClose, onSelect, onReroll
 
 export function ChatView(props: Props) {
   const isMobile = useMobile();
-  const [draft, setDraft] = useState('');
+  const [historyTarget, setHistoryTarget] = useState<Message | null>(null);
+  const history = historyTarget?.chatId === props.chat?.id ? historyTarget : null;
+  const [draft, setDraft] = useChatDraft(props.chat?.id);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!props.pluginDraft) return;
@@ -277,8 +311,6 @@ export function ChatView(props: Props) {
     setSelectedSuggestionIdx(null);
     props.onExternalDiceOutcomeConsumed?.();
   }, [props.externalDiceOutcome]);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Message[]>([]);
   const [illustratingId, setIllustratingId] = useState<number | null>(null);
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -295,12 +327,12 @@ export function ChatView(props: Props) {
   }, [props.chat?.id]);
   const [recomputingId, setRecomputingId] = useState<number | null>(null);
   const [speechError, setSpeechError] = useState('');
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [actionsMenuId, setActionsMenuId] = useState<number | null>(null);
   const [diceSuggestions, setDiceSuggestions] = useState<AcuDiceSuggestion[]>([]);
   const [rollingSuggestionIdx, setRollingSuggestionIdx] = useState<number | null>(null);
   const [selectedSuggestionIdx, setSelectedSuggestionIdx] = useState<number | null>(null);
-  const [pendingDiceOutcome, setPendingDiceOutcome] = useState('');
+  const diceDraftId = props.chat ? `dice:${props.chat.id}` : undefined;
+  const [pendingDiceOutcome, setPendingDiceOutcome] = useChatDraft(diceDraftId);
   const [showDiceOutcome, setShowDiceOutcome] = useState(true);
   useEffect(() => {
     let alive = true;
@@ -393,7 +425,7 @@ export function ChatView(props: Props) {
     Array.from(el.children).forEach((child) => observer.observe(child));
     return () => observer.disconnect();
   }, [props.chat?.id, props.messages.length]);
-  useEffect(() => { setDraft(''); props.onSearchClose(); setEditingId(null); setActionsMenuId(null); stick.current = true; }, [props.chat?.id]);
+  useEffect(() => { props.onSearchClose(); setHistoryTarget(null); setEditingId(null); setActionsMenuId(null); setSelectedSuggestionIdx(null); stick.current = true; }, [props.chat?.id]);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingOlderRef = useRef(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -429,7 +461,7 @@ export function ChatView(props: Props) {
   useEffect(() => {
     const sentinel = topSentinelRef.current;
     const rootEl = scroll.current;
-    if (!sentinel || !rootEl || !canLoadOlder || typeof IntersectionObserver === 'undefined') return;
+    if (!sentinel || !rootEl || !canLoadOlder || history || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -440,7 +472,7 @@ export function ChatView(props: Props) {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [canLoadOlder, loadOlderWithAnchor, props.chat?.id]);
+  }, [canLoadOlder, loadOlderWithAnchor, props.chat?.id, history]);
 
   // 可见楼层里带模板或渲染钩子的才要跑沙箱；设置中心打开期间暂缓重算，关闭时统一刷新一次。
   const floorSignature = props.messages.map((message) => `${message.id}:${message.swipeId}`).join(',');
@@ -473,16 +505,6 @@ export function ChatView(props: Props) {
       window.removeEventListener('keydown', onKey, true);
     };
   }, [actionsMenuId]);
-  // 联网入口只在 web-search 插件启用时出现；拉取失败或禁用时一律不渲染。
-  // 设置中心关闭后重新拉一次，插件刚被启用/禁用时输入框入口立即跟随，无需切换对话或重启。
-  useEffect(() => {
-    if (props.settingsOpen) return;
-    let alive = true;
-    api.webSearchConfig()
-      .then((config) => { if (alive) setWebSearchEnabled(config.enabled); })
-      .catch(() => { if (alive) setWebSearchEnabled(false); });
-    return () => { alive = false; };
-  }, [props.chat?.id, props.settingsOpen]);
   const illustrationsByMsg = useMemo(() => {
     const map = new Map<number, Illustration[]>();
     for (const record of props.illustrations) {
@@ -534,14 +556,15 @@ export function ChatView(props: Props) {
   if (!props.chat || !props.card) return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
   const submit = () => {
     const text = draft.trim();
-    if (!text || props.busy) return;
+    if (!text || !props.profileId || props.busy) return;
     const payload = pendingDiceOutcome ? `${text}\n\n${pendingDiceOutcome}` : text;
-    setDraft('');
-    setPendingDiceOutcome('');
-    setSelectedSuggestionIdx(null);
-    void props.onSend(payload).catch(() => undefined);
+    const chatId = props.chat!.id;
+    void props.onSend(payload, () => {
+      if (readChatDraft(chatId) === draft) setDraft('');
+      if (diceDraftId && readChatDraft(diceDraftId) === pendingDiceOutcome) setPendingDiceOutcome('');
+    }).catch((error) => props.notify?.(String(error)));
   };
-  const runSearch = async () => { if (query.trim()) setResults(await props.onSearch(query.trim())); };
+  const lastMessage = props.messages.at(-1);
   const lastAssistant = [...props.messages].reverse().find((message) => message.role === 'assistant');
   const lastAssistantId = lastAssistant?.id;
   const parsedOptions = lastAssistant ? parseReplyTags(lastAssistant.content).options : [];
@@ -588,13 +611,12 @@ export function ChatView(props: Props) {
       setRecomputingId(null);
     }
   };
-  const jumpTo = async (message: Message) => {
-    let el = document.getElementById(`message-${message.id}`);
-    if (!el) {
-      await props.onLoadOlderUpTo(message.seq);
-      requestAnimationFrame(() => {
-        document.getElementById(`message-${message.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
+  const jumpTo = (message: Message) => {
+    if (message.chatId !== props.chat?.id) return;
+    const el = document.getElementById(`message-${message.id}`);
+    if (history || !el) {
+      setHistoryTarget(message);
+      props.onSearchClose();
       return;
     }
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -666,14 +688,28 @@ export function ChatView(props: Props) {
   };
 
   const streamingNew = props.generation && !props.regeneratingId && ['running', 'error', 'cancelled'].includes(props.generation.phase) && props.generation.text;
-  return <main className="chat-workspace" {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
+  return <main className={`chat-workspace${history ? ' is-reading-history' : ''}`} {...uia(UIA_IDS.chat.root, '对话工作区')} style={{
     '--reading-font-size': `${props.reading.fontSize}px`,
     '--reading-line-height': String(props.reading.lineHeight),
     '--reading-font-family': props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : 'var(--font-ui)',
   } as CSSProperties}>
-    {props.searchOpen && <div className="floor-search" {...uia(UIA_IDS.chat.search, '楼层搜索')}><Search size={16} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runSearch(); }} placeholder="搜索完整对话正文" /><button className="secondary" onClick={() => void runSearch()}>搜索</button><button className="icon-button" onClick={props.onSearchClose} aria-label="关闭搜索"><X size={16} /></button>
-      {results.length > 0 && <div className="search-results">{results.map((message) => <button key={message.id} onClick={() => void jumpTo(message)}><span>#{message.seq} · {message.role}</span><p><Highlighted text={message.content} query={query} /></p></button>)}</div>}
-    </div>}
+    {props.searchOpen && <FloorSearch key={props.chat.id} onSearch={props.onSearch} onClose={props.onSearchClose}
+      onJump={async (message) => {
+        jumpTo(message);
+        if (isMobile) props.onSearchClose();
+      }} />}
+    {history && <HistoryReader key={history.id} target={history} card={props.card}
+      latestSeq={props.messages.at(-1)?.seq ?? history.seq}
+      displayRegexScripts={props.frameContext?.displayRegexScripts}
+      illustrationsByMsg={illustrationsByMsg}
+      onClose={() => {
+        stick.current = true;
+        setHistoryTarget(null);
+        requestAnimationFrame(() => {
+          const el = scroll.current;
+          if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+        });
+      }} />}
     <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; lastVerticalScrollAtRef.current = Date.now(); stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
       <div ref={topSentinelRef} className="history-sentinel" aria-hidden="true" />
       <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void loadOlderWithAnchor()} disabled={!canLoadOlder || loadingOlder}><span>{loadingOlder ? '加载中…' : '加载更早楼层'}</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
@@ -944,6 +980,12 @@ export function ChatView(props: Props) {
               </div>
             )}
             <div className="composer">
+              {!props.busy && lastMessage?.role === 'user' && props.onResume && (
+                <div className="composer-dice-note">
+                  <span>上一条发言已保存，尚未收到回复</span>
+                  <button type="button" className="secondary" disabled={!props.profileId} onClick={() => void props.onResume?.(lastMessage.id)}><RotateCcw size={14} />重试回复</button>
+                </div>
+              )}
               <textarea ref={composerRef} {...uia(UIA_IDS.chat.composer, '对话输入框')} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }} placeholder={props.profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'} disabled={props.busy} rows={isMobile ? 2 : 3} />
               {pendingDiceOutcome && showDiceOutcome && !props.busy && (
                 <div className="composer-dice-note" role="status" aria-live="polite">
@@ -964,7 +1006,6 @@ export function ChatView(props: Props) {
                     +
                   </button>
                 )}
-                {shouldShowWebSearchEntry(webSearchEnabled) && <button type="button" className="web-search-chip" {...uia(UIA_IDS.chat.webSearch, '联网搜索')} title="联网搜索插件已启用：模型可调用 web_search / fetch_url；点击前往插件设置" onClick={props.onOpenSettings}><Globe size={13} />联网</button>}
                 <span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>
                 {props.busy ? (
                   <button className="stop-button" {...uia(UIA_IDS.chat.stop, '停止并保留')} onClick={() => void props.onStop()}><Square size={14} fill="currentColor" />停止并保留</button>

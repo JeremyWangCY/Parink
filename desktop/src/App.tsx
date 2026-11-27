@@ -58,6 +58,8 @@ function AppContent() {
   const [profileId, setProfileId] = useState('');
   const [generation, setGeneration] = useState<GenerationState | null>(null);
   const [busy, setBusy] = useState(false);
+  const generatingChatId = useRef<string | null>(null);
+  const activeChatId = useRef<string | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<MobileSettingsTab>(null);
@@ -170,16 +172,24 @@ function AppContent() {
     return next;
   }, []);
   const openChat = useCallback(async (next: ChatSummary) => {
+    activeChatId.current = next.id;
     setChat(next); setGeneration(null); setRegeneratingId(null); setIllustrations([]);
+    setMessages([]);
     const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id, undefined, 30), api.listIllustrations(next.id)]);
+    if (activeChatId.current !== next.id) return;
     setCard(nextCard); setMessages(nextMessages); setIllustrations(nextIllustrations);
   }, []);
   const selectCard = useCallback(async (next: CardSummary) => {
+    activeChatId.current = null;
     setSelectedCard(next); setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); setFrameContext(null);
     const [nextCard, nextChats] = await Promise.all([api.readCard(next.id), api.listChats(next.id)]);
     setCard(nextCard); setChats(nextChats);
   }, []);
-  const reloadMessages = useCallback(async () => { if (chat) setMessages(await api.listMessages(chat.id)); }, [chat]);
+  const reloadMessages = useCallback(async () => {
+    if (!chat) return;
+    const next = await api.listMessages(chat.id);
+    if (activeChatId.current === chat.id) setMessages(next);
+  }, [chat]);
   const refreshFrameContext = useCallback(async (targetChatId?: string) => {
     const id = targetChatId ?? chat?.id;
     if (!id || typeof api.frameContext !== 'function') { setFrameContext(null); return; }
@@ -278,7 +288,7 @@ function AppContent() {
       if (event.ctrlKey && event.key === ',') { event.preventDefault(); setSettingsOpen(true); }
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b' && state.chat && !state.busy) { event.preventDefault(); state.fork(); }
       if (event.key === 'Escape' && state.immersed) { event.preventDefault(); setImmersed(false); return; }
-      if (event.key === 'Escape' && state.busy && state.chat) void api.stopGeneration(state.chat.id);
+      if (event.key === 'Escape' && state.busy && generatingChatId.current) void api.stopGeneration(generatingChatId.current);
     };
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
@@ -328,7 +338,7 @@ function AppContent() {
     if (!confirmed) return;
     await api.deleteCard(target.id);
     const next = await api.listCards(); setCards(next);
-    if (selectedCard?.id === target.id) { setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
+    if (selectedCard?.id === target.id) { activeChatId.current = null; setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
   };
   const createChat = async (openingId?: string) => {
     if (!selectedCard) return;
@@ -342,61 +352,79 @@ function AppContent() {
     const openings = card ? [{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()) : [];
     if (openings.length > 1) { setPreviewOpeningIndex(null); setOpeningPicker(true); } else await createChat(openings[0]?.id);
   };
-  const runGeneration = async (input?: string, replaceMessageId?: number, note?: string) => {
-    if (!chat) return;
-    let finalInput = input;
-    // 1. 插件斜杠命令（/cmd args）优先拦截处理
-    if (finalInput && !replaceMessageId && finalInput.trimStart().startsWith('/') && typeof api.runPluginCommand === 'function') {
-      const trimmed = finalInput.trim();
-      const spaceIdx = trimmed.indexOf(' ');
-      const cmdName = (spaceIdx > 0 ? trimmed.slice(1, spaceIdx) : trimmed.slice(1)).trim();
-      const cmdArgs = spaceIdx > 0 ? trimmed.slice(spaceIdx + 1).trim() : '';
-      if (cmdName) {
-        try {
-          const res = await api.runPluginCommand(cmdName, cmdArgs, chat.id, profileId || undefined);
-          if (res?.handled) {
-            if (res.output) setNotice(`${res.pluginName}：${res.output}`);
-            await reloadMessages();
-            void refreshFrameContext(chat.id);
+  const runGeneration = async (input?: string, replaceMessageId?: number, note?: string, accepted?: () => void, resumeMessageId?: number) => {
+    if (!chat || activeChatId.current !== chat.id || generatingChatId.current) return;
+    generatingChatId.current = chat.id;
+    let shouldRefresh = false;
+    let userMessageId = resumeMessageId;
+    try {
+      let finalInput = input;
+      // 斜杠命令优先于 beforeSend 钩子。
+      if (finalInput && !replaceMessageId && finalInput.trimStart().startsWith('/') && typeof api.runPluginCommand === 'function') {
+        const trimmed = finalInput.trim();
+        const spaceIdx = trimmed.indexOf(' ');
+        const cmdName = (spaceIdx > 0 ? trimmed.slice(1, spaceIdx) : trimmed.slice(1)).trim();
+        const cmdArgs = spaceIdx > 0 ? trimmed.slice(spaceIdx + 1).trim() : '';
+        if (cmdName) {
+          try {
+            const res = await api.runPluginCommand(cmdName, cmdArgs, chat.id, profileId || undefined);
+            if (res?.handled) {
+              accepted?.();
+              if (res.output) setNotice(`${res.pluginName}：${res.output}`);
+              await reloadMessages();
+              if (activeChatId.current === chat.id) void refreshFrameContext(chat.id);
+              return;
+            }
+          } catch (err) {
+            setNotice(`命令 /${cmdName} 出错：${String(err)}`);
             return;
           }
-        } catch (err) {
-          setNotice(`命令 /${cmdName} 出错：${String(err)}`);
-          return;
         }
       }
-    }
-    // 2. 插件 beforeSend 钩子：允许改写用户输入或拦截发送
-    if (finalInput && !replaceMessageId && typeof api.pluginBeforeSend === 'function') {
-      try {
-        const outcome = await api.pluginBeforeSend(chat.id, finalInput, profileId || undefined);
+      if (finalInput && !replaceMessageId && typeof api.pluginBeforeSend === 'function') {
+        const outcome = await api.pluginBeforeSend(chat.id, finalInput, profileId || undefined).catch(() => null);
         if (outcome?.cancelled) {
           if (outcome.reply) setNotice(outcome.reply);
           await reloadMessages();
           return;
         }
-        if (typeof outcome?.text === 'string') {
-          finalInput = outcome.text;
-        }
-      } catch {
-        // 钩子异常不阻塞正常发言
+        if (typeof outcome?.text === 'string') finalInput = outcome.text;
       }
-    }
-    if (!profileId) { setSettingsOpen(true); return; }
-    setBusy(true); setGeneration(null); setRegeneratingId(replaceMessageId ?? null);
-    if (finalInput) {
-      const optimistic: Message = { id: -Date.now(), chatId: chat.id, seq: (messages.at(-1)?.seq ?? -1) + 1, role: 'user', content: finalInput, createdAt: Date.now(), variables: null, swipes: null, swipeId: 0 };
-      setMessages((current) => [...current, optimistic]);
-    }
-    try { await api.generate(chat.id, profileId, finalInput, replaceMessageId, note); }
-    catch (error) { setNotice(String(error)); }
-    finally {
+      if (!profileId) { setSettingsOpen(true); return; }
+      if (input !== undefined && !finalInput?.trim()) return;
+      setBusy(true); setGeneration(null); setRegeneratingId(replaceMessageId ?? null);
+      if (finalInput) {
+        const saved = await api.saveUserMessage(chat.id, finalInput);
+        userMessageId = saved.id;
+        accepted?.();
+        if (activeChatId.current === chat.id) {
+          setMessages((current) => current.some((message) => message.id === saved.id) ? current : [...current, saved]);
+        }
+      }
+      shouldRefresh = true;
+      const reply = await api.generate(chat.id, profileId, userMessageId, replaceMessageId, note);
+      if (activeChatId.current === chat.id) {
+        setMessages((current) => current.some((message) => message.id === reply.id)
+          ? current.map((message) => message.id === reply.id ? reply : message) : [...current, reply]);
+      }
+    } catch (error) {
+      setNotice(`${userMessageId != null ? '发言已保存，未完成回复：' : input !== undefined ? '发言未保存：' : ''}${String(error)}`);
+    } finally {
+      if (shouldRefresh && activeChatId.current === chat.id) {
+        const [messagesResult, chatsResult] = await Promise.allSettled([reloadMessages(), api.listChats(chat.cardId)]);
+        if (activeChatId.current === chat.id) {
+          if (messagesResult.status === 'rejected') setNotice(`无法刷新对话：${String(messagesResult.reason)}`);
+          if (chatsResult.status === 'fulfilled') {
+            setChats(chatsResult.value);
+            const updated = chatsResult.value.find((item) => item.id === chat.id);
+            if (updated) setChat(updated);
+          }
+          void refreshFrameContext(chat.id);
+          setGeneration((current) => current ? { ...current, text: '' } : null);
+        }
+      }
+      generatingChatId.current = null;
       setBusy(false); setRegeneratingId(null);
-      const [, refreshedChats] = await Promise.all([reloadMessages(), refreshChats(chat.cardId)]);
-      void refreshFrameContext(chat.id);
-      setGeneration((current) => current ? { ...current, text: '' } : null);
-      const current = refreshedChats.find((item) => item.id === chat.id);
-      if (current) setChat(current);
     }
   };
   useEffect(() => {
@@ -421,7 +449,7 @@ function AppContent() {
     if (busy) return;
     void runGeneration(text);
   }, [pluginSend]);
-  const stop = async () => { if (chat) await api.stopGeneration(chat.id); };
+  const stop = async () => { if (generatingChatId.current) await api.stopGeneration(generatingChatId.current); };
   const swipe = async (messageId: number, index: number) => {
     const updated = await api.selectSwipe(messageId, index);
     setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
@@ -500,18 +528,6 @@ function AppContent() {
       await openChat(created);
       setNotice('分支已创建，所选楼层之前的历史已复制');
     } catch (error) { setNotice(String(error)); }
-  };
-  const loadOlderUpTo = async (seq: number) => {
-    if (!chat) return;
-    let current = messages;
-    while (!current.some((message) => message.seq === seq)) {
-      const firstSeq = current[0]?.seq;
-      if (firstSeq === undefined || firstSeq === 0) break;
-      const older = await api.listMessages(chat.id, firstSeq, 30);
-      if (!older.length) break;
-      current = [...older, ...current];
-      setMessages(current);
-    }
   };
   const exportChat = async () => {
     if (!chat) return;
@@ -731,12 +747,12 @@ function AppContent() {
             </header>
             <div className="mobile-chat-body">
               <ChatView chat={chat} card={card} messages={messages} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
-                generation={generation} busy={busy} regeneratingId={regeneratingId} onSend={(text) => runGeneration(text)} onStop={stop}
+                generation={generation} busy={busy} regeneratingId={regeneratingId} onSend={(text, accepted) => runGeneration(text, undefined, undefined, accepted)} onResume={(id) => runGeneration(undefined, undefined, undefined, undefined, id)} onStop={stop}
                 onRegenerate={(id) => runGeneration(undefined, id)} onSwipe={swipe} onLoadOlder={loadOlder} onFork={fork} onExport={exportChat} onExportNovel={exportNovel}
-                onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
+                settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
                 onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
                 onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-                onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+                memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} onOpenPlugins={() => setPluginSheetOpen(true)} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
                 galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
                 frameContext={frameContext}
                 scriptOverlayVisible={!settingsOpen && !mobileInspectorOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}
@@ -791,15 +807,15 @@ function AppContent() {
         onOpenWorldbooks={() => setWorldbookOpen(true)}
         onEditCard={(target) => { setSelectedCard(target); setCardStudioId(target.id); void selectCard(target); }}
         onChatsChanged={() => { if (selectedCard) void refreshChats(selectedCard.id); }}
-        onCurrentChatDeleted={() => { setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); }}
+        onCurrentChatDeleted={() => { activeChatId.current = null; setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); }}
         notify={setNotice} />
       <ChatView chat={chat} card={card} messages={messages} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
-        generation={generation} busy={busy} regeneratingId={regeneratingId} onSend={(text) => runGeneration(text)} onStop={stop}
+        generation={generation} busy={busy} regeneratingId={regeneratingId} onSend={(text, accepted) => runGeneration(text, undefined, undefined, accepted)} onResume={(id) => runGeneration(undefined, undefined, undefined, undefined, id)} onStop={stop}
         onRegenerate={(id) => runGeneration(undefined, id)} onSwipe={swipe} onLoadOlder={loadOlder} onFork={fork} onExport={exportChat} onExportNovel={exportNovel}
-        onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
+        settingsOpen={settingsOpen} onSearch={(query) => chat ? api.searchMessages(chat.id, query) : Promise.resolve([])}
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)} onReview={(id) => void reviewMessage(id)}
         onDebug={(id) => setDebugMessageId(id)} onEditMessage={editMessage} onEditMessageAndRecompute={editMessageAndRecompute} onDeleteAfter={deleteAfter} onForkFrom={forkFrom}
-        onLoadOlderUpTo={loadOlderUpTo} memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
+        memoryOptions={memoryOptions} illustrations={illustrations} onIllustrate={illustrate} onRedrawIllustration={redrawIllustration} onRerollIllustration={rerollIllustration} onDeleteIllustration={removeIllustration} onSelectIllustration={chooseIllustration} pluginDraft={pluginDraft} onPluginDraftConsumed={() => setPluginDraft(null)} externalDiceOutcome={externalDiceOutcome} onExternalDiceOutcomeConsumed={() => setExternalDiceOutcome(null)} reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={() => setImmersed((value) => !value)}
         galleryOpen={galleryOpen} onGalleryClose={() => setGalleryOpen(false)} searchOpen={searchOpen} onSearchClose={() => setSearchOpen(false)}
         frameContext={frameContext}
         scriptOverlayVisible={!settingsOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !pluginSheetOpen && !reviewRecord && debugMessageId === null && !worldbookOpen && !openingPicker}

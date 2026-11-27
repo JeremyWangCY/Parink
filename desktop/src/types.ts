@@ -356,6 +356,14 @@ export interface GalleryGroup {
 }
 
 // ---- 选择性导出（core backup.rs，camelCase）----
+export interface BackupPreview {
+  selection: ExportSelection | null;
+  cards: number;
+  chats: number;
+  messages: number;
+  replacedChats: number;
+}
+
 export interface ExportSelection {
   settings: boolean; texts: boolean; illustrations: boolean; api: boolean; cards: boolean;
 }

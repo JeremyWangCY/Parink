@@ -10,6 +10,8 @@ const apiMocks = vi.hoisted(() => ({
   listChats: vi.fn(),
   deleteChat: vi.fn(),
   listMessages: vi.fn(),
+  saveUserMessage: vi.fn(),
+  generate: vi.fn(),
   listIllustrations: vi.fn(),
   illustrationData: vi.fn(),
   deleteIllustration: vi.fn(),
@@ -39,6 +41,7 @@ const apiMocks = vi.hoisted(() => ({
   deleteWorldbook: vi.fn(),
   exportSelectedBundle: vi.fn(),
   restoreBackup: vi.fn(),
+  inspectBackup: vi.fn(),
   recentChats: vi.fn(),
 }));
 
@@ -73,8 +76,9 @@ vi.mock('@tauri-apps/api/window', () => ({
 import App from '../App';
 import { ConfirmProvider } from './ConfirmDialog';
 import { Sidebar } from './Sidebar';
-import { ChatView } from './ChatView';
+import { ChatView, FloorSearch } from './ChatView';
 import { ExportPanel } from './ExportPanel';
+import { readChatDraft, writeChatDraft } from '../lib/chatDraft';
 import { WorldbookLibrary } from './WorldbookLibrary';
 import { SettingsCenter } from './SettingsCenter';
 import type { CardSummary, CharacterCard, ChatSummary, Illustration, Message, ModelProfile } from '../types';
@@ -401,12 +405,111 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     apiMocks.deleteWorldbook.mockResolvedValue(undefined);
     apiMocks.exportSelectedBundle.mockResolvedValue({ entries: 3, bytes: 2048 });
     apiMocks.restoreBackup.mockResolvedValue(undefined);
+    apiMocks.inspectBackup.mockResolvedValue({ selection: null, cards: 1, chats: 2, messages: 3, replacedChats: 0 });
   });
 
   afterEach(() => {
+    writeChatDraft(seedChat.id, '');
+    writeChatDraft('chat-other', '');
     vi.useRealTimers();
     delete (globalThis as any).window;
     delete (globalThis as any).document;
+  });
+
+  it('保留未保存草稿，切换对话独立恢复，重试只生成回复', async () => {
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    const otherChat = { ...seedChat, id: 'chat-other', title: '另一局' };
+    const saved: Message = { ...seedMessages[1], id: 103, seq: 2, role: 'user', content: '我推门进屋。' };
+    const reply: Message = { ...seedMessages[1], id: 104, seq: 3 };
+    apiMocks.listChats.mockResolvedValue([seedChat, otherChat]);
+    apiMocks.saveUserMessage.mockRejectedValueOnce(new Error('disk write failed')).mockImplementationOnce(async () => {
+      apiMocks.listMessages.mockResolvedValue([...seedMessages, saved]);
+      return saved;
+    });
+    apiMocks.generate.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => {
+      apiMocks.listMessages.mockResolvedValue([...seedMessages, saved, reply]);
+      return reply;
+    });
+    writeChatDraft(seedChat.id, saved.content);
+    writeChatDraft(otherChat.id, '另一局的草稿');
+    act(() => { root.render(<App />); });
+    await flush();
+    act(() => { container.querySelector('.card-main').click(); });
+    await flush();
+    const selectChat = async (index: number) => {
+      act(() => { container.querySelectorAll('.chat-list .card-main')[index].click(); });
+      await flush();
+    };
+    await selectChat(0);
+    expect(container.querySelector('.composer textarea').value).toBe(saved.content);
+    expect(container.querySelector('.composer').textContent).not.toContain('联网');
+    expect(apiMocks.webSearchConfig).not.toHaveBeenCalled();
+    await selectChat(1);
+    expect(container.querySelector('.composer textarea').value).toBe('另一局的草稿');
+    await selectChat(0);
+    act(() => { container.querySelector('.send-button').click(); });
+    await flush();
+    expect(readChatDraft(seedChat.id)).toBe(saved.content);
+    expect(apiMocks.generate).not.toHaveBeenCalled();
+
+    act(() => { container.querySelector('.send-button').click(); });
+    await flush();
+    expect(readChatDraft(seedChat.id)).toBe('');
+    expect(container.querySelector('#message-103').textContent).toContain(saved.content);
+    act(() => { container.querySelector('.composer-dice-note button').click(); });
+    await flush();
+    expect(apiMocks.saveUserMessage).toHaveBeenCalledTimes(2);
+    expect(apiMocks.generate.mock.calls).toEqual([
+      [seedChat.id, seedProfile.id, saved.id, undefined, undefined],
+      [seedChat.id, seedProfile.id, saved.id, undefined, undefined],
+    ]);
+    expect(container.querySelector('#message-104')).not.toBeNull();
+    expect(container.querySelector('.composer-dice-note button')).toBeNull();
+    act(() => { root.unmount(); });
+  });
+
+  it('正文搜索区分等待、失败和无结果，并忽略被新关键词取代的请求', async () => {
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    let finishOld!: (matches: Message[]) => void;
+    const onSearch = vi.fn()
+      .mockImplementationOnce(() => new Promise<Message[]>((resolve) => { finishOld = resolve; }))
+      .mockRejectedValueOnce(new Error('search failed'))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([seedMessages[0]]);
+    const onJump = vi.fn(async () => undefined);
+    act(() => root.render(<FloorSearch onSearch={onSearch} onJump={onJump} onClose={() => undefined} />));
+    const field = container.querySelector('input');
+    const form = container.querySelector('form');
+    const edit = (value: string) => {
+      const key = Object.keys(field).find((key) => key.startsWith('__reactProps$'))!;
+      act(() => { field[key].onChange({ target: { value } }); });
+    };
+    const submit = async () => {
+      act(() => { form.dispatchEvent({ type: 'submit', bubbles: true }); });
+      await flush();
+    };
+    edit('旧词');
+    await submit();
+    expect(container.querySelector('.search-summary').textContent).toContain('正在搜索');
+    edit('不存在');
+    await submit();
+    expect(container.querySelector('.search-summary').textContent).toContain('搜索失败');
+    await submit();
+    expect(container.querySelector('.search-summary').textContent).toContain('没有找到');
+    await act(async () => finishOld([seedMessages[1]]));
+    expect(container.querySelector('.search-results button')).toBeNull();
+    edit('夜雨');
+    await submit();
+    expect(container.querySelector('.search-results mark').textContent).toBe('夜雨');
+    act(() => { container.querySelector('.search-results button').click(); });
+    expect(onJump).toHaveBeenCalledWith(seedMessages[0]);
+    act(() => root.unmount());
   });
 
   it('1-3. App: deleteCard、deleteAfter 与 forkFrom confirm() 路径', async () => {
@@ -556,7 +659,6 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
             onFork={async () => undefined}
             onExport={async () => undefined}
             onExportNovel={async () => undefined}
-            onOpenSettings={() => undefined}
             settingsOpen={false}
             onSearch={async () => []}
             onOpenWorkbench={() => undefined}
@@ -566,7 +668,6 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
             onEditMessage={async () => undefined}
             onDeleteAfter={async () => undefined}
             onForkFrom={async () => undefined}
-            onLoadOlderUpTo={async () => undefined}
             memoryOptions={[]}
             illustrations={[ill]}
             onIllustrate={async () => undefined}
@@ -806,13 +907,13 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
     expect(apiMocks.deleteSheets).toHaveBeenCalledWith('状态表');
 
-    // Path 11: AboutPanel 恢复全量备份
-    const aboutNav = container.querySelectorAll('.settings-rail nav button').find((b: any) => b.textContent.includes('关于'));
-    act(() => { aboutNav.click(); });
+    // Path 11: 从独立的备份与导出入口恢复备份
+    const backupNav = container.querySelectorAll('.settings-rail nav button').find((b: any) => b.textContent.includes('备份与导出'));
+    act(() => { backupNav.click(); });
     await flush();
 
     dialogMocks.open.mockResolvedValue('/tmp/full-backup.zip');
-    const restoreBtn = container.querySelectorAll('.about-section button').find((b: any) => b.textContent.includes('导入并恢复'));
+    const restoreBtn = container.querySelectorAll('.backup-section button').find((b: any) => b.textContent.includes('导入并恢复'));
     act(() => { restoreBtn.click(); });
     await flush();
     assertConfirmCancelDefault(doc, '恢复全量备份');
@@ -820,7 +921,20 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
     expect(apiMocks.restoreBackup).not.toHaveBeenCalled();
 
-    act(() => { container.querySelectorAll('.about-section button').find((b: any) => b.textContent.includes('导入并恢复')).click(); });
+    apiMocks.inspectBackup.mockResolvedValueOnce({
+      selection: { texts: true, settings: false, illustrations: false, api: false, cards: false },
+      cards: 0, chats: 2, messages: 3, replacedChats: 1,
+    });
+    act(() => { restoreBtn.click(); });
+    await flush();
+    const selective = assertConfirmCancelDefault(doc, '导入分项备份');
+    expect(selective.dialog.textContent).toContain('1 个已有对话的消息将整段替换');
+    expect(selective.dialog.textContent).toContain('不导入：角色卡');
+    act(() => { selective.cancelBtn.click(); });
+    await flush();
+    expect(apiMocks.restoreBackup).not.toHaveBeenCalled();
+
+    act(() => { container.querySelectorAll('.backup-section button').find((b: any) => b.textContent.includes('导入并恢复')).click(); });
     await flush();
     act(() => { assertConfirmCancelDefault(doc, '恢复全量备份').confirmBtn.click(); });
     await flush();

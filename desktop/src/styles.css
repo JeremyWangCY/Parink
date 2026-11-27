@@ -129,6 +129,15 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .status-dot { width: 6px; height: 6px; display: inline-block; flex: 0 0 auto; background: var(--ok); border-radius: 50%;; }
 
 .chat-workspace { min-width: 0; min-height: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; background: var(--page); }
+.chat-workspace.is-reading-history > .messages,
+.chat-workspace.is-reading-history > .composer-wrap { display: none; }
+.history-reader { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.history-reader-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--soft-line); }
+.history-reader-bar strong { flex: 1; }
+.history-reader-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px max(12px, calc((100% - 780px) / 2)); }
+.history-reader-status { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px 0; }
+.history-reader [data-history-target] { outline: 1px solid var(--accent); }
+.backup-export-options { border: 0; margin: 0; padding: 0; min-width: 0; }
 .chat-header { height: 66px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--soft-line); }
 .chat-title { min-width: 0; }
 .chat-title h2 { overflow: hidden; margin: 0 0 5px; font-size: var(--fs-title); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -266,13 +275,14 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .run-details dt { color: var(--faint); }
 .run-details dd { margin: 0; color: #bdae99; text-align: right; }
 
-.floor-search { position: absolute; z-index: 8; top: 74px; right: 340px; left: 300px; display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 9px; background: #2e2720; border: 1px solid #453a2e; border-radius: 9px; box-shadow: 0 4px 16px #00000033; }
-.floor-search > input { flex: 1; height: 32px; padding: 0 10px; }
+.floor-search { position: absolute; z-index: 8; top: 8px; inset-inline: 12px; max-width: 720px; display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 9px; background: #2e2720; border: 1px solid #453a2e; border-radius: 8px; box-shadow: 0 4px 16px #00000033; }
+.floor-search > input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; }
 .search-results { position: absolute; top: 55px; right: 0; left: 0; max-height: 360px; overflow-y: auto; padding: 6px; background: #2e2720; border: 1px solid var(--line); border-radius: 8px; }
 .search-results button { width: 100%; padding: 10px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--soft-line); }
 .search-results button:hover { background: var(--hover); }
 .search-results span { color: var(--muted); font-size: var(--fs-help); }
 .search-results p { margin: 5px 0 0; color: var(--muted); font-size: var(--fs-help); line-height: 1.6; }
+.search-results .search-summary { margin: 0; padding: 6px 10px; }
 
 .modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; background: #111218b8; }
 .settings-dialog { width: min(780px, calc(100vw - 80px)); overflow: hidden; background: #2a2420; border: 1px solid #453a2e; border-radius: 12px; box-shadow: 0 8px 24px #00000040; }
@@ -311,14 +321,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 1180px) {
   .app-shell { grid-template-columns: 246px minmax(420px, 1fr) 280px; }
-  .floor-search { right: 296px; left: 260px; }
   .model-select { width: 125px; }
   .messages { padding-right: 26px; padding-left: 26px; }
 }
 @media (max-width: 1020px) {
   .app-shell { grid-template-columns: 236px minmax(460px, 1fr); }
   .inspector { display: none; }
-  .floor-search { right: 18px; left: 254px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -1044,9 +1052,7 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #9aa0aa; 
 
 .skill-list { display: flex; flex-direction: column; gap: 6px; }
 
-/* 联网搜索内置插件：输入框入口 chip 与设置面板（仅追加，沿用既有暖色系变量） */
-.web-search-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 10px; color: var(--muted); background: var(--raised); border: 1px solid var(--soft-line); border-radius: 7px; font-size: var(--fs-help); cursor: pointer; }
-.web-search-chip:hover { color: var(--text); border-color: var(--line); background: var(--hover); }
+/* 联网搜索插件设置面板 */
 .web-search-config { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 6px 8px; padding: 10px 0 10px 12px; background: transparent; border: 0; border-left: 2px solid var(--line); border-radius: 0; }
 .web-search-config > label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: var(--fs-help); }
 .web-search-config .form-grid.two { margin: 0; }
@@ -3881,6 +3887,8 @@ html[data-theme="light"] .var-group-card {
     color: var(--text);
     overflow: hidden;
   }
+
+  .mobile-chat-screen .search-results { max-height: min(360px, 45dvh); }
 
   .mobile-appbar {
     flex: 0 0 auto;

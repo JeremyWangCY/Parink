@@ -695,7 +695,6 @@ export function Square(props: IconProps) {
   );
 }
 
-// Globe：地球，联网搜索插件启用后输入框旁的联网入口
 export function Globe(props: IconProps) {
   return (
     <Svg {...props} label="联网">

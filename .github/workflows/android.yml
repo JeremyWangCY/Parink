@@ -56,6 +56,19 @@ jobs:
           node scripts/patch-android-activity.mjs
           npx tauri android build --apk --target aarch64
 
+      - name: Verify APK metadata with aapt2
+        working-directory: desktop
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          test -n "$APK"
+          echo "Inspecting APK: $APK (expected version: $EXPECTED_VERSION)"
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | head -n 20
+          echo "$BADGING" | grep -q "application-label:'Parink'"
+          echo "$BADGING" | grep -q "versionName='$EXPECTED_VERSION'"
+
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -93,101 +94,145 @@ fn normalize_chinese_quotes(text: &str) -> String {
     out
 }
 
+struct StoryTextRegexes {
+    strip_blocks: Vec<Regex>,
+    outer_meta: Vec<Regex>,
+    contents_block: Regex,
+    hidden_blocks: Vec<Regex>,
+    content_tags: Regex,
+    image_block: Regex,
+    now_plot: Regex,
+    plot_markup: Regex,
+    dice_prefix: Regex,
+    speaker_prefix: Regex,
+    multi_blank: Regex,
+}
+
+fn story_text_regexes() -> &'static StoryTextRegexes {
+    static RE: OnceLock<StoryTextRegexes> = OnceLock::new();
+    RE.get_or_init(|| {
+        let tag_block = |tag: &str| {
+            Regex::new(&format!(
+                r"(?is)<{}(?:\s[^<>]*)?>[\s\S]*?(?:</{}\s*>|$)",
+                regex::escape(tag),
+                regex::escape(tag)
+            ))
+            .expect("valid static tag regex")
+        };
+        let strip_blocks = [
+            r"(?is)<details\b[^>]*>[\s\S]*?</details\s*>",
+            r#"(?is)<a\s+name=["'][^"']*["'][^>]*>\s*</a\s*>"#,
+            r"(?is)<style\b[^>]*>[\s\S]*?</style\s*>",
+            r"(?is)<script\b[^>]*>[\s\S]*?</script\s*>",
+        ]
+        .into_iter()
+        .map(|pat| Regex::new(pat).expect("valid static strip regex"))
+        .collect();
+
+        let outer_meta = [
+            "thinkings",
+            "think_nya~",
+            "konatan_planning~",
+            "Chain_of_Thought",
+            "thinking",
+            "reasoning",
+            "cot",
+            "think",
+            "plans",
+            "plan",
+            "summarys",
+            "summaries",
+            "summary",
+            "recap",
+            "summarization",
+            "current_event",
+            "imgthink",
+            "disclaimer",
+            "safety_check",
+        ]
+        .into_iter()
+        .map(tag_block)
+        .collect();
+
+        let hidden_blocks = [
+            "UpdateVariable",
+            "updatevariable",
+            "initvar",
+            "Analysis",
+            "status",
+            "statuses",
+            "statusbar",
+            "status_bar",
+            "options",
+            "choice",
+            "choices",
+            "act_options",
+            "actions",
+            "plot",
+            "tableEdit",
+            "JSONPatch",
+        ]
+        .into_iter()
+        .map(tag_block)
+        .collect();
+
+        StoryTextRegexes {
+            strip_blocks,
+            outer_meta,
+            contents_block: Regex::new(
+                r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>",
+            )
+            .expect("valid contents regex"),
+            hidden_blocks,
+            content_tags: Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>")
+                .expect("valid content_tags regex"),
+            image_block: Regex::new(r"(?is)image###[\s\S]*?###").expect("valid image regex"),
+            now_plot: Regex::new(r"(?is)<now_plot\s*>([\s\S]*?)</now_plot\s*>")
+                .expect("valid now_plot regex"),
+            plot_markup: Regex::new(
+                r"(?is)</?(?:now_plot|scene|yanling|authority|check)(?:\s[^<>]*)?\s*/?>",
+            )
+            .expect("valid plot_markup regex"),
+            dice_prefix: Regex::new(r"^【检定结果：[^】]*】\s*").expect("valid dice regex"),
+            speaker_prefix: Regex::new(r#"^\{([^{}\r\n]{1,20})\}\s*([「“"『])"#)
+                .expect("valid speaker regex"),
+            multi_blank: Regex::new(r"\n{3,}").expect("valid multi_blank regex"),
+        }
+    })
+}
+
 /// Visible story text: protocol blocks, `<details>` easter eggs, empty anchors,
 /// and Markdown residue are removed so the prose reads like a real novel.
 pub fn story_text(raw: &str) -> String {
+    let re = story_text_regexes();
     let mut out = raw.to_owned();
     // 1. 剥离 <details>...</details>（如预设彩蛋留言）与空 <a name="..."> </a> 锚点
-    for pat in [
-        r"(?is)<details\b[^>]*>[\s\S]*?</details\s*>",
-        r#"(?is)<a\s+name=["'][^"']*["'][^>]*>\s*</a\s*>"#,
-        r"(?is)<style\b[^>]*>[\s\S]*?</style\s*>",
-        r"(?is)<script\b[^>]*>[\s\S]*?</script\s*>",
-    ] {
-        if let Ok(re) = Regex::new(pat) {
-            out = re.replace_all(&out, "").into_owned();
-        }
+    for pat in &re.strip_blocks {
+        out = pat.replace_all(&out, "").into_owned();
     }
     // 2. 先剥离外层思考/构思/总结容器，避免思考块内提及 `<options>`/`<status>` 等字面量时吞掉后面的 `<contents>` 正文
-    let outer_meta = [
-        "thinkings",
-        "think_nya~",
-        "konatan_planning~",
-        "Chain_of_Thought",
-        "thinking",
-        "reasoning",
-        "cot",
-        "think",
-        "plans",
-        "plan",
-        "summarys",
-        "summaries",
-        "summary",
-        "recap",
-        "summarization",
-        "current_event",
-        "imgthink",
-        "disclaimer",
-        "safety_check",
-    ];
-    for tag in outer_meta {
-        if let Ok(pattern) = Regex::new(&format!(
-            r"(?is)<{}(?:\s[^<>]*)?>[\s\S]*?(?:</{}\s*>|$)",
-            regex::escape(tag),
-            regex::escape(tag)
-        )) {
-            out = pattern.replace_all(&out, "").into_owned();
-        }
+    for pattern in &re.outer_meta {
+        out = pattern.replace_all(&out, "").into_owned();
     }
     // 3. 若存在 <contents> / <content> / <game_content>，优先提取块内正文（彻底隔离块外的 <options>/<UpdateVariable> 等）
-    if let Ok(c_re) = Regex::new(
-        r"(?is)<(?:contents|content|game_content)(?:\s[^<>]*)?>([\s\S]*?)</(?:contents|content|game_content)\s*>",
-    ) {
-        let blocks: Vec<String> = c_re
-            .captures_iter(&out)
-            .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !blocks.is_empty() {
-            out = blocks.join("\n\n");
-        }
+    let blocks: Vec<String> = re
+        .contents_block
+        .captures_iter(&out)
+        .filter_map(|cap| cap.get(1).map(|m| m.as_str().trim().to_owned()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !blocks.is_empty() {
+        out = blocks.join("\n\n");
     }
     // 4. 再剥离其余协议块与状态/选项块
-    let hidden = [
-        "UpdateVariable",
-        "updatevariable",
-        "initvar",
-        "Analysis",
-        "status",
-        "statuses",
-        "statusbar",
-        "status_bar",
-        "options",
-        "choice",
-        "choices",
-        "act_options",
-        "actions",
-        "plot",
-        "tableEdit",
-        "JSONPatch",
-    ];
-    for tag in hidden {
-        if let Ok(pattern) = Regex::new(&format!(
-            r"(?is)<{}(?:\s[^<>]*)?>[\s\S]*?(?:</{}\s*>|$)",
-            regex::escape(tag),
-            regex::escape(tag)
-        )) {
-            out = pattern.replace_all(&out, "").into_owned();
-        }
+    for pattern in &re.hidden_blocks {
+        out = pattern.replace_all(&out, "").into_owned();
     }
-    let content_tags =
-        Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>").unwrap();
-    out = content_tags.replace_all(&out, "").into_owned();
-    let image = Regex::new(r"(?is)image###[\s\S]*?###").unwrap();
-    out = image.replace_all(&out, "").into_owned();
+    out = re.content_tags.replace_all(&out, "").into_owned();
+    out = re.image_block.replace_all(&out, "").into_owned();
     // Dragon Raja uses these sibling blocks as routing metadata beside now_plot.
-    let plot = Regex::new(r"(?is)<now_plot\s*>([\s\S]*?)</now_plot\s*>").unwrap();
-    let parts: Vec<&str> = plot
+    let parts: Vec<&str> = re
+        .now_plot
         .captures_iter(&out)
         .filter_map(|capture| capture.get(1).map(|body| body.as_str().trim()))
         .filter(|body| !body.is_empty())
@@ -195,14 +240,9 @@ pub fn story_text(raw: &str) -> String {
     if !parts.is_empty() {
         out = parts.join("\n\n");
     }
-    let plot_markup =
-        Regex::new(r"(?is)</?(?:now_plot|scene|yanling|authority|check)(?:\s[^<>]*)?\s*/?>")
-            .unwrap();
-    out = plot_markup.replace_all(&out, "").into_owned();
+    out = re.plot_markup.replace_all(&out, "").into_owned();
 
-    // 4. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记、卡片 `{角色名}「` 前缀）
-    let dice_prefix = Regex::new(r"^【检定结果：[^】]*】\s*").unwrap();
-    let speaker_prefix = Regex::new(r#"^\{([^{}\r\n]{1,20})\}\s*([「“"『])"#).unwrap();
+    // 5. 逐行清洗 Markdown 残留（裸分隔线 `---`、引用前缀 `> `、检定标记、卡片 `{角色名}「` 前缀）
     let mut cleaned_lines = Vec::new();
     for line in out.lines() {
         let trimmed = line.trim();
@@ -214,13 +254,12 @@ pub fn story_text(raw: &str) -> String {
             .or_else(|| trimmed.strip_prefix('>'))
             .unwrap_or(trimmed)
             .trim();
-        let no_dice = dice_prefix.replace(no_quote, "");
-        let clean_speaker = speaker_prefix.replace(&no_dice, "$1：$2");
+        let no_dice = re.dice_prefix.replace(no_quote, "");
+        let clean_speaker = re.speaker_prefix.replace(&no_dice, "$1：$2");
         cleaned_lines.push(clean_speaker.into_owned());
     }
     let joined = cleaned_lines.join("\n");
-    let multi_blank = Regex::new(r"\n{3,}").unwrap();
-    let compact = multi_blank.replace_all(&joined, "\n\n");
+    let compact = re.multi_blank.replace_all(&joined, "\n\n");
     normalize_chinese_quotes(compact.trim())
 }
 

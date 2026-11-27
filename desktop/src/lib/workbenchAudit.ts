@@ -90,7 +90,7 @@ export function auditExternalCard(
   const missing: string[] = [];
   if (!str('description')) missing.push('设定');
   if (!str('personality')) missing.push('性格');
-  if (!str('scenario')) missing.push('舞台');
+  if (!str('scenario')) missing.push('场景');
   if (!str('first_mes')) missing.push('开场白');
 
   const checks: AuditCheck[] = [
