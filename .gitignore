@@ -25,14 +25,16 @@ replay_pid*.log
 Thumbs.db
 
 # 密钥、签名、含 API key 的配置
+# Android release keystore 与口令只存在仓库外的本地目录（见 docs/release-android.md），
+# 这里再挡一道：任何情况下 keystore / 口令文件都不得入库。
 *.jks
 *.keystore
 *.pem
 *.p12
+keystore.properties
+secrets.properties
 .env
 .env.*
-secrets.properties
-keystore.properties
 google-services.json
 *apikey*
 *api-key*
@@ -61,6 +63,9 @@ private/
 exports/
 
 # Rust / desktop frontend
+# CI 签名后的 APK 落地目录（build 产物，不入库）
+/dist/
+
 target/
 node_modules/
 desktop/src-tauri/gen/android/
