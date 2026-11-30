@@ -2,7 +2,7 @@
 
 [English](README_EN.md) | 简体中文
 
-基于 **Rust 领域核心（`core/`）+ Tauri 2 / React 客户端（`desktop/`）** 的原生互动小说与角色扮演客户端，支持 **Windows / macOS / Linux 桌面端**与 **Android 移动端**。
+基于 **Rust 领域核心（`core/`）+ Tauri 2 / React 客户端（`desktop/`）** 的原生互动小说与角色扮演客户端，支持 **Windows 桌面端**与 **Android 移动端（实验性 / Beta）**，**macOS / Linux** 规划中（Roadmap）。
 
 ## 核心能力
 
@@ -43,3 +43,7 @@ cargo test --workspace
 ```
 
 桌面端与 Android 构建流程见 [.github/workflows/desktop.yml](.github/workflows/desktop.yml)、[.github/workflows/android.yml](.github/workflows/android.yml) 与 [docs/ci.md](docs/ci.md)。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

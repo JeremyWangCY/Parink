@@ -30,7 +30,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
@@ -62,7 +62,9 @@ jobs:
         run: |
           AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
           EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
-          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          APK_DIR="src-tauri/gen/android/app/build/outputs/apk/aarch64/release"
+          test "$(find "$APK_DIR" -name '*.apk' | wc -l)" -eq 1
+          APK=$(find "$APK_DIR" -name "*.apk" | head -n 1)
           test -n "$APK"
           echo "Inspecting APK: $APK (expected version: $EXPECTED_VERSION)"
           BADGING=$("$AAPT2" dump badging "$APK")
@@ -74,12 +76,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: parink-android-apk
-          path: desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
-          if-no-files-found: warn
-
-      - name: Upload fallback debug/arm64 APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: parink-android-apk-all
-          path: desktop/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: desktop/src-tauri/gen/android/app/build/outputs/apk/aarch64/release/*.apk
           if-no-files-found: error

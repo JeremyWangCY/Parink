@@ -22,7 +22,7 @@
 ## 三、验证
 
 - `cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 通过。
-- `cargo test --workspace`：core 221 passed，desktop 118 passed（新增 3 个沙箱守卫单测：白名单覆盖、宿主命令必须被拒、窗口标签与 capability 一致）。
+- `cargo test --workspace`（2026-11-20 收口基线历史快照，commit `a4e339f`）：core 221 passed，desktop 118 passed（含当时新增的 3 个沙箱守卫单测：白名单覆盖、宿主命令必须被拒、窗口标签与 capability 一致；当前实时用例数以实际运行 `cargo test --workspace` 为准）。
 - 沙箱真跑（`GORP_SANDBOX_SELFTEST=1`，先起 `npm run dev`，因为 debug 构建走 `devUrl`）：
 
   ```json

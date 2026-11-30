@@ -2,6 +2,8 @@
 name = "gorp-core"
 version = "0.3.2"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/JeremyWangCY/Parink"
 description = "Parink portable domain core for Windows and Android"
 
 [lib]

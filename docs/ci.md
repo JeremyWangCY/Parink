@@ -52,7 +52,6 @@ cd desktop && npm ci
 
 如仅针对特定 Rust/密钥环问题做按需自检，可在有需要时单独执行 `cargo test -p gorp-core` 或 `bash desktop/scripts/verify-model-settings-keyring.sh`，无需作为每次改动的默认必跑项。
 
-## 4. 环境限制与本轮验证边界
+## 4. 环境限制
 
 - **Linux 无法构建 NSIS 安装包**：`desktop/src-tauri/tauri.conf.json` 的打包目标为 `["nsis"]`，仅限 Windows Runner / Windows 本机配合 NSIS 工具链生成；Linux 开发环境不应尝试 `npm run tauri build` 出安装包。
-- **本轮未验证真实 `push` / `pull_request` 触发**：本轮改动未提交推送，也未在 GitHub 上打开 PR，因此无法在本轮实测 GitHub 远端 `push` / `pull_request` 事件自动拉起 workflow 的实际执行；当前仅通过本地 `actionlint` 静态校验 workflow 语法与本地前端快速检查。

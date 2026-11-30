@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-A native interactive fiction and roleplay client built on a **Rust domain core (`core/`) + Tauri 2 / React frontend (`desktop/`)**, supporting **Windows / macOS / Linux** and **Android**.
+A native interactive fiction and roleplay client built on a **Rust domain core (`core/`) + Tauri 2 / React frontend (`desktop/`)**, supporting **Windows** (desktop) and **Android** (experimental / beta), with **macOS / Linux** on the roadmap.
 
 ## Key Features
 
@@ -43,3 +43,7 @@ cargo test --workspace
 ```
 
 See [.github/workflows/desktop.yml](.github/workflows/desktop.yml), [.github/workflows/android.yml](.github/workflows/android.yml), and [docs/ci.md](docs/ci.md) for desktop and Android build pipelines.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
