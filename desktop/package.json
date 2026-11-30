@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.3.3",
   "license": "MIT",
+  "repository": "https://github.com/JeremyWangCY/Parink",
   "type": "module",
   "scripts": {
     "dev": "vite",

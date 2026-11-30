@@ -62,18 +62,25 @@ fn require_env_path(name: &str) -> Option<std::path::PathBuf> {
     }
 }
 
-fn dragon_raja_test_store() -> (Store, std::path::PathBuf) {
-    let path = std::path::PathBuf::from(
-        std::env::var_os("PARINK_TEST_DRAGON_DIR")
-            .filter(|val| !val.is_empty())
-            .or_else(|| std::env::var_os("GORP_DRAGON_TEST_DIR").filter(|val| !val.is_empty()))
-            .expect(
-                "set isolated test directory via PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR)",
-            ),
-    );
+fn dragon_raja_test_store() -> Option<(Store, std::path::PathBuf)> {
+    let raw = ["PARINK_TEST_DRAGON_DIR", "GORP_DRAGON_TEST_DIR"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|val| !val.trim().is_empty())
+        });
+    let Some(raw) = raw else {
+        println!("SKIP: PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR) not set");
+        return None;
+    };
+    let path = std::path::PathBuf::from(raw.trim());
+    if !path.is_dir() {
+        println!("SKIP: dragon test directory missing: {}", path.display());
+        return None;
+    }
     assert!(path.starts_with(std::env::temp_dir()));
-    std::fs::create_dir_all(&path).unwrap();
-    (Store::open(&path).unwrap(), path)
+    Some((Store::open(&path).unwrap(), path))
 }
 
 #[tokio::test]
@@ -82,7 +89,9 @@ async fn live_dragon_raja_workbenches() {
     let Some(fixtures) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let (store, path) = dragon_raja_test_store();
+    let Some((store, path)) = dragon_raja_test_store() else {
+        return;
+    };
     let model = "dragon-raja-acceptance";
     store
         .save_profile(&gorp_core::ModelProfile {
@@ -210,7 +219,9 @@ async fn live_dragon_raja_ten_floors() {
     use gorp_core::preset::{build_prompt, BuildOptions};
     use tokio_util::sync::CancellationToken;
 
-    let (store, path) = dragon_raja_test_store();
+    let Some((store, path)) = dragon_raja_test_store() else {
+        return;
+    };
     let card_id = std::fs::read_to_string(path.join("card-id.txt")).unwrap();
     let model = "dragon-raja-acceptance";
     let preset_name = "Reborn2.3.json";

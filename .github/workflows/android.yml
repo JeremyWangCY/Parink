@@ -35,7 +35,7 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - name: Setup Rust with Android aarch64 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           targets: aarch64-linux-android
 
