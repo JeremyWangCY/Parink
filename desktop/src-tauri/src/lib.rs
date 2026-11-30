@@ -20,7 +20,7 @@ mod worldbooks;
 
 // tauri-build 只把 Common Controls v6 清单链接进 bin；lib 单元测试同样依赖 TaskDialogIndirect。
 #[cfg(all(windows, test))]
-#[link(name = "resource", kind = "dylib")]
+#[link(name = "resource", kind = "static")]
 extern "C" {}
 
 use std::collections::HashMap;
