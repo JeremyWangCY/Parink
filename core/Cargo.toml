@@ -1,5 +1,5 @@
 [package]
-name = "gorp-core"
+name = "parink-core"
 version = "0.3.4"
 edition = "2021"
 license = "MIT"
@@ -7,7 +7,7 @@ repository = "https://github.com/JeremyWangCY/Parink"
 description = "Parink portable domain core for Windows and Android"
 
 [lib]
-name = "gorp_core"
+name = "parink_core"
 crate-type = ["rlib"]
 
 [features]

@@ -163,6 +163,7 @@ impl Manifest {
     }
 }
 
+/// 优先新品牌标记 `/*@parink`，回退旧标记 `/*@gorp`（历史卡片与旧插件文件里是旧标记）。
 fn header(source: &str) -> Option<&str> {
     let (start, marker_len) = if let Some(pos) = source.find("/*@parink") {
         (pos, "/*@parink".len())
@@ -180,7 +181,7 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, String> {
         return Err("插件太大（上限 1MB）".into());
     }
     let raw = header(source)
-        .ok_or_else(|| "文件开头没有 /*@gorp { ... } */ 清单，不是 Parink 插件".to_owned())?;
+        .ok_or_else(|| "文件开头没有 /*@parink { ... } */ 清单，不是 Parink 插件".to_owned())?;
     let value: Value = serde_json::from_str(raw).map_err(|_| "插件清单不是合法 JSON".to_owned())?;
     let strings = |key: &str| -> Vec<String> {
         value
@@ -1018,5 +1019,26 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
             .filter_map(|item| parse_one(item, 0, &mut budget))
             .collect(),
         other => parse_one(other, 0, &mut budget).into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 新品牌标记 `/*@parink` 是当前写入口；旧 `/*@gorp` 必须继续可读（历史插件文件）。
+    #[test]
+    fn parses_both_brand_markers() {
+        let current = r#"/*@parink {"id":"new","name":"新","permissions":["prompt"],"hooks":["prompt"]} */
+0;"#;
+        let legacy = r#"/*@gorp {"id":"old","name":"旧","permissions":["prompt"],"hooks":["prompt"]} */
+0;"#;
+        assert_eq!(parse_manifest(current).unwrap().id, "new");
+        assert_eq!(parse_manifest(legacy).unwrap().id, "old");
+    }
+
+    #[test]
+    fn rejects_source_without_manifest_marker() {
+        assert!(parse_manifest("console.log(1)").is_err());
     }
 }

@@ -59,13 +59,13 @@ export function hostBridgeShim(frameId: string): string {
     };
   }
   ['localStorage','sessionStorage'].forEach(function(prop){
-    try{var s=window[prop];s.getItem('__gorp_test__');}
+    try{var s=window[prop];s.getItem('__parink_test__');}
     catch(_){try{Object.defineProperty(window,prop,{value:memStore(),configurable:true});}catch(__){}}
   });
   (function(){
     var needsIdb=false;
     try{
-      if(window.indexedDB){var p=window.indexedDB.open('__gorp_probe__',1);if(p&&p.onerror)p.onerror=function(){};}
+      if(window.indexedDB){var p=window.indexedDB.open('__parink_probe__',1);if(p&&p.onerror)p.onerror=function(){};}
     }catch(_){needsIdb=true;}
     if(!needsIdb)return;
     var dbs=Object.create(null);
@@ -133,19 +133,19 @@ export function hostBridgeShim(frameId: string): string {
     };
     try{Object.defineProperty(window,'indexedDB',{value:fakeIdb,configurable:true});}catch(__){}
   })();
-  window.GoRPHost={
+  window.ParinkHost={
     postMessage:function(raw){
-      try{ window.parent.postMessage({__gorpFrame:FID,raw:String(raw)},'*'); }catch(e){}
+      try{ window.parent.postMessage({__parinkFrame:FID,raw:String(raw)},'*'); }catch(e){}
     }
   };
   window.addEventListener('message',function(ev){
     if(ev.source!==window.parent)return;
     var msg=ev.data;
-    if(!msg||msg.__gorpHost!==FID)return;
-    if(msg.kind==='update'&&typeof window.__gorpUpdate==='function'){window.__gorpUpdate(msg.payload);}
-    else if(msg.kind==='reply'&&typeof window.__gorpReply==='function'){window.__gorpReply(msg.id,msg.ok,msg.value);}
-    else if(msg.kind==='button'&&typeof window.__gorpButton==='function'){window.__gorpButton(msg.script,msg.name);}
-    else if(msg.kind==='event'&&typeof window.__gorpScriptEvent==='function'){window.__gorpScriptEvent.apply(null,[msg.name].concat(msg.args||[]));}
+    if(!msg||msg.__parinkHost!==FID)return;
+    if(msg.kind==='update'&&typeof window.__parinkUpdate==='function'){window.__parinkUpdate(msg.payload);}
+    else if(msg.kind==='reply'&&typeof window.__parinkReply==='function'){window.__parinkReply(msg.id,msg.ok,msg.value);}
+    else if(msg.kind==='button'&&typeof window.__parinkButton==='function'){window.__parinkButton(msg.script,msg.name);}
+    else if(msg.kind==='event'&&typeof window.__parinkScriptEvent==='function'){window.__parinkScriptEvent.apply(null,[msg.name].concat(msg.args||[]));}
   });
 })();`;
 }
@@ -173,13 +173,13 @@ export function buildFrameDocument({
   const isLight =
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
   const themeStyle = isLight
-    ? ':root{color-scheme:light;--gorp-page:#faf7f0;--gorp-panel:#f2ede2;--gorp-raised:#ffffff;--gorp-text:#24201a;--gorp-muted:#5c5347;--gorp-accent:#2d6a4f;--gorp-line:rgba(36,32,26,0.11);}html,body{margin:0;background:transparent !important;color:var(--gorp-text);}'
-    : ':root{color-scheme:dark;--gorp-page:#121714;--gorp-panel:#181e1a;--gorp-raised:#1f2722;--gorp-text:#edf2ee;--gorp-muted:#a6b4aa;--gorp-accent:#52b788;--gorp-line:rgba(232,240,234,0.11);}html,body{margin:0;background:transparent !important;color:var(--gorp-text);}';
+    ? ':root{color-scheme:light;--parink-page:#faf7f0;--parink-panel:#f2ede2;--parink-raised:#ffffff;--parink-text:#24201a;--parink-muted:#5c5347;--parink-accent:#2d6a4f;--parink-line:rgba(36,32,26,0.11);}html,body{margin:0;background:transparent !important;color:var(--parink-text);}'
+    : ':root{color-scheme:dark;--parink-page:#121714;--parink-panel:#181e1a;--parink-raised:#1f2722;--parink-text:#edf2ee;--parink-muted:#a6b4aa;--parink-accent:#52b788;--parink-line:rgba(232,240,234,0.11);}html,body{margin:0;background:transparent !important;color:var(--parink-text);}';
   const headParts = [
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
     `<link rel="stylesheet" href="${FONT_AWESOME}" media="print" onload="this.media='all'">`,
     `<style>${themeStyle}</style>`,
-    `<script>window.__gorp=${scriptSafe(JSON.stringify(data))};</script>`,
+    `<script>window.__parink=${scriptSafe(JSON.stringify(data))};</script>`,
     `<script>${scriptSafe(hostBridgeShim(frameId))}</script>`,
     ...scripts.map((src) => `<script>${scriptSafe(src)}</script>`),
   ];
@@ -188,12 +188,12 @@ export function buildFrameDocument({
   if (layer) {
     const bodyParts: string[] = [`<script>${scriptSafe(layer)}</script>`];
     if (helpers.some((item) => usesZod(item.code))) {
-      bodyParts.push('<script>__gorpZod()</script>');
+      bodyParts.push('<script>__parinkZod()</script>');
     }
     for (const script of helpers) {
       const nameJson = scriptSafe(JSON.stringify(script.name));
       const buttonsJson = scriptSafe(JSON.stringify(script.buttons ?? []));
-      bodyParts.push(`<script>window.__gorpScriptBegin&&__gorpScriptBegin(${nameJson},${buttonsJson});</script>`);
+      bodyParts.push(`<script>window.__parinkScriptBegin&&__parinkScriptBegin(${nameJson},${buttonsJson});</script>`);
       bodyParts.push(`<script>${scriptSafe(script.code)}</script>`);
     }
     return `<!doctype html><html><head>${head}</head><body>${bodyParts.join('')}</body></html>`;

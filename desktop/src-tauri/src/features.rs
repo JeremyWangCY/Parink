@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use gorp_core::memory::{memory_document, ChatMemory};
-use gorp_core::model::{CardSummary, DocumentSummary, Message};
-use gorp_core::preset::{self, ImagePreset, Preset, Sampling};
-use gorp_core::sheets::{self, Sheet, SheetExport, TableData};
-use gorp_core::{CardSettings, Store, UsageSummary};
+use parink_core::memory::{memory_document, ChatMemory};
+use parink_core::model::{CardSummary, DocumentSummary, Message};
+use parink_core::preset::{self, ImagePreset, Preset, Sampling};
+use parink_core::sheets::{self, Sheet, SheetExport, TableData};
+use parink_core::{CardSettings, Store, UsageSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::State;
@@ -25,7 +25,7 @@ fn error_text(error: impl std::fmt::Display) -> String {
 }
 
 fn now_ms() -> i64 {
-    gorp_core::now_millis()
+    parink_core::now_millis()
 }
 
 #[tauri::command]
@@ -621,7 +621,7 @@ pub fn delete_sheets(name: String, state: State<'_, AppState>) -> Result<(), Str
             .set_setting("active_sheet", None)
             .map_err(error_text)?;
     }
-    if name == gorp_core::store::DEFAULT_SHEET_NAME {
+    if name == parink_core::store::DEFAULT_SHEET_NAME {
         state
             .store
             .set_setting("default_sheets_deleted", Some("1"))
@@ -1029,7 +1029,7 @@ pub async fn export_backup(
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
         write_backup_file(&app, &path, |file| {
-            gorp_core::backup::export_backup_file(&store, file).map_err(error_text)
+            parink_core::backup::export_backup_file(&store, file).map_err(error_text)
         })
     })
     .await
@@ -1041,11 +1041,11 @@ pub async fn inspect_backup(
     path: String,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<gorp_core::backup::BackupPreview, String> {
+) -> Result<parink_core::backup::BackupPreview, String> {
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let file = open_backup_file(&app, &path)?;
-        gorp_core::backup::inspect_backup_file(&store, file).map_err(error_text)
+        parink_core::backup::inspect_backup_file(&store, file).map_err(error_text)
     })
     .await
     .map_err(error_text)?
@@ -1060,7 +1060,7 @@ pub async fn restore_backup(
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let file = open_backup_file(&app, &path)?;
-        gorp_core::backup::restore_backup_file(&store, file)
+        parink_core::backup::restore_backup_file(&store, file)
             .map(|_| ())
             .map_err(error_text)
     })
@@ -1088,7 +1088,7 @@ pub(crate) fn open_backup_file(_app: &tauri::AppHandle, path: &str) -> Result<fs
         return Ok(copy);
     }
     fs::File::open(path)
-        .map_err(gorp_core::CoreError::from)
+        .map_err(parink_core::CoreError::from)
         .map_err(error_text)
 }
 
@@ -1114,7 +1114,7 @@ pub(crate) fn write_backup_file<T>(
         return Ok(result);
     }
     let file = fs::File::create(path)
-        .map_err(gorp_core::CoreError::from)
+        .map_err(parink_core::CoreError::from)
         .map_err(error_text)?;
     writer(file)
 }

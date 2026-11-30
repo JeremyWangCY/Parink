@@ -1223,57 +1223,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gorp-core"
-version = "0.3.4"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "flate2",
- "futures-util",
- "indexmap 2.14.2",
- "rand",
- "regex",
- "reqwest",
- "ring",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "ts-rs",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "gorp-desktop"
-version = "0.3.4"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "gorp-core",
- "hex",
- "keyring",
- "reqwest",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tempfile",
- "tokio",
- "tokio-util",
- "ts-rs",
- "url",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "gtk"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2394,6 +2343,57 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "parink-core"
+version = "0.3.4"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "indexmap 2.14.2",
+ "rand",
+ "regex",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "ts-rs",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "parink-desktop"
+version = "0.3.4"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "keyring",
+ "parink-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "ts-rs",
+ "url",
+ "uuid",
+ "zip",
 ]
 
 [[package]]

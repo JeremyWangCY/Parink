@@ -1,6 +1,6 @@
 // Parink 插件运行时（SDK v2）。隔离环境里没有直接访问宿主的通道，按“让出—恢复”驱动：
 // 插件 await parink.fetch / parink.ask / parink.chat.* / parink.sheets.* 等时请求先排队，
-// __gorpStart / __gorpResume 一旦有请求或处理函数结束就返回；宿主执行完后调 __gorpResume 继续。
+// __parinkStart / __parinkResume 一旦有请求或处理函数结束就返回；宿主执行完后调 __parinkResume 继续。
 (function () {
   const handlers = {}
   const pending = new Map()
@@ -241,8 +241,9 @@
     log(...args) { if (logs.length < 200) logs.push(args.map(text).join(' ').slice(0, 2000)) },
   }
 
-  globalThis.gorp = sdk
   globalThis.parink = sdk
+  // 旧插件文件里写的是 gorp.：保留同名别名，旧插件不动也能跑。
+  globalThis.gorp = sdk
   globalThis.console = { log: sdk.log, info: sdk.log, warn: sdk.log, error: sdk.log, debug: sdk.log }
 
   function outcome() {
@@ -268,7 +269,7 @@
     })
   }
 
-  globalThis.__gorpStart = function (event, payload, storage, configText) {
+  globalThis.__parinkStart = function (event, payload, storage, configText) {
     sdk.storage = JSON.parse(storage || '{}')
     sdk.config = JSON.parse(configText || '{}')
     effects = []
@@ -294,7 +295,7 @@
     return next()
   }
 
-  globalThis.__gorpResume = function (responses) {
+  globalThis.__parinkResume = function (responses) {
     for (const r of JSON.parse(responses)) {
       const p = pending.get(r.id)
       if (!p) continue

@@ -1,12 +1,12 @@
 [package]
-name = "gorp-desktop"
+name = "parink-desktop"
 version = "0.3.4"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/JeremyWangCY/Parink"
 
 [lib]
-name = "gorp_desktop_lib"
+name = "parink_desktop_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -24,7 +24,7 @@ chrono = "0.4"
 base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 url = "2"
-gorp-core = { path = "../../core" }
+parink-core = { path = "../../core" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 hex = "0.4"
 
@@ -46,4 +46,4 @@ tempfile = "3"
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }
 ts-rs = "12"
-gorp-core = { path = "../../core", features = ["ts-bindings"] }
+parink-core = { path = "../../core", features = ["ts-bindings"] }

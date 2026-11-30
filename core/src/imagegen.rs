@@ -1097,7 +1097,7 @@ const DEFAULT_COMFY_WORKFLOW: &str = r#"{
   "5": {"class_type": "EmptyLatentImage", "inputs": {"width": "%width%", "height": "%height%", "batch_size": 1}},
   "3": {"class_type": "KSampler", "inputs": {"seed": "%seed%", "steps": 28, "cfg": 7, "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": 1, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
   "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
-  "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "GoRP", "images": ["8", 0]}}
+  "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "Parink", "images": ["8", 0]}}
 }"#;
 
 fn json_string_contents(value: &str) -> String {
@@ -1858,13 +1858,13 @@ mod tests {
     #[test]
     fn comfy_output_reads_first_saved_image() {
         let history: Value = serde_json::from_str(
-            r#"{"x":{"outputs":{"9":{"images":[{"filename":"GoRP_1.png","subfolder":"","type":"output"}]}}}}"#,
+            r#"{"x":{"outputs":{"9":{"images":[{"filename":"Parink_1.png","subfolder":"","type":"output"}]}}}}"#,
         )
         .unwrap();
         assert_eq!(
             comfy_output(&history, "x"),
             Some(ComfyFile {
-                name: "GoRP_1.png".into(),
+                name: "Parink_1.png".into(),
                 subfolder: String::new(),
                 kind: "output".into(),
             })

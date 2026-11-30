@@ -6,15 +6,15 @@ pub use runner::*;
 
 #[cfg(test)]
 #[allow(unused_imports)]
-use gorp_core::model::{CharacterCard, ModelConfig, PromptMessage, ToolCall, ToolSpec};
+use parink_core::model::{CharacterCard, ModelConfig, PromptMessage, ToolCall, ToolSpec};
 #[cfg(test)]
-use gorp_core::now_millis as now;
-#[cfg(test)]
-#[allow(unused_imports)]
-use gorp_core::preset::Preset;
+use parink_core::now_millis as now;
 #[cfg(test)]
 #[allow(unused_imports)]
-use gorp_core::sheets::Sheet;
+use parink_core::preset::Preset;
+#[cfg(test)]
+#[allow(unused_imports)]
+use parink_core::sheets::Sheet;
 #[cfg(test)]
 use serde_json::{json, Value};
 #[cfg(test)]

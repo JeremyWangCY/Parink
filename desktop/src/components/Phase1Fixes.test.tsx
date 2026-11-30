@@ -356,7 +356,7 @@ describe('Phase 1 P0 前端修复回归', () => {
       );
     });
 
-    const trigger = container.querySelector('#gorp-topbar-model-trigger');
+    const trigger = container.querySelector('#parink-topbar-model-trigger');
     act(() => { trigger.click(); });
 
     act(() => {
@@ -412,7 +412,7 @@ describe('Phase 1 P0 前端修复回归', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       status: 200,
-      text: async () => 'window.__gorpStart = () => "{}"; window.__gorpResume = () => "{}";',
+      text: async () => 'window.__parinkStart = () => "{}"; window.__parinkResume = () => "{}";',
     })));
     hoisted.apiMocks.pluginRequests.mockResolvedValueOnce([{ ok: true }]);
 
@@ -427,7 +427,7 @@ describe('Phase 1 P0 前端修复回归', () => {
         payload: {
           id: 'job-2',
           pluginId: 'p2',
-          source: '/*@gorp*/',
+          source: '/*@parink*/',
           event: 'prompt',
           payload: {},
           storage: '{}',

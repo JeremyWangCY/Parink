@@ -1,6 +1,6 @@
 use crate::secrets::Entry;
-use gorp_core::imagegen::{self, ImageApi};
-use gorp_core::Store;
+use parink_core::imagegen::{self, ImageApi};
+use parink_core::Store;
 use serde_json::Value;
 
 /// 模型页登记的媒体服务：同一服务下一把 Key，插图/朗读只引用服务 id。

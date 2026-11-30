@@ -5,8 +5,8 @@
 (function () {
   'use strict'
 
-  var state = window.__gorp || { messages: [], messageId: 0 }
-  var host = window.GoRPHost
+  var state = window.__parink || { messages: [], messageId: 0 }
+  var host = window.ParinkHost
 
   function post(type, payload) {
     if (!host) return
@@ -19,16 +19,16 @@
 
   // ---- 酒馆页面骨架 ----
   // 骨架本身不接触摸；脚本挂进挂载点的元素默认可点（酒馆里这些区域本来就可点，脚本不会自己设 pointer-events）。
-  var SKELETON = ['gorp-tavern-root', 'sheld', 'chat', 'gorp-messages', 'form_sheld']
+  var SKELETON = ['parink-tavern-root', 'sheld', 'chat', 'parink-messages', 'form_sheld']
   function mountSkeleton() {
     if (document.getElementById('sheld')) return
     var style = document.createElement('style')
     style.textContent =
-      '#gorp-tavern-root,#gorp-tavern-root #sheld,#gorp-tavern-root #chat,#gorp-messages,#gorp-messages .mes,#gorp-tavern-root #form_sheld{pointer-events:none}' +
-      '#sheld>*:not(#chat):not(#form_sheld),#gorp-messages .mes>*,#form_sheld>*,#chat>*:not(#gorp-messages){pointer-events:auto}'
+      '#parink-tavern-root,#parink-tavern-root #sheld,#parink-tavern-root #chat,#parink-messages,#parink-messages .mes,#parink-tavern-root #form_sheld{pointer-events:none}' +
+      '#sheld>*:not(#chat):not(#form_sheld),#parink-messages .mes>*,#form_sheld>*,#chat>*:not(#parink-messages){pointer-events:auto}'
     document.head.append(style)
     var root = document.createElement('div')
-    root.id = 'gorp-tavern-root'
+    root.id = 'parink-tavern-root'
     root.style.cssText = 'position:fixed;inset:0;z-index:1'
     var sheld = document.createElement('div')
     sheld.id = 'sheld'
@@ -37,7 +37,7 @@
     chat.id = 'chat'
     chat.style.cssText = 'position:absolute;inset:0'
     var list = document.createElement('div')
-    list.id = 'gorp-messages'
+    list.id = 'parink-messages'
     list.style.cssText = 'position:absolute;inset:0'
     chat.append(list)
     var form = document.createElement('div')
@@ -51,7 +51,7 @@
 
   // 每楼一个 .mes 容器（脚本按楼层找挂载点时用）；楼层数变了才增删，已有的容器和里面挂的东西不动。
   function syncMessages(messages) {
-    var list = document.getElementById('gorp-messages')
+    var list = document.getElementById('parink-messages')
     if (!list) return
     var count = (messages || []).length
     while (list.children.length > count) list.removeChild(list.lastChild)
@@ -78,7 +78,7 @@
     post('buttons', { list: list })
   }
   // 宿主在每个脚本前调用：接下来跑的是哪个脚本、卡里给它配了哪些按钮。
-  window.__gorpScriptBegin = function (script, list) {
+  window.__parinkScriptBegin = function (script, list) {
     current = script
     if (list && list.length) { buttons[script] = names(list); report() }
   }
@@ -91,24 +91,24 @@
     report()
   }
   // 宿主点了某枚脚本按钮：酒馆里这类按钮的事件名就是按钮名，处理函数可能收到参数对象。
-  window.__gorpButton = function (script, name) {
+  window.__parinkButton = function (script, name) {
     emit(name, { button: name, script: script })
     emit('script_button_clicked', { button: name, script: script })
   }
 
   // ---- 依赖 ----
-  // 酒馆助手页面全局带 zod（z），卡的脚本和它 import 的模块直接用。用到才拉（宿主判断后调 __gorpZod），每个脚本主体先等 __gorpDeps。
-  window.__gorpDeps = Promise.resolve()
-  window.__gorpZod = function () {
+  // 酒馆助手页面全局带 zod（z），卡的脚本和它 import 的模块直接用。用到才拉（宿主判断后调 __parinkZod），每个脚本主体先等 __parinkDeps。
+  window.__parinkDeps = Promise.resolve()
+  window.__parinkZod = function () {
     if (window.z) return
-    window.__gorpDeps = import('https://testingcf.jsdelivr.net/npm/zod@4.1.12/+esm')
+    window.__parinkDeps = import('https://testingcf.jsdelivr.net/npm/zod@4.1.12/+esm')
       .then(function (module) { window.z = module }) // 酒馆里的 z 是整个模块命名空间（z.object 和 z.z 都能用）
       .catch(function (error) { console.warn('zod 加载失败', error) })
   }
 
   // ---- 事件转发 ----
   // 宿主在生成开始、回复落楼时发事件过来，脚本的 eventOn 监听才会触发。
-  window.__gorpScriptEvent = function () { emit.apply(null, arguments) }
+  window.__parinkScriptEvent = function () { emit.apply(null, arguments) }
 
   // ---- 可点区域 ----
   // 脚本界面占的矩形（页面坐标）报给宿主，宿主的原生层只拦这些区域里的触摸。DOM 变了、滚动、尺寸变了才重算。
@@ -156,8 +156,8 @@
 
   mountSkeleton()
   // 宿主推新快照时同步楼层骨架。
-  var originalUpdate = window.__gorpUpdate
-  window.__gorpUpdate = function (next) {
+  var originalUpdate = window.__parinkUpdate
+  window.__parinkUpdate = function (next) {
     if (typeof originalUpdate === 'function') originalUpdate(next)
     state = next
     syncMessages(next.messages)

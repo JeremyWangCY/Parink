@@ -66,7 +66,7 @@ Parink 插件是**单个 `.js` 文件**，无需构建工具、无需安装依�
 
 ## 3. 生命周期钩子（`hooks`）
 
-所有钩子均支持 `async / await`，全局对象 `parink` 与 `gorp` 等价：
+所有钩子均支持 `async / await`，全局对象是 `parink`；旧插件文件里的 `gorp` 是保留的等价别名：
 
 - **`parink.on('prompt', async (ctx) => string | { notes })`**
   正文生成前执行，返回的文本作为插件备注注入提示词。

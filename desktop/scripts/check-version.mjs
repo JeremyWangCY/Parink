@@ -44,9 +44,9 @@ if (version && productName) {
   check('core/Cargo.toml version', coreCargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1], version);
 
   const workspaceLock = read(`${repo}Cargo.lock`);
-  const lockVersions = [...workspaceLock.matchAll(/name = "(gorp-desktop|gorp-core)"\r?\nversion = "([^"]+)"/g)]
+  const lockVersions = [...workspaceLock.matchAll(/name = "(parink-desktop|parink-core)"\r?\nversion = "([^"]+)"/g)]
     .map(([, name, value]) => [name, value]);
-  if (lockVersions.length !== 2) problems.push(`Cargo.lock 里没找到 gorp-desktop / gorp-core 的版本（找到 ${lockVersions.length} 个）`);
+  if (lockVersions.length !== 2) problems.push(`Cargo.lock 里没找到 parink-desktop / parink-core 的版本（找到 ${lockVersions.length} 个）`);
   for (const [name, value] of lockVersions) check(`Cargo.lock ${name} version`, value, version);
 
   // 关于页兜底值来自 vite define，不允许再写死字符串。

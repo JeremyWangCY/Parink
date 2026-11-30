@@ -153,7 +153,7 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
       return next;
     });
     await api.settingSet(key, value);
-    window.dispatchEvent(new CustomEvent('gorp:setting-changed', { detail: { key, value } }));
+    window.dispatchEvent(new CustomEvent('parink:setting-changed', { detail: { key, value } }));
   };
 
   const importPreset = async () => {

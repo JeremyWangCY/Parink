@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn file_round_trip_is_atomic_and_preserving() {
-        let root = std::env::temp_dir().join(format!("gorp-cardsetup-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("parink-cardsetup-{}", std::process::id()));
         let dir = root.join("cards").join("card-1");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&dir).unwrap();

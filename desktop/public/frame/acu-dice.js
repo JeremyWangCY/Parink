@@ -1,5 +1,5 @@
 // 骰子系统（AcuDice）对卡片脚本的接口：window.AcuDice。
-// 规则全在宿主（dev.gorp.app.chat.Dice），这里只做三件事：把参数整理成 JSON、走 helper.js 的 __gorpCall 通道、
+// 规则全在宿主（dev.gorp.app.chat.Dice），这里只做三件事：把参数整理成 JSON、走 helper.js 的 __parinkCall 通道、
 // 把宿主给的结果再分发成本页的事件。页面里一行掷骰逻辑都没有，卡的脚本换不了骰子。
 //
 // 和上游 AcuDice 的关系：只照它的 API 文档对齐方法名和字段名；上游是 AFPL，代码没有搬过来。
@@ -10,13 +10,13 @@
   var VERSION = '1.3.0'
   var UI_TEXT = 'Parink 未支持'
 
-  if (window.AcuDice && window.AcuDice.__gorp) return
+  if (window.AcuDice && window.AcuDice.__parink) return
 
   // helper.js 的通道；没有时给一个永远 reject 的替身，卡片脚本不会因为拿不到对象而崩。
   // 宿主把"插件没开"这类失败当成一个正常的 {error} 对象回过来（ok=true）时，在这里先拦下：
   // 页面拿到的是 rejected Promise，下面的 emit 也不会执行——不假装掷过、不把错误广播给订阅者。
   function call(method, args) {
-    var channel = window.__gorpCall
+    var channel = window.__parinkCall
     if (typeof channel !== 'function') return Promise.reject(new Error('宿主不可用'))
     return channel(method, args || {}).then(function (result) {
       if (result && result.error) throw new Error(result.error)
@@ -102,8 +102,8 @@
   }
 
   var AcuDice = {
-    /** 标记：卡脚本和别的插件用它判断这是不是 GoRP 的实现。 */
-    __gorp: true,
+    /** 标记：卡脚本和别的插件用它判断这是不是 Parink 的实现。 */
+    __parink: true,
     version: VERSION,
     isReady: false,
 

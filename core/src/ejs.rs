@@ -1,4 +1,4 @@
-//! GoRP 便携核心的 EJS 受控子集渲染器（对齐 Kotlin `dev.gorp.app.chat.EjsAuxiliary`）。
+//! Parink 便携核心的 EJS 受控子集渲染器（对齐 Kotlin `dev.gorp.app.chat.EjsAuxiliary`）。
 //!
 //! # 行为基线（以 Kotlin 为准，不自创语义）
 //!

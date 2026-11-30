@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use gorp_core::llm::{stream_model, stream_with_tools};
-use gorp_core::model::{CharacterCard, ModelConfig, PromptMessage, ToolCall, ToolSpec};
-use gorp_core::preset::Preset;
-use gorp_core::sheets::Sheet;
-use gorp_core::CoreError;
+use parink_core::llm::{stream_model, stream_with_tools};
+use parink_core::model::{CharacterCard, ModelConfig, PromptMessage, ToolCall, ToolSpec};
+use parink_core::preset::Preset;
+use parink_core::sheets::Sheet;
+use parink_core::CoreError;
 use serde_json::{json, Value};
 use tauri::State;
 use tokio_util::sync::CancellationToken;
@@ -375,7 +375,7 @@ pub(super) fn build_full_card_chunks(
 }
 
 pub(crate) fn resolve_model_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     max_tokens: i64,
 ) -> Result<ModelConfig, String> {
@@ -384,7 +384,7 @@ pub(crate) fn resolve_model_config(
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "请选择工作台模型".to_owned())?;
     #[cfg(test)]
-    let api_key = std::env::var("GORP_LIVE_TEST_KEY")
+    let api_key = std::env::var("PARINK_LIVE_TEST_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .map(Ok)
@@ -424,7 +424,7 @@ async fn call_model_with_config(
 }
 
 pub(crate) async fn call_model(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     system: &str,
     user: &str,
@@ -1290,7 +1290,7 @@ pub(super) fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidanc
     }
 }
 
-pub(crate) const BENCH: &str = "你是 Parink 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。GoRP 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
+pub(crate) const BENCH: &str = "你是 Parink 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。Parink 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
 
 // ---- 固定验收清单（程序内置，模型不可增删）----
 
@@ -1373,13 +1373,13 @@ pub(super) fn set_status(
 const BENCH_AGENT: &str = "你是 Parink 的桌面工作台改造 Agent，负责把角色卡改造成适合多阶段生成的结构。你拥有读取角色卡世界书、正则、开场白和绑定预设的只读工具。工作原则：1) 先看全景目录对卡和预设内容做语义分型：思维链/导演/HTML/状态栏/正则/MVU/TavernDB/EJS/格式协议属于必须精读的机制层；固定格式的剧情/人物/世界观百科属于纯内容层，通常只需抽检确认格式，不要做大型改写；2) 用 read_entries 批量精读（每次传多个编号）所有机制类条目及疑似含规则的条目（注意关闭状态的 InitVar 或纯文本状态栏也可能是关键机制）；3) 绑定预设只读不改，但要识别与角色卡的规则/标签冲突；4) 只依据真实读到的内容，不编造没写的设定；5) 收集够信息后直接输出要求的最终 JSON。";
 
 async fn step_read_analyze(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let preset: Option<gorp_core::preset::Preset> = None;
+    let preset: Option<parink_core::preset::Preset> = None;
     // 角色卡工作台不再把记录表模板塞进上下文，表格定制统一归口独立「表格工作台」。
     let (catalog, total_entries, total_chars) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 32768)?;
@@ -1466,7 +1466,7 @@ async fn step_read_analyze(
 }
 
 async fn step_sheets_guide(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     context: &str,
     extra: &str,
@@ -1492,13 +1492,13 @@ async fn step_sheets_guide(
 }
 
 async fn step_book(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let preset: Option<gorp_core::preset::Preset> = None;
+    let preset: Option<parink_core::preset::Preset> = None;
     let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 32768)?;
     let prompt = format!(
@@ -1569,7 +1569,7 @@ fn summarize_card_regex_scripts(card: &CharacterCard) -> String {
 }
 
 async fn step_regex_opening(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     _context: &str,
@@ -1792,7 +1792,7 @@ fn review_effective_book(card: &CharacterCard, profile: &CardProfile, review: &m
         return;
     };
     let edits = parse_profile_book_edits(&profile.book, &book.entries);
-    let patched = gorp_core::book_edits::apply_book_edits(Some(book), &edits);
+    let patched = parink_core::book_edits::apply_book_edits(Some(book), &edits);
     let book = patched.as_ref().unwrap_or(book);
     let issues = book
         .entries
@@ -1824,7 +1824,7 @@ pub(super) fn regressed_fixed_checks(before: &[ReviewItem], after: &[ReviewItem]
 }
 
 async fn step_review_fix(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     context: &str,
@@ -1961,7 +1961,7 @@ async fn step_review_fix(
                     .and_then(Value::as_array)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                if gorp_core::regex_scripts::apply_regex_decisions(regex, current).is_ok() {
+                if parink_core::regex_scripts::apply_regex_decisions(regex, current).is_ok() {
                     draft.regex = regex.clone();
                 }
             }
@@ -1996,13 +1996,13 @@ async fn step_review_fix(
 }
 
 async fn step_custom(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     card: &CharacterCard,
     extra: &str,
     profile: &mut CardProfile,
 ) -> Result<String, String> {
-    let preset: Option<gorp_core::preset::Preset> = None;
+    let preset: Option<parink_core::preset::Preset> = None;
     let (catalog, _, _) = build_workbench_catalog(card, preset.as_ref(), &[]);
     let config = resolve_model_config(store, profile_id, 32768)?;
     let prompt = format!(
@@ -2049,7 +2049,7 @@ async fn step_custom(
 }
 
 async fn exec_step(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile: &mut CardProfile,
     profile_id: &str,
     card: &CharacterCard,
@@ -2078,7 +2078,7 @@ async fn exec_step(
 // 各自独立且由调用方按步骤传入；拆上下文结构体会牵动整条流水线编排，保留扁平签名。
 #[allow(clippy::too_many_arguments)]
 async fn run_pipeline_step(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile: &mut CardProfile,
     profile_id: &str,
     card: &CharacterCard,
@@ -2343,7 +2343,7 @@ pub async fn workbench_run(
         .map_err(|error| error.to_string())?
         .map(|profile| profile.name)
         .unwrap_or_default();
-    profile.updated_at = gorp_core::now_millis();
+    profile.updated_at = parink_core::now_millis();
     save_profile(&state.store, &card_id, &profile)?;
     if ok {
         Ok(WorkbenchResult {
@@ -2365,7 +2365,7 @@ pub async fn workbench_run(
 }
 
 pub(crate) async fn workbench_init_inner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     profile_id: &str,
     request: Option<&str>,
@@ -2432,7 +2432,7 @@ pub(crate) async fn workbench_init_inner(
         }
         ran.push(step.to_owned());
         // 每步后落盘：中途被打断也能从这一步之后续跑。
-        profile.updated_at = gorp_core::now_millis();
+        profile.updated_at = parink_core::now_millis();
         save_profile(store, card_id, &profile)?;
     }
 
@@ -2441,7 +2441,7 @@ pub(crate) async fn workbench_init_inner(
         .map_err(|error| error.to_string())?
         .map(|profile| profile.name)
         .unwrap_or_default();
-    profile.updated_at = gorp_core::now_millis();
+    profile.updated_at = parink_core::now_millis();
     save_profile(store, card_id, &profile)?;
     Ok(WorkbenchResult {
         profile,

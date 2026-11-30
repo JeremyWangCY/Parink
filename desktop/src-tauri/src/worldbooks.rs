@@ -1,6 +1,6 @@
-use gorp_core::card::parse_world_entries;
-use gorp_core::model::WorldEntry;
-use gorp_core::worldbooks::{entry_to_raw, Binding, WorldbookSummary, WorldbookUsage};
+use parink_core::card::parse_world_entries;
+use parink_core::model::WorldEntry;
+use parink_core::worldbooks::{entry_to_raw, Binding, WorldbookSummary, WorldbookUsage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;

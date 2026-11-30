@@ -50,11 +50,11 @@ mod round_d_tests {
     #[test]
     fn check_outcome_text_coc_tiers() {
         // 自然 1 大成功；30/60 困难成功；90/60 失败。
-        let critical = gorp_core::dice::check_outcome("力量", 1, 0, 60, "普通").unwrap();
+        let critical = parink_core::dice::check_outcome("力量", 1, 0, 60, "普通").unwrap();
         assert!(critical.text.contains("大成功"));
-        let hard = gorp_core::dice::check_outcome("敏捷", 30, 0, 60, "困难").unwrap();
+        let hard = parink_core::dice::check_outcome("敏捷", 30, 0, 60, "困难").unwrap();
         assert!(hard.text.contains("困难成功"));
-        let failure = gorp_core::dice::check_outcome("体质", 90, 0, 60, "普通").unwrap();
+        let failure = parink_core::dice::check_outcome("体质", 90, 0, 60, "普通").unwrap();
         assert!(failure.text.contains("失败"));
     }
 
@@ -84,7 +84,7 @@ mod round_d_tests {
     fn resolve_recall_matches_row_by_id() {
         let mut tables: TableData = BTreeMap::new();
         let mut row = BTreeMap::new();
-        row.insert(gorp_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
+        row.insert(parink_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
         row.insert("名字".to_owned(), "沈知遥".to_owned());
         tables.insert("人物表".to_owned(), vec![row]);
         let memory = ChatMemory::default();
@@ -101,7 +101,7 @@ mod round_d_tests {
     fn resolve_recall_matches_title_alias_ignore_case() {
         let mut tables: TableData = BTreeMap::new();
         let mut row = BTreeMap::new();
-        row.insert(gorp_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
+        row.insert(parink_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
         row.insert("别名".to_owned(), "Shen".to_owned());
         tables.insert("人物表".to_owned(), vec![row]);
         let memory = ChatMemory::default();
@@ -116,13 +116,13 @@ mod round_d_tests {
     fn resolve_recall_fuzzy_unique_hit_vs_ambiguous_rejected() {
         let mut tables: TableData = BTreeMap::new();
         let mut one = BTreeMap::new();
-        one.insert(gorp_core::sheets::ROW_ID.to_owned(), "R1".to_owned());
+        one.insert(parink_core::sheets::ROW_ID.to_owned(), "R1".to_owned());
         one.insert("名字".to_owned(), "散落的招新传单".to_owned());
         let mut two = BTreeMap::new();
-        two.insert(gorp_core::sheets::ROW_ID.to_owned(), "R2".to_owned());
+        two.insert(parink_core::sheets::ROW_ID.to_owned(), "R2".to_owned());
         two.insert("名字".to_owned(), "旧招新海报".to_owned());
         let mut three = BTreeMap::new();
-        three.insert(gorp_core::sheets::ROW_ID.to_owned(), "R3".to_owned());
+        three.insert(parink_core::sheets::ROW_ID.to_owned(), "R3".to_owned());
         three.insert("名字".to_owned(), "另一张招新简章".to_owned());
         tables.insert("物品表".to_owned(), vec![one, two, three]);
         let memory = ChatMemory::default();
@@ -153,7 +153,7 @@ mod round_d_tests {
     fn resolve_recall_unknown_not_fabricated() {
         let mut tables: TableData = BTreeMap::new();
         let mut row = BTreeMap::new();
-        row.insert(gorp_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
+        row.insert(parink_core::sheets::ROW_ID.to_owned(), "AM0003".to_owned());
         row.insert("名字".to_owned(), "沈知遥".to_owned());
         tables.insert("人物表".to_owned(), vec![row]);
         let memory = ChatMemory::default();
@@ -167,7 +167,7 @@ mod round_d_tests {
 
     // ---------- 填表 recap 提示词段（对齐 Kotlin Stages.kt:126/:137） ----------
 
-    use gorp_core::sheets::empty_sheet;
+    use parink_core::sheets::empty_sheet;
 
     fn fill_message(id: i64, role: &str, content: &str, seq: i32) -> Message {
         Message {
@@ -261,8 +261,8 @@ mod round_d_tests {
 #[cfg(test)]
 mod refill_tests {
     use super::*;
-    use gorp_core::sheets::{apply_sql, empty_sheet, Row, TableData};
-    use gorp_core::Store;
+    use parink_core::sheets::{apply_sql, empty_sheet, Row, TableData};
+    use parink_core::Store;
     use std::collections::BTreeMap;
 
     fn row(value: &str) -> Vec<Row> {
@@ -365,7 +365,7 @@ mod refill_tests {
     fn refill_writes_only_selected_sheet_and_survives_reopen() {
         let (directory, store, chat_id, _first, second, actors, items) = setup();
         let memory = features::load_memory(&store, &chat_id).unwrap();
-        let base = gorp_core::memory::sheet_refill_base(&memory, second);
+        let base = parink_core::memory::sheet_refill_base(&memory, second);
         let sql = "UPDATE actors SET 内容 = '重填角色' WHERE row_id = 1;";
         let applied = apply_sql(std::slice::from_ref(&actors), &base, sql);
         assert!(applied.failures.is_empty(), "{:?}", applied.failures);
@@ -396,7 +396,7 @@ mod refill_tests {
     fn failed_refill_keeps_last_success_then_retry_writes() {
         let (directory, store, chat_id, _first, second, actors, _items) = setup();
         let memory = features::load_memory(&store, &chat_id).unwrap();
-        let base = gorp_core::memory::sheet_refill_base(&memory, second);
+        let base = parink_core::memory::sheet_refill_base(&memory, second);
         let bad_sql = "UPDATE actors SET 内容 = '坏结果' WHERE row_id = 999;";
         let bad = apply_sql(std::slice::from_ref(&actors), &base, bad_sql);
         assert!(!bad.failures.is_empty());
@@ -414,7 +414,7 @@ mod refill_tests {
         assert_eq!(persisted.latest_tables()["items"][0]["内容"], "新物品");
 
         // 同一张表重试成功。
-        let base = gorp_core::memory::sheet_refill_base(&persisted, second);
+        let base = parink_core::memory::sheet_refill_base(&persisted, second);
         let good_sql = "UPDATE actors SET 内容 = '重试成功' WHERE row_id = 1;";
         let good = apply_sql(std::slice::from_ref(&actors), &base, good_sql);
         assert!(good.failures.is_empty(), "{:?}", good.failures);
@@ -439,7 +439,7 @@ mod ejs_aux_tests {
     #[test]
     fn card_context_renders_card_template_before_auxiliary_input() {
         // 辅助阶段路径：人物卡字段与世界书条目在进构思/评审上下文前先跑模板渲染。
-        let card = gorp_core::card::parse_card(json!({
+        let card = parink_core::card::parse_card(json!({
             "name": "艾琳",
             "description": "<%= charName %> 是一名游侠",
             "character_book": {
@@ -462,8 +462,8 @@ mod budget_loop_tests {
     use super::*;
     use crate::agent::{self, AgentTool, ToolDispatcher, ToolKind};
     use crate::webtools::WebSearchRuntime;
-    use gorp_core::model::{ModelConfig, ToolSpec};
-    use gorp_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS, LOCAL_SPENT};
+    use parink_core::model::{ModelConfig, ToolSpec};
+    use parink_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS, LOCAL_SPENT};
     use serde_json::{json, Value};
     use std::future::Future;
     use std::pin::Pin;
@@ -874,7 +874,7 @@ mod budget_loop_tests {
     #[tokio::test]
     async fn edit_message_and_recompute_rejects_non_last_floor() {
         let dir = tempfile::tempdir().unwrap();
-        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let store = parink_core::Store::open(dir.path()).unwrap();
         let card = store
             .import_card(json!({
                 "spec": "chara_card_v2",
@@ -900,8 +900,8 @@ mod budget_loop_tests {
     #[tokio::test]
     async fn edit_message_and_recompute_inline_resets_previous_state_without_compounding() {
         let dir = tempfile::tempdir().unwrap();
-        let store = gorp_core::Store::open(dir.path()).unwrap();
-        let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+        let store = parink_core::Store::open(dir.path()).unwrap();
+        let sheet = parink_core::sheets::empty_sheet("actors", "角色表");
         store
             .doc_put(
                 crate::features::SHEET_KIND,
@@ -984,8 +984,8 @@ mod budget_loop_tests {
     #[tokio::test]
     async fn edit_message_and_recompute_uses_llm_when_no_inline_blocks() {
         let dir = tempfile::tempdir().unwrap();
-        let store = gorp_core::Store::open(dir.path()).unwrap();
-        let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+        let store = parink_core::Store::open(dir.path()).unwrap();
+        let sheet = parink_core::sheets::empty_sheet("actors", "角色表");
         store
             .doc_put(
                 crate::features::SHEET_KIND,

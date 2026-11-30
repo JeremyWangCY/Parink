@@ -132,7 +132,7 @@ describe('剩余布尔开关与多选分组控件统一回归', () => {
       { id: 'web-search', name: '联网搜索', updatedAt: 1, enabled: false },
       { id: 'custom-note', name: '自定义便签', updatedAt: 2, enabled: true },
     ]);
-    apiMocks.readPlugin.mockResolvedValue(JSON.stringify({ source: '/*@gorp {"id":"web-search"} */', enabled: false }));
+    apiMocks.readPlugin.mockResolvedValue(JSON.stringify({ source: '/*@parink {"id":"web-search"} */', enabled: false }));
     apiMocks.pluginSetEnabled.mockResolvedValue({ id: 'web-search', name: '联网搜索', updatedAt: 3, enabled: true });
 
     act(() => {

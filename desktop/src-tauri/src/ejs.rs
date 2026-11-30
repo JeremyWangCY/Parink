@@ -1,8 +1,8 @@
 use serde_json::{json, Map, Value};
 use tauri::AppHandle;
 
-use gorp_core::model::{CharacterCard, Message};
-use gorp_core::preset::{BuildOptions, BuiltPrompt};
+use parink_core::model::{CharacterCard, Message};
+use parink_core::preset::{BuildOptions, BuiltPrompt};
 
 use crate::{sandbox, AppState};
 
@@ -17,7 +17,7 @@ fn as_object(value: Option<&Value>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn settings_json(store: &gorp_core::Store, key: &str) -> Map<String, Value> {
+fn settings_json(store: &parink_core::Store, key: &str) -> Map<String, Value> {
     store
         .setting(key)
         .ok()
@@ -43,7 +43,7 @@ pub fn floor_variables(history: &[Message]) -> (Map<String, Value>, Map<String, 
 }
 
 /// 把渲染返回的变量写回：`global` 落 `settings`，`local`/`message` 交给调用方随楼层落盘。
-fn persist_global(store: &gorp_core::Store, rendered: &Map<String, Value>) {
+fn persist_global(store: &parink_core::Store, rendered: &Map<String, Value>) {
     let mut global = settings_json(store, GLOBAL_VAR_KEY);
     for (key, value) in rendered {
         global.insert(key.clone(), value.clone());
@@ -202,7 +202,7 @@ pub async fn render_prompt(
 pub const DISPLAY_DEPTH: usize = 20;
 
 pub fn display_needed(card: &CharacterCard, content: &str) -> bool {
-    content.contains("<%") || gorp_core::worldbook::has_render_hooks(card.book.as_ref())
+    content.contains("<%") || parink_core::worldbook::has_render_hooks(card.book.as_ref())
 }
 
 /// 渲染一楼的显示文本；返回 `None` 表示这一楼不需要 EJS（调用方沿用原正文）。
@@ -227,14 +227,14 @@ pub async fn render_display(
             book.entries
                 .iter()
                 .filter(|entry| entry.enabled)
-                .filter(|entry| !gorp_core::worldbook::is_mvu_update(entry))
-                .filter(|entry| !gorp_core::worldbook::content(entry).trim().is_empty())
+                .filter(|entry| !parink_core::worldbook::is_mvu_update(entry))
+                .filter(|entry| !parink_core::worldbook::content(entry).trim().is_empty())
                 .enumerate()
                 .map(|(position, entry)| {
                     json!({
                         "uid": entry.id.unwrap_or(position as i64),
                         "comment": entry.comment,
-                        "content": gorp_core::worldbook::content(entry),
+                        "content": parink_core::worldbook::content(entry),
                         "key": entry.keys,
                         "keysecondary": entry.secondary_keys,
                         "constant": entry.constant,

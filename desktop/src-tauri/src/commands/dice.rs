@@ -1,4 +1,4 @@
-use gorp_core::sheets::Sheet;
+use parink_core::sheets::Sheet;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
@@ -19,16 +19,16 @@ pub(super) fn check_note(sheets: &[Sheet]) -> String {
 
 /// 掷一条模型写出的检定标签（COC 1d100，对齐 Kotlin `CheckRoller`），结果落进现有 dice 文档存储。
 fn roll_check_tag(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     tag: &crate::extras::CheckTag,
-) -> Result<gorp_core::dice::CheckOutcome, String> {
+) -> Result<parink_core::dice::CheckOutcome, String> {
     if let Some(error) = &tag.error {
         return Err(error.clone());
     }
     let target = tag.target.unwrap_or(0);
-    let roll = gorp_core::dice::roll("1d100").map_err(stringify)?;
-    let outcome = gorp_core::dice::check_outcome(
+    let roll = parink_core::dice::roll("1d100").map_err(stringify)?;
+    let outcome = parink_core::dice::check_outcome(
         &tag.attribute,
         roll.total,
         roll.modifier,
@@ -38,7 +38,7 @@ fn roll_check_tag(
     .map_err(stringify)?;
     let success = !matches!(
         outcome.tier,
-        gorp_core::dice::Tier::Failure | gorp_core::dice::Tier::CriticalFailure
+        parink_core::dice::Tier::Failure | parink_core::dice::Tier::CriticalFailure
     );
     let margin = outcome.threshold - outcome.roll - outcome.modifier;
     let id = uuid::Uuid::new_v4().to_string();
@@ -56,7 +56,7 @@ fn roll_check_tag(
         "success": success,
         "margin": margin,
         "mode": tag.mode,
-        "at": gorp_core::now_millis(),
+        "at": parink_core::now_millis(),
     });
     store
         .doc_put("dice", &id, "1d100", &data.to_string())
@@ -67,7 +67,7 @@ fn roll_check_tag(
 /// 解析正文里的 `<check>` 行并逐条掷骰落库；原位替换成可读结果。
 /// 关闭开关时整段剥掉标签；解析不了/未闭合的脏标签也剥掉，只留能解析的结果文本。
 pub(super) fn process_checks(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     app: &AppHandle,
     chat_id: &str,
     generation_id: &str,
@@ -110,7 +110,7 @@ pub fn roll_dice(
     expression: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    let result = gorp_core::dice::roll(&expression).map_err(stringify)?;
+    let result = parink_core::dice::roll(&expression).map_err(stringify)?;
     let id = uuid::Uuid::new_v4().to_string();
     let data = serde_json::json!({
         "chatId": chat_id,
@@ -119,7 +119,7 @@ pub fn roll_dice(
         "rolls": result.rolls,
         "kept": result.kept,
         "modifier": result.modifier,
-        "at": gorp_core::now_millis(),
+        "at": parink_core::now_millis(),
     });
     state
         .store
@@ -149,8 +149,8 @@ pub fn dice_log(chat_id: String, state: State<'_, AppState>) -> Result<Vec<Value
 }
 
 pub(crate) fn dice_prompt_note(
-    store: &gorp_core::Store,
-    dice: &gorp_core::acu_dice::DiceService,
+    store: &parink_core::Store,
+    dice: &parink_core::acu_dice::DiceService,
     chat_id: &str,
 ) -> Option<String> {
     if store.setting("plugin_dice").ok().flatten().as_deref() == Some("false") {

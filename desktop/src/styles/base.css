@@ -257,7 +257,7 @@ html[data-theme="light"] .gallery-actions button:not(.primary),
 html[data-theme="light"] .worldbook-title-actions button:not(.icon-button):not(.primary),
 html[data-theme="light"] .sql-box button,
 html[data-theme="light"] .workbench-resume { color: var(--text); background: var(--raised); border-color: var(--line); }
-html[data-theme="light"] .world-settings button:not(.gorp-switch):not(.primary),
+html[data-theme="light"] .world-settings button:not(.parink-switch):not(.primary),
 html[data-theme="light"] .workbench-panel .secondary,
 html[data-theme="light"] .dice-quick button,
 html[data-theme="light"] .panel-expand { color: var(--text); background: #ffffff; border-color: var(--line); }
@@ -318,7 +318,7 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
 @media (max-width: 1400px) { .app-topbar { grid-template-columns: 240px minmax(0, 1fr) max-content; } .topbar-context { display: none; } }
 @media (max-width: 1180px) { .topbar-actions .model-trigger { width: 132px; } }
 /* ---- 统一应用内控件：Switch / Select / ConfirmDialog ---- */
-.gorp-switch {
+.parink-switch {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -329,7 +329,7 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border: 0;
   border-radius: 99px;
 }
-.gorp-switch-track {
+.parink-switch-track {
   position: relative;
   display: block;
   width: 36px;
@@ -339,7 +339,7 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border: 1px solid #6d5340;
   transition: background .15s ease, border-color .15s ease;
 }
-.gorp-switch-thumb {
+.parink-switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
@@ -349,39 +349,39 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   background: var(--muted);
   transition: transform .15s ease, background .15s ease;
 }
-.gorp-switch.checked .gorp-switch-track {
+.parink-switch.checked .parink-switch-track {
   background: var(--control);
   border-color: transparent;
 }
-.gorp-switch.checked .gorp-switch-thumb {
+.parink-switch.checked .parink-switch-thumb {
   transform: translateX(16px);
   background: var(--text);
 }
-.gorp-switch:hover:not(:disabled) .gorp-switch-track {
+.parink-switch:hover:not(:disabled) .parink-switch-track {
   border-color: #8a6a52;
 }
-.gorp-switch.checked:hover:not(:disabled) .gorp-switch-track {
+.parink-switch.checked:hover:not(:disabled) .parink-switch-track {
   background: #9b8369;
   border-color: transparent;
 }
-.gorp-switch.prompt-switch .gorp-switch-track {
+.parink-switch.prompt-switch .parink-switch-track {
   width: 34px;
   height: 19px;
 }
-.gorp-switch.prompt-switch .gorp-switch-thumb {
+.parink-switch.prompt-switch .parink-switch-thumb {
   width: 13px;
   height: 13px;
 }
-.gorp-switch.prompt-switch.checked .gorp-switch-thumb {
+.parink-switch.prompt-switch.checked .parink-switch-thumb {
   transform: translateX(15px);
 }
 
-.gorp-select {
+.parink-select {
   position: relative;
   width: 100%;
   min-width: 0;
 }
-.gorp-select-trigger {
+.parink-select-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -397,33 +397,33 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   text-align: left;
   transition: border-color .15s ease, background .15s ease;
 }
-.gorp-select-trigger:hover:not(:disabled) {
+.parink-select-trigger:hover:not(:disabled) {
   border-color: #6b523f;
   background: #302820;
 }
-.gorp-select.open .gorp-select-trigger {
+.parink-select.open .parink-select-trigger {
   border-color: var(--control);
 }
-.gorp-select-value {
+.parink-select-value {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gorp-select-value.placeholder {
+.parink-select-value.placeholder {
   color: var(--faint);
 }
-.gorp-select-chevron {
+.parink-select-chevron {
   flex: 0 0 auto;
   color: var(--muted);
   transition: transform .15s ease;
 }
-.gorp-select.open .gorp-select-chevron {
+.parink-select.open .parink-select-chevron {
   transform: rotate(180deg);
 }
 
-.gorp-select-popover {
+.parink-select-popover {
   position: fixed;
   z-index: 100;
   display: flex;
@@ -437,7 +437,7 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   box-shadow: 0 4px 16px #00000033;
   outline: none;
 }
-.gorp-select-option {
+.parink-select-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -451,39 +451,39 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   font-size: var(--fs-help);
   text-align: left;
 }
-.gorp-select-option:hover:not(:disabled),
-.gorp-select-option.active:not(:disabled) {
+.parink-select-option:hover:not(:disabled),
+.parink-select-option.active:not(:disabled) {
   background: #3a2e25;
 }
-.gorp-select-option.selected {
+.parink-select-option.selected {
   background: #3b2b20;
   color: var(--text);
 }
-.gorp-select-option-text {
+.parink-select-option-text {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.gorp-select-option-text strong {
+.parink-select-option-text strong {
   overflow: hidden;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gorp-select-option-text small {
+.parink-select-option-text small {
   overflow: hidden;
   color: var(--faint);
   font-size: var(--fs-help);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gorp-select-check {
+.parink-select-check {
   flex: 0 0 auto;
   color: var(--text);
 }
-.gorp-select-empty {
+.parink-select-empty {
   padding: 8px 10px;
   color: var(--faint);
   font-size: var(--fs-help);
@@ -560,12 +560,12 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
 }
 
 /* ---- 统一应用内多选控件：MultiSelect ---- */
-.gorp-multiselect {
+.parink-multiselect {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.gorp-multiselect-item {
+.parink-multiselect-item {
   display: flex;
   flex-direction: column;
   background: var(--raised);
@@ -573,19 +573,19 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border-radius: 8px;
   transition: border-color .15s ease, background .15s ease;
 }
-.gorp-multiselect-item.selected {
+.parink-multiselect-item.selected {
   background: var(--hover);
   border-color: #6d5340;
 }
-.gorp-multiselect-item.disabled {
+.parink-multiselect-item.disabled {
   opacity: .78;
 }
-.gorp-multiselect-row {
+.parink-multiselect-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.gorp-multiselect-option {
+.parink-multiselect-option {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -599,17 +599,17 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   text-align: left;
   cursor: pointer;
 }
-.gorp-multiselect-option:disabled {
+.parink-multiselect-option:disabled {
   cursor: default;
 }
-.gorp-multiselect-option:hover:not(:disabled) {
+.parink-multiselect-option:hover:not(:disabled) {
   background: #3a3028;
 }
-.gorp-multiselect-option:focus-visible {
+.parink-multiselect-option:focus-visible {
   outline: 2px solid #9a826877;
   outline-offset: -2px;
 }
-.gorp-multiselect-box {
+.parink-multiselect-box {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
@@ -622,40 +622,40 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border-radius: 4px;
   transition: background .15s ease, border-color .15s ease;
 }
-.gorp-multiselect-box.checked {
+.parink-multiselect-box.checked {
   background: var(--control);
   border-color: transparent;
   color: var(--text);
 }
-.gorp-multiselect-copy {
+.parink-multiselect-copy {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-.gorp-multiselect-title {
+.parink-multiselect-title {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
 }
-.gorp-multiselect-title strong {
+.parink-multiselect-title strong {
   color: var(--text);
   font-size: var(--fs-body);
   font-weight: 500;
 }
-.gorp-multiselect-meta {
+.parink-multiselect-meta {
   font-style: normal;
   color: var(--faint);
   font-size: var(--fs-help);
 }
-.gorp-multiselect-copy small {
+.parink-multiselect-copy small {
   color: var(--muted);
   font-size: var(--fs-help);
   line-height: 1.45;
 }
-.gorp-multiselect-badge {
+.parink-multiselect-badge {
   flex: 0 0 auto;
   align-self: center;
   padding: 2px 8px;
@@ -665,31 +665,31 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border-radius: 999px;
   font-size: var(--fs-help);
 }
-.gorp-multiselect-item.selected .gorp-multiselect-badge {
+.parink-multiselect-item.selected .parink-multiselect-badge {
   color: var(--text);
   border-color: #6d5340;
 }
-.gorp-multiselect-action {
+.parink-multiselect-action {
   flex: 0 0 auto;
   padding-right: 10px;
 }
-.gorp-multiselect-footer {
+.parink-multiselect-footer {
   padding: 0 11px 10px 38px;
 }
-.gorp-multiselect-compact {
+.parink-multiselect-compact {
   gap: 4px;
 }
-.gorp-multiselect-compact .gorp-multiselect-option {
+.parink-multiselect-compact .parink-multiselect-option {
   padding: 7px 9px;
   gap: 8px;
 }
-.gorp-multiselect-compact .gorp-multiselect-title strong {
+.parink-multiselect-compact .parink-multiselect-title strong {
   font-size: var(--fs-help);
 }
-.gorp-multiselect-card {
+.parink-multiselect-card {
   gap: 10px;
 }
-.gorp-multiselect-empty {
+.parink-multiselect-empty {
   padding: 12px;
   color: var(--faint);
   font-size: var(--fs-help);
@@ -697,72 +697,72 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   border-radius: 8px;
 }
 
-html[data-theme="light"] .gorp-switch-track {
+html[data-theme="light"] .parink-switch-track {
   background: #dfe1e7;
   border-color: #c5c8d0;
 }
-html[data-theme="light"] .gorp-switch-thumb {
+html[data-theme="light"] .parink-switch-thumb {
   background: #ffffff;
 }
-html[data-theme="light"] .gorp-switch.checked .gorp-switch-track {
+html[data-theme="light"] .parink-switch.checked .parink-switch-track {
   background: var(--control);
   border-color: transparent;
 }
-html[data-theme="light"] .gorp-switch.checked:hover:not(:disabled) .gorp-switch-track {
+html[data-theme="light"] .parink-switch.checked:hover:not(:disabled) .parink-switch-track {
   background: #775f45;
   border-color: transparent;
 }
-html[data-theme="light"] .gorp-switch.checked .gorp-switch-thumb {
+html[data-theme="light"] .parink-switch.checked .parink-switch-thumb {
   background: #ffffff;
 }
-html[data-theme="light"] .gorp-multiselect-item {
+html[data-theme="light"] .parink-multiselect-item {
   background: var(--raised);
   border-color: var(--line);
 }
-html[data-theme="light"] .gorp-multiselect-item.selected {
+html[data-theme="light"] .parink-multiselect-item.selected {
   background: #eaedf2;
   border-color: #b7bcc6;
 }
-html[data-theme="light"] .gorp-multiselect-option:hover:not(:disabled) {
+html[data-theme="light"] .parink-multiselect-option:hover:not(:disabled) {
   background: var(--hover);
 }
-html[data-theme="light"] .gorp-multiselect-box {
+html[data-theme="light"] .parink-multiselect-box {
   background: #ffffff;
   border-color: #b7bcc6;
   color: #ffffff;
 }
-html[data-theme="light"] .gorp-multiselect-box.checked {
+html[data-theme="light"] .parink-multiselect-box.checked {
   background: var(--control);
   border-color: transparent;
   color: #ffffff;
 }
-html[data-theme="light"] .gorp-multiselect-badge {
+html[data-theme="light"] .parink-multiselect-badge {
   background: #ffffff;
   border-color: var(--line);
 }
-html[data-theme="light"] .gorp-multiselect-item.selected .gorp-multiselect-badge {
+html[data-theme="light"] .parink-multiselect-item.selected .parink-multiselect-badge {
   border-color: #b7bcc6;
 }
-html[data-theme="light"] .gorp-select-trigger,
-html[data-theme="light"] .settings-form .gorp-select-trigger {
+html[data-theme="light"] .parink-select-trigger,
+html[data-theme="light"] .settings-form .parink-select-trigger {
   background: var(--raised);
   color: var(--text);
   border-color: var(--line);
 }
-html[data-theme="light"] .gorp-select-trigger:hover:not(:disabled) {
+html[data-theme="light"] .parink-select-trigger:hover:not(:disabled) {
   background: var(--hover);
   border-color: #c9ad8a;
 }
-html[data-theme="light"] .gorp-select-popover {
+html[data-theme="light"] .parink-select-popover {
   background: #ffffff;
   border-color: var(--line);
   box-shadow: 0 4px 16px #00000014;
 }
-html[data-theme="light"] .gorp-select-option:hover:not(:disabled),
-html[data-theme="light"] .gorp-select-option.active:not(:disabled) {
+html[data-theme="light"] .parink-select-option:hover:not(:disabled),
+html[data-theme="light"] .parink-select-option.active:not(:disabled) {
   background: var(--hover);
 }
-html[data-theme="light"] .gorp-select-option.selected {
+html[data-theme="light"] .parink-select-option.selected {
   background: #efe0c8;
   color: var(--text);
 }

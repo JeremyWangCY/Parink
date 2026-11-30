@@ -13,11 +13,32 @@ use zip::{ZipArchive, ZipWriter};
 use crate::{CoreError, Result, Store};
 
 /// Android 原版恢复入口要求标记文件与 databases/gorp.db 同时存在。
-const MARKER: &str = "gorp-backup.json";
+/// 写新名 [`MARKER`]，同时继续写旧名 [`LEGACY_MARKER`]，否则原版 App 认不出新导出的包。
+const MARKER: &str = "parink-backup.json";
+/// 旧品牌标记文件名：只为读取升级前导出的包保留。
+const LEGACY_MARKER: &str = "gorp-backup.json";
+/// 保留 `gorp.db` 为历史磁盘库文件名（含 `-wal`/`-shm`/`-journal` 后缀）：老用户磁盘上
+/// 的库与 Android 原版 App 的恢复入口都用这个名字，改名等于让老用户丢库。
+/// 这是兼容锚点，不是品牌残留。
 const DB_ENTRY: &str = "databases/gorp.db";
 /// 桌面自己的完整快照。Android 不读它，但桌面恢复优先用它，避免重建时丢字段。
-const SNAPSHOT: &str = "gorp-snapshot.json";
-const EXTRAS: &str = "gorp-desktop-docs.json";
+const SNAPSHOT: &str = "parink-snapshot.json";
+/// 旧品牌快照条目名：只为读取历史备份保留。
+const LEGACY_SNAPSHOT: &str = "gorp-snapshot.json";
+const EXTRAS: &str = "parink-desktop-docs.json";
+/// 旧品牌桌面扩展条目名：只为读取历史备份保留（旧名里带 `gorp-desktop`）。
+const LEGACY_EXTRAS: &str = "gorp-desktop-docs.json";
+
+/// 依次探测归档里的候选条目名，返回第一个存在的（新名在前，旧名兜底）。
+fn first_entry<'a>(
+    zip: &mut ZipArchive<File>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    names
+        .into_iter()
+        .find(|name| zip.by_name(name).is_ok())
+        .map(str::to_owned)
+}
 /// Android Room 2 版的 identity hash；桌面导出的数据库要能被原版 App 直接打开。
 const ROOM_HASH: &str = "280f369204be6b1ccbcc185fdc49a193";
 const ROOM_SCHEMA: &str = r#"
@@ -47,10 +68,15 @@ INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '__ROOM_H
 /// One archive usable by both Windows and Android.
 ///
 /// Layout:
-/// - `gorp-backup.json` marker (Android restore requirement)
+/// - `parink-backup.json` marker, plus the legacy `gorp-backup.json` alias: the
+///   Android app's own restore entry point only looks for the legacy name
 /// - `databases/gorp.db` a Room-compatible database for the Android app
+///   (`gorp.db` is the historical on-disk database name, kept for compatibility)
 /// - `files/` cards, covers, images and every other private file
-/// - `gorp-snapshot.json` desktop's lossless snapshot
+/// - `parink-snapshot.json` desktop's lossless snapshot
+///
+/// Reading accepts both the new and the legacy marker/snapshot/extras entry
+/// names, so archives written before the rename still import.
 pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
     let file = File::create(path)?;
     export_backup_file(store, file)
@@ -62,7 +88,9 @@ pub fn export_backup_file(store: &Store, file: File) -> Result<usize> {
         settings.retain_mut(sanitize_setting);
     }
     let snapshot_data = serde_json::to_vec(&snapshot)?;
-    let work = tempfile::Builder::new().prefix("gorp-export-").tempdir()?;
+    let work = tempfile::Builder::new()
+        .prefix("parink-export-")
+        .tempdir()?;
     let portable_db = build_portable_db(&snapshot, work.path())?;
 
     let mut zip = ZipWriter::new(file);
@@ -73,6 +101,9 @@ pub fn export_backup_file(store: &Store, file: File) -> Result<usize> {
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);
     zip.start_file(MARKER, options)
+        .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
+    zip.write_all(format!(r#"{{"version":1,"at":{now}}}"#).as_bytes())?;
+    zip.start_file(LEGACY_MARKER, options)
         .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
     zip.write_all(format!(r#"{{"version":1,"at":{now}}}"#).as_bytes())?;
     zip.start_file(SNAPSHOT, options)
@@ -350,7 +381,7 @@ pub fn export_selected_to_file(
     let filtered = filter_snapshot(&snapshot, selection)?;
 
     let work = tempfile::Builder::new()
-        .prefix("gorp-selective-")
+        .prefix("parink-selective-")
         .tempdir()?;
     let portable_db = if selection.cards || selection.texts {
         Some(build_portable_db(&filtered, work.path())?)
@@ -367,16 +398,19 @@ pub fn export_selected_to_file(
         .unwrap_or(0);
     let mut entries = 0usize;
 
-    zip.start_file(MARKER, options)
-        .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
     let marker = json!({
         "version": 1,
         "at": now,
         "selective": true,
         "selection": selection,
     });
-    zip.write_all(&serde_json::to_vec(&marker)?)?;
-    entries += 1;
+    let marker_data = serde_json::to_vec(&marker)?;
+    for name in [MARKER, LEGACY_MARKER] {
+        zip.start_file(name, options)
+            .map_err(|error| CoreError::Invalid(format!("无法创建备份标记：{error}")))?;
+        zip.write_all(&marker_data)?;
+        entries += 1;
+    }
 
     let snapshot_data = serde_json::to_vec(&filtered)?;
     zip.start_file(SNAPSHOT, options)
@@ -496,7 +530,7 @@ pub fn export_selected_to_file(
 }
 
 /// Accept all three generations:
-/// - desktop `.gorpbackup` snapshot (old)
+/// - desktop `.gorpbackup` snapshot (old; `.parinkbackup` is the current name)
 /// - portable archive written above
 /// - Android's original `.zip` (`gorp-backup.json` + `databases/gorp.db` + `files/`)
 fn read_android_db_snapshot(zip: &mut ZipArchive<File>, work: &Path) -> Result<Value> {
@@ -514,27 +548,31 @@ fn read_android_db_snapshot(zip: &mut ZipArchive<File>, work: &Path) -> Result<V
 fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelection>, bool)> {
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
-    let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
-    let has_marker = zip.by_name(MARKER).is_ok();
-    let has_android = has_marker && zip.by_name(DB_ENTRY).is_ok();
-    if !has_snapshot && !has_android {
+    let snapshot_entry = first_entry(&mut zip, [SNAPSHOT, LEGACY_SNAPSHOT]);
+    let marker_entry = first_entry(&mut zip, [MARKER, LEGACY_MARKER]);
+    let has_android = marker_entry.is_some() && zip.by_name(DB_ENTRY).is_ok();
+    if snapshot_entry.is_none() && !has_android {
         return Err(CoreError::Invalid(
             "备份里既没有桌面快照，也没有 Android 原版 gorp-backup.json + databases/gorp.db".into(),
         ));
     }
 
-    let marker: Option<Value> = if has_marker {
-        Some(read_entry(&mut zip, MARKER)?)
-    } else {
-        None
+    let marker: Option<Value> = match &marker_entry {
+        Some(name) => Some(read_entry(&mut zip, name)?),
+        None => None,
     };
     extract_files(&mut zip, work)?;
-    let mut snapshot = if has_snapshot {
-        read_entry(&mut zip, SNAPSHOT)?
-    } else {
-        read_android_db_snapshot(&mut zip, work)?
+    let mut snapshot = match &snapshot_entry {
+        Some(name) => read_entry(&mut zip, name)?,
+        None => read_android_db_snapshot(&mut zip, work)?,
     };
-    merge_extras(&work.join(EXTRAS), &mut snapshot)?;
+    for name in [EXTRAS, LEGACY_EXTRAS] {
+        let extras = work.join(name);
+        if extras.is_file() {
+            merge_extras(&extras, &mut snapshot)?;
+            break;
+        }
+    }
     if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
         return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
     }
@@ -551,35 +589,37 @@ fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelectio
             .and_then(|value| serde_json::from_value::<ExportSelection>(value.clone()).ok())
             .unwrap_or_else(|| infer_selection(&snapshot, work))
     });
-    Ok((snapshot, selection, has_snapshot))
+    Ok((snapshot, selection, snapshot_entry.is_some()))
 }
 
 fn inspect_archive(file: File) -> Result<(Value, Option<ExportSelection>)> {
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
-    let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
-    let has_marker = zip.by_name(MARKER).is_ok();
-    let has_android = has_marker && zip.by_name(DB_ENTRY).is_ok();
-    if !has_snapshot && !has_android {
+    let snapshot_entry = first_entry(&mut zip, [SNAPSHOT, LEGACY_SNAPSHOT]);
+    let marker_entry = first_entry(&mut zip, [MARKER, LEGACY_MARKER]);
+    let has_android = marker_entry.is_some() && zip.by_name(DB_ENTRY).is_ok();
+    if snapshot_entry.is_none() && !has_android {
         return Err(CoreError::Invalid(
             "备份里既没有桌面快照，也没有 Android 原版 gorp-backup.json + databases/gorp.db".into(),
         ));
     }
 
-    let marker: Option<Value> = if has_marker {
-        Some(read_entry(&mut zip, MARKER)?)
-    } else {
-        None
+    let marker: Option<Value> = match &marker_entry {
+        Some(name) => Some(read_entry(&mut zip, name)?),
+        None => None,
     };
-    let mut snapshot = if has_snapshot {
-        read_entry(&mut zip, SNAPSHOT)?
-    } else {
-        let staging = tempfile::Builder::new().prefix("gorp-preview-").tempdir()?;
-        read_android_db_snapshot(&mut zip, staging.path())?
+    let mut snapshot = match &snapshot_entry {
+        Some(name) => read_entry(&mut zip, name)?,
+        None => {
+            let staging = tempfile::Builder::new()
+                .prefix("parink-preview-")
+                .tempdir()?;
+            read_android_db_snapshot(&mut zip, staging.path())?
+        }
     };
-    let extras_entry = format!("files/{EXTRAS}");
-    if zip.by_name(&extras_entry).is_ok() {
-        let extras = read_entry(&mut zip, &extras_entry)?;
+    let extras_names = [format!("files/{EXTRAS}"), format!("files/{LEGACY_EXTRAS}")];
+    if let Some(name) = first_entry(&mut zip, extras_names.iter().map(String::as_str)) {
+        let extras = read_entry(&mut zip, &name)?;
         merge_extras_value(&extras, &mut snapshot);
     }
     if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
@@ -668,7 +708,9 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
 
 pub fn restore_backup_file(store: &Store, file: File) -> Result<PathBuf> {
     let _restore_guard = store.lock_restore();
-    let staging = tempfile::Builder::new().prefix("gorp-restore-").tempdir()?;
+    let staging = tempfile::Builder::new()
+        .prefix("parink-restore-")
+        .tempdir()?;
     let work = staging.path();
     let (snapshot, selection, has_snapshot) = stage_backup(file, work)?;
     if let Some(selection) = selection {
@@ -1653,7 +1695,7 @@ mod tests {
         assert!(zip.by_name(MARKER).is_ok());
         assert!(zip.by_name(DB_ENTRY).is_ok());
         assert!(zip.by_name(SNAPSHOT).is_ok());
-        assert!(zip.by_name("files/gorp-desktop-docs.json").is_ok());
+        assert!(zip.by_name("files/parink-desktop-docs.json").is_ok());
         assert!(zip
             .by_name(&format!("files/cards/{}/card.json", card.id))
             .is_ok());
@@ -1882,7 +1924,7 @@ mod tests {
             name: "测试模型".into(),
             kind: "openai".into(),
             endpoint: "https://example.test/v1".into(),
-            model: "gorp-m1".into(),
+            model: "parink-m1".into(),
             temperature: 0.7,
             max_tokens: 4096,
             updated_at: 0,
@@ -2087,7 +2129,7 @@ mod tests {
         let profile = &profiles[0];
         assert!(profile.get("apiKey").is_none());
         assert!(profile.get("key").is_none());
-        assert_eq!(profile["model"], "gorp-m1");
+        assert_eq!(profile["model"], "parink-m1");
     }
 
     #[test]
@@ -2720,6 +2762,51 @@ mod tests {
             assert!(!snap_text.contains(leaked), "leaked {leaked}");
         }
         assert!(snap_text.contains("warm"));
+    }
+
+    /// 升级前导出的包只带旧名（`gorp-backup.json` / `gorp-snapshot.json` /
+    /// `files/gorp-desktop-docs.json`）与旧 format 字符串 `gorp-backup/1`：必须仍能导入。
+    #[test]
+    fn restore_accepts_legacy_gorp_marker_snapshot_and_format() {
+        let source = tempfile::tempdir().unwrap();
+        let src = Store::open(source.path()).unwrap();
+        src.set_setting("legacy_theme", Some("ok")).unwrap();
+        let current = source.path().join("current.zip");
+        export_backup(&src, current.to_str().unwrap()).unwrap();
+
+        // 把新名全部改回旧名，模拟升级前的包。
+        let legacy = source.path().join("legacy-gorp.zip");
+        {
+            let mut reader = ZipArchive::new(File::open(&current).unwrap()).unwrap();
+            let mut writer = ZipWriter::new(File::create(&legacy).unwrap());
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            // 新包同时写了新旧两个标记，改回旧名后只保留一份。
+            let mut emitted: HashSet<String> = HashSet::new();
+            for idx in 0..reader.len() {
+                let mut entry = reader.by_index(idx).unwrap();
+                let name = entry.name().to_owned();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                let legacy_name = match name.as_str() {
+                    MARKER => LEGACY_MARKER.to_owned(),
+                    SNAPSHOT => LEGACY_SNAPSHOT.to_owned(),
+                    _ if name == format!("files/{EXTRAS}") => format!("files/{LEGACY_EXTRAS}"),
+                    _ => name,
+                };
+                if !emitted.insert(legacy_name.clone()) {
+                    continue;
+                }
+                writer.start_file(&legacy_name, options).unwrap();
+                writer.write_all(&buf).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+
+        let target = tempfile::tempdir().unwrap();
+        let dst = Store::open(target.path()).unwrap();
+        restore_backup(&dst, legacy.to_str().unwrap()).unwrap();
+        assert_eq!(dst.setting("legacy_theme").unwrap().as_deref(), Some("ok"));
     }
 
     #[test]

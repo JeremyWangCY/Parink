@@ -27,7 +27,7 @@ extern "C" {}
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use gorp_core::Store;
+use parink_core::Store;
 use tauri::Manager;
 use tokio_util::sync::CancellationToken;
 
@@ -36,7 +36,7 @@ pub struct AppState {
     pub cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
     pub sandbox: sandbox::SandboxState,
     pub plugin_budget: Arc<Mutex<HashMap<String, (usize, usize)>>>,
-    pub dice: Arc<gorp_core::acu_dice::DiceService>,
+    pub dice: Arc<parink_core::acu_dice::DiceService>,
     pub logger: Arc<logger::RuntimeLogger>,
 }
 
@@ -69,7 +69,7 @@ pub fn run() {
             let store = Arc::new(store);
             let runtime_logger = Arc::new(logger::RuntimeLogger::new(Arc::clone(&store)));
             runtime_logger.attach_app(app.handle().clone());
-            runtime_logger.record(gorp_core::runtime_log::NewRuntimeLog {
+            runtime_logger.record(parink_core::runtime_log::NewRuntimeLog {
                 trace_id: logger::RuntimeLogger::new_trace_id("boot"),
                 category: "ipc".into(),
                 level: "info".into(),
@@ -83,7 +83,7 @@ pub fn run() {
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
                 sandbox: sandbox::SandboxState::default(),
                 plugin_budget: Arc::new(Mutex::new(HashMap::new())),
-                dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
+                dice: Arc::new(parink_core::acu_dice::DiceService::new()),
                 logger: runtime_logger,
             });
             if let Err(error) = sandbox::create(app.handle()) {
@@ -91,14 +91,14 @@ pub fn run() {
             }
             #[cfg(desktop)]
             {
-                if std::env::var_os("GORP_SANDBOX_SELFTEST").is_none() {
+                if std::env::var_os("PARINK_SANDBOX_SELFTEST").is_none() {
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.set_theme(Some(tauri::Theme::Dark));
                         let _ = window.center();
                         let _ = window.show();
                     }
                 }
-                if std::env::var_os("GORP_SANDBOX_SELFTEST").is_some() {
+                if std::env::var_os("PARINK_SANDBOX_SELFTEST").is_some() {
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.hide();
                     }
@@ -124,7 +124,7 @@ pub fn run() {
                         let mut diagnostics = serde_json::Map::new();
                         if let Some(window) = handle.get_webview_window(sandbox::SANDBOX_LABEL) {
                             let _ = window.eval(
-                                "document.title = 'GORPDBG ' + typeof window.__TAURI_INTERNALS__ + ' ' + typeof window.GoRPTemplate + ' ' + document.readyState + ' ' + document.body.innerHTML.length;",
+                                "document.title = 'PARINKDBG ' + typeof window.__TAURI_INTERNALS__ + ' ' + typeof window.ParinkTemplate + ' ' + document.readyState + ' ' + document.body.innerHTML.length;",
                             );
                             tokio::time::sleep(std::time::Duration::from_millis(800)).await;
                             diagnostics.insert("title".into(), serde_json::json!(window.title().unwrap_or_default()));
@@ -135,7 +135,7 @@ pub fn run() {
                             Err(error) => serde_json::json!({"ok": false, "error": error, "diag": diagnostics}),
                         };
                         let _ = std::fs::write(
-                            std::env::temp_dir().join("gorp-sandbox-selftest.json"),
+                            std::env::temp_dir().join("parink-sandbox-selftest.json"),
                             serde_json::to_vec_pretty(&payload).unwrap_or_default(),
                         );
                         handle.exit(0);

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use gorp_core::model::{DocumentSummary, PromptMessage};
-use gorp_core::ModelConfig;
+use parink_core::model::{DocumentSummary, PromptMessage};
+use parink_core::ModelConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
@@ -132,7 +132,7 @@ async fn ask_model(
     }
     all.extend(turns);
     let mut text = String::new();
-    gorp_core::llm::stream_model(config, &all, CancellationToken::new(), |delta| {
+    parink_core::llm::stream_model(config, &all, CancellationToken::new(), |delta| {
         text.push_str(delta)
     })
     .await
@@ -200,7 +200,7 @@ pub async fn plugin_run(
 /// 切换插件启用状态：读写文档内 `enabled` 字段，不恒为 true。
 /// 文档 `name` 沿用列表现值（内置插件是「联网搜索」这类展示名），不能被 id 覆盖。
 pub fn set_plugin_enabled(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     name: &str,
     enabled: bool,
 ) -> Result<DocumentSummary, String> {
@@ -243,7 +243,7 @@ pub struct PluginSourcePreview {
     pub commands: Vec<String>,
 }
 
-pub fn list_ui_plugins_inner(store: &gorp_core::Store) -> Vec<DocumentSummary> {
+pub fn list_ui_plugins_inner(store: &parink_core::Store) -> Vec<DocumentSummary> {
     let docs = store
         .doc_list(crate::features::PLUGIN_KIND)
         .unwrap_or_default();
@@ -711,7 +711,7 @@ fn config_key(id: &str) -> String {
 }
 
 /// 读取插件的合并配置（清单默认值 + 用户保存覆盖值）。
-pub fn read_plugin_config_values(store: &gorp_core::Store, manifest: &Manifest) -> Value {
+pub fn read_plugin_config_values(store: &parink_core::Store, manifest: &Manifest) -> Value {
     let mut map = serde_json::Map::new();
     for field in &manifest.config {
         map.insert(field.key.clone(), field.default.clone());

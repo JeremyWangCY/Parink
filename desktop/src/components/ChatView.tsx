@@ -136,10 +136,10 @@ export function ChatView(props: Props) {
         setShowDiceOutcome(detail.value !== 'false');
       }
     };
-    window.addEventListener('gorp:setting-changed', onSettingChanged);
+    window.addEventListener('parink:setting-changed', onSettingChanged);
     return () => {
       alive = false;
-      window.removeEventListener('gorp:setting-changed', onSettingChanged);
+      window.removeEventListener('parink:setting-changed', onSettingChanged);
     };
   }, []);
   useEffect(() => {

@@ -1,7 +1,7 @@
 /**
  * 回复标签语义解析（对齐契约第 6 节与 Kotlin `chat/Tags.kt`）。
  *
- * GoRP 统一标签：`<contents>` 正文、`<thinkings>` 思考、`<plans>` 构思、
+ * Parink 统一标签：`<contents>` 正文、`<thinkings>` 思考、`<plans>` 构思、
  * `<summarys>` 总结/前情提要、`<status>` 状态栏、`<options>` 行动选项；
  * 同时向下兼容 `<content>`/`<think>`/`<plan>`/`<recap>` 及常见旧写法别名。
  * 规则：各结构块取首个闭合块；未闭合标签按纯文本留在正文；`<contents>`/`<content>` 存在时正文只取块内，
@@ -113,12 +113,12 @@ export function parseReplyTags(raw: string): ReplyTags {
   const source = (raw ?? '').replace(/<details\b[^>]*>[\s\S]*?<\/details\s*>/gi, (match) => {
     const idx = detailsSlots.length;
     detailsSlots.push(match);
-    return `__GORP_DETAILS_${idx}__`;
+    return `__PARINK_DETAILS_${idx}__`;
   });
   const restoreDetails = (text: string) =>
     detailsSlots.length === 0
       ? text
-      : text.replace(/__GORP_DETAILS_(\d+)__/g, (_, i) => detailsSlots[Number(i)] ?? '');
+      : text.replace(/__PARINK_DETAILS_(\d+)__/g, (_, i) => detailsSlots[Number(i)] ?? '');
 
   const contentBlocks: string[] = [];
   let options: string[] = [];

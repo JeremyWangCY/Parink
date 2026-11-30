@@ -1,9 +1,9 @@
 // Parink 卡片框架运行时：卡片 HTML 里的脚本按兼容接口读聊天和变量。
-// 数据由宿主在页面加载前放进 window.__gorp，之后通过 __gorpUpdate 推送新快照。写变量先改本页副本，再交给宿主存。
+// 数据由宿主在页面加载前放进 window.__parink，之后通过 __parinkUpdate 推送新快照。写变量先改本页副本，再交给宿主存。
 (function () {
   'use strict'
-  var state = window.__gorp || { messages: [], messageId: 0, chat: {}, global: {}, userName: '', charName: '' }
-  var host = window.GoRPHost
+  var state = window.__parink || { messages: [], messageId: 0, chat: {}, global: {}, userName: '', charName: '' }
+  var host = window.ParinkHost
 
   function post(type, payload) {
     if (!host) return
@@ -231,7 +231,7 @@
     return toast
   }, { clear: function () {}, remove: function () {}, options: {} })
 
-  // ---- 卡、正则、脚本库：只读。GoRP 的卡由工作台改造，脚本写卡的接口一律拒绝 ----
+  // ---- 卡、正则、脚本库：只读。Parink 的卡由工作台改造，脚本写卡的接口一律拒绝 ----
   function readOnly(name) {
     return function () {
       console.warn('[Parink] ' + name + ' 不可用：卡由工作台改造，脚本不能直接改卡')
@@ -270,7 +270,7 @@
   }
 
   // 新快照：丢掉本页的变量副本，通知卡片刷新。
-  window.__gorpUpdate = function (next) {
+  window.__parinkUpdate = function (next) {
     state = next
     if (next.worldbooks && next.worldbooks.char) books = next.worldbooks
     local = { chat: null, global: null, message: Object.create(null) }
@@ -280,7 +280,7 @@
 
   window.initializeGlobal('Mvu', Mvu)
 
-  // ---- 要回结果的宿主调用：带编号发出去，宿主做完用 __gorpReply 回传 ----
+  // ---- 要回结果的宿主调用：带编号发出去，宿主做完用 __parinkReply 回传 ----
   var pending = Object.create(null)
   var nextCall = 1
   function call(method, args) {
@@ -292,8 +292,8 @@
     })
   }
   // 别的运行时脚本（frame/acu-dice.js）也走这条路，规则由宿主算，页面里只转发。
-  window.__gorpCall = call
-  window.__gorpReply = function (id, ok, value) {
+  window.__parinkCall = call
+  window.__parinkReply = function (id, ok, value) {
     var entry = pending[id]
     if (!entry) return
     delete pending[id]
@@ -308,7 +308,7 @@
   // ---- 生成：宿主请求模型，只回文本，不落楼层 ----
   function generation(method, config) {
     config = config || {}
-    var id = config.generation_id || ('gorp-' + Date.now() + '-' + nextCall)
+    var id = config.generation_id || ('parink-' + Date.now() + '-' + nextCall)
     emit(window.iframe_events.GENERATION_STARTED, id)
     return call(method, { config: plain(config) }).then(function (text) {
       if (config.should_stream) emit(window.iframe_events.STREAM_TOKEN_RECEIVED_FULLY, text, id)
@@ -396,7 +396,7 @@
   window.getLorebookSettings = function () { return clone(lorebookSettings) }
   window.setLorebookSettings = function (settings) { Object.assign(lorebookSettings, clone(settings)) }
 
-  // 预设由 GoRP 的模型设置管，这里只报“没有酒馆预设”。
+  // 预设由 Parink 的模型设置管，这里只报“没有酒馆预设”。
   window.getPresetNames = function () { return [] }
   window.getTavernHelperVersion = window.getFrontendVersion = async function () { return '4.12.0' }
   window.getTavernVersion = async function () { return '1.13.0' }

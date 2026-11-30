@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "sandbox-capability",
   "description": "隐藏的模板/插件沙箱窗口：用户脚本在这里执行，不给任何插件或 Core 权限（含 dialog，避免拿宿主身份弹框）。命令级白名单在 Rust 侧 sandbox::invoke_guard 里强制。",
-  "windows": ["gorp-template-sandbox"],
+  "windows": ["parink-template-sandbox"],
   "permissions": []
 }

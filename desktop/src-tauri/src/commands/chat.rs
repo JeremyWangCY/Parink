@@ -1,10 +1,10 @@
 use std::fs;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use gorp_core::model::{CardSummary, CharacterCard, ChatSummary, Message};
-use gorp_core::mvu;
-use gorp_core::preset::{build_prompt, BuildOptions};
-use gorp_core::writing;
+use parink_core::model::{CardSummary, CharacterCard, ChatSummary, Message};
+use parink_core::mvu;
+use parink_core::preset::{build_prompt, BuildOptions};
+use parink_core::writing;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
@@ -188,22 +188,22 @@ pub fn update_variables(
 pub const THREADS_KIND: &str = "threads";
 
 pub(crate) fn load_threads(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
-) -> Result<gorp_core::threads::ThreadBook, String> {
-    let items: Vec<gorp_core::threads::PlotThread> = store
+) -> Result<parink_core::threads::ThreadBook, String> {
+    let items: Vec<parink_core::threads::PlotThread> = store
         .doc_get(THREADS_KIND, chat_id)
         .map_err(stringify)?
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
-    Ok(gorp_core::threads::ThreadBook { items })
+    Ok(parink_core::threads::ThreadBook { items })
 }
 
 pub(crate) fn save_threads(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
-    book: &gorp_core::threads::ThreadBook,
+    book: &parink_core::threads::ThreadBook,
 ) -> Result<(), String> {
     let encoded = serde_json::to_string(&book.items).map_err(stringify)?;
     store
@@ -212,7 +212,7 @@ pub(crate) fn save_threads(
 }
 
 pub(crate) fn rewind_threads(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     floor: i32,
 ) -> Result<(), String> {
@@ -228,25 +228,25 @@ pub(crate) fn rewind_threads(
 pub fn list_plot_threads(
     chat_id: String,
     state: State<'_, AppState>,
-) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
+) -> Result<Vec<parink_core::threads::PlotThread>, String> {
     load_threads(&state.store, &chat_id).map(|book| book.items)
 }
 
 #[tauri::command]
 pub fn save_plot_threads(
     chat_id: String,
-    items: Vec<gorp_core::threads::PlotThread>,
+    items: Vec<parink_core::threads::PlotThread>,
     state: State<'_, AppState>,
-) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
-    let book = gorp_core::threads::ThreadBook { items };
+) -> Result<Vec<parink_core::threads::PlotThread>, String> {
+    let book = parink_core::threads::ThreadBook { items };
     save_threads(&state.store, &chat_id, &book)?;
     Ok(book.items)
 }
 
 fn collect_chat_state(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
-) -> Result<gorp_core::state_bundle::GorpState, String> {
+) -> Result<parink_core::state_bundle::ParinkState, String> {
     let floor_ids = store
         .all_messages(chat_id)
         .map_err(stringify)?
@@ -258,7 +258,7 @@ fn collect_chat_state(
         .doc_get(crate::extras::STORY_KIND, chat_id)
         .map_err(stringify)?
         .as_deref()
-        .and_then(|text| serde_json::from_str::<gorp_core::story::StoryState>(text).ok())
+        .and_then(|text| serde_json::from_str::<parink_core::story::StoryState>(text).ok())
         .unwrap_or_default();
     let threads = load_threads(store, chat_id)?.items;
     let prefix = format!("{chat_id}:");
@@ -282,7 +282,7 @@ fn collect_chat_state(
             }
         }
     }
-    Ok(gorp_core::state_bundle::GorpState {
+    Ok(parink_core::state_bundle::ParinkState {
         floor_ids,
         memory,
         story,
@@ -293,12 +293,12 @@ fn collect_chat_state(
 }
 
 fn restore_chat_state(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     target_chat_id: &str,
-    state: &gorp_core::state_bundle::GorpState,
+    state: &parink_core::state_bundle::ParinkState,
     id_map: &std::collections::BTreeMap<i64, i64>,
 ) -> Result<(), String> {
-    let remapped_memory = gorp_core::state_bundle::remap_memory(&state.memory, id_map);
+    let remapped_memory = parink_core::state_bundle::remap_memory(&state.memory, id_map);
     features::save_memory(store, target_chat_id, &remapped_memory)?;
     if !state.story.threads.is_empty()
         || !state.story.clues.is_empty()
@@ -315,13 +315,13 @@ fn restore_chat_state(
             .map_err(stringify)?;
     }
     if !state.threads.is_empty() {
-        let book = gorp_core::threads::ThreadBook {
+        let book = parink_core::threads::ThreadBook {
             items: state.threads.clone(),
         };
         save_threads(store, target_chat_id, &book)?;
     }
     let remapped_reviews =
-        gorp_core::state_bundle::remap_reviews(&state.reviews, id_map, target_chat_id);
+        parink_core::state_bundle::remap_reviews(&state.reviews, id_map, target_chat_id);
     if !remapped_reviews.is_empty() {
         let seq_by_id: std::collections::BTreeMap<i64, i32> = store
             .all_messages(target_chat_id)
@@ -345,7 +345,7 @@ fn restore_chat_state(
 }
 
 pub(crate) fn fork_chat_with_state(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     through_seq: Option<i32>,
 ) -> Result<ChatSummary, String> {
@@ -360,7 +360,7 @@ pub(crate) fn fork_chat_with_state(
         .map(|message| message.seq)
         .unwrap_or(0);
     if !source_state.threads.is_empty() {
-        let mut book = gorp_core::threads::ThreadBook {
+        let mut book = parink_core::threads::ThreadBook {
             items: source_state.threads,
         };
         book.rewind(fork_floor);
@@ -372,7 +372,10 @@ pub(crate) fn fork_chat_with_state(
     Ok(forked)
 }
 
-pub(crate) fn export_chat_jsonl(store: &gorp_core::Store, chat_id: &str) -> Result<String, String> {
+pub(crate) fn export_chat_jsonl(
+    store: &parink_core::Store,
+    chat_id: &str,
+) -> Result<String, String> {
     let state = collect_chat_state(store, chat_id)?;
     store
         .export_jsonl_with_state(chat_id, Some(&state))
@@ -380,7 +383,7 @@ pub(crate) fn export_chat_jsonl(store: &gorp_core::Store, chat_id: &str) -> Resu
 }
 
 pub(crate) fn import_chat_jsonl(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     default_title: &str,
     raw: &str,
@@ -388,9 +391,9 @@ pub(crate) fn import_chat_jsonl(
     let (chat, new_ids) = store
         .import_jsonl(card_id, default_title, raw)
         .map_err(stringify)?;
-    if let Some(gorp_state) = gorp_core::state_bundle::read_state_from_jsonl(raw) {
-        let id_map = gorp_core::state_bundle::build_id_map(&gorp_state.floor_ids, &new_ids);
-        restore_chat_state(store, &chat.id, &gorp_state, &id_map)?;
+    if let Some(state) = parink_core::state_bundle::read_state_from_jsonl(raw) {
+        let id_map = parink_core::state_bundle::build_id_map(&state.floor_ids, &new_ids);
+        restore_chat_state(store, &chat.id, &state, &id_map)?;
     }
     Ok(chat)
 }
@@ -484,7 +487,7 @@ pub struct WorldBookPreviewEntry {
 #[cfg_attr(test, ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct PromptPreview {
-    pub messages: Vec<gorp_core::model::PromptMessage>,
+    pub messages: Vec<parink_core::model::PromptMessage>,
     pub tokens: usize,
     pub activated_world_book: Vec<String>,
     #[serde(default)]
@@ -499,7 +502,7 @@ pub struct PromptPreview {
 pub(crate) fn summarize_prompt_worldbook(
     card: &CharacterCard,
     history: &[Message],
-    activated: &[gorp_core::model::WorldEntry],
+    activated: &[parink_core::model::WorldEntry],
 ) -> (usize, usize, Vec<WorldBookPreviewEntry>) {
     let mut user_chars = 0usize;
     let mut assistant_chars = 0usize;

@@ -1,6 +1,6 @@
 //! 跨平台凭据存储封装：
 //! - Windows / macOS / Linux：直接委托系统原生 `keyring::Entry`。
-//! - Android：使用 `gorp_core::keyvault`（AES-256-GCM）加密写入应用私有数据目录。
+//! - Android：使用 `parink_core::keyvault`（AES-256-GCM）加密写入应用私有数据目录。
 
 use std::fmt;
 use std::path::PathBuf;
@@ -104,14 +104,14 @@ mod android_vault {
             return Ok(BTreeMap::new());
         }
         let blob = fs::read(&vault_path).map_err(|err| Error::Other(err.to_string()))?;
-        let plain = gorp_core::keyvault::decrypt(&blob, secret)
+        let plain = parink_core::keyvault::decrypt(&blob, secret)
             .map_err(|err| Error::Other(err.to_string()))?;
         serde_json::from_slice(&plain).map_err(|err| Error::Other(err.to_string()))
     }
 
     fn save_map(root: &PathBuf, secret: &str, map: &BTreeMap<String, String>) -> Result<(), Error> {
         let plain = serde_json::to_vec(map).map_err(|err| Error::Other(err.to_string()))?;
-        let blob = gorp_core::keyvault::encrypt(&plain, secret)
+        let blob = parink_core::keyvault::encrypt(&plain, secret)
             .map_err(|err| Error::Other(err.to_string()))?;
         let vault_path = root.join("secrets.enc");
         let tmp_path = root.join("secrets.enc.tmp");

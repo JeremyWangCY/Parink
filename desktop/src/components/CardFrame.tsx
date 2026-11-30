@@ -134,8 +134,8 @@ export function handleFrameProtocolMessage(
   handlers: FrameBridgeHandlers,
 ): void {
   if (!iframe || ev.source !== iframe.contentWindow) return;
-  const envelope = ev.data as { __gorpFrame?: unknown; raw?: unknown } | null;
-  if (!envelope || envelope.__gorpFrame !== frameId || typeof envelope.raw !== 'string') return;
+  const envelope = ev.data as { __parinkFrame?: unknown; raw?: unknown } | null;
+  if (!envelope || envelope.__parinkFrame !== frameId || typeof envelope.raw !== 'string') return;
   let msg: Record<string, unknown>;
   try {
     msg = JSON.parse(envelope.raw) as Record<string, unknown>;
@@ -219,7 +219,7 @@ export function handleFrameProtocolMessage(
       if (callId === null || !method) return;
       const replyToFrame = (ok: boolean, value: unknown) => {
         iframe.contentWindow?.postMessage(
-          { __gorpHost: frameId, kind: 'reply', id: callId, ok, value },
+          { __parinkHost: frameId, kind: 'reply', id: callId, ok, value },
           '*',
         );
       };
@@ -326,7 +326,7 @@ export const CardFrame = memo(function CardFrame({
     if (serialized === lastSnapshotRef.current) return;
     lastSnapshotRef.current = serialized;
     iframeRef.current?.contentWindow?.postMessage(
-      { __gorpHost: frameId, kind: 'update', payload },
+      { __parinkHost: frameId, kind: 'update', payload },
       '*',
     );
   }, [data, messageIndex, frameId]);
