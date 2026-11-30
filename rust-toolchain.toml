@@ -1,3 +1,4 @@
 [toolchain]
-channel = "stable"
+# Rust 版本唯一事实源：本地 rustup 与 CI（.github/workflows/desktop.yml）都读这里。
+channel = "1.98.0"
 components = ["rustfmt", "clippy"]
