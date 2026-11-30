@@ -2,8 +2,7 @@ use super::*;
 
 #[test]
 fn preset_workbench_repairs_single_braced_setting_macros_only() {
-    let original =
-        "人称 {gorp_person}，长度 {{gorp_words}}；未知 {name}；嵌套 {{{gorp_style}}}。";
+    let original = "人称 {gorp_person}，长度 {{gorp_words}}；未知 {name}；嵌套 {{{gorp_style}}}。";
     let expected =
         "人称 {{gorp_person}}，长度 {{gorp_words}}；未知 {name}；嵌套 {{{gorp_style}}}。";
     assert_eq!(normalize_preset_setting_macros(original), expected);
@@ -40,9 +39,37 @@ fn sheet_workbench_rejects_a_partial_or_broken_template() {
         .contains("cast"));
 }
 
+fn require_env_path(name: &str) -> Option<std::path::PathBuf> {
+    match std::env::var(name) {
+        Ok(val) if !val.trim().is_empty() => {
+            let path = std::path::PathBuf::from(val.trim());
+            assert!(
+                path.exists(),
+                "{name} points to a nonexistent path: {}",
+                path.display()
+            );
+            assert!(
+                path.is_dir(),
+                "{name} must point to a directory, got: {}",
+                path.display()
+            );
+            Some(path)
+        }
+        _ => {
+            println!("SKIP: {name} not set");
+            None
+        }
+    }
+}
+
 fn dragon_raja_test_store() -> (Store, std::path::PathBuf) {
     let path = std::path::PathBuf::from(
-        std::env::var_os("GORP_DRAGON_TEST_DIR").expect("set isolated test directory"),
+        std::env::var_os("PARINK_TEST_DRAGON_DIR")
+            .filter(|val| !val.is_empty())
+            .or_else(|| std::env::var_os("GORP_DRAGON_TEST_DIR").filter(|val| !val.is_empty()))
+            .expect(
+                "set isolated test directory via PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR)",
+            ),
     );
     assert!(path.starts_with(std::env::temp_dir()));
     std::fs::create_dir_all(&path).unwrap();
@@ -50,11 +77,12 @@ fn dragon_raja_test_store() -> (Store, std::path::PathBuf) {
 }
 
 #[tokio::test]
-#[ignore = "uses the paid DeepSeek model and local Dragon Raja / Reborn fixtures"]
+#[ignore = "needs PARINK_TEST_FIXTURES and PARINK_TEST_DRAGON_DIR; uses the paid DeepSeek model and local Dragon Raja / Reborn fixtures"]
 async fn live_dragon_raja_workbenches() {
+    let Some(fixtures) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let (store, path) = dragon_raja_test_store();
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../测试内容（卡，预设等）");
     let model = "dragon-raja-acceptance";
     store
         .save_profile(&gorp_core::ModelProfile {
@@ -143,11 +171,8 @@ async fn live_dragon_raja_workbenches() {
                 .filter(|r| !r.pass)
                 .map(|r| &r.id)
                 .collect();
-            let raw = apply_preset_profile(
-                &store,
-                preset,
-                serde_json::from_str(&raw_preset).unwrap(),
-            );
+            let raw =
+                apply_preset_profile(&store, preset, serde_json::from_str(&raw_preset).unwrap());
             let effective = gorp_core::preset::Preset::parse(preset, raw).unwrap();
             let macros: Vec<_> = [
                 "gorp_person",
@@ -178,7 +203,7 @@ async fn live_dragon_raja_workbenches() {
 }
 
 #[tokio::test]
-#[ignore = "plays ten paid DeepSeek turns using previously generated Dragon Raja workbench artifacts"]
+#[ignore = "needs PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR); plays ten paid DeepSeek turns using previously generated Dragon Raja workbench artifacts"]
 async fn live_dragon_raja_ten_floors() {
     use gorp_core::cardsetup::CardSettings;
     use gorp_core::novel::{self, ExportOptions};
@@ -493,8 +518,7 @@ async fn live_dragon_raja_ten_floors() {
     let stem = format!("龙族_卡塞尔之夜_十楼实测_{}", now());
     let txt = dir.join(format!("{stem}.txt"));
     let epub = dir.join(format!("{stem}.epub"));
-    let count =
-        novel::write_txt_with_options(&txt, title, player, &messages, &options).unwrap();
+    let count = novel::write_txt_with_options(&txt, title, player, &messages, &options).unwrap();
     assert_eq!(
         novel::write_epub_with_options(&epub, title, player, &messages, &options).unwrap(),
         count
@@ -545,7 +569,7 @@ async fn live_dragon_raja_ten_floors() {
 }
 
 #[tokio::test]
-#[ignore = "uses the configured paid model, in an isolated temporary store"]
+#[ignore = "needs PARINK_TEST_FIXTURES; uses the configured paid model, in an isolated temporary store"]
 async fn live_workbench_artifact_acceptance() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
@@ -611,8 +635,9 @@ async fn live_workbench_artifact_acceptance() {
         }
     };
     let preset = "Reborn2.3.json";
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../测试内容（卡，预设等）");
+    let Some(fixtures) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let raw_preset = std::fs::read_to_string(fixtures.join(preset)).unwrap();
     let original: Value = serde_json::from_str(&raw_preset).unwrap();
     store
@@ -647,8 +672,8 @@ async fn live_workbench_artifact_acceptance() {
         Ok(result) => {
             let applied = apply_preset_profile(&store, preset, original.clone());
             let parse = gorp_core::preset::Preset::parse(preset, applied).is_ok();
-            let source_unchanged = store.doc_get(PRESET_KIND, preset).unwrap().as_deref()
-                == Some(raw_preset.as_str());
+            let source_unchanged =
+                store.doc_get(PRESET_KIND, preset).unwrap().as_deref() == Some(raw_preset.as_str());
             let failed: Vec<_> = result
                 .profile
                 .review
@@ -695,8 +720,7 @@ async fn live_workbench_artifact_acceptance() {
                 .map(|entry| serde_json::to_value(entry).unwrap())
                 .collect::<Vec<_>>();
             store.worldbook_write(&draft.name, &entries).unwrap();
-            let read =
-                parse_world_entries(&store.worldbook_read(&draft.name).unwrap().unwrap());
+            let read = parse_world_entries(&store.worldbook_read(&draft.name).unwrap().unwrap());
             let constants = read.iter().filter(|e| e.constant).count();
             println!("NEW_BOOK entries={} constant={constants}", read.len());
             if read.len() != entries.len() || constants == 0 {
@@ -720,9 +744,9 @@ async fn live_workbench_artifact_acceptance() {
                     result.failures.is_empty() && result.changed > 0
                 })
                 .count();
-            let periodic = saved.iter().any(|s| {
-                s.periodic && s.schema().is_ok_and(|schema| schema.table == "chronicle")
-            });
+            let periodic = saved
+                .iter()
+                .any(|s| s.periodic && s.schema().is_ok_and(|schema| schema.table == "chronicle"));
             println!(
                 "SHEETS count={} example_sql_ok={examples_ok} periodic_chronicle={periodic}",
                 saved.len()
@@ -844,15 +868,16 @@ fn preset_profile_overlays_non_destructively_and_respects_enabled_toggle() {
 }
 
 #[tokio::test]
-#[ignore = "live API e2e test for create_from_source worldbook + card"]
+#[ignore = "needs PARINK_TEST_DATA_DIR; live API e2e test for create_from_source worldbook + card"]
 async fn live_api_workbench_create_worldbook_and_card() {
-    let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-    let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+    let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
     let live_store = Store::open(live_dir).expect("open live store");
     let profiles = live_store.profiles().expect("list profiles");
     let prof = profiles
         .first()
-        .expect("no configured model profile in dev.gorp.desktop");
+        .expect("no configured model profile in PARINK_TEST_DATA_DIR");
     println!("=== Using live profile: {} ({}) ===", prof.name, prof.model);
 
     // 1. Live Worldbook creation + real web_search=true
@@ -988,15 +1013,16 @@ async fn live_api_workbench_create_worldbook_and_card() {
 }
 
 #[tokio::test]
-#[ignore = "live API 4-scenario prompt benchmark exporting artifacts for blind subagent review"]
+#[ignore = "needs PARINK_TEST_DATA_DIR (and optional PARINK_TEST_FIXTURES); live API 4-scenario prompt benchmark exporting artifacts for blind subagent review"]
 async fn live_api_prompt_benchmark() {
-    let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-    let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+    let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
     let live_store = Store::open(live_dir).expect("open live store");
     let profiles = live_store.profiles().expect("list profiles");
     let prof = profiles
         .first()
-        .expect("no configured model profile in dev.gorp.desktop");
+        .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
     let out_dir = std::env::var("GORP_BENCH_OUT_DIR")
         .map(std::path::PathBuf::from)
@@ -1053,17 +1079,10 @@ async fn live_api_prompt_benchmark() {
         let src_b = "角色：顾青衡，霜轨站三号调度塔的值班总调度员，右手缺了半截小指，总习惯把怀表链绕在手腕上听咔哒声。\
         性格表面死板较真、开口就挑流程毛病，实则把每趟车上活人的命看得比铁路局规章重，绝不为了省煤抛弃滞留车厢。\
         开局场景：暴风雪警报还有十二分钟就截止封洞，调度台红灯狂闪，一列本该停运的货客混编车正顶着黑雪强行进站，无线电里只传来断断续续的求救杂音。";
-        let res_b = create_from_source_inner(
-            &live_store,
-            "card",
-            "顾青衡",
-            src_b,
-            &prof.id,
-            None,
-            false,
-        )
-        .await
-        .expect("Scene B create failed");
+        let res_b =
+            create_from_source_inner(&live_store, "card", "顾青衡", src_b, &prof.id, None, false)
+                .await
+                .expect("Scene B create failed");
         let raw_b = res_b.card_raw.clone().expect("Scene B card_raw missing");
         let trial_b = trial_run_inner(
         &live_store,
@@ -1108,39 +1127,39 @@ async fn live_api_prompt_benchmark() {
     }
 
     // 场景 C：真实老预设无损改造（从测试目录读 Reborn2.3.json 到临时 Store，绝不碰生产库）
-    let fixture_preset = std::path::PathBuf::from(
-        r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
-    );
-    if fixture_preset.exists() {
-        let tmp = tempfile::tempdir().unwrap();
-        let tmp_store = Store::open(tmp.path()).unwrap();
-        // 把模型 profile 元数据写入临时 store（key 从系统凭据库按 profile.id 读取）
-        tmp_store.save_profile(prof).unwrap();
-        let preset_raw = std::fs::read_to_string(&fixture_preset).unwrap();
-        tmp_store
-            .doc_put(PRESET_KIND, "Reborn2.3", "Reborn2.3", &preset_raw)
-            .unwrap();
-        let res_c = run_preset_workbench_inner(
-            &tmp_store,
-            "Reborn2.3",
-            &prof.id,
-            Some("请先按需调用 read_skill 查阅 lossless-refactor 与 tags-regex，做无损标签统一与冲突清理，保留小众自定义标签与原设文风。"),
-        )
-        .await
-        .expect("Scene C preset refactor failed");
-        let md_c = format!(
-            "# 场景 C：真实老预设无损改造（Reborn2.3）\n\n## 原始统计\n- 提示词条目数: {}\n- 正则条目数: {}\n- 改造后残留旧核心标签: {:?}\n\n## 结构分析\n{}\n\n## 提示词改动清单（{} 项）\n```json\n{}\n```\n\n## 正则改动清单（{} 项）\n```json\n{}\n```\n",
-            res_c.prompts_count,
-            res_c.regex_count,
-            res_c.old_tags,
-            res_c.profile.analysis,
-            res_c.profile.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
-            serde_json::to_string_pretty(&res_c.profile.prompt_edits).unwrap_or_default(),
-            res_c.profile.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
-            serde_json::to_string_pretty(&res_c.profile.regex_edits).unwrap_or_default(),
-        );
-        std::fs::write(out_dir.join("scene_c_preset_refactor.md"), &md_c).unwrap();
-        println!("Scene C OK: old_tags={:?}", res_c.old_tags);
+    if let Some(fixtures_dir) = require_env_path("PARINK_TEST_FIXTURES") {
+        let fixture_preset = fixtures_dir.join("Reborn2.3.json");
+        if fixture_preset.exists() {
+            let tmp = tempfile::tempdir().unwrap();
+            let tmp_store = Store::open(tmp.path()).unwrap();
+            // 把模型 profile 元数据写入临时 store（key 从系统凭据库按 profile.id 读取）
+            tmp_store.save_profile(prof).unwrap();
+            let preset_raw = std::fs::read_to_string(&fixture_preset).unwrap();
+            tmp_store
+                .doc_put(PRESET_KIND, "Reborn2.3", "Reborn2.3", &preset_raw)
+                .unwrap();
+            let res_c = run_preset_workbench_inner(
+                &tmp_store,
+                "Reborn2.3",
+                &prof.id,
+                Some("请先按需调用 read_skill 查阅 lossless-refactor 与 tags-regex，做无损标签统一与冲突清理，保留小众自定义标签与原设文风。"),
+            )
+            .await
+            .expect("Scene C preset refactor failed");
+            let md_c = format!(
+                "# 场景 C：真实老预设无损改造（Reborn2.3）\n\n## 原始统计\n- 提示词条目数: {}\n- 正则条目数: {}\n- 改造后残留旧核心标签: {:?}\n\n## 结构分析\n{}\n\n## 提示词改动清单（{} 项）\n```json\n{}\n```\n\n## 正则改动清单（{} 项）\n```json\n{}\n```\n",
+                res_c.prompts_count,
+                res_c.regex_count,
+                res_c.old_tags,
+                res_c.profile.analysis,
+                res_c.profile.prompt_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                serde_json::to_string_pretty(&res_c.profile.prompt_edits).unwrap_or_default(),
+                res_c.profile.regex_edits.as_array().map(|a| a.len()).unwrap_or(0),
+                serde_json::to_string_pretty(&res_c.profile.regex_edits).unwrap_or_default(),
+            );
+            std::fs::write(out_dir.join("scene_c_preset_refactor.md"), &md_c).unwrap();
+            println!("Scene C OK: old_tags={:?}", res_c.old_tags);
+        }
     }
 
     // 场景 D：带数值/检定/悬疑机制的复杂角色卡新建
@@ -1284,7 +1303,7 @@ fn worldbook_profile_overlays_non_destructively_and_respects_enabled_toggle() {
 }
 
 #[tokio::test]
-#[ignore = "live DeepSeek end-to-end 3-way workbench (Preset + Worldbook + Card) assembly test"]
+#[ignore = "needs PARINK_TEST_FIXTURES; live DeepSeek end-to-end 3-way workbench (Preset + Worldbook + Card) assembly test"]
 async fn live_three_way_workbench_assembly_with_deepseek() {
     use std::collections::HashMap;
     use std::time::Instant;
@@ -1303,8 +1322,9 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
         return;
     }
 
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let temp_root = std::env::temp_dir().join(format!("gorp-3way-wb-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
 
@@ -1331,8 +1351,7 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     let preset_name = "Reborn2.3.json";
     let preset_raw_text =
         std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
-    let preset_raw_val: Value =
-        serde_json::from_str(&preset_raw_text).expect("parse preset json");
+    let preset_raw_val: Value = serde_json::from_str(&preset_raw_text).expect("parse preset json");
     let (_, _, old_preset_tags) = inspect_preset_raw(&preset_raw_val);
     store
         .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
@@ -1402,20 +1421,15 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     );
 
     // 3) 导入真实卡【怪谈社】并单独过【角色卡工作台】（与预设解耦）
-    let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
-        .expect("read 怪谈社");
+    let card_bytes =
+        std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
     let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let t2 = Instant::now();
-    let card_wb = crate::workbench::workbench_init_inner(
-        &store,
-        &imported.id,
-        &model_profile.id,
-        None,
-        true,
-    )
-    .await
-    .expect("card workbench");
+    let card_wb =
+        crate::workbench::workbench_init_inner(&store, &imported.id, &model_profile.id, None, true)
+            .await
+            .expect("card workbench");
     println!(
         "[3/3 CARD WORKBENCH (怪谈社)] {:.1}s | degraded={:?} | write_has_<contents>={} | sheets={} | book_edits={} | regex_edits={} | openings={}",
         t2.elapsed().as_secs_f64(),
@@ -1545,18 +1559,19 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
 }
 
 #[tokio::test]
-#[ignore = "live assembled playtest: refactored card (怪谈社) + refactored preset (Reborn2.3) using local profile"]
+#[ignore = "needs PARINK_TEST_DATA_DIR and PARINK_TEST_FIXTURES; live assembled playtest: refactored card (怪谈社) + refactored preset (Reborn2.3) using local profile"]
 async fn live_assembled_card_preset_playtest() {
     use std::collections::HashMap;
     use std::time::Instant;
 
-    let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-    let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+    let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
     let live_store = Store::open(live_dir).expect("open live store");
     let profiles = live_store.profiles().expect("list profiles");
     let prof = profiles
         .first()
-        .expect("no configured model profile in dev.gorp.desktop");
+        .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
     let out_path = std::env::var("GORP_ASSEMBLY_OUT")
         .map(std::path::PathBuf::from)
@@ -1565,8 +1580,9 @@ async fn live_assembled_card_preset_playtest() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let temp_root =
         std::env::temp_dir().join(format!("gorp-assembled-playtest-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
@@ -1583,8 +1599,7 @@ async fn live_assembled_card_preset_playtest() {
     let preset_name = "Reborn2.3.json";
     let preset_raw_text =
         std::fs::read_to_string(fixture_dir.join(preset_name)).expect("read preset");
-    let preset_raw_val: Value =
-        serde_json::from_str(&preset_raw_text).expect("parse preset json");
+    let preset_raw_val: Value = serde_json::from_str(&preset_raw_text).expect("parse preset json");
     let (_, _, old_preset_tags) = inspect_preset_raw(&preset_raw_val);
     store
         .doc_put(PRESET_KIND, preset_name, preset_name, &preset_raw_text)
@@ -1627,8 +1642,8 @@ async fn live_assembled_card_preset_playtest() {
     ));
 
     // 2) 角色卡工作台 5 步改造 怪谈社
-    let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
-        .expect("read 怪谈社");
+    let card_bytes =
+        std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
     let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let t1 = Instant::now();
@@ -1730,22 +1745,18 @@ async fn live_assembled_card_preset_playtest() {
         let rendered_display =
             gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
         // placement=2 prompt_only=true (回传 AI 历史清理)
-        let rendered_prompt =
-            gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+        let rendered_prompt = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
 
         let leftover = leftover_old_tags(&raw_reply);
-        let has_contents =
-            raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
-        let has_thinkings =
-            raw_reply.contains("<thinkings>") && raw_reply.contains("</thinkings>");
-        let has_summarys =
-            raw_reply.contains("<summarys>") && raw_reply.contains("</summarys>");
+        let has_contents = raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
+        let has_thinkings = raw_reply.contains("<thinkings>") && raw_reply.contains("</thinkings>");
+        let has_summarys = raw_reply.contains("<summarys>") && raw_reply.contains("</summarys>");
         let has_options = raw_reply.contains("<options>") && raw_reply.contains("</options>");
         let has_plans = raw_reply.contains("<plans>");
-        let raw_think_leaked_in_display = rendered_display.contains("<thinkings>")
-            || rendered_display.contains("<think_nya~>");
-        let think_stripped_for_prompt = !rendered_prompt.contains("<thinkings>")
-            && !rendered_prompt.contains("<think_nya~>");
+        let raw_think_leaked_in_display =
+            rendered_display.contains("<thinkings>") || rendered_display.contains("<think_nya~>");
+        let think_stripped_for_prompt =
+            !rendered_prompt.contains("<thinkings>") && !rendered_prompt.contains("<think_nya~>");
 
         println!(
             "[TURN {}] {:.1}s | prompt={}字({}条) | raw={}字 | <contents>={} <thinkings>={} <summarys>={} <options>={} <plans>={} | old={:?} | display_think_leak={} | prompt_think_clean={}",
@@ -1803,7 +1814,7 @@ async fn live_assembled_card_preset_playtest() {
 }
 
 #[tokio::test]
-#[ignore = "live 10-floor realistic user playtest: RP, POV switching, word-length control, dice/checks, MVU, regex rendering"]
+#[ignore = "needs PARINK_TEST_DATA_DIR and PARINK_TEST_FIXTURES; live 10-floor realistic user playtest: RP, POV switching, word-length control, dice/checks, MVU, regex rendering"]
 async fn live_10_turn_real_user_playtest() {
     use std::sync::Mutex;
     use std::time::Instant;
@@ -1818,8 +1829,7 @@ async fn live_10_turn_real_user_playtest() {
             _tool_name: &str,
             _args: &Value,
             _chat_id: &str,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>>
-        {
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send + 'a>> {
             Box::pin(async { "不可用".into() })
         }
         fn roll_dice(&self, expression: &str) -> String {
@@ -1874,13 +1884,14 @@ async fn live_10_turn_real_user_playtest() {
         haystack.matches(needle).count()
     }
 
-    let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-    let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+    let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
     let live_store = Store::open(live_dir).expect("open live store");
     let profiles = live_store.profiles().expect("list profiles");
     let prof = profiles
         .first()
-        .expect("no configured model profile in dev.gorp.desktop");
+        .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
     let out_path = std::env::var("GORP_PLAYTEST_OUT")
         .map(std::path::PathBuf::from)
@@ -1893,8 +1904,9 @@ async fn live_10_turn_real_user_playtest() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let temp_root = std::env::temp_dir().join(format!("gorp-10floor-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     store.save_profile(prof).expect("save profile metadata");
@@ -1934,8 +1946,8 @@ async fn live_10_turn_real_user_playtest() {
     }
 
     // 2) 加载或生成缓存的改造角色卡 怪谈社
-    let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
-        .expect("read 怪谈社");
+    let card_bytes =
+        std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
     let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
 
@@ -1992,9 +2004,8 @@ async fn live_10_turn_real_user_playtest() {
     }
 
     // 初始化 MVU stat_data（若卡内有 InitVar）
-    let mut stat_data: Value =
-        gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
-            .unwrap_or_else(|| json!({}));
+    let mut stat_data: Value = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
+        .unwrap_or_else(|| json!({}));
 
     let mvu_rules_vec = gorp_core::mvu::rules(eff_card.book.as_ref());
     let mvu_rules = (!mvu_rules_vec.is_empty()).then(|| mvu_rules_vec.join("\n"));
@@ -2127,7 +2138,9 @@ async fn live_10_turn_real_user_playtest() {
     let tools = vec![crate::agent::AgentTool {
         spec: gorp_core::model::ToolSpec {
             name: "roll_dice".into(),
-            description: "按标准掷骰表达式真实掷骰，如 1d100、1d20、2d6+3。高风险或对抗检定时可直接调用。".into(),
+            description:
+                "按标准掷骰表达式真实掷骰，如 1d100、1d20、2d6+3。高风险或对抗检定时可直接调用。"
+                    .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -2141,11 +2154,13 @@ async fn live_10_turn_real_user_playtest() {
     }];
 
     for spec in &plan {
-        let mut settings = gorp_core::cardsetup::CardSettings::default();
-        settings.person = Some(spec.person.to_owned());
-        settings.words_min = Some(spec.words_min);
-        settings.words_max = Some(spec.words_max);
-        settings.checks = Some(spec.checks_on);
+        let settings = gorp_core::cardsetup::CardSettings {
+            person: Some(spec.person.to_owned()),
+            words_min: Some(spec.words_min),
+            words_max: Some(spec.words_max),
+            checks: Some(spec.checks_on),
+            ..Default::default()
+        };
 
         store
             .append_user(&chat.id, spec.user_input)
@@ -2219,8 +2234,8 @@ async fn live_10_turn_real_user_playtest() {
                 }
             }
         }
-        let outcome = outcome_opt
-            .unwrap_or_else(|| panic!("agent turn failed after 3 attempts: {last_err}"));
+        let outcome =
+            outcome_opt.unwrap_or_else(|| panic!("agent turn failed after 3 attempts: {last_err}"));
         let turn_sec = t_turn.elapsed().as_secs_f64();
         let raw_reply = outcome.text;
 
@@ -2258,8 +2273,7 @@ async fn live_10_turn_real_user_playtest() {
         let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&processed));
         let rendered_display =
             gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
-        let rendered_prompt =
-            gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+        let rendered_prompt = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
 
         let contents = extract_contents(&processed);
         let content_chars = contents.chars().count();
@@ -2377,17 +2391,18 @@ async fn live_10_turn_real_user_playtest() {
 }
 
 #[tokio::test]
-#[ignore = "live 10-floor playtest with full production sheet filling (主角/重要角色/纪要表) + clean POV switching + Floor 10 context audit"]
+#[ignore = "needs PARINK_TEST_DATA_DIR and PARINK_TEST_FIXTURES; live 10-floor playtest with full production sheet filling (主角/重要角色/纪要表) + clean POV switching + Floor 10 context audit"]
 async fn live_10_floor_sheets_and_pov_test() {
     use std::time::Instant;
 
-    let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-    let live_dir = std::path::PathBuf::from(appdata).join("dev.gorp.desktop");
+    let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
     let live_store = Store::open(live_dir).expect("open live store");
     let profiles = live_store.profiles().expect("list profiles");
     let prof = profiles
         .first()
-        .expect("no configured model profile in dev.gorp.desktop");
+        .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
     let out_path = std::env::var("GORP_SHEETS_OUT")
         .map(std::path::PathBuf::from)
@@ -2400,10 +2415,10 @@ async fn live_10_floor_sheets_and_pov_test() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-10sheets-{}", uuid::Uuid::new_v4()));
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
+    let temp_root = std::env::temp_dir().join(format!("gorp-10sheets-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     store.save_profile(prof).expect("save profile metadata");
 
@@ -2440,8 +2455,8 @@ async fn live_10_floor_sheets_and_pov_test() {
         .unwrap();
     }
 
-    let card_bytes = std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png"))
-        .expect("read 怪谈社");
+    let card_bytes =
+        std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
     let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let card_cache = cache_dir.join("guaitanshe_card_profile.json");
@@ -2501,11 +2516,13 @@ async fn live_10_floor_sheets_and_pov_test() {
 
     for (idx, (person, user_input)) in floors.iter().enumerate() {
         let floor_no = idx + 1;
-        let mut settings = gorp_core::cardsetup::CardSettings::default();
-        settings.person = Some((*person).to_owned());
-        settings.words_min = Some(500);
-        settings.words_max = Some(900);
-        settings.checks = Some(false);
+        let settings = gorp_core::cardsetup::CardSettings {
+            person: Some((*person).to_owned()),
+            words_min: Some(500),
+            words_max: Some(900),
+            checks: Some(false),
+            ..Default::default()
+        };
 
         store
             .append_user(&chat.id, user_input)
@@ -2539,12 +2556,8 @@ async fn live_10_floor_sheets_and_pov_test() {
             mvu_rules: feature.mvu_rules.clone(),
             ..Default::default()
         };
-        let built = gorp_core::preset::build_prompt(
-            &eff_card,
-            &history,
-            &options,
-            feature.preset.as_ref(),
-        );
+        let built =
+            gorp_core::preset::build_prompt(&eff_card, &history, &options, feature.preset.as_ref());
 
         let joined_prompt: String = built
             .messages
@@ -2552,8 +2565,7 @@ async fn live_10_floor_sheets_and_pov_test() {
             .map(|m| m.content.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        let has_pov_conflict =
-            *person == "third" && joined_prompt.contains("人称方面：第一人称");
+        let has_pov_conflict = *person == "third" && joined_prompt.contains("人称方面：第一人称");
         let has_table_ctx = joined_prompt.contains("【记录表】");
         let has_dup_memory = joined_prompt.contains("【长期记忆】");
         if floor_no == 10 {
@@ -2680,7 +2692,7 @@ async fn live_10_floor_sheets_and_pov_test() {
 }
 
 #[tokio::test]
-#[ignore = "live DeepSeek verification of built-in preset refactor + GoRP macro mapping"]
+#[ignore = "needs PARINK_TEST_FIXTURES (and PARINK_TEST_DATA_DIR when GORP_LIVE_TEST_* unset); live DeepSeek verification of built-in preset refactor + GoRP macro mapping"]
 async fn live_deepseek_preset_macro_refactor_verify() {
     use std::collections::HashMap;
     use std::time::Instant;
@@ -2689,8 +2701,7 @@ async fn live_deepseek_preset_macro_refactor_verify() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("deepseek-preset-macro-verify.md"));
 
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-ds-macro-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("gorp-ds-macro-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     let (profile, model) = if let (Ok(url), Ok(m), Ok(_key)) = (
         std::env::var("GORP_LIVE_TEST_URL"),
@@ -2716,22 +2727,24 @@ async fn live_deepseek_preset_macro_refactor_verify() {
         };
         (p, m)
     } else {
-        let appdata = std::env::var("APPDATA").expect("APPDATA missing");
-        let live_store =
-            Store::open(std::path::PathBuf::from(appdata).join("dev.gorp.desktop"))
-                .expect("open live store");
+        let Some(live_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+            return;
+        };
+        let live_store = Store::open(live_dir).expect("open live store");
         let profiles = live_store.profiles().expect("list profiles");
         let p = profiles
             .first()
-            .expect("no profile in dev.gorp.desktop")
+            .expect("no profile in PARINK_TEST_DATA_DIR")
             .clone();
         let m = p.model.clone();
         (p, m)
     };
     store.save_profile(&profile).expect("save profile");
 
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../测试内容（卡，预设等）/Reborn2.3.json");
+    let Some(fixtures_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
+    let fixture = fixtures_dir.join("Reborn2.3.json");
     let raw_text = std::fs::read_to_string(&fixture).expect("read Reborn2.3.json");
     let raw_val: Value = serde_json::from_str(&raw_text).expect("parse Reborn2.3.json");
     store
@@ -2870,26 +2883,28 @@ async fn live_deepseek_preset_macro_refactor_verify() {
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "needs PARINK_TEST_DATA_DIR and PARINK_TEST_FIXTURES"]
 async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
     use gorp_core::cardsetup::CardSettings;
     use gorp_core::llm::stream_model;
     use gorp_core::model::ModelConfig;
     use gorp_core::preset::{build_prompt, BuildOptions, Preset};
     use std::collections::HashMap;
-    use std::path::PathBuf;
     use std::time::Instant;
     use tokio_util::sync::CancellationToken;
 
-    let url = std::env::var("GORP_DEEPSEEK_URL")
-        .unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
+    let url =
+        std::env::var("GORP_DEEPSEEK_URL").unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
     let key = std::env::var("GORP_DEEPSEEK_KEY").expect("GORP_DEEPSEEK_KEY missing");
-    let model =
-        std::env::var("GORP_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
+    let model = std::env::var("GORP_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
 
-    let base_scratch = PathBuf::from(
-        r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
-    );
+    let Some(data_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
+    let Some(fixtures_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
+    let base_scratch = std::env::temp_dir().join("parink-e2e-scratch");
     let sandbox_dir = base_scratch.join("e2e_10floor_sandbox");
     let report_dir = base_scratch.join("e2e_10floor_report");
     let snap10_dir = base_scratch.join("e2e_floor10_snapshot");
@@ -2948,10 +2963,8 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
         .set_setting("writing_styles", Some(r#"["冷峻写实","悬疑张力"]"#))
         .expect("set style");
 
-    let reborn_text = std::fs::read_to_string(
-        r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\Reborn2.3.json",
-    )
-    .expect("read Reborn2.3.json");
+    let reborn_text =
+        std::fs::read_to_string(fixtures_dir.join("Reborn2.3.json")).expect("read Reborn2.3.json");
     let reborn_val: Value = serde_json::from_str(&reborn_text).expect("parse Reborn2.3.json");
 
     let (
@@ -2969,10 +2982,8 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
         for old_chat in store.list_chats(&cs.id).unwrap_or_default() {
             let _ = store.delete_chat(&old_chat.id);
         }
-        let pp =
-            load_preset_profile(&store, "Reborn2.3.json").expect("load saved preset profile");
-        let cp =
-            crate::workbench::load_profile(&store, &cs.id).expect("load saved card profile");
+        let pp = load_preset_profile(&store, "Reborn2.3.json").expect("load saved preset profile");
+        let cp = crate::workbench::load_profile(&store, &cs.id).expect("load saved card profile");
         (
             cs,
             0.0,
@@ -2983,8 +2994,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
             cp.analysis.chars().take(300).collect::<String>(),
         )
     } else {
-        let appdata = PathBuf::from(std::env::var("APPDATA").expect("APPDATA"));
-        let user_root = appdata.join("dev.gorp.desktop");
+        let user_root = data_dir;
         let user_card_dir = user_root
             .join("cards")
             .join("3052ed79-cf7d-470c-9807-f9e77ed669f1");
@@ -3029,10 +3039,9 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
             .expect("set active_preset");
 
         let t_preset = Instant::now();
-        let preset_res =
-            run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
-                .await
-                .expect("preset workbench refactor failed");
+        let preset_res = run_preset_workbench_inner(&store, "Reborn2.3.json", &profile.id, None)
+            .await
+            .expect("preset workbench refactor failed");
         let p_secs = t_preset.elapsed().as_secs_f64();
 
         let t_card = Instant::now();
@@ -3382,10 +3391,9 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
     let f_msg = store
         .commit_assistant(&forked.id, &f_reply, None)
         .expect("commit fork");
-    let _ = crate::commands::run_due_fill_with_config(
-        &store, &forked, &f_msg, &settings, &fill_cfg,
-    )
-    .await;
+    let _ =
+        crate::commands::run_due_fill_with_config(&store, &forked, &f_msg, &settings, &fill_cfg)
+            .await;
     let fork_tables_before_edit = crate::features::load_memory(&store, &forked.id)
         .expect("fork mem")
         .latest_tables();
@@ -3444,15 +3452,18 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
         serde_json::to_string_pretty(&summary).unwrap(),
     )
     .expect("write summary.json");
-    println!("E2E_10FLOOR_DONE rollback_exact_match={rollback_exact_match} recompute_ok={recompute_ok}");
+    println!(
+        "E2E_10FLOOR_DONE rollback_exact_match={rollback_exact_match} recompute_ok={recompute_ok}"
+    );
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "needs PARINK_TEST_DATA_DIR"]
 async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
-    let base_scratch = std::path::PathBuf::from(
-        r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
-    );
+    let Some(_data_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
+    let base_scratch = std::env::temp_dir().join("parink-e2e-scratch");
     let src_sandbox = base_scratch.join("e2e_10floor_sandbox");
     let src_db = base_scratch.join("e2e_floor10_snapshot").join("gorp.db");
     let sandbox_dir = base_scratch.join("e2e_15floor_sandbox");
@@ -3502,8 +3513,8 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
     crate::workbench::save_profile(&store, &card_sum.id, &card_profile)
         .expect("save profile without custom sheets");
 
-    let default_sheets = crate::features::resolve_card_sheets(&store, &card_sum.id)
-        .expect("resolve default sheets");
+    let default_sheets =
+        crate::features::resolve_card_sheets(&store, &card_sum.id).expect("resolve default sheets");
     assert!(
         default_sheets.len() >= 8,
         "expected default sheet template (got {} sheets)",
@@ -3531,8 +3542,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         floor10_seq
     );
 
-    let effective_card =
-        crate::workbench::apply_profile_to_card(&store, &card_sum.id, raw_card);
+    let effective_card = crate::workbench::apply_profile_to_card(&store, &card_sum.id, raw_card);
     let active_preset = crate::features::active_preset(&store)
         .expect("active preset")
         .expect("preset missing");
@@ -3942,11 +3952,12 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "needs PARINK_TEST_DATA_DIR"]
 async fn live_e2e_refill_15floors_and_rollback_verify() {
-    let base_scratch = std::path::PathBuf::from(
-        r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
-    );
+    let Some(_data_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
+    let base_scratch = std::env::temp_dir().join("parink-e2e-scratch");
     let sandbox_dir = base_scratch.join("e2e_15floor_sandbox");
     let report_dir = base_scratch.join("e2e_15floor_report");
     let snap15_dir = base_scratch.join("e2e_15floor_snapshot");
@@ -4216,11 +4227,12 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "needs PARINK_TEST_DATA_DIR"]
 fn export_15floor_novel_v2() {
-    let base_scratch = std::path::PathBuf::from(
-        r"C:\Users\Laptop\.gemini\antigravity\brain\6c248eb3-1c49-4b93-826e-33193363a810\scratch",
-    );
+    let Some(_data_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
+        return;
+    };
+    let base_scratch = std::env::temp_dir().join("parink-e2e-scratch");
     let sandbox = base_scratch.join("e2e_15floor_sandbox");
     let store = gorp_core::Store::open(&sandbox).expect("open sandbox");
     let card = store
@@ -4248,7 +4260,7 @@ fn export_15floor_novel_v2() {
                 .collect()
         })
         .unwrap_or_default();
-    let out_dir = std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\exports");
+    let out_dir = base_scratch.join("exports");
     let _ = std::fs::create_dir_all(&out_dir);
     let epub_path = out_dir.join("怪谈社_十五楼实测旅程.epub");
     let txt_path = out_dir.join("怪谈社_十五楼实测旅程.txt");

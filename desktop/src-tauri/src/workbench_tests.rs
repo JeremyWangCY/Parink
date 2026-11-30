@@ -214,8 +214,7 @@ fn repair_cannot_trade_a_passing_fixed_check_for_another() {
     original.guidance.write = "正文用 <contents>…</contents>".into();
     original.book = json!([{"action":"edit","index":0,"content":"正文用 <content>"}]);
     let mut repaired = original.clone();
-    repaired.book =
-        json!([{"action":"edit","index":0,"content":"正文用 <contents>…</contents>"}]);
+    repaired.book = json!([{"action":"edit","index":0,"content":"正文用 <contents>…</contents>"}]);
     assert!(!regressed_fixed_checks(
         &evaluate_fixed(&original),
         &evaluate_fixed(&repaired)
@@ -232,8 +231,7 @@ fn repair_cannot_trade_a_passing_fixed_check_for_another() {
 
 #[test]
 fn valid_appended_item_is_accepted() {
-    let verdict =
-        classify_accept_items(&["人物表能记下主要角色的好感度，一行一个角色".to_owned()]);
+    let verdict = classify_accept_items(&["人物表能记下主要角色的好感度，一行一个角色".to_owned()]);
     assert_eq!(verdict.accepted.len(), 1);
     assert!(verdict.rejected.is_empty());
 }
@@ -261,9 +259,9 @@ fn merge_model_review_rejects_items_outside_locked_checklist() {
     assert!(stage.pass);
     assert_eq!(stage.source, "fixed");
     // 锁定清单内的追加项保留。
-    assert!(review.iter().any(|item| item.item
-        == "人物表能记下主要角色的好感度，一行一个角色"
-        && item.source == "added"));
+    assert!(review.iter().any(
+        |item| item.item == "人物表能记下主要角色的好感度，一行一个角色" && item.source == "added"
+    ));
     // 清单外的条目被拒收并带原因，不会变成 added。
     assert!(!review
         .iter()
@@ -566,16 +564,36 @@ fn apply_profile_to_card_overlays_book_and_regex_without_mutating_card() {
     );
 }
 
+fn require_env_path(name: &str) -> Option<std::path::PathBuf> {
+    match std::env::var(name) {
+        Ok(val) if !val.trim().is_empty() => {
+            let path = std::path::PathBuf::from(val.trim());
+            assert!(
+                path.exists(),
+                "{name} points to a nonexistent path: {}",
+                path.display()
+            );
+            assert!(
+                path.is_dir(),
+                "{name} must point to a directory, got: {}",
+                path.display()
+            );
+            Some(path)
+        }
+        _ => {
+            println!("SKIP: {name} not set");
+            None
+        }
+    }
+}
+
 #[test]
-#[ignore = "uses local user fixture directory 测试内容（卡，预设等） in an isolated temp store"]
+#[ignore = "needs PARINK_TEST_FIXTURES; uses local user fixture directory in an isolated temp store"]
 fn audit_real_test_fixtures() {
     use std::time::Instant;
-    let dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
-    if !dir.is_dir() {
-        println!("SKIP: fixture dir not found");
+    let Some(dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
-    }
+    };
     let temp_root =
         std::env::temp_dir().join(format!("gorp-real-fixture-audit-{}", uuid::Uuid::new_v4()));
     let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
@@ -613,16 +631,10 @@ fn audit_real_test_fixtures() {
                             gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
                         let layer =
                             gorp_core::card_frames::parse_script_layer(&card.extensions, false);
-                        let mvu_init =
-                            gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes);
+                        let mvu_init = gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes);
                         let mvu_rules = gorp_core::mvu::rules(card.book.as_ref());
-                        let rendered_open = gorp_core::regex_scripts::apply(
-                            &card.first_mes,
-                            &scripts,
-                            2,
-                            0,
-                            false,
-                        );
+                        let rendered_open =
+                            gorp_core::regex_scripts::apply(&card.first_mes, &scripts, 2, 0, false);
                         let initvar_entries: Vec<String> = card
                             .book
                             .as_ref()
@@ -631,11 +643,10 @@ fn audit_real_test_fixtures() {
                                     .iter()
                                     .filter(|e| e.comment.to_lowercase().contains("initvar"))
                                     .map(|e| {
-                                        let err =
-                                            serde_json::from_str::<Value>(e.content.trim())
-                                                .err()
-                                                .map(|er| er.to_string())
-                                                .unwrap_or_else(|| "JSON OK".into());
+                                        let err = serde_json::from_str::<Value>(e.content.trim())
+                                            .err()
+                                            .map(|er| er.to_string())
+                                            .unwrap_or_else(|| "JSON OK".into());
                                         format!("comment='{}' err='{}'", e.comment, err)
                                     })
                                     .collect()
@@ -781,7 +792,7 @@ fn audit_real_test_fixtures() {
 }
 
 #[tokio::test]
-#[ignore = "live LLM test using local api key.xlsx env vars in an isolated temp store"]
+#[ignore = "needs PARINK_TEST_FIXTURES; live LLM test using local api key.xlsx env vars in an isolated temp store"]
 async fn live_workbench_init_with_deepseek() {
     use std::time::Instant;
     let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
@@ -800,9 +811,10 @@ async fn live_workbench_init_with_deepseek() {
         println!("SKIP: GORP_LIVE_TEST_KEY not set");
         return;
     }
-    let card_path = std::path::PathBuf::from(
-        r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）\微信图片_20261104084728_180_7.png",
-    );
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
+    let card_path = fixture_dir.join("微信图片_20261104084728_180_7.png");
     let bytes = std::fs::read(&card_path).expect("read 怪谈社 png");
     let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode png");
 
@@ -881,11 +893,8 @@ async fn live_workbench_init_with_deepseek() {
         );
     }
     // 验证 Profile 叠加到原卡不崩且保留原卡不动
-    let effective = super::apply_profile_to_card(
-        &store,
-        &imported.id,
-        store.read_card(&imported.id).unwrap(),
-    );
+    let effective =
+        super::apply_profile_to_card(&store, &imported.id, store.read_card(&imported.id).unwrap());
     println!(
         "  EFFECTIVE CARD: entries={}, regex={}",
         effective
@@ -906,7 +915,7 @@ async fn live_workbench_init_with_deepseek() {
 }
 
 #[tokio::test]
-#[ignore = "live LLM batch workbench init across remaining fixture cards in isolated temp store"]
+#[ignore = "needs PARINK_TEST_FIXTURES; live LLM batch workbench init across remaining fixture cards in isolated temp store"]
 async fn live_workbench_init_all_cards() {
     use std::time::Instant;
     let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
@@ -925,8 +934,9 @@ async fn live_workbench_init_all_cards() {
         println!("SKIP: GORP_LIVE_TEST_KEY not set");
         return;
     }
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let default_cards = [
         "微信图片_20261104084113_179_7.png", // 芙芙
         "微信图片_20261103144420_176_7.png", // 学园偶像大师
@@ -941,8 +951,7 @@ async fn live_workbench_init_all_cards() {
         _ => default_cards.iter().map(|s| (*s).to_owned()).collect(),
     };
 
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-live-wb-all-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("gorp-live-wb-all-{}", uuid::Uuid::new_v4()));
     let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
     let profile = gorp_core::ModelProfile {
         id: "live-deepseek".into(),
@@ -965,8 +974,7 @@ async fn live_workbench_init_all_cards() {
 
     for filename in &cards {
         let card_path = fixture_dir.join(filename);
-        let bytes =
-            std::fs::read(&card_path).unwrap_or_else(|e| panic!("read {filename}: {e}"));
+        let bytes = std::fs::read(&card_path).unwrap_or_else(|e| panic!("read {filename}: {e}"));
         let raw = gorp_core::card_file::decode_card_bytes(&bytes)
             .unwrap_or_else(|e| panic!("decode {filename}: {e}"));
         let imported = store
@@ -1072,7 +1080,7 @@ async fn live_workbench_init_all_cards() {
 }
 
 #[tokio::test]
-#[ignore = "live LLM 4 cards x 3 presets chat turn matrix in isolated temp store"]
+#[ignore = "needs PARINK_TEST_FIXTURES; live LLM 4 cards x 3 presets chat turn matrix in isolated temp store"]
 async fn live_card_preset_matrix() {
     use std::time::Instant;
     let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
@@ -1088,8 +1096,9 @@ async fn live_card_preset_matrix() {
         println!("SKIP: GORP_LIVE_TEST_KEY not set");
         return;
     }
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let card_files = [
         "微信图片_20261104084113_179_7.png", // 芙芙
         "微信图片_20261104084728_180_7.png", // 怪谈社
@@ -1102,8 +1111,7 @@ async fn live_card_preset_matrix() {
         "Izumi_0914.json",
     ];
 
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-live-matrix-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("gorp-live-matrix-{}", uuid::Uuid::new_v4()));
     let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
     let mut cards = Vec::new();
     for f in card_files {
@@ -1162,12 +1170,10 @@ async fn live_card_preset_matrix() {
             .await;
             match res {
                 Ok(reply) => {
-                    let card_rx =
-                        gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
+                    let card_rx = gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
                     let mut all_rx = preset_rx.clone();
                     all_rx.extend(card_rx);
-                    let displayed =
-                        gorp_core::regex_scripts::apply(&reply, &all_rx, 2, 0, false);
+                    let displayed = gorp_core::regex_scripts::apply(&reply, &all_rx, 2, 0, false);
                     ok_count += 1;
                     println!(
                         "  [OK]   [{:<16} x {:<26}] ({:>4.1}s) prompt={}字/{}条 -> reply={}字, rendered={}字",
@@ -1325,8 +1331,7 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
         arguments: json!({ "indices": [0, 1] }),
         raw: String::new(),
     };
-    let out =
-        super::execute_workbench_tool(&read_call, &card, Some(&preset), &mut read_indices);
+    let out = super::execute_workbench_tool(&read_call, &card, Some(&preset), &mut read_indices);
     assert!(out.contains("<UpdateVariable>"));
     assert!(out.contains("{\"hp\": 100}"));
     assert!(read_indices.contains(&0));
@@ -1338,13 +1343,12 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
         arguments: json!({ "identifier": "game_tag" }),
         raw: String::new(),
     };
-    let pout =
-        super::execute_workbench_tool(&preset_call, &card, Some(&preset), &mut read_indices);
+    let pout = super::execute_workbench_tool(&preset_call, &card, Some(&preset), &mut read_indices);
     assert!(pout.contains("<game>"));
 }
 
 #[tokio::test]
-#[ignore = "live end-to-end playtest of refactored cards (workbench -> chat -> MVU -> regex -> rendering)"]
+#[ignore = "needs PARINK_TEST_FIXTURES; live end-to-end playtest of refactored cards (workbench -> chat -> MVU -> regex -> rendering)"]
 async fn live_playtest_refactored_cards() {
     use std::time::Instant;
     let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
@@ -1360,8 +1364,9 @@ async fn live_playtest_refactored_cards() {
         println!("SKIP: GORP_LIVE_TEST_KEY not set");
         return;
     }
-    let fixture_dir =
-        std::path::PathBuf::from(r"C:\Users\Laptop\Desktop\AI\GORP\测试内容（卡，预设等）");
+    let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
+        return;
+    };
     let preset_raw =
         std::fs::read_to_string(fixture_dir.join("Reborn2.3.json")).expect("read preset");
     let preset_val: Value = serde_json::from_str(&preset_raw).expect("parse preset json");
@@ -1428,10 +1433,9 @@ async fn live_playtest_refactored_cards() {
 
         // 1) 运行工作台改造
         let t_wb = Instant::now();
-        let wb =
-            super::workbench_init_inner(&store, &imported.id, &model_profile.id, None, true)
-                .await
-                .expect("workbench_init");
+        let wb = super::workbench_init_inner(&store, &imported.id, &model_profile.id, None, true)
+            .await
+            .expect("workbench_init");
         println!(
             "  [WORKBENCH] {:.1}s | degraded={:?} | sheets={} | book_edits={} | regex_edits={} | openings={}",
             t_wb.elapsed().as_secs_f64(),
@@ -1471,10 +1475,9 @@ async fn live_playtest_refactored_cards() {
         for (turn_idx, user_msg) in turns.iter().enumerate() {
             store.append_user(&chat.id, user_msg).expect("append_user");
             let history = store.all_messages(&chat.id).expect("all_messages");
-            let extra_macros: HashMap<String, String> =
-                gorp_core::mvu::macro_values(stat.as_ref())
-                    .into_iter()
-                    .collect();
+            let extra_macros: HashMap<String, String> = gorp_core::mvu::macro_values(stat.as_ref())
+                .into_iter()
+                .collect();
             let options = gorp_core::preset::BuildOptions {
                 user_name: "测试玩家".into(),
                 extra_macros,
@@ -1515,12 +1518,9 @@ async fn live_playtest_refactored_cards() {
             }
 
             // 模拟 GoRP 落盘剥离 + 正则显示渲染
-            let stripped =
-                gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
-            let disp_card_only =
-                gorp_core::regex_scripts::apply(&stripped, &card_rx, 2, 0, false);
-            let disp_both =
-                gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+            let disp_card_only = gorp_core::regex_scripts::apply(&stripped, &card_rx, 2, 0, false);
+            let disp_both = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
 
             // 检查是否泄漏后台标签或未闭合标签
             let leaked_update_var = disp_both.contains("<UpdateVariable")
