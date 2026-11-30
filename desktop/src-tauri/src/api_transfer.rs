@@ -357,7 +357,7 @@ pub fn import_api_bundle(
             imported_models += 1;
             if let Some(key) = key_map.get(sid) {
                 if !key.trim().is_empty() {
-                    let entry = crate::secrets::Entry::new("dev.gorp.GoRP", &profile_id)
+                    let entry = crate::secrets::Entry::new(crate::secrets::SERVICE, &profile_id)
                         .map_err(|error| format!("系统凭据库不可用：{error}"))?;
                     entry
                         .set_password(key)

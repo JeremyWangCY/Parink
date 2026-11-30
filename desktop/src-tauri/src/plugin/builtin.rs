@@ -217,7 +217,7 @@ const DEFAULT_REGION: &str = "zh-CN";
 const DEFAULT_TIMEOUT_SECS: u32 = 20;
 
 fn web_search_secret_entry() -> Result<crate::secrets::Entry, String> {
-    crate::secrets::Entry::new("dev.gorp.GoRP", WEB_SEARCH_SECRET_LABEL)
+    crate::secrets::Entry::new(crate::secrets::SERVICE, WEB_SEARCH_SECRET_LABEL)
         .map_err(|error| format!("系统凭据库不可用：{error}"))
 }
 

@@ -2962,11 +2962,14 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
         context_size: 131072,
     };
     store.save_profile(&profile).expect("save profile");
-    crate::secrets::Entry::new("dev.gorp.GoRP", &format!("service:{}", profile.service_id))
-        .expect("secret entry")
-        .set_password(&key)
-        .expect("write service secret");
-    crate::secrets::Entry::new("dev.gorp.GoRP", &format!("profile:{}", profile.id))
+    crate::secrets::Entry::new(
+        crate::secrets::SERVICE,
+        &format!("service:{}", profile.service_id),
+    )
+    .expect("secret entry")
+    .set_password(&key)
+    .expect("write service secret");
+    crate::secrets::Entry::new(crate::secrets::SERVICE, &format!("profile:{}", profile.id))
         .expect("secret entry")
         .set_password(&key)
         .expect("write profile secret");

@@ -34,8 +34,9 @@ pub fn media_key_present(kind: String, service_id: String) -> Result<bool, Strin
         "tts" => "tts",
         _ => return Err("未知的媒体服务类型".into()),
     };
-    let entry = crate::secrets::Entry::new("dev.gorp.GoRP", &format!("{prefix}:{service_id}"))
-        .map_err(|error| format!("系统凭据库不可用：{error}"))?;
+    let entry =
+        crate::secrets::Entry::new(crate::secrets::SERVICE, &format!("{prefix}:{service_id}"))
+            .map_err(|error| format!("系统凭据库不可用：{error}"))?;
     Ok(match entry.get_password() {
         Ok(secret) => !secret.trim().is_empty(),
         Err(crate::secrets::Error::NoEntry) => false,
@@ -47,7 +48,7 @@ fn save_service_secret(service: &str, key: &str, label: &str) -> Result<(), Stri
     if key.is_empty() {
         return Ok(());
     }
-    Entry::new("dev.gorp.GoRP", service)
+    Entry::new(crate::secrets::SERVICE, service)
         .map_err(|error| format!("系统凭据库不可用：{error}"))?
         .set_password(key)
         .map_err(|error| format!("{label}密钥保存失败：{error}"))
@@ -106,7 +107,10 @@ pub fn import_key_file(
         if key.trim().is_empty() {
             continue;
         }
-        if let Ok(entry) = Entry::new("dev.gorp.GoRP", &format!("android-service:{service_id}")) {
+        if let Ok(entry) = Entry::new(
+            crate::secrets::SERVICE,
+            &format!("android-service:{service_id}"),
+        ) {
             let _ = entry.set_password(key);
         }
     }
