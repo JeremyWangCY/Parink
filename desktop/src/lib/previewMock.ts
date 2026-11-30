@@ -819,7 +819,7 @@ const previewHandlers: PreviewHandlerMap = {
     messages: DEMO_MESSAGES.length,
     replacedChats: 0,
   }),
-  data_directory: () => 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP',
+  data_directory: () => 'C:\\Users\\Demo\\AppData\\Roaming\\dev.parink.app',
   plugin_result: () => undefined,
 };
 

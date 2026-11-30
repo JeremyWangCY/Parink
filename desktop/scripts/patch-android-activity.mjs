@@ -7,7 +7,7 @@ import path from 'node:path';
  * 仅在首页根栈清空时才退出应用。
  */
 const mainActivityPath = path.resolve(
-  'src-tauri/gen/android/app/src/main/java/dev/gorp/desktop/MainActivity.kt',
+  'src-tauri/gen/android/app/src/main/java/dev/parink/app/MainActivity.kt',
 );
 
 if (!fs.existsSync(mainActivityPath)) {

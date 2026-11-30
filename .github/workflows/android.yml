@@ -63,13 +63,14 @@ jobs:
         run: |
           AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
           EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
-          APK_DIR="src-tauri/gen/android/app/build/outputs/apk/aarch64/release"
-          test "$(find "$APK_DIR" -name '*.apk' | wc -l)" -eq 1
-          APK=$(find "$APK_DIR" -name "*.apk" | head -n 1)
+          # tauri-cli 2.12 起单 ABI 构建输出在 `apk/universal/release`，不再按 ABI 分目录，这里直接全目录找。
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
           test -n "$APK"
+          test "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | wc -l)" -eq 1
           echo "Inspecting APK: $APK (expected version: $EXPECTED_VERSION)"
           BADGING=$("$AAPT2" dump badging "$APK")
           echo "$BADGING" | head -n 20
+          echo "$BADGING" | grep -q "package: name='dev.parink.app'"
           echo "$BADGING" | grep -q "application-label:'Parink'"
           echo "$BADGING" | grep -q "versionName='$EXPECTED_VERSION'"
 
@@ -77,5 +78,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: parink-android-apk
-          path: desktop/src-tauri/gen/android/app/build/outputs/apk/aarch64/release/*.apk
+          path: desktop/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
