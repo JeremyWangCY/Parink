@@ -44,6 +44,10 @@ cargo test --workspace
 
 See [.github/workflows/desktop.yml](.github/workflows/desktop.yml), [.github/workflows/android.yml](.github/workflows/android.yml), and [docs/ci.md](docs/ci.md) for desktop and Android build pipelines.
 
+## Upgrading Across the Identifier Change
+
+The bundle identifier moved from `dev.gorp.desktop` to `dev.parink.app`. On Windows the first launch migrates both the data directory and the system keychain automatically, leaving the old directory untouched for rollback. On Android the new package name is a separate app, so export a backup from the old build before reinstalling. Details: [docs/identifier-migration.md](docs/identifier-migration.md).
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

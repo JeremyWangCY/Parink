@@ -25,6 +25,8 @@ base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 url = "2"
 parink-core = { path = "../../core" }
+# 仅用于标识迁移时对复制出的 `gorp.db` 跑 `PRAGMA integrity_check`（与 core 同一份 bundled 构建，不额外编译）。
+rusqlite = { version = "0.32", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 hex = "0.4"
 

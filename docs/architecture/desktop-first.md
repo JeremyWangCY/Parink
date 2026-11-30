@@ -49,7 +49,8 @@ Tauri 命令只负责平台适配、事件和窗口生命周期，不复制领�
 - 磁盘库文件名 `gorp.db` 及其 `-wal` / `-shm` / `-journal` 后缀、备份内 `databases/gorp.db` 入口。
 - 旧备份标记 `gorp-backup.json`、旧快照条目 `gorp-snapshot.json` / `gorp-desktop-docs.json`、旧 `format` 字符串 `gorp-backup/1`。
 - 旧插件清单标记 `/*@gorp`、旧预设宏 `{{gorp_*}}`、旧 `card.json` 扩展键 `gorpSettings` / `gorp_settings`、jsonl 字段 `gorp_state` / `gorp_seq` / `gorp_variables`、记录表模板键 `gorpKeywordColumns` / `gorpActiveFilter`、Android 交换包 `gorp-selective`。
-- Tauri identifier `dev.gorp.desktop`、系统钥匙串 service `dev.gorp.GoRP`、Android 原版类名 `dev.gorp.app.chat.*`。
+- Android 原版类名 `dev.gorp.app.chat.*`（只在注释里作为历史来源说明）。
+- 已迁移的旧应用标识：Tauri identifier `dev.gorp.desktop` 与系统钥匙串 service `dev.gorp.GoRP`。两者现在只作为迁移的读取源保留，新值统一为 `dev.parink.app`，详见 [标识迁移](../identifier-migration.md)。
 - 密钥文件魔数 `GRPKEY1` 的字节值。
 
 真实 API 密钥由平台安全存储（系统钥匙串）负责，不写 SQLite、日志或仓库。

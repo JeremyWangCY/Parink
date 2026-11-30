@@ -47,7 +47,7 @@ fn setting(store: &Store, key: &str) -> Option<String> {
 }
 
 fn secret(target: &str) -> Result<String, String> {
-    match Entry::new("dev.gorp.GoRP", target)
+    match Entry::new(crate::secrets::SERVICE, target)
         .map_err(|error| format!("系统凭据库不可用：{error}"))?
         .get_password()
     {

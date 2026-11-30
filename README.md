@@ -44,6 +44,10 @@ cargo test --workspace
 
 桌面端与 Android 构建流程见 [.github/workflows/desktop.yml](.github/workflows/desktop.yml)、[.github/workflows/android.yml](.github/workflows/android.yml) 与 [docs/ci.md](docs/ci.md)。
 
+## 版本升级与标识迁移
+
+应用标识已从 `dev.gorp.desktop` 换成 `dev.parink.app`：Windows 首次启动会自动搬迁数据目录与系统钥匙串，旧目录原样保留可回滚；Android 因包名变更属于全新安装，换装前请先在旧版本里导出备份。详见 [docs/identifier-migration.md](docs/identifier-migration.md)。
+
 ## 许可证
 
 本项目基于 [MIT License](LICENSE) 开源。

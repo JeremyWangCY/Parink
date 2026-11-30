@@ -266,11 +266,11 @@ pub(crate) fn read_secret(profile_id: &str) -> Result<String, String> {
 }
 
 pub(super) fn secret_entry(profile_id: &str) -> Result<Entry, String> {
-    Entry::new("dev.gorp.GoRP", &format!("profile:{profile_id}"))
+    Entry::new(crate::secrets::SERVICE, &format!("profile:{profile_id}"))
         .map_err(|error| format!("系统凭据库不可用：{error}"))
 }
 
 pub(super) fn service_secret_entry(service_id: &str) -> Result<Entry, String> {
-    Entry::new("dev.gorp.GoRP", &format!("service:{service_id}"))
+    Entry::new(crate::secrets::SERVICE, &format!("service:{service_id}"))
         .map_err(|error| format!("系统凭据库不可用：{error}"))
 }

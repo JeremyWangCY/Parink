@@ -10,6 +10,7 @@ mod http;
 mod illustrations;
 mod logger;
 mod media;
+mod migrate;
 mod plugin;
 mod plugin_api;
 mod sandbox;
@@ -58,8 +59,20 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .expect("application data directory");
+            // 改 bundle identifier 等于换数据目录：先把旧目录搬到新路径，再让 Store 打开它。
+            if let Some(legacy) = migrate::legacy_root_for(&root) {
+                match migrate::run(&root, &legacy) {
+                    Ok(outcome) => {
+                        if !matches!(outcome, migrate::Outcome::NoLegacy) {
+                            eprintln!("[migrate] {}", outcome.summary());
+                        }
+                    }
+                    // 搬不动也不阻断启动：旧目录原样留着，日志里能直接看到原因。
+                    Err(error) => eprintln!("[migrate] 数据目录迁移失败：{error}"),
+                }
+            }
             secrets::init_data_root(root.clone());
-            let store = Store::open(root).map_err(|error| error.to_string())?;
+            let store = Store::open(root.clone()).map_err(|error| error.to_string())?;
             if let Err(error) = store.ensure_default_sheets() {
                 eprintln!("default sheets seed failed: {error}");
             }
@@ -69,6 +82,24 @@ pub fn run() {
             let store = Arc::new(store);
             let runtime_logger = Arc::new(logger::RuntimeLogger::new(Arc::clone(&store)));
             runtime_logger.attach_app(app.handle().clone());
+            #[cfg(not(target_os = "android"))]
+            {
+                // 钥匙串单独一段：Store 打开后才知道要搬哪些 account。
+                let accounts = migrate::keychain::accounts(&store);
+                let report = migrate::keychain::run(&migrate::keychain::KeyringStore, &accounts, &root);
+                if !accounts.is_empty() {
+                    eprintln!("[migrate] {}", report.summary());
+                    runtime_logger.record(parink_core::runtime_log::NewRuntimeLog {
+                        trace_id: logger::RuntimeLogger::new_trace_id("migrate"),
+                        category: "ipc".into(),
+                        level: if report.failed.is_empty() { "info" } else { "warn" }.into(),
+                        action: "app.keychain_migrate".into(),
+                        status: if report.failed.is_empty() { "ok" } else { "degraded" }.into(),
+                        summary: report.summary(),
+                        ..Default::default()
+                    });
+                }
+            }
             runtime_logger.record(parink_core::runtime_log::NewRuntimeLog {
                 trace_id: logger::RuntimeLogger::new_trace_id("boot"),
                 category: "ipc".into(),
