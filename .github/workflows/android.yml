@@ -21,6 +21,12 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # @v3 的默认 packages 是 'tools platform-tools'，而 Android 仓库已移除旧版
+          # 'tools' 包，sdkmanager 会以 "Failed to find package 'tools'" 退出 1
+          # （上游 main 已把默认值改成只有 platform-tools）。这里显式收窄到
+          # platform-tools，ndk / platforms / build-tools 由下一步按需安装。
+          packages: 'platform-tools'
 
       - name: Install Android NDK & build-tools
         run: |
