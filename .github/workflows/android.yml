@@ -34,9 +34,26 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      # dtolnay/rust-toolchain 不读 rust-toolchain.toml，toolchain 输入为空会直接报
+      # "'toolchain' is a required input"。版本事实源固定在 rust-toolchain.toml，这里读出来显式传入，
+      # 与 desktop.yml 用同一套写法，避免 action 与本地 rustup 解析到不同版本。
+      - name: Read pinned Rust toolchain
+        id: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n1)"
+          if [ -z "$channel" ]; then
+            echo "::error file=rust-toolchain.toml::缺少 channel 字段，无法确定 Rust 版本"
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "Rust toolchain: $channel"
+
       - name: Setup Rust with Android aarch64 target
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.rust.outputs.channel }}
           targets: aarch64-linux-android
 
       - name: Rust cache
