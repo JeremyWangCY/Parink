@@ -11,18 +11,23 @@ jobs:
     runs-on: ubuntu-latest
     # Release 签名材料只从 repository secret 取；缺任何一个都让 job 明确失败（见下个 step），
     # 绝不回落到 debug keystore，也不静默跳过签名。口令不进命令行、不打日志，只经 env 传给 apksigner。
-    # KEY_ALIAS 不走 secret：alias 不是敏感信息，而 secret 的值会被 GitHub 在日志里全局打码，
-    # 把 `parink` 当成 secret 会让产物名/路径在日志里变成 `***-android-...`，反而难排查。
+    # 三个 secret 一律下沉到 step 级 env，只注入真正读取它们的那几步：job 级 env 会进入每一个
+    # step 的环境，其中就包括按 tag 而不是按 SHA 固定的第三方 action（checkout / setup-java /
+    # setup-android / upload-artifact / rust-toolchain），没有任何理由把密钥暴露给这些代码。
+    # KEY_ALIAS 不走 secret，也不敏感，留在 job 级：alias 不是敏感信息，而 secret 的值会被 GitHub
+    # 在日志里全局打码，把 `parink` 当成 secret 会让产物名/路径在日志里变成 `***-android-...`，反而难排查。
     env:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       ANDROID_KEY_ALIAS: parink
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Check release signing secrets
+        # 只有这一步需要同时看到三个 secret（缺哪个就报哪个），所以三个都放这里
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           missing=""
@@ -54,6 +59,10 @@ jobs:
           java-version: '17'
 
       - name: Import release keystore into runner temp
+        # 解码与 keytool 校验只需要 keystore 内容 + store 口令，不需要 key 口令
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           KS_PATH="$RUNNER_TEMP/parink-release.jks"
@@ -63,7 +72,7 @@ jobs:
           # -alias 找不到条目时 keytool 自身以非 0 退出（不依赖日志语言的 grep）
           keytool -list -keystore "$KS_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD > /dev/null
           echo "Keystore 导入完成：$KS_PATH（内容不打印）"
-          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -144,6 +153,10 @@ jobs:
           echo "$BADGING" | grep -q "versionName='$EXPECTED_VERSION'"
 
       - name: Sign release APK with release keystore
+        # 签名只需要两个口令；keystore 路径经上一步的 $GITHUB_ENV 传进来（KEYSTORE_FILE，文件全路径）
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: desktop
         run: |
           set -euo pipefail
@@ -152,13 +165,13 @@ jobs:
           EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
           test -n "$APK"
-          test -f "$KEYSTORE_PATH"
+          test -f "$KEYSTORE_FILE"
           OUT_DIR="$GITHUB_WORKSPACE/dist/android"
           mkdir -p "$OUT_DIR"
           OUT="$OUT_DIR/parink-android-$EXPECTED_VERSION-aarch64.apk"
           # 口令只通过 env: 前缀引用变量名，命令行与日志里都不出现口令原文
           "$APKSIGNER" sign \
-            --ks "$KEYSTORE_PATH" \
+            --ks "$KEYSTORE_FILE" \
             --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --key-pass env:ANDROID_KEY_PASSWORD \
@@ -219,5 +232,5 @@ jobs:
       - name: Remove keystore from runner temp
         if: always()
         run: |
-          rm -f "${KEYSTORE_PATH:-$RUNNER_TEMP/parink-release.jks}"
+          rm -f "${KEYSTORE_FILE:-$RUNNER_TEMP/parink-release.jks}"
           echo "临时 keystore 已删除"
