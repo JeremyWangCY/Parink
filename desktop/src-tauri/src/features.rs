@@ -1025,8 +1025,19 @@ pub fn delete_plugin(name: String, state: State<'_, AppState>) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn export_backup(path: String, state: State<'_, AppState>) -> Result<usize, String> {
-    gorp_core::backup::export_backup(&state.store, &path).map_err(error_text)
+pub async fn export_backup(
+    path: String,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        write_backup_file(&app, &path, |file| {
+            gorp_core::backup::export_backup_file(&store, file).map_err(error_text)
+        })
+    })
+    .await
+    .map_err(error_text)?
 }
 
 #[tauri::command]
@@ -1061,7 +1072,7 @@ pub async fn restore_backup(
     .map_err(error_text)?
 }
 
-fn open_backup_file(_app: &tauri::AppHandle, path: &str) -> Result<fs::File, String> {
+pub(crate) fn open_backup_file(_app: &tauri::AppHandle, path: &str) -> Result<fs::File, String> {
     #[cfg(target_os = "android")]
     if path.starts_with("content://") || path.starts_with("file://") {
         use std::io::{Seek, SeekFrom};
@@ -1083,6 +1094,33 @@ fn open_backup_file(_app: &tauri::AppHandle, path: &str) -> Result<fs::File, Str
     fs::File::open(path)
         .map_err(gorp_core::CoreError::from)
         .map_err(error_text)
+}
+
+pub(crate) fn write_backup_file<T>(
+    _app: &tauri::AppHandle,
+    path: &str,
+    writer: impl FnOnce(fs::File) -> Result<T, String>,
+) -> Result<T, String> {
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") || path.starts_with("file://") {
+        use std::io::{Seek, SeekFrom};
+        use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+        let mut staged = tempfile::tempfile().map_err(error_text)?;
+        let handle = staged.try_clone().map_err(error_text)?;
+        let result = writer(handle)?;
+        staged.seek(SeekFrom::Start(0)).map_err(error_text)?;
+        let path = path.parse::<FilePath>().map_err(error_text)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        let mut dest = _app.fs().open(path, options).map_err(error_text)?;
+        std::io::copy(&mut staged, &mut dest).map_err(error_text)?;
+        return Ok(result);
+    }
+    let file = fs::File::create(path)
+        .map_err(gorp_core::CoreError::from)
+        .map_err(error_text)?;
+    writer(file)
 }
 
 #[tauri::command]

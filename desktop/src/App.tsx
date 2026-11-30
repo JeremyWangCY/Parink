@@ -30,6 +30,7 @@ import { isBrowserPreview } from './lib/previewMock';
 import { APP_VERSION, checkGithubUpdate } from './lib/version';
 import { watchTheme } from './lib/theme';
 import { generationReducer, type GenerationState } from './lib/generation';
+import { clearChatDraft } from './lib/chatDraft';
 import type { CardSummary, CharacterCard, ChatSummary, DocumentSummary, FrameContext, Illustration, Message, ModelProfile, ReviewRecord } from './types';
 
 export default function App() {
@@ -60,6 +61,7 @@ function AppContent() {
   const [busy, setBusy] = useState(false);
   const generatingChatId = useRef<string | null>(null);
   const activeChatId = useRef<string | null>(null);
+  const selectionSeq = useRef(0);
   const [regeneratingId, setRegeneratingId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<MobileSettingsTab>(null);
@@ -172,18 +174,33 @@ function AppContent() {
     return next;
   }, []);
   const openChat = useCallback(async (next: ChatSummary) => {
+    const seq = ++selectionSeq.current;
     activeChatId.current = next.id;
     setChat(next); setGeneration(null); setRegeneratingId(null); setIllustrations([]);
     setMessages([]);
-    const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id, undefined, 30), api.listIllustrations(next.id)]);
-    if (activeChatId.current !== next.id) return;
-    setCard(nextCard); setMessages(nextMessages); setIllustrations(nextIllustrations);
+    try {
+      const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id, undefined, 30), api.listIllustrations(next.id)]);
+      if (selectionSeq.current !== seq || activeChatId.current !== next.id) return;
+      setCard(nextCard); setMessages(nextMessages); setIllustrations(nextIllustrations);
+    } catch (error) {
+      if (selectionSeq.current === seq && activeChatId.current === next.id) {
+        setNotice(`无法加载对话：${String(error)}`);
+      }
+    }
   }, []);
   const selectCard = useCallback(async (next: CardSummary) => {
+    const seq = ++selectionSeq.current;
     activeChatId.current = null;
     setSelectedCard(next); setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); setFrameContext(null);
-    const [nextCard, nextChats] = await Promise.all([api.readCard(next.id), api.listChats(next.id)]);
-    setCard(nextCard); setChats(nextChats);
+    try {
+      const [nextCard, nextChats] = await Promise.all([api.readCard(next.id), api.listChats(next.id)]);
+      if (selectionSeq.current !== seq) return;
+      setCard(nextCard); setChats(nextChats);
+    } catch (error) {
+      if (selectionSeq.current === seq) {
+        setNotice(`无法加载角色卡：${String(error)}`);
+      }
+    }
   }, []);
   const reloadMessages = useCallback(async () => {
     if (!chat) return;
@@ -336,9 +353,11 @@ function AppContent() {
       tone: 'danger',
     });
     if (!confirmed) return;
+    const targetChats = await api.listChats(target.id).catch(() => [] as ChatSummary[]);
     await api.deleteCard(target.id);
+    for (const c of targetChats) clearChatDraft(c.id);
     const next = await api.listCards(); setCards(next);
-    if (selectedCard?.id === target.id) { activeChatId.current = null; setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
+    if (selectedCard?.id === target.id) { ++selectionSeq.current; activeChatId.current = null; setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
   };
   const createChat = async (openingId?: string) => {
     if (!selectedCard) return;

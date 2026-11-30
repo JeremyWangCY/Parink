@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Import, MessageSquare, Pencil, Plus, Search, Settings2, Trash2, X } from './icons';
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
+import { clearChatDraft } from '../lib/chatDraft';
 import type { CardSummary, ChatSummary } from '../types';
 import { uia, UIA_IDS } from '../lib/uia';
 
@@ -80,6 +81,7 @@ export function Sidebar(props: Props) {
     if (!confirmed) return;
     try {
       await api.deleteChat(chat.id);
+      clearChatDraft(chat.id);
       if (chat.id === props.currentChatId) props.onCurrentChatDeleted?.();
       await refreshChats();
       props.notify?.('对话已删除');

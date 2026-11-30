@@ -133,8 +133,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-workspace.is-reading-history > .composer-wrap { display: none; }
 .history-reader { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .history-reader-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--soft-line); }
-.history-reader-bar strong { flex: 1; }
-.history-reader-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px max(12px, calc((100% - 780px) / 2)); }
+.history-reader-bar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-reader-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px max(12px, calc((100% - 780px) / 2)); }
 .history-reader-status { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px 0; }
 .history-reader [data-history-target] { outline: 1px solid var(--accent); }
 .backup-export-options { border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -277,7 +277,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 
 .floor-search { position: absolute; z-index: 8; top: 8px; inset-inline: 12px; max-width: 720px; display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 9px; background: #2e2720; border: 1px solid #453a2e; border-radius: 8px; box-shadow: 0 4px 16px #00000033; }
 .floor-search > input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; }
-.search-results { position: absolute; top: 55px; right: 0; left: 0; max-height: 360px; overflow-y: auto; padding: 6px; background: #2e2720; border: 1px solid var(--line); border-radius: 8px; }
+.search-results { position: absolute; top: 55px; right: 0; left: 0; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; background: #2e2720; border: 1px solid var(--line); border-radius: 8px; }
 .search-results button { width: 100%; padding: 10px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--soft-line); }
 .search-results button:hover { background: var(--hover); }
 .search-results span { color: var(--muted); font-size: var(--fs-help); }
@@ -639,7 +639,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
 .usage-model { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .usage-tokens { color: var(--faint); font-variant-numeric: tabular-nums; }
 
-.backup-actions { display: flex; gap: 7px; margin-top: 9px; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
 .backup-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 0 9px; color: var(--muted); background: #2e2720; border: 1px solid var(--line); border-radius: 5px; font-size: var(--fs-help); }
 .backup-actions button:hover { color: var(--text); }
 

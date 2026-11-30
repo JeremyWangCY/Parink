@@ -187,9 +187,11 @@ fn read_optional_bytes(zip: &mut ZipArchive<File>, name: &str) -> Result<Option<
 pub fn import_api_bundle(
     path: String,
     password: Option<String>,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ApiImportResult, String> {
-    let file = File::open(&path).map_err(|error| format!("无法打开分享包：{error}"))?;
+    let file = crate::features::open_backup_file(&app, &path)
+        .map_err(|error| format!("无法打开分享包：{error}"))?;
     let mut zip = ZipArchive::new(file).map_err(|error| format!("分享包无效：{error}"))?;
     let manifest = read_json(&mut zip, "gorp-export.json")?;
     if manifest.get("format").and_then(Value::as_str) != Some("gorp-selective") {

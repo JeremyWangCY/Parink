@@ -8,6 +8,14 @@ import type { CharacterCard, Illustration, Message } from '../types';
 const PAGE_SIZE = 30;
 type Cursor = { kind: 'target' | 'before' | 'from'; seq: number };
 
+type PageState = {
+  cursor: Cursor;
+  messages: Message[];
+  error: boolean;
+  hasPrev: boolean;
+  hasNext: boolean;
+};
+
 export function HistoryReader({ target, card, latestSeq, displayRegexScripts, illustrationsByMsg, onClose }: {
   target: Message;
   card: CharacterCard;
@@ -17,38 +25,88 @@ export function HistoryReader({ target, card, latestSeq, displayRegexScripts, il
   onClose: () => void;
 }) {
   const [cursor, setCursor] = useState<Cursor>({ kind: 'target', seq: target.seq });
-  const [page, setPage] = useState<{ cursor: Cursor; messages: Message[]; error: boolean } | null>(null);
+  const [page, setPage] = useState<PageState | null>(null);
   const [rendered, setRendered] = useState<Record<string, string>>({});
   const list = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const pageRef = useRef<PageState | null>(null);
+  pageRef.current = page;
   const current = page?.cursor === cursor ? page : null;
   useBackHandler(true, onClose);
   useEffect(() => { close.current?.focus(); }, []);
   useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  useEffect(() => {
     let alive = true;
-    setRendered({});
-    const load = cursor.kind === 'target'
+    const load: Promise<{ messages: Message[]; hasPrev: boolean; hasNext: boolean }> = cursor.kind === 'target'
       ? Promise.all([
           api.listMessages(target.chatId, cursor.seq, 10),
           api.listMessagesFrom(target.chatId, cursor.seq, 20),
-        ]).then(([before, from]) => [...before, ...from])
+        ]).then(([before, from]) => {
+          const messages = [...before, ...from];
+          const lastSeq = messages.at(-1)?.seq;
+          return {
+            messages,
+            hasPrev: before.length === 10 && (before[0]?.seq ?? 0) > 0,
+            hasNext: lastSeq != null && lastSeq < latestSeq,
+          };
+        })
       : cursor.kind === 'before'
-        ? api.listMessages(target.chatId, cursor.seq, PAGE_SIZE)
-        : api.listMessagesFrom(target.chatId, cursor.seq, PAGE_SIZE);
-    void load.then((messages) => {
+        ? api.listMessages(target.chatId, cursor.seq, PAGE_SIZE).then((messages) => {
+            const lastSeq = messages.at(-1)?.seq;
+            return {
+              messages,
+              hasPrev: messages.length === PAGE_SIZE && (messages[0]?.seq ?? 0) > 0,
+              hasNext: lastSeq != null && lastSeq < latestSeq,
+            };
+          })
+        : api.listMessagesFrom(target.chatId, cursor.seq, PAGE_SIZE).then((messages) => {
+            const lastSeq = messages.at(-1)?.seq;
+            return {
+              messages,
+              hasPrev: (messages[0]?.seq ?? 0) > 0,
+              hasNext: lastSeq != null && lastSeq < latestSeq,
+            };
+          });
+    void load.then(({ messages, hasPrev, hasNext }) => {
       if (!alive) return;
+      const prevPage = pageRef.current;
+      if (messages.length === 0 && cursor.kind !== 'target' && prevPage && !prevPage.error && prevPage.messages.length > 0) {
+        setPage({
+          ...prevPage,
+          cursor,
+          hasPrev: cursor.kind === 'before' ? false : prevPage.hasPrev,
+          hasNext: cursor.kind === 'from' ? false : prevPage.hasNext,
+        });
+        return;
+      }
+      setRendered({});
       const missing = cursor.kind === 'target' && !messages.some((message) => message.id === target.id);
-      setPage({ cursor, messages, error: missing || messages.length === 0 });
+      setPage({ cursor, messages, error: missing || messages.length === 0, hasPrev, hasNext });
       if (!missing && messages.length) {
         void api.renderFloors(target.chatId, messages.map(({ id }) => id))
           .then((result) => { if (alive) setRendered(result ?? {}); })
           .catch(() => undefined);
       }
     }).catch(() => {
-      if (alive) setPage({ cursor, messages: [], error: true });
+      if (alive) {
+        setRendered({});
+        setPage({ cursor, messages: [], error: true, hasPrev: false, hasNext: false });
+      }
     });
     return () => { alive = false; };
-  }, [target.chatId, target.id, cursor]);
+  }, [target.chatId, target.id, cursor, latestSeq]);
   useLayoutEffect(() => {
     if (!current || current.error) return;
     const el = list.current;
@@ -60,14 +118,12 @@ export function HistoryReader({ target, card, latestSeq, displayRegexScripts, il
 
   const first = current?.messages[0]?.seq;
   const last = current?.messages.at(-1)?.seq;
-  return <section className="history-reader" role="region" aria-label="历史楼层" onKeyDown={(event) => {
-    if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
-  }}>
+  return <section className="history-reader" role="region" aria-label="历史楼层">
     <header className="history-reader-bar">
       <strong>{current && !current.error ? `历史楼层 #${first}–#${last}` : `历史楼层 #${target.seq}`}</strong>
       <button type="button" ref={close} className="secondary" onClick={onClose}>回到最新</button>
-      <button type="button" className="icon-button" aria-label="上一页楼层" disabled={!current || current.error || !first} onClick={() => setCursor({ kind: 'before', seq: first! })}><ChevronLeft size={16} /></button>
-      <button type="button" className="icon-button" aria-label="下一页楼层" disabled={!current || current.error || last == null || last >= latestSeq} onClick={() => setCursor({ kind: 'from', seq: last! + 1 })}><ChevronRight size={16} /></button>
+      <button type="button" className="icon-button" aria-label="上一页楼层" disabled={!current || current.error || !current.hasPrev || first == null} onClick={() => setCursor({ kind: 'before', seq: first! })}><ChevronLeft size={16} /></button>
+      <button type="button" className="icon-button" aria-label="下一页楼层" disabled={!current || current.error || !current.hasNext || last == null || last >= latestSeq} onClick={() => setCursor({ kind: 'from', seq: last! + 1 })}><ChevronRight size={16} /></button>
     </header>
     <div ref={list} className="history-reader-messages" aria-busy={!current}>
       {!current ? <p className="history-reader-status" role="status"><LoaderCircle size={15} className="spin" />正在读取楼层…</p>

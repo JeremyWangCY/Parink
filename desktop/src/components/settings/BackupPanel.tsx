@@ -8,6 +8,8 @@ import { useConfirm } from '../ConfirmDialog';
 export function BackupPanel({ notify }: { notify: (message: string) => void }) {
   const confirm = useConfirm();
   const [operation, setOperation] = useState<'export' | 'restore' | null>(null);
+  const [selectiveBusy, setSelectiveBusy] = useState(false);
+  const locked = operation !== null || selectiveBusy;
   const exportBackup = async () => {
     setOperation('export');
     try {
@@ -54,10 +56,10 @@ export function BackupPanel({ notify }: { notify: (message: string) => void }) {
     <div className="settings-form">
       <h3>本地备份</h3>
       <div className="backup-actions">
-        <button disabled={operation !== null} onClick={() => void exportBackup()}><Save size={14} />{operation === 'export' ? '正在导出…' : '导出全量备份'}</button>
-        <button disabled={operation !== null} onClick={() => void restoreBackup()}><RefreshCw size={14} className={operation === 'restore' ? 'spin' : undefined} />{operation === 'restore' ? '处理备份中…' : '导入并恢复（全量/分项）'}</button>
+        <button disabled={locked} onClick={() => void exportBackup()}><Save size={14} />{operation === 'export' ? '正在导出…' : '导出全量备份'}</button>
+        <button disabled={locked} onClick={() => void restoreBackup()}><RefreshCw size={14} className={operation === 'restore' ? 'spin' : undefined} />{operation === 'restore' ? '处理备份中…' : '导入并恢复（全量/分项）'}</button>
       </div>
-      <fieldset disabled={operation !== null} className="backup-export-options"><ExportPanel notify={notify} embedded /></fieldset>
+      <fieldset disabled={operation !== null} className="backup-export-options"><ExportPanel notify={notify} embedded onBusyChange={setSelectiveBusy} /></fieldset>
     </div>
   </section>;
 }

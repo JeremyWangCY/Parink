@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{Read, Seek, Write};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -52,31 +52,19 @@ INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '__ROOM_H
 /// - `files/` cards, covers, images and every other private file
 /// - `gorp-snapshot.json` desktop's lossless snapshot
 pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
+    let file = File::create(path)?;
+    export_backup_file(store, file)
+}
+
+pub fn export_backup_file(store: &Store, file: File) -> Result<usize> {
     let mut snapshot = store.snapshot_json()?;
     if let Some(settings) = snapshot["settings"].as_array_mut() {
-        settings.retain_mut(|setting| {
-            let key = setting["key"].as_str().unwrap_or_default();
-            if sensitive_field(key) {
-                return false;
-            }
-            if matches!(key, "image_services" | "tts_services" | "plugin_storage:web-search") {
-                if let Some(mut config) = setting["value"]
-                    .as_str()
-                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                {
-                    redact_value(&mut config);
-                    setting["value"] = Value::String(config.to_string());
-                }
-            }
-            true
-        });
+        settings.retain_mut(sanitize_setting);
     }
     let snapshot_data = serde_json::to_vec(&snapshot)?;
-    let work = std::env::temp_dir().join(format!("gorp-export-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&work)?;
-    let portable_db = build_portable_db(&snapshot, &work)?;
+    let work = tempfile::Builder::new().prefix("gorp-export-").tempdir()?;
+    let portable_db = build_portable_db(&snapshot, work.path())?;
 
-    let file = File::create(path)?;
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
@@ -96,7 +84,8 @@ pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
         "settings": snapshot.get("settings").cloned().unwrap_or_else(|| serde_json::json!([])),
         "profiles": snapshot.get("profiles").cloned().unwrap_or_else(|| serde_json::json!([])),
     });
-    zip.start_file(format!("files/{EXTRAS}"), options)
+    let extras_entry = format!("files/{EXTRAS}");
+    zip.start_file(&extras_entry, options)
         .map_err(|error| CoreError::Invalid(format!("无法写入桌面扩展数据：{error}")))?;
     zip.write_all(&serde_json::to_vec(&extras)?)?;
 
@@ -106,12 +95,12 @@ pub fn export_backup(store: &Store, path: &str) -> Result<usize> {
     std::io::copy(&mut database, &mut zip)?;
 
     let mut written = HashSet::new();
+    written.insert(extras_entry);
     add_files(store.root(), store.root(), &mut zip, options, &mut written)?;
     add_android_covers(store.root(), &mut zip, options)?;
     add_android_documents(store, &mut zip, options, &mut written)?;
     zip.finish()
         .map_err(|error| CoreError::Invalid(format!("无法完成备份：{error}")))?;
-    let _ = fs::remove_dir_all(&work);
     Ok(snapshot_data.len())
 }
 
@@ -170,6 +159,14 @@ pub(crate) const TEXT_DOC_KINDS: [&str; 5] = ["memory", "story", "review", "dice
 /// 图库索引文档 kind：随 `illustrations` 分类导出。
 pub(crate) const GALLERY_DOC_KIND: &str = "gallery";
 const CARD_DIRS: &[&str] = &["cards", "setups", "worldbooks"];
+const FULL_BACKUP_DIRS: &[&str] = &[
+    "cards",
+    "worldbooks",
+    "setups",
+    "illustrations",
+    "images",
+    "scripts",
+];
 
 pub(crate) fn selected_document(kind: &str, selection: &ExportSelection) -> bool {
     (selection.settings && SETTINGS_DOC_KINDS.contains(&kind))
@@ -219,6 +216,32 @@ fn redact_value(value: &mut Value) {
     }
 }
 
+/// 统一清理单条设置项：命中敏感键直接跳过，服务配置 JSON 递归剔除敏感字段；
+/// 服务配置若非合法 JSON 则整条跳过，避免未脱敏原样导出。
+fn sanitize_setting(setting: &mut Value) -> bool {
+    let key = setting
+        .get("key")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if sensitive_setting(key) {
+        return false;
+    }
+    if matches!(
+        key,
+        "image_services" | "tts_services" | "plugin_storage:web-search"
+    ) {
+        let Some(mut value) = setting["value"]
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        else {
+            return false;
+        };
+        redact_value(&mut value);
+        setting["value"] = Value::String(value.to_string());
+    }
+    true
+}
+
 /// 按勾选分类切分全量快照；未勾选分类对应的数组置空，敏感键 / 字段被剔除。
 fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Value> {
     let array = |key: &str| {
@@ -248,27 +271,9 @@ fn filter_snapshot(snapshot: &Value, selection: &ExportSelection) -> Result<Valu
     let mut settings: Vec<Value> = Vec::new();
     if selection.settings {
         for mut setting in array("settings") {
-            let key = setting
-                .get("key")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if sensitive_setting(key) {
-                continue;
+            if sanitize_setting(&mut setting) {
+                settings.push(setting);
             }
-            if matches!(
-                key,
-                "image_services" | "tts_services" | "plugin_storage:web-search"
-            ) {
-                let Some(mut value) = setting["value"]
-                    .as_str()
-                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                else {
-                    continue;
-                };
-                redact_value(&mut value);
-                setting["value"] = Value::String(value.to_string());
-            }
-            settings.push(setting);
         }
     }
 
@@ -324,6 +329,19 @@ pub fn export_selected(
     if !selection.any_selected() {
         return Err(CoreError::Invalid("没有勾选任何导出分类".into()));
     }
+    let file = File::create(out)?;
+    export_selected_to_file(root, db_path, selection, file)
+}
+
+pub fn export_selected_to_file(
+    root: &Path,
+    db_path: &Path,
+    selection: &ExportSelection,
+    file: File,
+) -> Result<ExportReport> {
+    if !selection.any_selected() {
+        return Err(CoreError::Invalid("没有勾选任何导出分类".into()));
+    }
     let store = Store::open(root)?;
     // db_path 由调用方传入，约定即 root/gorp.db；这里二次连接只做只读快照。
     let _ = db_path;
@@ -331,15 +349,13 @@ pub fn export_selected(
     let snapshot = store.snapshot_json()?;
     let filtered = filter_snapshot(&snapshot, selection)?;
 
-    let work = std::env::temp_dir().join(format!("gorp-selective-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&work)?;
+    let work = tempfile::Builder::new().prefix("gorp-selective-").tempdir()?;
     let portable_db = if selection.cards || selection.texts {
-        Some(build_portable_db(&filtered, &work)?)
+        Some(build_portable_db(&filtered, work.path())?)
     } else {
         None
     };
 
-    let file = File::create(out)?;
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
@@ -371,7 +387,8 @@ pub fn export_selected(
         "settings": filtered.get("settings").cloned().unwrap_or(json!([])),
         "profiles": filtered.get("profiles").cloned().unwrap_or(json!([])),
     });
-    zip.start_file(format!("files/{EXTRAS}"), options)
+    let extras_entry = format!("files/{EXTRAS}");
+    zip.start_file(&extras_entry, options)
         .map_err(|error| CoreError::Invalid(format!("无法写入桌面扩展数据：{error}")))?;
     zip.write_all(&serde_json::to_vec(&extras)?)?;
     entries += 1;
@@ -385,6 +402,7 @@ pub fn export_selected(
     }
 
     let mut written = HashSet::new();
+    written.insert(extras_entry);
 
     let cards_entries = if selection.cards {
         let files = add_files_filtered(
@@ -442,10 +460,14 @@ pub fn export_selected(
         + texts_doc_entries;
     entries += file_entries;
 
-    zip.finish()
+    let mut finished = zip
+        .finish()
         .map_err(|error| CoreError::Invalid(format!("无法完成导出：{error}")))?;
-    let _ = fs::remove_dir_all(&work);
-    let bytes = fs::metadata(out)?.len();
+    let bytes = finished
+        .metadata()
+        .map(|meta| meta.len())
+        .or_else(|_| finished.stream_position())
+        .unwrap_or(0);
 
     Ok(ExportReport {
         settings: ExportSectionReport {
@@ -482,6 +504,18 @@ pub fn export_selected(
 /// - desktop `.gorpbackup` snapshot (old)
 /// - portable archive written above
 /// - Android's original `.zip` (`gorp-backup.json` + `databases/gorp.db` + `files/`)
+fn read_android_db_snapshot(zip: &mut ZipArchive<File>, work: &Path) -> Result<Value> {
+    let database = read_bytes(zip, DB_ENTRY)?;
+    fs::write(work.join("gorp.db"), database)?;
+    for suffix in ["-wal", "-shm"] {
+        if let Ok(extra) = read_bytes(zip, &format!("{DB_ENTRY}{suffix}")) {
+            fs::write(work.join(format!("gorp.db{suffix}")), extra)?;
+        }
+    }
+    normalize_android_cards(work)?;
+    Store::open(work)?.snapshot_json()
+}
+
 fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelection>, bool)> {
     let mut zip = ZipArchive::new(file)
         .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
@@ -503,10 +537,7 @@ fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelectio
     let mut snapshot = if has_snapshot {
         read_entry(&mut zip, SNAPSHOT)?
     } else {
-        let database = read_bytes(&mut zip, DB_ENTRY)?;
-        fs::write(work.join("gorp.db"), database)?;
-        normalize_android_cards(work)?;
-        Store::open(work)?.snapshot_json()?
+        read_android_db_snapshot(&mut zip, work)?
     };
     merge_extras(&work.join(EXTRAS), &mut snapshot)?;
     if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
@@ -528,6 +559,53 @@ fn stage_backup(file: File, work: &Path) -> Result<(Value, Option<ExportSelectio
     Ok((snapshot, selection, has_snapshot))
 }
 
+fn inspect_archive(file: File) -> Result<(Value, Option<ExportSelection>)> {
+    let mut zip = ZipArchive::new(file)
+        .map_err(|error| CoreError::Invalid(format!("备份压缩包无效：{error}")))?;
+    let has_snapshot = zip.by_name(SNAPSHOT).is_ok();
+    let has_marker = zip.by_name(MARKER).is_ok();
+    let has_android = has_marker && zip.by_name(DB_ENTRY).is_ok();
+    if !has_snapshot && !has_android {
+        return Err(CoreError::Invalid(
+            "备份里既没有桌面快照，也没有 Android 原版 gorp-backup.json + databases/gorp.db".into(),
+        ));
+    }
+
+    let marker: Option<Value> = if has_marker {
+        Some(read_entry(&mut zip, MARKER)?)
+    } else {
+        None
+    };
+    let mut snapshot = if has_snapshot {
+        read_entry(&mut zip, SNAPSHOT)?
+    } else {
+        let staging = tempfile::Builder::new().prefix("gorp-preview-").tempdir()?;
+        read_android_db_snapshot(&mut zip, staging.path())?
+    };
+    let extras_entry = format!("files/{EXTRAS}");
+    if zip.by_name(&extras_entry).is_ok() {
+        let extras = read_entry(&mut zip, &extras_entry)?;
+        merge_extras_value(&extras, &mut snapshot);
+    }
+    if snapshot.get("format").and_then(Value::as_str) != Some("gorp-backup/1") {
+        return Err(CoreError::Invalid("不是 Parink 1 版备份".into()));
+    }
+
+    let is_selective = marker
+        .as_ref()
+        .and_then(|value| value.get("selective"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let selection = is_selective.then(|| {
+        marker
+            .as_ref()
+            .and_then(|value| value.get("selection"))
+            .and_then(|value| serde_json::from_value::<ExportSelection>(value.clone()).ok())
+            .unwrap_or_else(|| infer_selection_from_zip(&snapshot, &zip))
+    });
+    Ok((snapshot, selection))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupPreview {
@@ -543,8 +621,7 @@ pub fn inspect_backup(store: &Store, path: &str) -> Result<BackupPreview> {
 }
 
 pub fn inspect_backup_file(store: &Store, file: File) -> Result<BackupPreview> {
-    let staging = tempfile::Builder::new().prefix("gorp-preview-").tempdir()?;
-    let (snapshot, selection, _) = stage_backup(file, staging.path())?;
+    let (snapshot, selection) = inspect_archive(file)?;
     let rows = |key: &str| {
         snapshot
             .get(key)
@@ -595,6 +672,7 @@ pub fn restore_backup(store: &Store, path: &str) -> Result<PathBuf> {
 }
 
 pub fn restore_backup_file(store: &Store, file: File) -> Result<PathBuf> {
+    let _restore_guard = store.lock_restore();
     let staging = tempfile::Builder::new().prefix("gorp-restore-").tempdir()?;
     let work = staging.path();
     let (snapshot, selection, has_snapshot) = stage_backup(file, work)?;
@@ -602,7 +680,7 @@ pub fn restore_backup_file(store: &Store, file: File) -> Result<PathBuf> {
         return restore_selective(store, work, &snapshot, &selection, has_snapshot);
     }
 
-    // ── 阶段二：建立 rollback 目录，把线上 cards/ 与库文件整体挪过去 ──────
+    // ── 阶段二：建立 rollback 目录，先完整备份现网库与全部数据目录，再写盘 ──
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
@@ -610,23 +688,39 @@ pub fn restore_backup_file(store: &Store, file: File) -> Result<PathBuf> {
     let rollback = store.root().join("rollback").join(format!("{timestamp}"));
     fs::create_dir_all(&rollback)?;
 
+    if let Err(error) = store.copy_live_to_rollback(&rollback, FULL_BACKUP_DIRS) {
+        let _ = fs::remove_dir_all(&rollback);
+        return Err(error);
+    }
+
     let install = (|| -> Result<()> {
-        store.move_live_to_rollback(&rollback)?;
-        store.reopen_connection()?;
+        for dir in FULL_BACKUP_DIRS {
+            let live_dir = store.root().join(dir);
+            if live_dir.exists() {
+                fs::remove_dir_all(&live_dir)?;
+            }
+        }
         store.restore_json(&snapshot)?;
         copy_files(work, store.root())?;
-        import_android_documents(store, work)?;
+        if !has_snapshot {
+            import_android_documents(store, work)?;
+        }
         Ok(())
     })();
 
     if let Err(error) = install {
         // 补偿：装了一半的新数据清掉，rollback 里的原件原样挪回。
-        let _ = store.restore_from_rollback(&rollback);
+        if let Err(rb_error) = store.restore_selective_from_rollback(&rollback, FULL_BACKUP_DIRS) {
+            return Err(CoreError::Invalid(format!(
+                "{error}（回滚失败：{rb_error}，原数据保留在 {}）",
+                rollback.display()
+            )));
+        }
         let _ = fs::remove_dir_all(&rollback);
         return Err(error);
     }
 
-    // 成功后保留 rollback 目录（原 cards/ 与库文件都在里面）。
+    // 成功后保留 rollback 目录（原数据目录与库文件都在里面）。
     Ok(rollback)
 }
 
@@ -659,13 +753,11 @@ fn restore_selective(
     }
 
     if let Err(error) = store.copy_live_to_rollback(&rollback, &touched_dirs) {
-        let _ = store.reopen_connection();
         let _ = fs::remove_dir_all(&rollback);
         return Err(error);
     }
 
     let install = (|| -> Result<()> {
-        store.reopen_connection()?;
         store.restore_selective_json(snapshot, selection)?;
         if selection.cards {
             normalize_android_cards(work)?;
@@ -690,7 +782,12 @@ fn restore_selective(
     })();
 
     if let Err(error) = install {
-        let _ = store.restore_selective_from_rollback(&rollback, &touched_dirs);
+        if let Err(rb_error) = store.restore_selective_from_rollback(&rollback, &touched_dirs) {
+            return Err(CoreError::Invalid(format!(
+                "{error}（回滚失败：{rb_error}，原数据保留在 {}）",
+                rollback.display()
+            )));
+        }
         let _ = fs::remove_dir_all(&rollback);
         return Err(error);
     }
@@ -701,6 +798,28 @@ fn restore_selective(
 /// 兼容旧版未在 `gorp-backup.json` 中显式写出 `selection` 字段的选择性包：
 /// 根据快照数组和解压目录反推出勾选了哪些分类。
 fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
+    infer_selection_with_dir(snapshot, |dir| work.join(dir).is_dir())
+}
+
+fn infer_selection_from_zip(snapshot: &Value, zip: &ZipArchive<File>) -> ExportSelection {
+    let dirs: HashSet<String> = zip
+        .file_names()
+        .filter_map(safe_archive_relative)
+        .filter_map(|rel| {
+            let mut comps = rel.components();
+            let first = comps.next()?;
+            // Only treat a top-level segment as a directory if there is a child under it.
+            comps.next()?;
+            Some(first.as_os_str().to_string_lossy().into_owned())
+        })
+        .collect();
+    infer_selection_with_dir(snapshot, |dir| dirs.contains(dir))
+}
+
+fn infer_selection_with_dir(
+    snapshot: &Value,
+    has_dir: impl Fn(&str) -> bool,
+) -> ExportSelection {
     let has_items = |key: &str| {
         snapshot
             .get(key)
@@ -727,19 +846,19 @@ fn infer_selection(snapshot: &Value, work: &Path) -> ExportSelection {
             || has_doc_kind(&SETTINGS_DOC_KINDS)
             || ["presets", "sheets", "styles", "plugins", "skills"]
                 .iter()
-                .any(|dir| work.join(dir).is_dir()),
+                .any(|dir| has_dir(dir)),
         texts: has_items("chats")
             || has_items("messages")
             || has_doc_kind(&TEXT_DOC_KINDS)
-            || work.join("memory").is_dir()
-            || work.join("scripts").is_dir(),
+            || has_dir("memory")
+            || has_dir("scripts"),
         illustrations: has_doc_kind(&[GALLERY_DOC_KIND])
-            || work.join("illustrations").is_dir()
-            || work.join("images").is_dir(),
+            || has_dir("illustrations")
+            || has_dir("images"),
         api: has_items("profiles"),
         cards: has_items("cards")
             || has_doc_kind(&CARD_DOC_KINDS)
-            || CARD_DIRS.iter().any(|dir| work.join(dir).is_dir()),
+            || CARD_DIRS.iter().any(|dir| has_dir(dir)),
     }
 }
 
@@ -748,8 +867,13 @@ fn merge_extras(path: &Path, snapshot: &mut Value) -> Result<()> {
         return Ok(());
     }
     let extras: Value = serde_json::from_slice(&fs::read(path)?)?;
+    merge_extras_value(&extras, snapshot);
+    Ok(())
+}
+
+fn merge_extras_value(extras: &Value, snapshot: &mut Value) {
     let Some(object) = snapshot.as_object_mut() else {
-        return Ok(());
+        return;
     };
     for key in ["documents", "settings", "profiles"] {
         let empty = object
@@ -763,7 +887,6 @@ fn merge_extras(path: &Path, snapshot: &mut Value) -> Result<()> {
             }
         }
     }
-    Ok(())
 }
 
 fn read_bytes(zip: &mut ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
@@ -997,30 +1120,49 @@ fn include_file(path: &Path) -> bool {
         .unwrap_or(true)
 }
 
+fn safe_archive_relative(name: &str) -> Option<PathBuf> {
+    if name.contains('\\') || name.contains('\0') {
+        return None;
+    }
+    let relative = name.strip_prefix("files/")?;
+    if relative.is_empty() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for part in relative.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains(':') {
+            return None;
+        }
+        clean.push(part);
+    }
+    if clean.as_os_str().is_empty()
+        || !clean
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(clean)
+}
+
 fn extract_files(zip: &mut ZipArchive<File>, work: &Path) -> Result<()> {
     for index in 0..zip.len() {
         let mut entry = zip
             .by_index(index)
             .map_err(|error| CoreError::Invalid(format!("备份条目损坏：{error}")))?;
         let name = entry.name().to_owned();
-        let Some(relative) = name.strip_prefix("files/") else {
+        let Some(relative) = safe_archive_relative(&name) else {
             continue;
         };
-        if relative
-            .split('/')
-            .any(|part| part == ".." || part.is_empty())
-        {
-            continue;
-        }
-        if relative
-            .rsplit('/')
-            .next()
-            .map(|name| !include_name(name))
+        if !relative
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .map(include_name)
             .unwrap_or(false)
         {
             continue;
         }
-        let target = work.join(relative);
+        let target = work.join(&relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -1060,7 +1202,10 @@ fn copy_files(source: &Path, destination: &Path) -> Result<()> {
         let target = destination.join(entry.file_name());
         if path.is_dir() {
             copy_files(&path, &target)?;
-        } else if path.is_file() && include_file(&path) {
+        } else if path.is_file()
+            && include_file(&path)
+            && path.file_name().and_then(|name| name.to_str()) != Some(EXTRAS)
+        {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -2450,5 +2595,146 @@ mod tests {
             dst.setting("image_services").unwrap().as_deref(),
             Some(r#"[{"model":"keep"}]"#)
         );
+    }
+
+    #[test]
+    fn extract_files_rejects_windows_zip_slip_and_backslash_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("evil.zip");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let options = SimpleFileOptions::default();
+            for entry in [
+                r"files/..\..\evil.txt",
+                r"files/sub\gorp.db",
+                r"files/C:\evil.txt",
+                "files/../escape.txt",
+                "files/cards/safe.txt",
+            ] {
+                zip.start_file(entry, options).unwrap();
+                zip.write_all(b"payload").unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let work = dir.path().join("staging");
+        fs::create_dir_all(&work).unwrap();
+        let mut zip = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+        extract_files(&mut zip, &work).unwrap();
+
+        assert!(work.join("cards").join("safe.txt").is_file());
+        assert!(!dir.path().join("evil.txt").exists());
+        assert!(!dir.path().join("escape.txt").exists());
+        assert!(!work.join("sub").exists());
+        let top_entries: Vec<String> = fs::read_dir(&work)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top_entries, vec!["cards".to_owned()]);
+    }
+
+    #[test]
+    fn full_restore_failure_rolls_back_db_and_all_data_dirs() {
+        let target = tempfile::tempdir().unwrap();
+        let store = Store::open(target.path()).unwrap();
+        let card = store
+            .import_card(json!({"spec":"chara_card_v2","data":{"name":"原卡"}}))
+            .unwrap();
+        fs::create_dir_all(target.path().join("worldbooks")).unwrap();
+        fs::write(target.path().join("worldbooks/keep.json"), "wb-old").unwrap();
+        fs::create_dir_all(target.path().join("illustrations")).unwrap();
+        fs::write(target.path().join("illustrations/keep.png"), "ill-old").unwrap();
+        fs::create_dir_all(target.path().join("scripts")).unwrap();
+        fs::write(target.path().join("scripts/keep.js"), "js-old").unwrap();
+
+        // Build a full backup whose snapshot has an unsafe card id so restore_json fails mid-install.
+        let archive = target.path().join("bad-full.zip");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let options = SimpleFileOptions::default();
+            zip.start_file(MARKER, options).unwrap();
+            zip.write_all(br#"{"version":1,"at":1}"#).unwrap();
+            let bad_snapshot = json!({
+                "format": "gorp-backup/1",
+                "exportedAt": 1,
+                "cards": [{ "summary": { "id": "../bad-id" }, "raw": {} }],
+                "chats": [],
+                "messages": [],
+                "documents": [],
+                "settings": [],
+                "profiles": []
+            });
+            zip.start_file(SNAPSHOT, options).unwrap();
+            zip.write_all(&serde_json::to_vec(&bad_snapshot).unwrap())
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        assert!(restore_backup(&store, archive.to_str().unwrap()).is_err());
+        assert_eq!(store.list_cards().unwrap().len(), 1);
+        assert!(store.read_card(&card.id).is_ok());
+        assert_eq!(
+            fs::read_to_string(target.path().join("worldbooks/keep.json")).unwrap(),
+            "wb-old"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join("illustrations/keep.png")).unwrap(),
+            "ill-old"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join("scripts/keep.js")).unwrap(),
+            "js-old"
+        );
+    }
+
+    #[test]
+    fn full_export_redacts_substring_secret_keys_and_malformed_service_json() {
+        let source = tempfile::tempdir().unwrap();
+        let src = Store::open(source.path()).unwrap();
+        src.set_setting("openai_apiKey", Some("secret-1")).unwrap();
+        src.set_setting("service_secret", Some("secret-2")).unwrap();
+        src.set_setting("authToken", Some("secret-3")).unwrap();
+        src.set_setting("image_services", Some("{not-json-secret-4"))
+            .unwrap();
+        src.set_setting("theme", Some("warm")).unwrap();
+
+        let archive = source.path().join("redacted.zip");
+        export_backup(&src, archive.to_str().unwrap()).unwrap();
+        let mut zip = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+        let snap_text = String::from_utf8(read_bytes(&mut zip, SNAPSHOT).unwrap()).unwrap();
+        for leaked in ["secret-1", "secret-2", "secret-3", "secret-4"] {
+            assert!(!snap_text.contains(leaked), "leaked {leaked}");
+        }
+        assert!(snap_text.contains("warm"));
+    }
+
+    #[test]
+    fn full_restore_then_reexport_has_no_duplicate_extras_or_documents() {
+        let source = tempfile::tempdir().unwrap();
+        let src = Store::open(source.path()).unwrap();
+        src.doc_put("preset", "p:1", "A:B", r#"{"prompts":[]}"#)
+            .unwrap();
+        let first = source.path().join("first.zip");
+        export_backup(&src, first.to_str().unwrap()).unwrap();
+
+        let target = tempfile::tempdir().unwrap();
+        let dst = Store::open(target.path()).unwrap();
+        fs::create_dir_all(target.path().join("worldbooks")).unwrap();
+        fs::write(target.path().join("worldbooks/stale.json"), "stale").unwrap();
+        restore_backup(&dst, first.to_str().unwrap()).unwrap();
+
+        assert!(!target.path().join("worldbooks/stale.json").exists());
+        assert!(!target.path().join(EXTRAS).exists());
+        assert_eq!(dst.doc_list("preset").unwrap().len(), 1);
+
+        let second = target.path().join("second.zip");
+        export_backup(&dst, second.to_str().unwrap()).unwrap();
+        let zip = ZipArchive::new(File::open(&second).unwrap()).unwrap();
+        let extras_count = zip
+            .file_names()
+            .filter(|name| *name == format!("files/{EXTRAS}"))
+            .count();
+        assert_eq!(extras_count, 1);
     }
 }

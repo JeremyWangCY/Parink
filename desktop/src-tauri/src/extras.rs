@@ -1257,15 +1257,22 @@ pub fn export_card(
 
 /// 按勾选分类导出选择性备份包。Key 只存系统凭据库，包内只含服务参数、不落明文。
 #[tauri::command]
-pub fn export_selected_bundle(
+pub async fn export_selected_bundle(
     selection: gorp_core::backup::ExportSelection,
     path: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<gorp_core::backup::ExportReport, String> {
     let root = state.store.root().to_path_buf();
     let db_path = root.join("gorp.db");
-    gorp_core::backup::export_selected(&root, &db_path, &selection, Path::new(&path))
-        .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::features::write_backup_file(&app, &path, |file| {
+            gorp_core::backup::export_selected_to_file(&root, &db_path, &selection, file)
+                .map_err(|error| error.to_string())
+        })
+    })
+    .await
+    .map_err(text)?
 }
 
 fn optional_stage_config(

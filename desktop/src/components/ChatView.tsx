@@ -45,6 +45,19 @@ export function FloorSearch({ onSearch, onJump, onClose }: {
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<{ query: string; phase: 'loading' | 'done' | 'error'; matches: Message[] } | null>(null);
   const request = useRef(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
   const run = async () => {
     const term = query.trim();
     if (!term) return;
@@ -64,7 +77,7 @@ export function FloorSearch({ onSearch, onJump, onClose }: {
     <button type="button" className="icon-button" onClick={onClose} aria-label="关闭搜索"><X size={16} /></button>
     {result && <div className="search-results" aria-busy={result.phase === 'loading'}>
       <p className="search-summary" role="status">{result.phase === 'loading' ? '正在搜索…' : result.phase === 'error' ? '搜索失败，请重试。' : result.matches.length ? (result.matches.length === 100 ? '显示前 100 个结果' : `${result.matches.length} 个结果`) : '没有找到匹配的正文。'}</p>
-      {result.matches.map((message) => <button type="button" key={message.id} onClick={() => void onJump(message)}><span>#{message.seq} · {message.role === 'user' ? '玩家' : message.role === 'assistant' ? '角色' : message.role}</span><p><Highlighted text={message.content} query={result.query} /></p></button>)}
+      {result.matches.map((message) => <button type="button" key={message.id} onClick={() => void onJump(message)}><span>#{message.seq} · {message.role === 'user' ? '玩家' : message.role === 'opening' ? '开场' : message.role === 'assistant' ? '角色' : message.role}</span><p><Highlighted text={message.content} query={result.query} /></p></button>)}
     </div>}
   </form>;
 }
@@ -562,6 +575,7 @@ export function ChatView(props: Props) {
     void props.onSend(payload, () => {
       if (readChatDraft(chatId) === draft) setDraft('');
       if (diceDraftId && readChatDraft(diceDraftId) === pendingDiceOutcome) setPendingDiceOutcome('');
+      setSelectedSuggestionIdx(null);
     }).catch((error) => props.notify?.(String(error)));
   };
   const lastMessage = props.messages.at(-1);
@@ -1026,7 +1040,7 @@ export function ChatView(props: Props) {
         data={props.frameContext.data}
         messageIndex={Math.max(0, props.messages.length - 1)}
         scripts={props.frameContext.scripts}
-        visible={props.scriptOverlayVisible ?? true}
+        visible={(props.scriptOverlayVisible ?? true) && !history}
         onButtonsChange={setScriptButtons}
         onSend={props.onFrameSend}
         onInput={props.onFrameInput ?? ((text) => fillDraft(text))}

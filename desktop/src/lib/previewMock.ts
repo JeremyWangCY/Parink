@@ -669,6 +669,14 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case 'clear_runtime_logs': return 0 as unknown as T;
     case 'export_runtime_logs': return 2048 as unknown as T;
     case 'list_rollback_snapshots': return [] as unknown as T;
+    case 'inspect_backup':
+      return {
+        selection: null,
+        cards: DEMO_CARDS.length,
+        chats: DEMO_CHATS.length,
+        messages: DEMO_MESSAGES.length,
+        replacedChats: 0,
+      } as unknown as T;
     case 'data_directory': return 'C:\\Users\\Demo\\AppData\\Roaming\\dev.gorp.GoRP' as unknown as T;
     default:
       return null as unknown as T;

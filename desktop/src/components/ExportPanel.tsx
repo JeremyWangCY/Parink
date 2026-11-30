@@ -14,13 +14,26 @@ const OPTIONS: { key: keyof ExportSelection; label: string; description: string 
   { key: 'cards', label: '角色卡', description: '角色卡与封面（含旧版卡级设置）。' },
 ];
 
-export function ExportPanel({ notify, embedded = false }: { notify: (message: string) => void; embedded?: boolean }) {
+export function ExportPanel({
+  notify,
+  embedded = false,
+  onBusyChange,
+}: {
+  notify: (message: string) => void;
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const confirm = useConfirm();
   const [selection, setSelection] = useState<ExportSelection>({
     settings: false, texts: false, illustrations: false, api: false, cards: false,
   });
   const [busy, setBusy] = useState(false);
   const anySelected = OPTIONS.some(({ key }) => selection[key]);
+
+  const setExportBusy = (next: boolean) => {
+    setBusy(next);
+    onBusyChange?.(next);
+  };
 
   const toggle = (key: keyof ExportSelection, checked: boolean) =>
     setSelection((prev) => ({ ...prev, [key]: checked }));
@@ -40,14 +53,14 @@ export function ExportPanel({ notify, embedded = false }: { notify: (message: st
       filters: [{ name: 'Parink 选择性备份', extensions: ['zip'] }],
     });
     if (!path) return;
-    setBusy(true);
+    setExportBusy(true);
     try {
       const report = await api.exportSelectedBundle(selection, path);
       notify(`选择性导出完成：${report.entries} 个条目，共 ${(report.bytes / 1024).toFixed(1)} KB`);
     } catch (reason) {
       notify(`导出失败：${String(reason)}`);
     } finally {
-      setBusy(false);
+      setExportBusy(false);
     }
   };
 

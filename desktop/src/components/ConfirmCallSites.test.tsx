@@ -942,4 +942,54 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
 
     act(() => { root.unmount(); });
   });
+
+  it('12. BackupPanel: 选择性导出进行中时同步禁用全量导出与恢复按钮', async () => {
+    const { doc } = installMiniDom();
+    const container = doc.createElement('div');
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <SettingsCenter
+            open
+            initialTab="backup"
+            profiles={[]}
+            chatId={null}
+            profileId=""
+            onProfileChange={() => undefined}
+            onClose={() => undefined}
+            onSavedProfile={() => undefined}
+            onProfilesChanged={() => undefined}
+            notify={() => undefined}
+          />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+
+    let resolveSelective!: (value: { entries: number; bytes: number }) => void;
+    apiMocks.exportSelectedBundle.mockReturnValueOnce(new Promise((resolve) => { resolveSelective = resolve; }));
+    dialogMocks.save.mockResolvedValueOnce('/tmp/selected.zip');
+    const settingsOpt = container.querySelectorAll('.backup-export-options [role="option"]').find((b: any) => b.textContent.includes('设置'));
+    act(() => { settingsOpt.click(); });
+    const exportSelectedBtn = container.querySelectorAll('.backup-export-options button').find((b: any) => b.textContent.includes('导出所选内容'));
+    act(() => { exportSelectedBtn.click(); });
+    await flush();
+    act(() => { assertConfirmCancelDefault(doc, '导出所选内容').confirmBtn.click(); });
+    await flush();
+
+    const fullExportBtn = container.querySelectorAll('.backup-actions button').find((b: any) => b.textContent.includes('导出全量备份'));
+    const fullRestoreBtn = container.querySelectorAll('.backup-actions button').find((b: any) => b.textContent.includes('导入并恢复'));
+    expect(fullExportBtn.disabled).toBe(true);
+    expect(fullRestoreBtn.disabled).toBe(true);
+
+    resolveSelective({ entries: 2, bytes: 1024 });
+    await flush();
+    expect(fullExportBtn.disabled).toBe(false);
+    expect(fullRestoreBtn.disabled).toBe(false);
+
+    act(() => { root.unmount(); });
+  });
 });

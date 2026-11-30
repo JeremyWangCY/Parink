@@ -22,6 +22,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 pub struct Store {
     root: PathBuf,
     conn: Mutex<Connection>,
+    restore_lock: Mutex<()>,
 }
 
 /// 表格模板文档的 kind（与 desktop `SHEET_KIND` 对齐）。
@@ -39,6 +40,7 @@ impl Store {
         Ok(Self {
             root,
             conn: Mutex::new(conn),
+            restore_lock: Mutex::new(()),
         })
     }
 
@@ -1401,119 +1403,143 @@ impl Store {
 
     // ── 恢复回滚支撑（事务安全，见 backup.rs） ───────────────────────────
 
-    /// 关闭当前数据库句柄，以便在恢复前把库文件整体挪走。
-    fn close_connection(&self) -> Result<()> {
-        let mut guard = self.conn.lock().unwrap();
+    /// 序列化并发恢复操作，避免两个恢复流程交错写盘。
+    pub fn lock_restore(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.restore_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 在持有 `self.conn` 互斥锁期间关闭数据库句柄、执行文件操作并在释放锁前重开连接，
+    /// 确保并发请求永远不会看到未初始化的 `:memory:` 连接。
+    fn with_closed_connection<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        let mut guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let old = std::mem::replace(&mut *guard, Connection::open_in_memory()?);
         drop(old);
-        Ok(())
+        let result = action();
+        match open_connection(&self.root) {
+            Ok(conn) => {
+                *guard = conn;
+                result
+            }
+            Err(reopen_error) => Err(result.err().unwrap_or(reopen_error)),
+        }
     }
 
     /// 在根路径重新打开（必要时新建）数据库并补齐 schema / 列迁移。
     pub fn reopen_connection(&self) -> Result<()> {
+        let mut guard = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let conn = open_connection(&self.root)?;
-        *self.conn.lock().unwrap() = conn;
+        *guard = conn;
         Ok(())
     }
 
     /// 恢复前把现有 `cards/` 目录与 `gorp.db`（含 `-wal`/`-shm`/`-journal`）
-    /// 整体挪到 `rollback/` 目录。句柄先关闭；调用方要么装回新数据，要么失败时
+    /// 整体挪到 `rollback/` 目录。句柄先关闭并在返回前重开新库；失败时
     /// 调用 [`restore_from_rollback`] 把原件挪回。
     pub fn move_live_to_rollback(&self, rollback: &Path) -> Result<()> {
-        self.close_connection()?;
-        let cards = self.root.join("cards");
-        let saved_cards = rollback.join("cards");
-        if cards.exists() {
-            fs::rename(&cards, &saved_cards)?;
-        }
-        let saved_db = rollback.join("databases");
-        fs::create_dir_all(&saved_db)?;
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let db = self.root.join(format!("gorp.db{suffix}"));
-            if db.exists() {
-                fs::rename(&db, saved_db.join(db.file_name().unwrap()))?;
+        self.with_closed_connection(|| {
+            let cards = self.root.join("cards");
+            let saved_cards = rollback.join("cards");
+            if cards.exists() {
+                fs::rename(&cards, &saved_cards)?;
             }
-        }
-        Ok(())
+            let saved_db = rollback.join("databases");
+            fs::create_dir_all(&saved_db)?;
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let db = self.root.join(format!("gorp.db{suffix}"));
+                if db.exists() {
+                    fs::rename(&db, saved_db.join(format!("gorp.db{suffix}")))?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// 补偿：清掉装了一半的新数据，把 rollback 里的 cards 目录与库文件原样挪回，
-    /// 并重开连接。
+    /// 并重开连接。仅在 rollback 中确实存在 `gorp.db` 时才替换现网库，避免误删。
     pub fn restore_from_rollback(&self, rollback: &Path) -> Result<()> {
-        self.close_connection()?;
-        let cards = self.root.join("cards");
-        if cards.exists() {
-            fs::remove_dir_all(&cards)?;
-        }
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let db = self.root.join(format!("gorp.db{suffix}"));
-            if db.exists() {
-                fs::remove_file(&db)?;
+        self.with_closed_connection(|| {
+            let saved_cards = rollback.join("cards");
+            if saved_cards.exists() {
+                let cards = self.root.join("cards");
+                if cards.exists() {
+                    fs::remove_dir_all(&cards)?;
+                }
+                fs::rename(&saved_cards, &cards)?;
             }
-        }
-        let saved_cards = rollback.join("cards");
-        if saved_cards.exists() {
-            fs::rename(&saved_cards, &cards)?;
-        }
-        let saved_db = rollback.join("databases");
-        if saved_db.is_dir() {
-            for entry in fs::read_dir(&saved_db)? {
-                let entry = entry?;
-                fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+            let saved_db = rollback.join("databases");
+            if saved_db.join("gorp.db").is_file() {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let db = self.root.join(format!("gorp.db{suffix}"));
+                    if db.exists() {
+                        fs::remove_file(&db)?;
+                    }
+                }
+                for entry in fs::read_dir(&saved_db)? {
+                    let entry = entry?;
+                    fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+                }
             }
-        }
-        self.reopen_connection()?;
-        Ok(())
+            Ok(())
+        })
     }
 
-    /// 选择性恢复前备份现网库文件与本次涉及写入的目录到 `rollback/`，不清空原件。
+    /// 恢复前备份现网库文件与本次涉及写入的目录到 `rollback/`，不清空原件。
     pub fn copy_live_to_rollback(&self, rollback: &Path, dirs: &[&str]) -> Result<()> {
-        self.close_connection()?;
-        let saved_db = rollback.join("databases");
-        fs::create_dir_all(&saved_db)?;
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let db = self.root.join(format!("gorp.db{suffix}"));
-            if db.exists() {
-                fs::copy(&db, saved_db.join(db.file_name().unwrap()))?;
+        self.with_closed_connection(|| {
+            let saved_db = rollback.join("databases");
+            fs::create_dir_all(&saved_db)?;
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let db = self.root.join(format!("gorp.db{suffix}"));
+                if db.exists() {
+                    fs::copy(&db, saved_db.join(format!("gorp.db{suffix}")))?;
+                }
             }
-        }
-        for dir_name in dirs {
-            let live_dir = self.root.join(dir_name);
-            if live_dir.is_dir() {
-                copy_dir_recursive(&live_dir, &rollback.join(dir_name))?;
+            for dir_name in dirs {
+                let live_dir = self.root.join(dir_name);
+                if live_dir.is_dir() {
+                    copy_dir_recursive(&live_dir, &rollback.join(dir_name))?;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
-    /// 选择性恢复失败补偿：仅还原数据库与本次曾涉及写入的目录，不碰未选目录。
+    /// 恢复失败补偿：仅还原数据库与本次曾涉及写入的目录，不碰未选目录。
     pub fn restore_selective_from_rollback(&self, rollback: &Path, dirs: &[&str]) -> Result<()> {
-        self.close_connection()?;
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let db = self.root.join(format!("gorp.db{suffix}"));
-            if db.exists() {
-                fs::remove_file(&db)?;
+        self.with_closed_connection(|| {
+            let saved_db = rollback.join("databases");
+            if saved_db.join("gorp.db").is_file() {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let db = self.root.join(format!("gorp.db{suffix}"));
+                    if db.exists() {
+                        fs::remove_file(&db)?;
+                    }
+                }
+                for entry in fs::read_dir(&saved_db)? {
+                    let entry = entry?;
+                    fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+                }
             }
-        }
-        let saved_db = rollback.join("databases");
-        if saved_db.is_dir() {
-            for entry in fs::read_dir(&saved_db)? {
-                let entry = entry?;
-                fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+            for dir_name in dirs {
+                let live_dir = self.root.join(dir_name);
+                if live_dir.exists() {
+                    fs::remove_dir_all(&live_dir)?;
+                }
+                let saved_dir = rollback.join(dir_name);
+                if saved_dir.exists() {
+                    fs::rename(&saved_dir, &live_dir)?;
+                }
             }
-        }
-        for dir_name in dirs {
-            let live_dir = self.root.join(dir_name);
-            if live_dir.exists() {
-                fs::remove_dir_all(&live_dir)?;
-            }
-            let saved_dir = rollback.join(dir_name);
-            if saved_dir.exists() {
-                fs::rename(&saved_dir, &live_dir)?;
-            }
-        }
-        self.reopen_connection()?;
-        Ok(())
+            Ok(())
+        })
     }
 }
 

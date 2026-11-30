@@ -15,8 +15,14 @@ export function writeChatDraft(chatId: string, text: string): void {
     else localStorage.removeItem(key(chatId));
     fallback.delete(chatId);
   } catch {
-    fallback.set(chatId, text);
+    if (text) fallback.set(chatId, text);
+    else fallback.delete(chatId);
   }
+}
+
+export function clearChatDraft(chatId: string): void {
+  writeChatDraft(chatId, '');
+  writeChatDraft(`dice:${chatId}`, '');
 }
 
 export function useChatDraft(chatId?: string) {
