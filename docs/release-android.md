@@ -1,6 +1,6 @@
 # Android Release 签名：keystore 保管、CI 签名与恢复
 
-本文只讲 release 签名的密钥材料与 CI 链路。`.github/workflows/android.yml` 负责构建、签名、校验并上传已签名的 APK；打包流程本身见 [`ci.md`](./ci.md)。
+本文只讲 release 签名的密钥材料与 CI 链路。构建、签名、校验、上传这一整套打包流程都在 [`.github/workflows/android.yml`](../.github/workflows/android.yml) 里（`workflow_dispatch` 或 `v*` tag 触发）；第 3 节逐条解释该 workflow 中与签名有关的环节。
 
 ## 1. 为什么这把 key 比代码重要
 
@@ -24,10 +24,10 @@ GitHub Secrets **只能写入、不能读回**（`gh secret list` 只看得到�
 
 ## 3. CI 签名链路（`.github/workflows/android.yml`）
 
-1. **`Check release signing secrets`**：三个 secret 任一为空即 `::error::` + 退出 1，并在 job summary 写清缺哪个、去哪个页面补。绝不退回 debug keystore，也不 `continue-on-error`。alias 不走 secret，是 workflow 里的普通变量 `ANDROID_KEY_ALIAS: parink`（alias 名不是敏感信息，放 secret 会让 GitHub 把日志里所有 `parink` 打码成 `***`，产物名反而看不清）。
+1. **`Check release signing secrets`**：三个 secret 任一为空即 `::error::` + 退出 1，并在 job summary 写清缺哪个、去哪个页面补。绝不退回 debug keystore，也不 `continue-on-error`。三个 secret **只在 step 级 `env:` 下**注入真正读取它们的三步（`Check release signing secrets` / `Import release keystore into runner temp` / `Sign release APK with release keystore`），job 级 `env:` 里没有任何密钥——否则按 tag 而不是按 SHA 固定的第三方 action（`checkout` / `setup-java` / `setup-android` / `upload-artifact` / `rust-toolchain`）也会拿到 keystore 与口令。alias 不走 secret，是 workflow 里的普通变量 `ANDROID_KEY_ALIAS: parink`（alias 名不是敏感信息，放 secret 会让 GitHub 把日志里所有 `parink` 打码成 `***`，产物名反而看不清）。
 2. **`Import release keystore into runner temp`**：base64 解码到 `$RUNNER_TEMP/parink-release.jks`，`chmod 600`；先用 `keytool -list -storepass:env` 验证口令与别名能读通，避免打包 20 分钟后才在签名步骤失败。
 3. **`Initialize & build Tauri Android APK`**：沿用原有 `tauri android build --apk`，产物是未签名的 APK。
-4. **`Sign release APK with release keystore`**：`apksigner sign --ks "$KEYSTORE_PATH" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out dist/android/parink-android-<version>-aarch64.apk`。口令只以 `env:变量名` 形式出现在命令行，`echo` / `set -x` 都不会把值写进日志（GitHub 侧也会对 secret 值打码）。
+4. **`Sign release APK with release keystore`**：`apksigner sign --ks "$KEYSTORE_FILE" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out dist/android/parink-android-<version>-aarch64.apk`。`KEYSTORE_FILE` 由上一步写进 `$GITHUB_ENV`，值是 keystore 的**文件全路径**（不是目录）。口令只以 `env:变量名` 形式出现在命令行，`echo` / `set -x` 都不会把值写进日志（GitHub 侧也会对 secret 值打码）。
 5. **`Verify signed APK signature`**：`apksigner verify --print-certs --verbose`，非 0 即失败；额外断言签发者是 `CN=Parink`（出现 `CN=Android Debug` 直接判失败）、产物名不含 `unsigned`、签名后 `aapt2 dump badging` 的 `application-label` 与 `versionName` 仍正确；证书 SHA-256 写进 job summary。
 6. **`Upload signed Android APK artifact`**：只上传 `dist/android/*.apk`（签名后成品）。
 7. **`Remove keystore from runner temp`**：`if: always()` 删除 runner 上的临时 keystore。
@@ -83,9 +83,17 @@ Google Play 的 App Signing 模式下，开发者只持有 **upload key**，Goog
 ## 6. 本地人工签名（CI 之外）
 
 ```bash
-# 在仓库根目录，APK 为未签名产物
+# 在仓库根目录，APK 为未签名产物；keystore 放在仓库与云同步盘之外
+# KEYSTORE_FILE 是 keystore 的**文件全路径**（含文件名，不是目录），与 CI 里的同名变量同义
+KEYSTORE_FILE="$HOME/Keys/parink/parink-release.jks"
+
+# 口令走交互式输入（不回显、不进 shell 历史），不要写成 export ...='明文'
+read -rsp 'store password: ' ANDROID_KEYSTORE_PASSWORD; echo
+read -rsp 'key password:   ' ANDROID_KEY_PASSWORD; echo
+export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+
 apksigner sign \
-  --ks "$KEYSTORE_PATH/parink-release.jks" \
+  --ks "$KEYSTORE_FILE" \
   --ks-key-alias parink \
   --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
   --key-pass env:ANDROID_KEY_PASSWORD \
