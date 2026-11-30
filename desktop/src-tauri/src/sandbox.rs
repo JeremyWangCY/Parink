@@ -4,10 +4,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
-#[cfg(desktop)]
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[cfg(mobile)]
 use tauri::{AppHandle, Emitter, State};
+#[cfg(desktop)]
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::{oneshot, Notify};
 
 use crate::AppState;

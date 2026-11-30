@@ -349,7 +349,9 @@ pub fn export_selected_to_file(
     let snapshot = store.snapshot_json()?;
     let filtered = filter_snapshot(&snapshot, selection)?;
 
-    let work = tempfile::Builder::new().prefix("gorp-selective-").tempdir()?;
+    let work = tempfile::Builder::new()
+        .prefix("gorp-selective-")
+        .tempdir()?;
     let portable_db = if selection.cards || selection.texts {
         Some(build_portable_db(&filtered, work.path())?)
     } else {
@@ -405,14 +407,7 @@ pub fn export_selected_to_file(
     written.insert(extras_entry);
 
     let cards_entries = if selection.cards {
-        let files = add_files_filtered(
-            root,
-            root,
-            &mut zip,
-            options,
-            &mut written,
-            CARD_DIRS,
-        )?;
+        let files = add_files_filtered(root, root, &mut zip, options, &mut written, CARD_DIRS)?;
         let covers = add_android_covers(root, &mut zip, options)?;
         files + covers
     } else {
@@ -816,10 +811,7 @@ fn infer_selection_from_zip(snapshot: &Value, zip: &ZipArchive<File>) -> ExportS
     infer_selection_with_dir(snapshot, |dir| dirs.contains(dir))
 }
 
-fn infer_selection_with_dir(
-    snapshot: &Value,
-    has_dir: impl Fn(&str) -> bool,
-) -> ExportSelection {
+fn infer_selection_with_dir(snapshot: &Value, has_dir: impl Fn(&str) -> bool) -> ExportSelection {
     let has_items = |key: &str| {
         snapshot
             .get(key)
@@ -2514,7 +2506,13 @@ mod tests {
             Some(r#"[{"model":"keep","apiKey":"test-source-key"}]"#),
         )
         .unwrap();
-        let vault_files = [".vault.key", "secrets.enc", "secrets.enc.tmp", "keys.json", "keys.enc"];
+        let vault_files = [
+            ".vault.key",
+            "secrets.enc",
+            "secrets.enc.tmp",
+            "keys.json",
+            "keys.enc",
+        ];
         for name in vault_files {
             fs::write(source.path().join(name), "test-source-key").unwrap();
         }
@@ -2535,7 +2533,10 @@ mod tests {
         let target_vault = target.path().join("secrets.enc");
         fs::write(&target_vault, "test-local-vault").unwrap();
         restore_backup(&dst, archive.to_str().unwrap()).unwrap();
-        assert_eq!(fs::read_to_string(target_vault).unwrap(), "test-local-vault");
+        assert_eq!(
+            fs::read_to_string(target_vault).unwrap(),
+            "test-local-vault"
+        );
         assert_eq!(dst.profiles().unwrap().len(), 1);
         assert_eq!(
             dst.setting("image_services").unwrap().as_deref(),
@@ -2575,17 +2576,29 @@ mod tests {
             api: true,
             settings: true,
         };
-        export_selected(source.path(), &source.path().join("gorp.db"), &selection, &path).unwrap();
+        export_selected(
+            source.path(),
+            &source.path().join("gorp.db"),
+            &selection,
+            &path,
+        )
+        .unwrap();
 
         let target = tempfile::tempdir().unwrap();
         let dst = Store::open(target.path()).unwrap();
         let unrelated = dst.import_card(json!({"name":"Unrelated"})).unwrap();
-        assert!(inspect_backup(&dst, path.to_str().unwrap()).unwrap().selection.is_some());
+        assert!(inspect_backup(&dst, path.to_str().unwrap())
+            .unwrap()
+            .selection
+            .is_some());
         restore_backup(&dst, path.to_str().unwrap()).unwrap();
         assert_eq!(dst.list_cards().unwrap().len(), 2);
         assert!(dst.read_card(&unrelated.id).is_ok());
         for (kind, id) in docs {
-            assert_eq!(dst.doc_get(kind, id).unwrap(), src.doc_get(kind, id).unwrap());
+            assert_eq!(
+                dst.doc_get(kind, id).unwrap(),
+                src.doc_get(kind, id).unwrap()
+            );
         }
         assert_eq!(
             fs::read(target.path().join(&binding)).unwrap(),

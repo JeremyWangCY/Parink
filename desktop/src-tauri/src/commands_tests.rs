@@ -233,15 +233,9 @@ fn finish_turn_inline_table_edit_only_marks_changed_sheets_and_preserves_summari
     let _m2 = store.append_user(&chat.id, "二").unwrap();
     let history = store.all_messages(&chat.id).unwrap();
     let card_loaded = store.read_card(&card.id).unwrap();
-    let feature = super::load_generation_features(
-        &store,
-        &card_loaded,
-        &card.id,
-        &chat.id,
-        &history,
-        None,
-    )
-    .unwrap();
+    let feature =
+        super::load_generation_features(&store, &card_loaded, &card.id, &chat.id, &history, None)
+            .unwrap();
     let reply = "<content>正文。</content><tableEdit>INSERT INTO actors (row_id, 内容) VALUES (1, '艾琳在场');</tableEdit>".to_owned();
     let a2 = super::finish_turn(&store, &chat.id, reply, None, &feature, None).unwrap();
 
@@ -260,15 +254,9 @@ fn finish_turn_inline_table_edit_only_marks_changed_sheets_and_preserves_summari
     // 第 3 轮：空 <tableEdit></tableEdit> 不写多余快照。
     let _m3 = store.append_user(&chat.id, "三").unwrap();
     let history3 = store.all_messages(&chat.id).unwrap();
-    let feature3 = super::load_generation_features(
-        &store,
-        &card_loaded,
-        &card.id,
-        &chat.id,
-        &history3,
-        None,
-    )
-    .unwrap();
+    let feature3 =
+        super::load_generation_features(&store, &card_loaded, &card.id, &chat.id, &history3, None)
+            .unwrap();
     let snapshots_before = feature3.memory.tables.len();
     super::finish_turn(
         &store,
@@ -437,8 +425,8 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
                     }
                     let body_start = end + 4;
                     let body_end = (body_start + len).min(buf.len());
-                    let body: Value = serde_json::from_slice(&buf[body_start..body_end])
-                        .unwrap_or(Value::Null);
+                    let body: Value =
+                        serde_json::from_slice(&buf[body_start..body_end]).unwrap_or(Value::Null);
                     let user_prompt = body["messages"][0]["content"]
                         .as_str()
                         .unwrap_or_default()
@@ -794,8 +782,8 @@ fn local_quota_exhaustion_filters_local_tools_from_offer() {
 #[cfg(target_os = "linux")]
 mod isolated_keyring_ab {
     use super::super::{
-        media_key_present, profile_key_present, read_secret, save_image_service_key,
-        save_profile, save_tts_service_key, SaveProfileRequest,
+        media_key_present, profile_key_present, read_secret, save_image_service_key, save_profile,
+        save_tts_service_key, SaveProfileRequest,
     };
     use super::test_state;
     use gorp_core::model::ModelProfile;
@@ -1148,8 +1136,7 @@ fi
         .expect("save_profile failed");
         assert_eq!(saved_profile.id, text_prof_id);
 
-        save_image_service_key(img_svc_id.clone(), img_key)
-            .expect("save_image_service_key failed");
+        save_image_service_key(img_svc_id.clone(), img_key).expect("save_image_service_key failed");
         save_tts_service_key(tts_svc_id.clone(), tts_key).expect("save_tts_service_key failed");
 
         println!(
@@ -1473,8 +1460,7 @@ fn fork_export_and_import_jsonl_round_trip_full_chat_state() {
     assert!(forked_ill_dir.join("ill-a1.png").is_file());
     assert!(!forked_ill_dir.join("ill-a2.png").exists());
     let forked_ills: Vec<Value> =
-        serde_json::from_slice(&std::fs::read(forked_ill_dir.join("index.json")).unwrap())
-            .unwrap();
+        serde_json::from_slice(&std::fs::read(forked_ill_dir.join("index.json")).unwrap()).unwrap();
     assert_eq!(forked_ills.len(), 1);
     assert_eq!(forked_ills[0]["messageId"], new_a1_id);
 
@@ -1650,8 +1636,7 @@ fn acu_dice_prompt_note_injects_once_and_card_stage_skills_override_global() {
     assert!(!inherited.iter().any(|s| s.name == "收尾留钩"));
 
     card_settings.stage_skills.write = Some(vec!["收尾留钩".into()]);
-    let overridden =
-        crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
+    let overridden = crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
     assert_eq!(overridden.len(), 1);
     assert_eq!(overridden[0].name, "收尾留钩");
 
@@ -1746,7 +1731,9 @@ fn saved_turn_retry_reads_the_original_input_without_appending_it() {
     let directory = tempfile::tempdir().unwrap();
     let store = gorp_core::Store::open(directory.path()).unwrap();
     let card = store
-        .import_card(serde_json::json!({"spec":"chara_card_v2","data":{"name":"Retry","first_mes":"Hello"}}))
+        .import_card(
+            serde_json::json!({"spec":"chara_card_v2","data":{"name":"Retry","first_mes":"Hello"}}),
+        )
         .unwrap();
     let chat = store.create_chat(&card.id, None).unwrap();
     let user = store.append_user(&chat.id, "Continue").unwrap();
@@ -1760,7 +1747,5 @@ fn saved_turn_retry_reads_the_original_input_without_appending_it() {
     assert!(saved_turn_input(&history, Some(user.id), Some(1)).is_err());
     assert_eq!(store.all_messages(&chat.id).unwrap().len(), history.len());
     store.commit_assistant(&chat.id, "Reply", None).unwrap();
-    assert!(
-        saved_turn_input(&store.all_messages(&chat.id).unwrap(), Some(user.id), None).is_err()
-    );
+    assert!(saved_turn_input(&store.all_messages(&chat.id).unwrap(), Some(user.id), None).is_err());
 }

@@ -791,7 +791,8 @@ pub fn write_epub_with_options(
                 if let Some(msg_id) = floor.message_id {
                     if let Some(items) = options.illustrations.get(&msg_id) {
                         for ill in items {
-                            if !ill.bytes.is_empty() && seen_filenames.insert(ill.filename.clone()) {
+                            if !ill.bytes.is_empty() && seen_filenames.insert(ill.filename.clone())
+                            {
                                 embedded_images.push(ill);
                             }
                         }
@@ -1006,7 +1007,10 @@ mod tests {
         let p2 = ch1.find("黑衣少年拔刀").unwrap();
         let img = ch1.find("../images/ill_rain.png").unwrap();
         let p3 = ch1.find("远处的钟声响起").unwrap();
-        assert!(p2 < img && img < p3, "illustration must be placed inline between p2 and p3");
+        assert!(
+            p2 < img && img < p3,
+            "illustration must be placed inline between p2 and p3"
+        );
     }
 
     #[test]

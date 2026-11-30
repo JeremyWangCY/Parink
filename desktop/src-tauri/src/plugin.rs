@@ -589,7 +589,10 @@ pub fn parse(source: &str) -> Result<Manifest, String> {
         "strip",
         "turnNote",
     ];
-    if hooks.iter().any(|hook| !ALLOWED_HOOKS.contains(&hook.as_str())) {
+    if hooks
+        .iter()
+        .any(|hook| !ALLOWED_HOOKS.contains(&hook.as_str()))
+    {
         return Err(
             "不支持的钩子名（支持 prompt、reply、panel、beforeSend、afterGenerate、onChatOpen、onFloorRollback、command、action、strip、turnNote）"
                 .into(),
@@ -668,28 +671,32 @@ fn parse_contributes(value: &Value) -> Result<PluginContributes, String> {
     let Some(obj) = value.get("contributes").and_then(Value::as_object) else {
         return Ok(PluginContributes::default());
     };
-    let parse_actions = |key: &str, max_items: usize, max_label: usize| -> Result<Vec<PluginSlotAction>, String> {
-        let Some(arr) = obj.get(key).and_then(Value::as_array) else {
-            return Ok(Vec::new());
-        };
-        let mut out = Vec::new();
-        for item in arr.iter().take(max_items) {
-            let mut act: PluginSlotAction = serde_json::from_value(item.clone())
-                .map_err(|e| format!("contributes.{key} 格式无效：{e}"))?;
-            act.id = act.id.trim().chars().take(40).collect();
-            act.label = act.label.trim().chars().take(max_label).collect();
-            if act.id.is_empty() || act.label.is_empty() {
-                return Err(format!("contributes.{key} 每项必须包含非空 id 和 label"));
-            }
-            if let Some(eff) = act.effect.as_ref() {
-                if !matches!(eff.kind.as_str(), "insert" | "command" | "open" | "copy" | "toast") {
-                    return Err(format!("静态 effect 不支持类型：{}", eff.kind));
+    let parse_actions =
+        |key: &str, max_items: usize, max_label: usize| -> Result<Vec<PluginSlotAction>, String> {
+            let Some(arr) = obj.get(key).and_then(Value::as_array) else {
+                return Ok(Vec::new());
+            };
+            let mut out = Vec::new();
+            for item in arr.iter().take(max_items) {
+                let mut act: PluginSlotAction = serde_json::from_value(item.clone())
+                    .map_err(|e| format!("contributes.{key} 格式无效：{e}"))?;
+                act.id = act.id.trim().chars().take(40).collect();
+                act.label = act.label.trim().chars().take(max_label).collect();
+                if act.id.is_empty() || act.label.is_empty() {
+                    return Err(format!("contributes.{key} 每项必须包含非空 id 和 label"));
                 }
+                if let Some(eff) = act.effect.as_ref() {
+                    if !matches!(
+                        eff.kind.as_str(),
+                        "insert" | "command" | "open" | "copy" | "toast"
+                    ) {
+                        return Err(format!("静态 effect 不支持类型：{}", eff.kind));
+                    }
+                }
+                out.push(act);
             }
-            out.push(act);
-        }
-        Ok(out)
-    };
+            Ok(out)
+        };
     let composer_actions = parse_actions("composerActions", 2, 12)?;
     let composer_tools = parse_actions("composerTools", 2, 12)?;
     let message_actions = parse_actions("messageActions", 2, 14)?;
@@ -1430,11 +1437,7 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                 })
             }
             Some("badge") => Some(PanelNode::Badge {
-                text: s("text")
-                    .unwrap_or_default()
-                    .chars()
-                    .take(120)
-                    .collect(),
+                text: s("text").unwrap_or_default().chars().take(120).collect(),
                 tone: s("tone").unwrap_or_else(|| "default".into()),
             }),
             Some("progress") => {
@@ -1517,9 +1520,25 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                             .filter_map(|item| {
                                 let o = item.as_object()?;
                                 Some(PanelKeyValueItem {
-                                    label: o.get("label").and_then(Value::as_str).unwrap_or_default().chars().take(80).collect(),
-                                    value: o.get("value").and_then(Value::as_str).unwrap_or_default().chars().take(200).collect(),
-                                    tone: o.get("tone").and_then(Value::as_str).unwrap_or("default").to_owned(),
+                                    label: o
+                                        .get("label")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(80)
+                                        .collect(),
+                                    value: o
+                                        .get("value")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(200)
+                                        .collect(),
+                                    tone: o
+                                        .get("tone")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("default")
+                                        .to_owned(),
                                 })
                             })
                             .collect()
@@ -1528,7 +1547,11 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                 Some(PanelNode::KeyValue { items })
             }
             Some("callout") => Some(PanelNode::Callout {
-                text: s("text").unwrap_or_default().chars().take(PANEL_TEXT_LIMIT).collect(),
+                text: s("text")
+                    .unwrap_or_default()
+                    .chars()
+                    .take(PANEL_TEXT_LIMIT)
+                    .collect(),
                 tone: s("tone").unwrap_or_else(|| "info".into()),
             }),
             Some("table") => {
@@ -1578,9 +1601,25 @@ pub fn parse_panel_nodes(element: &Value) -> Vec<PanelNode> {
                             .filter_map(|item| {
                                 let o = item.as_object()?;
                                 Some(PanelStepItem {
-                                    label: o.get("label").and_then(Value::as_str).unwrap_or_default().chars().take(120).collect(),
-                                    status: o.get("status").and_then(Value::as_str).unwrap_or("todo").to_owned(),
-                                    detail: o.get("detail").and_then(Value::as_str).unwrap_or_default().chars().take(200).collect(),
+                                    label: o
+                                        .get("label")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(120)
+                                        .collect(),
+                                    status: o
+                                        .get("status")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("todo")
+                                        .to_owned(),
+                                    detail: o
+                                        .get("detail")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .chars()
+                                        .take(200)
+                                        .collect(),
                                 })
                             })
                             .collect()
@@ -2595,10 +2634,7 @@ pub async fn plugin_before_send(
                             current = t.to_owned();
                         }
                         if obj.get("cancel").and_then(Value::as_bool) == Some(true) {
-                            let reply = obj
-                                .get("reply")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned);
+                            let reply = obj.get("reply").and_then(Value::as_str).map(str::to_owned);
                             return Ok(BeforeSendOutcome {
                                 text: current,
                                 cancelled: true,

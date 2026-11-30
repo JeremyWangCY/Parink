@@ -31,7 +31,10 @@ fn req_str<'a>(request: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn resolve_chat_id<'a>(request: &'a Value, default_chat_id: Option<&'a str>) -> Result<&'a str, String> {
+fn resolve_chat_id<'a>(
+    request: &'a Value,
+    default_chat_id: Option<&'a str>,
+) -> Result<&'a str, String> {
     req_str(request, "chatId")
         .or(default_chat_id.filter(|s| !s.trim().is_empty()))
         .ok_or_else(|| "缺少 chatId（当前不在对话中）".to_owned())
@@ -235,10 +238,7 @@ fn handle_chat_info(
         .get_chat(chat_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "对话不存在".to_owned())?;
-    let count = store
-        .all_messages(chat_id)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let count = store.all_messages(chat_id).map(|m| m.len()).unwrap_or(0);
     Ok(json!({
         "chatId": chat.id,
         "cardId": chat.card_id,
@@ -259,10 +259,7 @@ fn handle_chat_messages(
         .and_then(Value::as_u64)
         .unwrap_or(30)
         .clamp(1, 200) as usize;
-    let offset = request
-        .get("offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
+    let offset = request.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let role_filter = req_str(request, "role");
     let history = store.all_messages(chat_id).map_err(|e| e.to_string())?;
     let filtered: Vec<&gorp_core::Message> = history
@@ -384,11 +381,7 @@ fn handle_persona_get(store: &gorp_core::Store) -> Result<Value, String> {
         .ok()
         .flatten()
         .unwrap_or_default();
-    let description = store
-        .setting("persona")
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let description = store.setting("persona").ok().flatten().unwrap_or_default();
     Ok(json!({ "name": name, "description": description }))
 }
 
@@ -397,10 +390,7 @@ fn collect_bound_entries(
     card_id: &str,
 ) -> Result<Vec<WorldEntry>, String> {
     let card = store.read_card(card_id).map_err(|e| e.to_string())?;
-    let mut entries: Vec<WorldEntry> = card
-        .book
-        .map(|b| b.entries)
-        .unwrap_or_default();
+    let mut entries: Vec<WorldEntry> = card.book.map(|b| b.entries).unwrap_or_default();
     let wb = gorp_core::worldbooks::Worldbooks::new(store.root().join("worldbooks"));
     let binding = wb.binding(card_id).unwrap_or_default();
     let mut book_names: Vec<String> = Vec::new();
@@ -455,9 +445,7 @@ fn handle_worldbook_search(
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
     let card_id = resolve_card_id(store, request, default_chat_id)?;
-    let query = req_str(request, "query")
-        .unwrap_or_default()
-        .to_lowercase();
+    let query = req_str(request, "query").unwrap_or_default().to_lowercase();
     let limit = request
         .get("limit")
         .and_then(Value::as_u64)
@@ -531,7 +519,10 @@ fn handle_worldbook_upsert(
         .or(binding.primary.filter(|s| !s.trim().is_empty()))
         .ok_or_else(|| "当前角色卡未绑定独立世界书，请在请求中指定 book 名称".to_owned())?;
 
-    let mut entries = wb.read(&target_book).map_err(|e| e.to_string())?.unwrap_or_default();
+    let mut entries = wb
+        .read(&target_book)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     let uid = entry
         .get("id")
         .or_else(|| entry.get("uid"))
@@ -556,7 +547,8 @@ fn handle_worldbook_upsert(
     } else {
         entries.push(entry);
     }
-    wb.write(&target_book, &entries).map_err(|e| e.to_string())?;
+    wb.write(&target_book, &entries)
+        .map_err(|e| e.to_string())?;
     Ok(json!({ "book": target_book, "uid": uid }))
 }
 
@@ -860,9 +852,13 @@ mod tests {
         let logger = std::sync::Arc::new(crate::logger::RuntimeLogger::new(store.clone()));
         AppState {
             store,
-            cancellations: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            cancellations: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             sandbox: crate::sandbox::SandboxState::default(),
-            plugin_budget: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            plugin_budget: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             dice: std::sync::Arc::new(gorp_core::acu_dice::DiceService::new()),
             logger,
         }
@@ -875,53 +871,122 @@ mod tests {
             .store
             .import_card(json!({ "name": "艾琳", "first_mes": "你好" }))
             .expect("import card");
-        let chat = state.store.create_chat(&card.id, None).expect("create chat");
+        let chat = state
+            .store
+            .create_chat(&card.id, None)
+            .expect("create chat");
         state.store.append_user(&chat.id, "探查房间").expect("user");
-        state.store.commit_assistant(&chat.id, "你发现一把钥匙。", None).expect("ai");
+        state
+            .store
+            .commit_assistant(&chat.id, "你发现一把钥匙。", None)
+            .expect("ai");
 
         // 无权限被拒绝
         let empty = HashSet::new();
-        assert!(handle_request("dice.roll", &json!({ "expression": "2d6+1" }), "demo", Some(&chat.id), &empty, &state)
-            .unwrap()
-            .is_err());
+        assert!(handle_request(
+            "dice.roll",
+            &json!({ "expression": "2d6+1" }),
+            "demo",
+            Some(&chat.id),
+            &empty,
+            &state
+        )
+        .unwrap()
+        .is_err());
 
         // 有权限放行
         let perms: HashSet<String> = [
-            "dice", "chat", "card", "storage", "variables", "story", "sheets", "model",
+            "dice",
+            "chat",
+            "card",
+            "storage",
+            "variables",
+            "story",
+            "sheets",
+            "model",
         ]
         .into_iter()
         .map(str::to_owned)
         .collect();
 
-        let rolled = handle_request("dice.roll", &json!({ "expression": "2d6+1" }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("dice");
+        let rolled = handle_request(
+            "dice.roll",
+            &json!({ "expression": "2d6+1" }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("dice");
         assert!(rolled["total"].as_i64().unwrap() >= 3);
 
-        let msgs = handle_request("chat.messages", &json!({ "limit": 10 }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("msgs");
+        let msgs = handle_request(
+            "chat.messages",
+            &json!({ "limit": 10 }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("msgs");
         assert!(msgs["total"].as_u64().unwrap() >= 2);
 
-        let card_info = handle_request("card.get", &json!({}), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("card");
+        let card_info = handle_request(
+            "card.get",
+            &json!({}),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("card");
         assert_eq!(card_info["name"], "艾琳");
 
-        handle_request("chatStorage.set", &json!({ "key": "chapter", "value": 3 }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("set chat storage");
-        let got = handle_request("chatStorage.get", &json!({ "key": "chapter" }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("get chat storage");
+        handle_request(
+            "chatStorage.set",
+            &json!({ "key": "chapter", "value": 3 }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("set chat storage");
+        let got = handle_request(
+            "chatStorage.get",
+            &json!({ "key": "chapter" }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("get chat storage");
         assert_eq!(got, json!(3));
 
-        handle_request("variables.set", &json!({ "path": "hp.current", "value": 85 }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("set var");
-        let hp = handle_request("variables.get", &json!({ "path": "hp.current" }), "demo", Some(&chat.id), &perms, &state)
-            .unwrap()
-            .expect("get var");
+        handle_request(
+            "variables.set",
+            &json!({ "path": "hp.current", "value": 85 }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("set var");
+        let hp = handle_request(
+            "variables.get",
+            &json!({ "path": "hp.current" }),
+            "demo",
+            Some(&chat.id),
+            &perms,
+            &state,
+        )
+        .unwrap()
+        .expect("get var");
         assert_eq!(hp, json!(85));
     }
 }
