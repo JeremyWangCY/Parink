@@ -15,7 +15,7 @@ use crate::AppState;
 /// 隐藏沙箱窗口的标签。除 [`SANDBOX_COMMANDS`] 之外，任何从这个窗口发起的 IPC 都会被
 /// [`invoke_guard`] 拒绝——插件源码是用户内容，不能让它触达 `import_card_file`、
 /// `run_table_sql`、`generate` 这类宿主命令。
-pub const SANDBOX_LABEL: &str = "gorp-template-sandbox";
+pub const SANDBOX_LABEL: &str = "parink-template-sandbox";
 
 /// 沙箱唯一允许的命令：把结果交回宿主、上报日志，以及插件经宿主策略代理的请求。
 pub const SANDBOX_COMMANDS: &[&str] = &[
@@ -122,7 +122,7 @@ pub async fn render(app: &AppHandle, state: &AppState, job: Value) -> Result<Val
 
     let input = serde_json::to_string(&job).map_err(|error| error.to_string())?;
     let script = format!(
-        "window.__gorpRender({}, {});",
+        "window.__parinkRender({}, {});",
         serde_json::to_string(&id).map_err(|error| error.to_string())?,
         serde_json::to_string(&input).map_err(|error| error.to_string())?
     );
@@ -224,7 +224,7 @@ pub async fn run_plugin(
         object.insert("profileId".into(), Value::String(profile_id.to_owned()));
     }
     let script = format!(
-        "window.__gorpPluginRun({}, {}, {}, {}, {}, {});",
+        "window.__parinkPluginRun({}, {}, {}, {}, {}, {});",
         serde_json::to_string(&id).map_err(|error| error.to_string())?,
         serde_json::to_string(source).map_err(|error| error.to_string())?,
         serde_json::to_string(event).map_err(|error| error.to_string())?,
@@ -323,7 +323,7 @@ pub fn sandbox_debug(text: String) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(std::env::temp_dir().join("gorp-sandbox-debug.log"))
+        .open(std::env::temp_dir().join("parink-sandbox-debug.log"))
     {
         let _ = writeln!(file, "{text}");
     }
@@ -399,20 +399,20 @@ mod tests {
     #[test]
     fn sandbox_label_is_stable() {
         // 与 capabilities/sandbox.json 的 windows 标签、public/sandbox.js 的宿主约定保持一致。
-        assert_eq!(SANDBOX_LABEL, "gorp-template-sandbox");
+        assert_eq!(SANDBOX_LABEL, "parink-template-sandbox");
     }
 
     #[test]
     fn plugin_run_guard_cleans_pending_and_budget_on_drop() {
         let dir = std::env::temp_dir().join(format!("parink-sbx-{}", uuid::Uuid::new_v4()));
-        let store = std::sync::Arc::new(gorp_core::Store::open(&dir).unwrap());
+        let store = std::sync::Arc::new(parink_core::Store::open(&dir).unwrap());
         let logger = std::sync::Arc::new(crate::logger::RuntimeLogger::new(store.clone()));
         let state = AppState {
             store,
             cancellations: std::sync::Arc::new(Mutex::new(HashMap::new())),
             sandbox: SandboxState::default(),
             plugin_budget: std::sync::Arc::new(Mutex::new(HashMap::new())),
-            dice: std::sync::Arc::new(gorp_core::acu_dice::DiceService::new()),
+            dice: std::sync::Arc::new(parink_core::acu_dice::DiceService::new()),
             logger,
         };
         let (tx, _rx) = oneshot::channel();

@@ -24,7 +24,7 @@ pub struct ApiExportResult {
 }
 
 /// One profile becomes one Android service with one chat model.
-fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
+fn service_json(profile: &parink_core::model::ModelProfile) -> Value {
     let kind_lower = profile.kind.to_ascii_lowercase();
     let model_kind = match kind_lower.as_str() {
         "embedding" => "EMBEDDING",
@@ -36,7 +36,7 @@ fn service_json(profile: &gorp_core::model::ModelProfile) -> Value {
         "gemini" => "GEMINI",
         "responses" => "RESPONSES",
         "embedding" | "rerank"
-            if gorp_core::retrieval::infer_vendor(
+            if parink_core::retrieval::infer_vendor(
                 &kind_lower,
                 &profile.endpoint,
                 &profile.style,
@@ -89,7 +89,7 @@ pub fn export_api_bundle(
     }))
     .map_err(|error| error.to_string())?;
     let services_bytes = services_text.as_bytes();
-    let services_sha = gorp_core::sha256_hex(services_bytes);
+    let services_sha = parink_core::sha256_hex(services_bytes);
 
     let mut items = Vec::new();
     for profile in &selected {
@@ -103,7 +103,7 @@ pub fn export_api_bundle(
         }));
     }
 
-    let now = gorp_core::now_millis().max(0) as u64;
+    let now = parink_core::now_millis().max(0) as u64;
     let manifest = json!({
         "format": "gorp-selective",
         "version": 1,
@@ -202,16 +202,16 @@ pub fn import_api_bundle(
     let mut key_map = std::collections::BTreeMap::new();
     if let Some(password) = password.filter(|value| !value.trim().is_empty()) {
         if let Some(blob) = read_optional_bytes(&mut zip, "keys.enc")? {
-            let plain = gorp_core::keyvault::decrypt(&blob, &password)
+            let plain = parink_core::keyvault::decrypt(&blob, &password)
                 .map_err(|error| format!("Key 文件解不开：{error}"))?;
-            key_map = gorp_core::keyvault::parse_services(&plain)
+            key_map = parink_core::keyvault::parse_services(&plain)
                 .map_err(|error| format!("Key 文件内容不对：{error}"))?
                 .into_iter()
                 .collect();
         }
     }
 
-    let now = gorp_core::now_millis();
+    let now = parink_core::now_millis();
     let mut imported_services = 0usize;
     let mut imported_models = 0usize;
     let mut imported_keys = 0usize;
@@ -311,7 +311,7 @@ pub fn import_api_bundle(
                         String::new()
                     }
                 });
-            let profile = gorp_core::model::ModelProfile {
+            let profile = parink_core::model::ModelProfile {
                 id: profile_id.clone(),
                 name: label,
                 kind: resolved_kind.to_string(),
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn writes_android_service_shape() {
-        let profile = gorp_core::model::ModelProfile {
+        let profile = parink_core::model::ModelProfile {
             id: "p1".into(),
             name: "Test".into(),
             kind: "openai".into(),

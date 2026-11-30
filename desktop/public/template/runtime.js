@@ -3,7 +3,7 @@
  * 一次调用就是一个自包含的任务，输入 JSON 进，输出 JSON 出，不回调宿主。
  *
  * 依赖：先加载 lodash（全局 _）和 ejs（全局 ejs）。
- * 入口：GoRPTemplate.run(inputJson) -> Promise<outputJson>
+ * 入口：ParinkTemplate.run(inputJson) -> Promise<outputJson>
  */
 (function (root) {
     'use strict';
@@ -865,7 +865,7 @@
         });
     };
 
-    root.GoRPTemplate = {
+    root.ParinkTemplate = {
         run: function (json) {
             return new Job(JSON.parse(json)).run().then(function (out) { return JSON.stringify(out); });
         },

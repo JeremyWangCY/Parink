@@ -159,7 +159,7 @@ describe('StageDrawer 移动端对话详情抽屉', () => {
     expect(tabBtns.length).toBe(3);
     act(() => { tabBtns[1].click(); });
     await flushPromises();
-    expect(container.querySelector('#gorp-inspector')).not.toBeNull();
+    expect(container.querySelector('#parink-inspector')).not.toBeNull();
 
     act(() => { tabBtns[2].click(); });
     await flushPromises();

@@ -1,7 +1,7 @@
-use gorp_core::card::parse_world_entries;
-use gorp_core::model::{CharacterBook, WorldEntry};
-use gorp_core::worldbooks::entry_to_raw;
-use gorp_core::Store;
+use parink_core::card::parse_world_entries;
+use parink_core::model::{CharacterBook, WorldEntry};
+use parink_core::worldbooks::entry_to_raw;
+use parink_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
@@ -16,7 +16,7 @@ const PRESET_KIND: &str = "preset";
 const PRESET_PROFILE_KIND: &str = "preset_profile";
 const WORLDBOOK_PROFILE_KIND: &str = "worldbook_profile";
 
-use gorp_core::now_millis as now;
+use parink_core::now_millis as now;
 
 fn default_true() -> bool {
     true
@@ -213,7 +213,7 @@ fn overlay_preset_profile(mut raw: Value, profile: &PresetProfile) -> Value {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         if let Ok(next_scripts) =
-            gorp_core::regex_scripts::apply_regex_decisions(&profile.regex_edits, current)
+            parink_core::regex_scripts::apply_regex_decisions(&profile.regex_edits, current)
         {
             if !raw.get("extensions").is_some_and(Value::is_object) {
                 raw["extensions"] = json!({});
@@ -238,7 +238,7 @@ fn inspect_preset_raw(raw: &Value) -> (usize, usize, Vec<String>) {
         .and_then(Value::as_array)
         .map(Vec::len)
         .unwrap_or(0);
-    let joined = gorp_core::preset::Preset::parse("workbench review", raw.clone())
+    let joined = parink_core::preset::Preset::parse("workbench review", raw.clone())
         .map(|preset| {
             preset
                 .enabled()
@@ -254,7 +254,7 @@ fn inspect_preset_raw(raw: &Value) -> (usize, usize, Vec<String>) {
 
 fn evaluate_preset_profile(raw_after: &Value, profile: &PresetProfile) -> Vec<ReviewItem> {
     let (_, _, remaining_old) = inspect_preset_raw(raw_after);
-    let parses = gorp_core::preset::Preset::parse(&profile.name, raw_after.clone()).is_ok();
+    let parses = parink_core::preset::Preset::parse(&profile.name, raw_after.clone()).is_ok();
     vec![
         ReviewItem {
             id: "p_analysis".into(),
@@ -449,7 +449,8 @@ pub async fn run_preset_workbench_inner(
             feedback = "缺少完整 JSON、结构分析、promptEdits 或 regexEdits".into();
             continue;
         };
-        if let Err(error) = gorp_core::regex_scripts::apply_regex_decisions(regex_edits, &regexes) {
+        if let Err(error) = parink_core::regex_scripts::apply_regex_decisions(regex_edits, &regexes)
+        {
             feedback = format!("正则补丁无法应用：{error}");
             continue;
         }
@@ -612,7 +613,7 @@ fn overlay_worldbook_profile(
         token_budget: 2048,
         recursive: false,
     };
-    gorp_core::book_edits::apply_book_edits(Some(&base), &edits)
+    parink_core::book_edits::apply_book_edits(Some(&base), &edits)
         .map(|b| b.entries)
         .unwrap_or(base.entries)
 }
@@ -678,7 +679,7 @@ pub fn workbench_book_profile(
 pub struct SheetWorkbenchDraft {
     pub name: String,
     pub analysis: String,
-    pub sheets: Vec<gorp_core::sheets::Sheet>,
+    pub sheets: Vec<parink_core::sheets::Sheet>,
 }
 
 /// 独立「表格工作台」：支持基于现有模板或新建，并可选引用角色卡与独立世界书做定制表格设计。
@@ -714,7 +715,7 @@ async fn run_sheet_workbench_inner(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "__new__");
-    let base_sheets: Vec<gorp_core::sheets::Sheet> = if let Some(tpl_name) = base_name {
+    let base_sheets: Vec<parink_core::sheets::Sheet> = if let Some(tpl_name) = base_name {
         store
             .doc_get(crate::features::SHEET_KIND, tpl_name)
             .map_err(|e| e.to_string())?
@@ -828,7 +829,7 @@ async fn run_sheet_workbench_inner(
             feedback = "缺少 sheets 数组".into();
             continue;
         };
-        let sheets: Vec<gorp_core::sheets::Sheet> = match serde_json::from_value(raw_sheets) {
+        let sheets: Vec<parink_core::sheets::Sheet> = match serde_json::from_value(raw_sheets) {
             Ok(sheets) => sheets,
             Err(error) => {
                 feedback = format!("记录表解析失败：{error}");
@@ -860,8 +861,8 @@ async fn run_sheet_workbench_inner(
     Err(format!("表格工作台未通过验收：{feedback}"))
 }
 
-fn validate_sheet_workbench_draft(sheets: &[gorp_core::sheets::Sheet]) -> Result<(), String> {
-    use gorp_core::sheets::{apply_sql, Schema, TableData};
+fn validate_sheet_workbench_draft(sheets: &[parink_core::sheets::Sheet]) -> Result<(), String> {
+    use parink_core::sheets::{apply_sql, Schema, TableData};
     if !(3..=8).contains(&sheets.len()) {
         return Err(format!("要求 3–8 张表，实际 {} 张", sheets.len()));
     }
@@ -883,7 +884,7 @@ fn validate_sheet_workbench_draft(sheets: &[gorp_core::sheets::Sheet]) -> Result
         if !tables.insert(schema.table.to_ascii_lowercase()) {
             issues.push(format!("表「{label}」的 SQL 表名重复"));
         }
-        let clean = gorp_core::sheets::Sheet {
+        let clean = parink_core::sheets::Sheet {
             schema: Some(schema.clone()),
             ..sheet.clone()
         };
@@ -906,7 +907,7 @@ fn validate_sheet_workbench_draft(sheets: &[gorp_core::sheets::Sheet]) -> Result
 #[tauri::command]
 pub fn workbench_sheet_apply(
     name: String,
-    sheets: Vec<gorp_core::sheets::Sheet>,
+    sheets: Vec<parink_core::sheets::Sheet>,
     activate: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -916,7 +917,7 @@ pub fn workbench_sheet_apply(
 fn apply_sheet_workbench_inner(
     store: &Store,
     name: &str,
-    sheets: Vec<gorp_core::sheets::Sheet>,
+    sheets: Vec<parink_core::sheets::Sheet>,
     activate: bool,
 ) -> Result<String, String> {
     let trimmed = name.trim();
@@ -1384,7 +1385,7 @@ async fn call_workbench_agent(
 
 async fn call_workbench_agent_with_config(
     store: &Store,
-    config: &gorp_core::ModelConfig,
+    config: &parink_core::ModelConfig,
     system: &str,
     user: &str,
     web_search: bool,
@@ -1400,7 +1401,7 @@ async fn call_workbench_agent_with_config(
     );
     let skill_names: Vec<&str> = WORKBENCH_SKILLS.iter().map(|s| s.name).collect();
     let mut tools = vec![crate::agent::AgentTool {
-        spec: gorp_core::model::ToolSpec {
+        spec: parink_core::model::ToolSpec {
             name: "read_skill".into(),
             description: "按名称读取工作台内置专项 Skill 规范，按当前任务需要自主选择 1-3 个查阅。"
                 .into(),
@@ -1417,11 +1418,11 @@ async fn call_workbench_agent_with_config(
             }),
         },
         kind: crate::agent::ToolKind::ReadSkill,
-        flags: gorp_core::toolbudget::ToolFlags::other(),
+        flags: parink_core::toolbudget::ToolFlags::other(),
     }];
     if web_search {
         tools.push(crate::agent::AgentTool {
-            spec: gorp_core::model::ToolSpec {
+            spec: parink_core::model::ToolSpec {
                 name: "web_search".into(),
                 description: "联网搜索原作设定、历史背景或百科资料。".into(),
                 parameters: json!({
@@ -1431,10 +1432,10 @@ async fn call_workbench_agent_with_config(
                 }),
             },
             kind: crate::agent::ToolKind::WebSearch,
-            flags: gorp_core::toolbudget::ToolFlags::other(),
+            flags: parink_core::toolbudget::ToolFlags::other(),
         });
         tools.push(crate::agent::AgentTool {
-            spec: gorp_core::model::ToolSpec {
+            spec: parink_core::model::ToolSpec {
                 name: "fetch_url".into(),
                 description: "读取指定公开网页正文内容。".into(),
                 parameters: json!({
@@ -1444,7 +1445,7 @@ async fn call_workbench_agent_with_config(
                 }),
             },
             kind: crate::agent::ToolKind::FetchUrl,
-            flags: gorp_core::toolbudget::ToolFlags::other(),
+            flags: parink_core::toolbudget::ToolFlags::other(),
         });
     }
     let dispatcher = WorkbenchAgentDispatcher {
@@ -1452,12 +1453,12 @@ async fn call_workbench_agent_with_config(
         used_skills: std::sync::Mutex::new(Vec::new()),
     };
     let messages = vec![
-        gorp_core::model::PromptMessage::system(full_system),
-        gorp_core::model::PromptMessage::user(user.to_owned()),
+        parink_core::model::PromptMessage::system(full_system),
+        parink_core::model::PromptMessage::user(user.to_owned()),
     ];
     let mut last_agent_ok = None;
     for _retry in 0..2 {
-        let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
+        let budget = parink_core::toolbudget::ToolBudget::new(8, 0, None);
         let cancel = tokio_util::sync::CancellationToken::new();
         if let Ok(outcome) = crate::agent::run(
             config,
@@ -1507,10 +1508,10 @@ async fn call_workbench_agent_with_config(
             }
         }
         let messages = [
-            gorp_core::model::PromptMessage::system(fallback_system),
-            gorp_core::model::PromptMessage::user(user.to_owned()),
+            parink_core::model::PromptMessage::system(fallback_system),
+            parink_core::model::PromptMessage::user(user.to_owned()),
         ];
-        let fallback = gorp_core::llm::stream_with_tools(
+        let fallback = parink_core::llm::stream_with_tools(
             config,
             &messages,
             &[],

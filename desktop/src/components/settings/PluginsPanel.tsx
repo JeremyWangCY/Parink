@@ -30,10 +30,10 @@ export function PluginsPanel({
 }) {
   const confirm = useConfirm();
   const [name, setName] = useState('');
-  const [source, setSource] = useState(`/*@gorp {"id":"smoke-test","name":"冒烟测试","version":"1","description":"检查插件沙箱能否运行","permissions":["storage","prompt"],"hooks":["prompt"]} */
-gorp.on('prompt', function (turn) {
-  gorp.storage.runs = (gorp.storage.runs || 0) + 1
-  gorp.toast('插件已运行 ' + gorp.storage.runs + ' 次')
+  const [source, setSource] = useState(`/*@parink {"id":"smoke-test","name":"冒烟测试","version":"1","description":"检查插件沙箱能否运行","permissions":["storage","prompt"],"hooks":["prompt"]} */
+parink.on('prompt', function (turn) {
+  parink.storage.runs = (parink.storage.runs || 0) + 1
+  parink.toast('插件已运行 ' + parink.storage.runs + ' 次')
   return '这是插件的提示词备注：保持角色语气。'
 })
 `);
@@ -79,7 +79,7 @@ gorp.on('prompt', function (turn) {
   };
   const save = async () => {
     if (!manifest.id) {
-      setResult('源码开头的 /*@gorp {...} */ 必须包含合法 id');
+      setResult('源码开头的 /*@parink {...} */ 必须包含合法 id');
       return;
     }
     const existing = enabledMap[name || manifest.id];

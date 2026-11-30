@@ -22,7 +22,7 @@ const apiMocks = vi.hoisted(() => ({
   usageStats: vi.fn(async () => ({ totals: { calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, millis: 0, toolCalls: 0 }, byStage: [], byModel: [], rounds: [] })),
   listGallery: vi.fn(async () => []),
   listAllIllustrations: vi.fn(async () => []),
-  dataDirectory: vi.fn(async () => 'C:/gorp'),
+  dataDirectory: vi.fn(async () => 'C:/parink'),
 }));
 
 vi.mock('../lib/api', () => ({

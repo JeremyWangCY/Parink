@@ -96,8 +96,8 @@
 .settings-form { padding: 22px 24px; background: #34353a; border: 1px solid var(--soft-line); border-radius: 10px; }
 .settings-form label { display: flex; flex-direction: column; gap: 7px; color: #bdae99; font-size: var(--fs-help); }
 .settings-form textarea { padding: 9px 10px; resize: vertical; line-height: 1.55; }
-.settings-form input:not([type="range"]), .settings-form .gorp-select-trigger { height: 36px; padding: 0 10px; font-size: var(--fs-body); }
-.settings-form input, .settings-form .gorp-select-trigger { background: #26272a; }
+.settings-form input:not([type="range"]), .settings-form .parink-select-trigger { height: 36px; padding: 0 10px; font-size: var(--fs-body); }
+.settings-form input, .settings-form .parink-select-trigger { background: #26272a; }
 .settings-section > .settings-form { max-width: 760px; }
 .switch-row { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 18px !important; padding: 10px 0; border-bottom: 1px solid var(--soft-line); cursor: pointer; }
 .switch-row span { display: flex; flex-direction: column; gap: 4px; }
@@ -172,7 +172,7 @@
 .empty-row { padding: 18px !important; color: var(--faint) !important; text-align: center !important; }
 .doc-list { display: flex; flex-direction: column; gap: 3px; }
 .doc-list article { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 2px; background: transparent; border: 0; border-bottom: 1px solid var(--soft-line); border-radius: 0; font-size: var(--fs-help); }
-.doc-list button:not(.gorp-switch):not(.gorp-multiselect-option):not(.tiny) { color: var(--muted); background: transparent; border: 0; }
+.doc-list button:not(.parink-switch):not(.parink-multiselect-option):not(.tiny) { color: var(--muted); background: transparent; border: 0; }
 .plugin-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .plugin-row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plugin-row-copy .link { padding: 0; text-align: left; color: var(--text); font-size: var(--fs-body); font-weight: 500; cursor: pointer; }
@@ -210,7 +210,7 @@
 .world-settings label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: var(--fs-help); }
 .world-settings input { width: 84px; height: 29px; padding: 0 7px; font-size: var(--fs-help); }
 .world-settings .switch-inline { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
-.world-settings button:not(.gorp-switch) { display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 0 8px; color: var(--muted); background: #2e2720; border: 1px solid var(--line); border-radius: 5px; font-size: var(--fs-help); }
+.world-settings button:not(.parink-switch) { display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 0 8px; color: var(--muted); background: #2e2720; border: 1px solid var(--line); border-radius: 5px; font-size: var(--fs-help); }
 .world-settings button.primary { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
 .world-list { display: flex; flex-direction: column; gap: 6px; }
 .world-list button { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 9px 10px; text-align: left; color: var(--muted); background: #34353a; border: 1px solid transparent; border-radius: 6px; }
@@ -220,7 +220,7 @@
 .world-list button small { grid-column: 1 / -1; color: var(--faint); font-size: var(--fs-help); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .world-detail { display: flex; flex-direction: column; gap: 11px; min-height: 0; overflow-y: auto; padding: 20px 24px 32px; }
 .world-detail label { display: flex; flex-direction: column; gap: 6px; color: #bdae99; font-size: var(--fs-help); }
-.world-detail input, .world-detail .gorp-select-trigger { height: 34px; padding: 0 9px; font-size: var(--fs-help); }
+.world-detail input, .world-detail .parink-select-trigger { height: 34px; padding: 0 9px; font-size: var(--fs-help); }
 .world-detail textarea { padding: 9px; resize: vertical; font-size: var(--fs-help); line-height: 1.55; }
 .entry-switch-row { display: flex; flex-wrap: wrap; gap: 15px; padding: 8px 0; color: var(--muted); font-size: var(--fs-help); }
 .entry-switch-row .switch-inline { flex-direction: row; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
@@ -319,7 +319,7 @@
 .workbench-dialog h2, .story-dialog h2, .dice-dialog h2, .review-dialog h2 { margin: 4px 0 0; font-size: var(--fs-title); font-weight: 550; }
 .workbench-dialog header p, .story-dialog header p, .review-dialog header p { margin: 5px 0 0; color: var(--muted); font-size: var(--fs-help); }
 .workbench-head-actions { display: flex; align-items: center; gap: 8px; }
-.workbench-head-actions .gorp-select-trigger { height: 34px; min-width: 170px; max-width: 240px; padding: 0 9px; font-size: var(--fs-help); }
+.workbench-head-actions .parink-select-trigger { height: 34px; min-width: 170px; max-width: 240px; padding: 0 9px; font-size: var(--fs-help); }
 .workbench-init, .workbench-head-actions > button.primary { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 13px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 8px; font-size: var(--fs-body); font-weight: 600; }
 /* 续跑 / 重跑：次要按钮，跟在一键初始化后面；续跑强调“接着上次”，重跑走弱化描边。 */
 .workbench-resume, .workbench-restart { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; color: var(--text); background: #3b3228; border: 1px solid var(--line); border-radius: 8px; font-size: var(--fs-help); font-weight: 550; white-space: nowrap; }
@@ -386,8 +386,8 @@
 .story-grid article { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--soft-line); }
 .story-row { display: flex; align-items: center; gap: 6px; }
 .story-row input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: var(--fs-help); }
-.story-row .gorp-select-trigger { height: 30px; padding: 0 8px; font-size: var(--fs-help); }
-.story-row .gorp-select { flex: 0 0 auto; width: auto; min-width: 88px; }
+.story-row .parink-select-trigger { height: 30px; padding: 0 8px; font-size: var(--fs-help); }
+.story-row .parink-select { flex: 0 0 auto; width: auto; min-width: 88px; }
 .story-row > button.story-delete-btn { display: grid; place-items: center; width: 28px; height: 28px; color: var(--muted); background: none; border: 0; }
 .story-grid textarea { width: 100%; padding: 8px; font-size: var(--fs-help); line-height: 1.6; }
 .story-progress { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: var(--fs-help); white-space: nowrap; }
@@ -404,7 +404,7 @@
 .dice-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; }
 .dice-controls { display: grid; grid-template-columns: 1.4fr 0.7fr 1fr auto; gap: 10px; align-items: end; padding: 14px; background: var(--raised); border: 1px solid var(--soft-line); border-radius: 10px; }
 .dice-controls label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--fs-help); }
-.dice-controls input, .dice-controls .gorp-select-trigger { height: 32px; padding: 0 8px; font-size: var(--fs-help); }
+.dice-controls input, .dice-controls .parink-select-trigger { height: 32px; padding: 0 8px; font-size: var(--fs-help); }
 .dice-controls button.primary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 7px; font-size: var(--fs-help); }
 .dice-quick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .dice-quick button { padding: 5px 9px; color: var(--muted); background: #38393e; border: 1px solid var(--line); border-radius: 5px; font-size: var(--fs-help); }
@@ -985,7 +985,7 @@ button.light-toggle:hover { background: var(--hover); border-color: var(--contro
 }
 .settings-form input,
 .settings-form textarea,
-.settings-form .gorp-select-trigger {
+.settings-form .parink-select-trigger {
   background: var(--input-bg);
   min-width: 0;
   width: 100%;
@@ -1898,7 +1898,7 @@ html[data-theme="light"] .var-group-card {
   font-size: var(--fs-help);
 }
 .settings-form input:not([type="range"]),
-.settings-form .gorp-select-trigger {
+.settings-form .parink-select-trigger {
   height: 33px;
 }
 .switch-row {

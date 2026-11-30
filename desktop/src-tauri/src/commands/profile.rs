@@ -1,6 +1,6 @@
 use crate::secrets::Entry;
-use gorp_core::llm::{list_models, stream_model};
-use gorp_core::model::{ModelConfig, ModelProfile, PromptMessage};
+use parink_core::llm::{list_models, stream_model};
+use parink_core::model::{ModelConfig, ModelProfile, PromptMessage};
 use serde::Deserialize;
 use tauri::State;
 use tokio_util::sync::CancellationToken;
@@ -21,30 +21,31 @@ pub async fn test_profile(
     let kind = profile.kind.trim().to_ascii_lowercase();
     let api_key = read_secret(&profile.id)?;
     if kind == "embedding" {
-        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
-        let cfg = gorp_core::retrieval::RetrievalConfig {
+        let vendor = parink_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
+        let cfg = parink_core::retrieval::RetrievalConfig {
             vendor,
             base_url: profile.endpoint,
             model: profile.model,
             api_key,
         };
-        let vectors = gorp_core::retrieval::embed(&cfg, &["hi".into()])
+        let vectors = parink_core::retrieval::embed(&cfg, &["hi".into()])
             .await
             .map_err(stringify)?;
         let dims = vectors.first().map(Vec::len).unwrap_or(0);
         return Ok(format!("{dims} 维"));
     }
     if kind == "rerank" {
-        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
-        let cfg = gorp_core::retrieval::RetrievalConfig {
+        let vendor = parink_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
+        let cfg = parink_core::retrieval::RetrievalConfig {
             vendor,
             base_url: profile.endpoint,
             model: profile.model,
             api_key,
         };
-        let ranked = gorp_core::retrieval::rerank(&cfg, "hi", &["hello".into(), "world".into()], 2)
-            .await
-            .map_err(stringify)?;
+        let ranked =
+            parink_core::retrieval::rerank(&cfg, "hi", &["hello".into(), "world".into()], 2)
+                .await
+                .map_err(stringify)?;
         return Ok(format!("排出 {} 条", ranked.len()));
     }
     let config = ModelConfig {
@@ -122,16 +123,16 @@ pub async fn list_profile_models(
 }
 
 fn retrieval_config_for_profile(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
-) -> Result<gorp_core::retrieval::RetrievalConfig, String> {
+) -> Result<parink_core::retrieval::RetrievalConfig, String> {
     let profile = store
         .profile(profile_id)
         .map_err(stringify)?
         .ok_or_else(|| "模型配置不存在".to_owned())?;
     let vendor =
-        gorp_core::retrieval::infer_vendor(&profile.kind, &profile.endpoint, &profile.style);
-    Ok(gorp_core::retrieval::RetrievalConfig {
+        parink_core::retrieval::infer_vendor(&profile.kind, &profile.endpoint, &profile.style);
+    Ok(parink_core::retrieval::RetrievalConfig {
         vendor,
         base_url: profile.endpoint,
         model: profile.model,
@@ -146,7 +147,7 @@ pub async fn embed_texts(
     state: State<'_, AppState>,
 ) -> Result<Vec<Vec<f32>>, String> {
     let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
-    gorp_core::retrieval::embed(&cfg, &texts)
+    parink_core::retrieval::embed(&cfg, &texts)
         .await
         .map_err(stringify)
 }
@@ -161,7 +162,7 @@ pub async fn rerank_documents(
 ) -> Result<Vec<(usize, f64)>, String> {
     let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
     let limit = top.unwrap_or(documents.len()).max(1);
-    gorp_core::retrieval::rerank(&cfg, &query, &documents, limit)
+    parink_core::retrieval::rerank(&cfg, &query, &documents, limit)
         .await
         .map_err(stringify)
 }
@@ -187,7 +188,7 @@ pub fn save_profile(
     if profile.id.is_empty() {
         profile.id = uuid::Uuid::new_v4().to_string();
     }
-    profile.updated_at = gorp_core::now_millis();
+    profile.updated_at = parink_core::now_millis();
     if profile.endpoint.trim().is_empty() || profile.model.trim().is_empty() {
         return Err("接口地址与模型名称不能为空".into());
     }

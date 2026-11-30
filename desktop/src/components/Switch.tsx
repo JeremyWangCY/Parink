@@ -30,13 +30,13 @@ export function Switch({
       aria-labelledby={labelledBy}
       disabled={disabled}
       title={title}
-      className={`gorp-switch ${checked ? 'checked' : ''} ${className ?? ''}`.trim()}
+      className={`parink-switch ${checked ? 'checked' : ''} ${className ?? ''}`.trim()}
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
     >
-      <span className="gorp-switch-track" aria-hidden="true">
-        <span className="gorp-switch-thumb" />
+      <span className="parink-switch-track" aria-hidden="true">
+        <span className="parink-switch-thumb" />
       </span>
     </button>
   );

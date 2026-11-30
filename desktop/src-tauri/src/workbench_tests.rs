@@ -140,7 +140,7 @@ fn lock_is_idempotent_and_dedupes_repeated_items() {
 fn save_profile_locks_checklist_on_disk() {
     // 端到端：模型/前端把固定项删光后落盘，重新读回的清单仍然完整。
     let dir = tempfile::tempdir().unwrap();
-    let store = gorp_core::Store::open(dir.path()).unwrap();
+    let store = parink_core::Store::open(dir.path()).unwrap();
     let mut profile = CardProfile::default();
     profile.contract = json!({ "goal": "改造", "keep": [], "accept": ["模型自己写的一条"] });
     profile.accept_added = vec!["记录表「人物」要记下主要角色的好感度".to_owned()];
@@ -167,7 +167,7 @@ fn save_profile_locks_checklist_on_disk() {
 #[test]
 fn save_profile_preserves_existing_summary_on_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let store = gorp_core::Store::open(dir.path()).unwrap();
+    let store = parink_core::Store::open(dir.path()).unwrap();
     let mut profile = CardProfile::default();
     filled_guidance(&mut profile);
     profile.guidance.summary = "保留会忘的前情".into();
@@ -501,7 +501,7 @@ fn resume_skips_successful_steps_but_keeps_degraded_ones() {
 #[test]
 fn apply_profile_to_card_overlays_book_and_regex_without_mutating_card() {
     let dir = tempfile::tempdir().unwrap();
-    let store = gorp_core::Store::open(dir.path()).unwrap();
+    let store = parink_core::Store::open(dir.path()).unwrap();
     let imported = store
         .import_card(json!({
             "spec": "chara_card_v2",
@@ -594,12 +594,14 @@ fn audit_real_test_fixtures() {
     let Some(dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-real-fixture-audit-{}", uuid::Uuid::new_v4()));
-    let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+    let temp_root = std::env::temp_dir().join(format!(
+        "parink-real-fixture-audit-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let store = parink_core::Store::open(temp_root.clone()).expect("open temp store");
 
-    let mut presets: Vec<gorp_core::preset::Preset> = Vec::new();
-    let mut cards: Vec<(String, String, gorp_core::CharacterCard)> = Vec::new();
+    let mut presets: Vec<parink_core::preset::Preset> = Vec::new();
+    let mut cards: Vec<(String, String, parink_core::CharacterCard)> = Vec::new();
 
     let mut entries: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -622,19 +624,25 @@ fn audit_real_test_fixtures() {
         let bytes = std::fs::read(&path).expect("read fixture");
         let t0 = Instant::now();
         if ext == "png" {
-            match gorp_core::card_file::decode_card_bytes(&bytes) {
-                Ok(raw) => match gorp_core::card::parse_card(raw.clone()) {
+            match parink_core::card_file::decode_card_bytes(&bytes) {
+                Ok(raw) => match parink_core::card::parse_card(raw.clone()) {
                     Ok(card) => {
                         let summary = store.import_card(raw).expect("import card");
                         let inv = super::inventory(&card);
                         let scripts =
-                            gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
+                            parink_core::regex_scripts::from_extensions(Some(&card.extensions));
                         let layer =
-                            gorp_core::card_frames::parse_script_layer(&card.extensions, false);
-                        let mvu_init = gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes);
-                        let mvu_rules = gorp_core::mvu::rules(card.book.as_ref());
-                        let rendered_open =
-                            gorp_core::regex_scripts::apply(&card.first_mes, &scripts, 2, 0, false);
+                            parink_core::card_frames::parse_script_layer(&card.extensions, false);
+                        let mvu_init =
+                            parink_core::mvu::initial(card.book.as_ref(), &card.first_mes);
+                        let mvu_rules = parink_core::mvu::rules(card.book.as_ref());
+                        let rendered_open = parink_core::regex_scripts::apply(
+                            &card.first_mes,
+                            &scripts,
+                            2,
+                            0,
+                            false,
+                        );
                         let initvar_entries: Vec<String> = card
                             .book
                             .as_ref()
@@ -684,7 +692,7 @@ fn audit_real_test_fixtures() {
                 }
             };
             if parsed.get("prompts").and_then(Value::as_array).is_some() {
-                match gorp_core::preset::Preset::parse(&name, parsed.clone()) {
+                match parink_core::preset::Preset::parse(&name, parsed.clone()) {
                     Ok(p) => {
                         println!(
                             "PRESET OK [{name}] ({}ms) -> enabled_items={}, total_items={}, temp={:?}, max_tokens={:?}, regex_in_preset={}",
@@ -708,7 +716,7 @@ fn audit_real_test_fixtures() {
                 || parsed.get("first_mes").is_some()
                 || parsed.get("data").is_some()
             {
-                match gorp_core::card::parse_card(parsed.clone()) {
+                match parink_core::card::parse_card(parsed.clone()) {
                     Ok(card) => {
                         let summary = store.import_card(parsed).expect("import json card");
                         let inv = super::inventory(&card);
@@ -725,7 +733,7 @@ fn audit_real_test_fixtures() {
                     }
                     Err(e) => println!("JSON CARD PARSE ERR [{name}]: {e}"),
                 }
-            } else if let Ok(sheets) = gorp_core::sheets::import_template(&text) {
+            } else if let Ok(sheets) = parink_core::sheets::import_template(&text) {
                 println!(
                     "SHEETS TEMPLATE OK [{name}] ({}ms) -> sheets={}",
                     t0.elapsed().as_millis(),
@@ -755,12 +763,12 @@ fn audit_real_test_fixtures() {
             fixed.iter().filter(|r| !r.pass).count()
         );
         for preset in &presets {
-            let options = gorp_core::preset::BuildOptions {
+            let options = parink_core::preset::BuildOptions {
                 user_name: "测试玩家".into(),
                 ..Default::default()
             };
             let t0 = Instant::now();
-            let built = gorp_core::preset::build_prompt(card, &history, &options, Some(preset));
+            let built = parink_core::preset::build_prompt(card, &history, &options, Some(preset));
             let total_chars: usize = built
                 .messages
                 .iter()
@@ -795,20 +803,20 @@ fn audit_real_test_fixtures() {
 #[ignore = "needs PARINK_TEST_FIXTURES; live LLM test using local api key.xlsx env vars in an isolated temp store"]
 async fn live_workbench_init_with_deepseek() {
     use std::time::Instant;
-    let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
-        println!("SKIP: GORP_LIVE_TEST_URL not set");
+    let Ok(url) = std::env::var("PARINK_LIVE_TEST_URL") else {
+        println!("SKIP: PARINK_LIVE_TEST_URL not set");
         return;
     };
-    let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
-        println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+    let Ok(model) = std::env::var("PARINK_LIVE_TEST_MODEL") else {
+        println!("SKIP: PARINK_LIVE_TEST_MODEL not set");
         return;
     };
-    if std::env::var("GORP_LIVE_TEST_KEY")
+    if std::env::var("PARINK_LIVE_TEST_KEY")
         .unwrap_or_default()
         .trim()
         .is_empty()
     {
-        println!("SKIP: GORP_LIVE_TEST_KEY not set");
+        println!("SKIP: PARINK_LIVE_TEST_KEY not set");
         return;
     }
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
@@ -816,12 +824,12 @@ async fn live_workbench_init_with_deepseek() {
     };
     let card_path = fixture_dir.join("微信图片_20261104084728_180_7.png");
     let bytes = std::fs::read(&card_path).expect("read 怪谈社 png");
-    let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode png");
+    let raw = parink_core::card_file::decode_card_bytes(&bytes).expect("decode png");
 
-    let temp_root = std::env::temp_dir().join(format!("gorp-live-wb-{}", uuid::Uuid::new_v4()));
-    let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+    let temp_root = std::env::temp_dir().join(format!("parink-live-wb-{}", uuid::Uuid::new_v4()));
+    let store = parink_core::Store::open(temp_root.clone()).expect("open temp store");
     let imported = store.import_card(raw).expect("import card");
-    let profile = gorp_core::ModelProfile {
+    let profile = parink_core::ModelProfile {
         id: "live-deepseek".into(),
         name: "基元律动 DeepSeek".into(),
         kind: "openai".into(),
@@ -918,20 +926,20 @@ async fn live_workbench_init_with_deepseek() {
 #[ignore = "needs PARINK_TEST_FIXTURES; live LLM batch workbench init across remaining fixture cards in isolated temp store"]
 async fn live_workbench_init_all_cards() {
     use std::time::Instant;
-    let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
-        println!("SKIP: GORP_LIVE_TEST_URL not set");
+    let Ok(url) = std::env::var("PARINK_LIVE_TEST_URL") else {
+        println!("SKIP: PARINK_LIVE_TEST_URL not set");
         return;
     };
-    let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
-        println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+    let Ok(model) = std::env::var("PARINK_LIVE_TEST_MODEL") else {
+        println!("SKIP: PARINK_LIVE_TEST_MODEL not set");
         return;
     };
-    if std::env::var("GORP_LIVE_TEST_KEY")
+    if std::env::var("PARINK_LIVE_TEST_KEY")
         .unwrap_or_default()
         .trim()
         .is_empty()
     {
-        println!("SKIP: GORP_LIVE_TEST_KEY not set");
+        println!("SKIP: PARINK_LIVE_TEST_KEY not set");
         return;
     }
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
@@ -942,7 +950,7 @@ async fn live_workbench_init_all_cards() {
         "微信图片_20261103144420_176_7.png", // 学园偶像大师
         "微信图片_20261102113226_169_7.png", // 龙族remake
     ];
-    let cards: Vec<String> = match std::env::var("GORP_LIVE_TEST_CARDS") {
+    let cards: Vec<String> = match std::env::var("PARINK_LIVE_TEST_CARDS") {
         Ok(list) if !list.trim().is_empty() => list
             .split(',')
             .map(|s| s.trim().to_owned())
@@ -951,9 +959,10 @@ async fn live_workbench_init_all_cards() {
         _ => default_cards.iter().map(|s| (*s).to_owned()).collect(),
     };
 
-    let temp_root = std::env::temp_dir().join(format!("gorp-live-wb-all-{}", uuid::Uuid::new_v4()));
-    let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
-    let profile = gorp_core::ModelProfile {
+    let temp_root =
+        std::env::temp_dir().join(format!("parink-live-wb-all-{}", uuid::Uuid::new_v4()));
+    let store = parink_core::Store::open(temp_root.clone()).expect("open temp store");
+    let profile = parink_core::ModelProfile {
         id: "live-deepseek".into(),
         name: "基元律动 DeepSeek".into(),
         kind: "openai".into(),
@@ -975,7 +984,7 @@ async fn live_workbench_init_all_cards() {
     for filename in &cards {
         let card_path = fixture_dir.join(filename);
         let bytes = std::fs::read(&card_path).unwrap_or_else(|e| panic!("read {filename}: {e}"));
-        let raw = gorp_core::card_file::decode_card_bytes(&bytes)
+        let raw = parink_core::card_file::decode_card_bytes(&bytes)
             .unwrap_or_else(|e| panic!("decode {filename}: {e}"));
         let imported = store
             .import_card(raw)
@@ -1083,17 +1092,17 @@ async fn live_workbench_init_all_cards() {
 #[ignore = "needs PARINK_TEST_FIXTURES; live LLM 4 cards x 3 presets chat turn matrix in isolated temp store"]
 async fn live_card_preset_matrix() {
     use std::time::Instant;
-    let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
-        println!("SKIP: GORP_LIVE_TEST_URL not set");
+    let Ok(url) = std::env::var("PARINK_LIVE_TEST_URL") else {
+        println!("SKIP: PARINK_LIVE_TEST_URL not set");
         return;
     };
-    let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
-        println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+    let Ok(model) = std::env::var("PARINK_LIVE_TEST_MODEL") else {
+        println!("SKIP: PARINK_LIVE_TEST_MODEL not set");
         return;
     };
-    let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+    let api_key = std::env::var("PARINK_LIVE_TEST_KEY").unwrap_or_default();
     if api_key.trim().is_empty() {
-        println!("SKIP: GORP_LIVE_TEST_KEY not set");
+        println!("SKIP: PARINK_LIVE_TEST_KEY not set");
         return;
     }
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
@@ -1111,12 +1120,13 @@ async fn live_card_preset_matrix() {
         "Izumi_0914.json",
     ];
 
-    let temp_root = std::env::temp_dir().join(format!("gorp-live-matrix-{}", uuid::Uuid::new_v4()));
-    let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
+    let temp_root =
+        std::env::temp_dir().join(format!("parink-live-matrix-{}", uuid::Uuid::new_v4()));
+    let store = parink_core::Store::open(temp_root.clone()).expect("open temp store");
     let mut cards = Vec::new();
     for f in card_files {
         let bytes = std::fs::read(fixture_dir.join(f)).expect("read card");
-        let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode card");
+        let raw = parink_core::card_file::decode_card_bytes(&bytes).expect("decode card");
         let summary = store.import_card(raw).expect("import card");
         let card = store.read_card(&summary.id).expect("read card");
         cards.push((summary.id, card));
@@ -1125,12 +1135,12 @@ async fn live_card_preset_matrix() {
     for f in preset_files {
         let raw = std::fs::read_to_string(fixture_dir.join(f)).expect("read preset");
         let parsed: Value = serde_json::from_str(&raw).expect("parse preset json");
-        let preset_rx = gorp_core::regex_scripts::from_extensions(parsed.get("extensions"));
-        let preset = gorp_core::preset::Preset::parse(f, parsed).expect("parse preset");
+        let preset_rx = parink_core::regex_scripts::from_extensions(parsed.get("extensions"));
+        let preset = parink_core::preset::Preset::parse(f, parsed).expect("parse preset");
         presets.push((preset, preset_rx));
     }
 
-    let config = gorp_core::ModelConfig {
+    let config = parink_core::ModelConfig {
         kind: "openai".into(),
         endpoint: url,
         model,
@@ -1150,18 +1160,18 @@ async fn live_card_preset_matrix() {
             .expect("append user msg");
         let history = store.all_messages(&chat.id).expect("all_messages");
         for (preset, preset_rx) in &presets {
-            let options = gorp_core::preset::BuildOptions {
+            let options = parink_core::preset::BuildOptions {
                 user_name: "测试玩家".into(),
                 ..Default::default()
             };
-            let built = gorp_core::preset::build_prompt(card, &history, &options, Some(preset));
+            let built = parink_core::preset::build_prompt(card, &history, &options, Some(preset));
             let total_chars: usize = built
                 .messages
                 .iter()
                 .map(|m| m.content.chars().count())
                 .sum();
             let t0 = Instant::now();
-            let res = gorp_core::llm::stream_model(
+            let res = parink_core::llm::stream_model(
                 &config,
                 &built.messages,
                 tokio_util::sync::CancellationToken::new(),
@@ -1170,10 +1180,11 @@ async fn live_card_preset_matrix() {
             .await;
             match res {
                 Ok(reply) => {
-                    let card_rx = gorp_core::regex_scripts::from_extensions(Some(&card.extensions));
+                    let card_rx =
+                        parink_core::regex_scripts::from_extensions(Some(&card.extensions));
                     let mut all_rx = preset_rx.clone();
                     all_rx.extend(card_rx);
-                    let displayed = gorp_core::regex_scripts::apply(&reply, &all_rx, 2, 0, false);
+                    let displayed = parink_core::regex_scripts::apply(&reply, &all_rx, 2, 0, false);
                     ok_count += 1;
                     println!(
                         "  [OK]   [{:<16} x {:<26}] ({:>4.1}s) prompt={}字/{}条 -> reply={}字, rendered={}字",
@@ -1259,7 +1270,7 @@ fn build_full_card_chunks_covers_every_entry_and_splits_oversized_entries() {
             "enabled": true,
         }));
     }
-    let card = gorp_core::card::parse_card(json!({
+    let card = parink_core::card::parse_card(json!({
         "spec": "chara_card_v2",
         "data": {
             "name": "测试大卡",
@@ -1287,7 +1298,7 @@ fn build_full_card_chunks_covers_every_entry_and_splits_oversized_entries() {
 
 #[test]
 fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
-    let card = gorp_core::card::parse_card(json!({
+    let card = parink_core::card::parse_card(json!({
         "spec": "chara_card_v2",
         "data": {
             "name": "分型测试卡",
@@ -1304,7 +1315,7 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
         }
     }))
     .expect("parse_card");
-    let preset = gorp_core::preset::Preset::parse(
+    let preset = parink_core::preset::Preset::parse(
         "Reborn.json",
         json!({
             "prompts": [
@@ -1325,7 +1336,7 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
     assert!(catalog.contains("game_tag"));
 
     let mut read_indices = std::collections::HashSet::new();
-    let read_call = gorp_core::model::ToolCall {
+    let read_call = parink_core::model::ToolCall {
         id: "c1".into(),
         name: "read_entries".into(),
         arguments: json!({ "indices": [0, 1] }),
@@ -1337,7 +1348,7 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
     assert!(read_indices.contains(&0));
     assert!(read_indices.contains(&1));
 
-    let preset_call = gorp_core::model::ToolCall {
+    let preset_call = parink_core::model::ToolCall {
         id: "c2".into(),
         name: "read_preset_entry".into(),
         arguments: json!({ "identifier": "game_tag" }),
@@ -1351,17 +1362,17 @@ fn workbench_catalog_and_agent_tools_cover_entries_and_preset() {
 #[ignore = "needs PARINK_TEST_FIXTURES; live end-to-end playtest of refactored cards (workbench -> chat -> MVU -> regex -> rendering)"]
 async fn live_playtest_refactored_cards() {
     use std::time::Instant;
-    let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
-        println!("SKIP: GORP_LIVE_TEST_URL not set");
+    let Ok(url) = std::env::var("PARINK_LIVE_TEST_URL") else {
+        println!("SKIP: PARINK_LIVE_TEST_URL not set");
         return;
     };
-    let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
-        println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+    let Ok(model) = std::env::var("PARINK_LIVE_TEST_MODEL") else {
+        println!("SKIP: PARINK_LIVE_TEST_MODEL not set");
         return;
     };
-    let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+    let api_key = std::env::var("PARINK_LIVE_TEST_KEY").unwrap_or_default();
     if api_key.trim().is_empty() {
-        println!("SKIP: GORP_LIVE_TEST_KEY not set");
+        println!("SKIP: PARINK_LIVE_TEST_KEY not set");
         return;
     }
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
@@ -1370,9 +1381,9 @@ async fn live_playtest_refactored_cards() {
     let preset_raw =
         std::fs::read_to_string(fixture_dir.join("Reborn2.3.json")).expect("read preset");
     let preset_val: Value = serde_json::from_str(&preset_raw).expect("parse preset json");
-    let preset_rx = gorp_core::regex_scripts::from_extensions(preset_val.get("extensions"));
+    let preset_rx = parink_core::regex_scripts::from_extensions(preset_val.get("extensions"));
     let preset =
-        gorp_core::preset::Preset::parse("Reborn2.3.json", preset_val).expect("parse preset");
+        parink_core::preset::Preset::parse("Reborn2.3.json", preset_val).expect("parse preset");
 
     let scenarios: [(&str, &str, [&str; 2]); 2] = [
         (
@@ -1394,9 +1405,9 @@ async fn live_playtest_refactored_cards() {
     ];
 
     let temp_root =
-        std::env::temp_dir().join(format!("gorp-live-playtest-{}", uuid::Uuid::new_v4()));
-    let store = gorp_core::Store::open(temp_root.clone()).expect("open temp store");
-    let model_profile = gorp_core::ModelProfile {
+        std::env::temp_dir().join(format!("parink-live-playtest-{}", uuid::Uuid::new_v4()));
+    let store = parink_core::Store::open(temp_root.clone()).expect("open temp store");
+    let model_profile = parink_core::ModelProfile {
         id: "live-deepseek".into(),
         name: "基元律动 DeepSeek".into(),
         kind: "openai".into(),
@@ -1414,7 +1425,7 @@ async fn live_playtest_refactored_cards() {
         context_size: 131072,
     };
     store.save_profile(&model_profile).expect("save profile");
-    let chat_cfg = gorp_core::ModelConfig {
+    let chat_cfg = parink_core::ModelConfig {
         kind: "openai".into(),
         endpoint: url,
         model,
@@ -1428,7 +1439,7 @@ async fn live_playtest_refactored_cards() {
     for (filename, label, turns) in scenarios {
         println!("\n================ PLAYTEST: {label} ({filename}) ================");
         let bytes = std::fs::read(fixture_dir.join(filename)).expect("read card");
-        let raw = gorp_core::card_file::decode_card_bytes(&bytes).expect("decode card");
+        let raw = parink_core::card_file::decode_card_bytes(&bytes).expect("decode card");
         let imported = store.import_card(raw).expect("import card");
 
         // 1) 运行工作台改造
@@ -1449,15 +1460,15 @@ async fn live_playtest_refactored_cards() {
         // 2) 应用改造后的卡片 & 模拟开局
         let raw_card = store.read_card(&imported.id).expect("read_card");
         let eff_card = super::apply_profile_to_card(&store, &imported.id, raw_card);
-        let card_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+        let card_rx = parink_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
         let mut combined_rx = card_rx.clone();
         combined_rx.extend(preset_rx.clone());
 
         let chat = store.create_chat(&imported.id, None).expect("create_chat");
         let opening_rendered_card_only =
-            gorp_core::regex_scripts::apply(&eff_card.first_mes, &card_rx, 2, 0, false);
+            parink_core::regex_scripts::apply(&eff_card.first_mes, &card_rx, 2, 0, false);
         let opening_rendered_both =
-            gorp_core::regex_scripts::apply(&eff_card.first_mes, &combined_rx, 2, 0, false);
+            parink_core::regex_scripts::apply(&eff_card.first_mes, &combined_rx, 2, 0, false);
         println!(
             "  [OPENING] raw={}字 | card_rx={}字(has_html={}) | card+preset_rx={}字",
             eff_card.first_mes.chars().count(),
@@ -1468,34 +1479,35 @@ async fn live_playtest_refactored_cards() {
             opening_rendered_both.chars().count(),
         );
 
-        let mut stat = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes);
+        let mut stat = parink_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes);
         println!("  [MVU INIT] present={}", stat.is_some());
 
         // 3) 连续玩 2 轮真实对话
         for (turn_idx, user_msg) in turns.iter().enumerate() {
             store.append_user(&chat.id, user_msg).expect("append_user");
             let history = store.all_messages(&chat.id).expect("all_messages");
-            let extra_macros: HashMap<String, String> = gorp_core::mvu::macro_values(stat.as_ref())
-                .into_iter()
-                .collect();
-            let options = gorp_core::preset::BuildOptions {
+            let extra_macros: HashMap<String, String> =
+                parink_core::mvu::macro_values(stat.as_ref())
+                    .into_iter()
+                    .collect();
+            let options = parink_core::preset::BuildOptions {
                 user_name: "测试玩家".into(),
                 extra_macros,
                 ..Default::default()
             };
             let mut built =
-                gorp_core::preset::build_prompt(&eff_card, &history, &options, Some(&preset));
+                parink_core::preset::build_prompt(&eff_card, &history, &options, Some(&preset));
             // 注入改造后的正文阶段要求（模拟真实正文阶段）
             if !wb.profile.guidance.write.trim().is_empty() {
                 built
                     .messages
-                    .push(gorp_core::PromptMessage::system(format!(
+                    .push(parink_core::PromptMessage::system(format!(
                         "【正文阶段要求】\n{}",
                         wb.profile.guidance.write
                     )));
             }
             let t_turn = Instant::now();
-            let raw_reply = gorp_core::llm::stream_model(
+            let raw_reply = parink_core::llm::stream_model(
                 &chat_cfg,
                 &built.messages,
                 tokio_util::sync::CancellationToken::new(),
@@ -1505,22 +1517,24 @@ async fn live_playtest_refactored_cards() {
             .expect("stream_model turn");
 
             // MVU 内联更新检查
-            let mvu_ops = gorp_core::mvu::inline_operations(&raw_reply);
+            let mvu_ops = parink_core::mvu::inline_operations(&raw_reply);
             let mut mvu_changes = 0usize;
             let mut mvu_failures = 0usize;
             if let (Some(ops), Some(cur)) = (mvu_ops.as_ref(), stat.as_ref()) {
-                let applied = gorp_core::mvu::apply(cur, ops);
-                mvu_changes = gorp_core::mvu::changes(Some(cur), Some(&applied.stat))
+                let applied = parink_core::mvu::apply(cur, ops);
+                mvu_changes = parink_core::mvu::changes(Some(cur), Some(&applied.stat))
                     .map(|s| s.lines().count())
                     .unwrap_or(0);
                 mvu_failures = applied.failures.len();
                 stat = Some(applied.stat);
             }
 
-            // 模拟 GoRP 落盘剥离 + 正则显示渲染
-            let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
-            let disp_card_only = gorp_core::regex_scripts::apply(&stripped, &card_rx, 2, 0, false);
-            let disp_both = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            // 模拟 Parink 落盘剥离 + 正则显示渲染
+            let stripped =
+                parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(&raw_reply));
+            let disp_card_only =
+                parink_core::regex_scripts::apply(&stripped, &card_rx, 2, 0, false);
+            let disp_both = parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
 
             // 检查是否泄漏后台标签或未闭合标签
             let leaked_update_var = disp_both.contains("<UpdateVariable")

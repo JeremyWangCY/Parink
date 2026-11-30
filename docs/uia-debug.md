@@ -10,19 +10,19 @@ Parink 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automatio
 
 | 区域 | 根 AutomationId | 关键子控件示例 |
 |---|---|---|
-| 顶栏 | `gorp-topbar` | `gorp-topbar-model-trigger`、`gorp-topbar-reading-trigger`、`gorp-topbar-more-trigger`、`gorp-topbar-settings`、`gorp-topbar-win-{min,max,close}` |
-| 侧栏 | `gorp-sidebar` | `gorp-sidebar-new-chat`、`gorp-sidebar-import-card`、`gorp-sidebar-settings`、`gorp-sidebar-worldbooks`、`gorp-sidebar-search`、`gorp-sidebar-cards`、`gorp-sidebar-chats` |
-| 对话 | `gorp-chat` / `gorp-chat-empty` | `gorp-chat-messages`、`gorp-chat-load-older`、`gorp-chat-search`、`gorp-chat-composer`、`gorp-chat-send`、`gorp-chat-stop`、`gorp-chat-gallery-drawer` |
-| Inspector | `gorp-inspector` | `gorp-inspector-tabs`、`gorp-inspector-tab-{state,table}`、`gorp-inspector-content`、`gorp-inspector-variables`、`gorp-inspector-settle-mvu` |
-| 设置中心 | `gorp-settings` | `gorp-settings-nav`、`gorp-settings-tab-{models,presets,sheets,illustration,writing,plugins,user,general,backup,usage,about,logs}`、`gorp-settings-main`、`gorp-settings-close` |
-| 工作台 | `gorp-workbench` | `gorp-workbench-init`、`gorp-workbench-resume`、`gorp-workbench-restart`、`gorp-workbench-steps`、`gorp-workbench-step-{id}`、`gorp-workbench-save` |
+| 顶栏 | `parink-topbar` | `parink-topbar-model-trigger`、`parink-topbar-reading-trigger`、`parink-topbar-more-trigger`、`parink-topbar-settings`、`parink-topbar-win-{min,max,close}` |
+| 侧栏 | `parink-sidebar` | `parink-sidebar-new-chat`、`parink-sidebar-import-card`、`parink-sidebar-settings`、`parink-sidebar-worldbooks`、`parink-sidebar-search`、`parink-sidebar-cards`、`parink-sidebar-chats` |
+| 对话 | `parink-chat` / `parink-chat-empty` | `parink-chat-messages`、`parink-chat-load-older`、`parink-chat-search`、`parink-chat-composer`、`parink-chat-send`、`parink-chat-stop`、`parink-chat-gallery-drawer` |
+| Inspector | `parink-inspector` | `parink-inspector-tabs`、`parink-inspector-tab-{state,table}`、`parink-inspector-content`、`parink-inspector-variables`、`parink-inspector-settle-mvu` |
+| 设置中心 | `parink-settings` | `parink-settings-nav`、`parink-settings-tab-{models,presets,sheets,illustration,writing,plugins,user,general,backup,usage,about,logs}`、`parink-settings-main`、`parink-settings-close` |
+| 工作台 | `parink-workbench` | `parink-workbench-init`、`parink-workbench-resume`、`parink-workbench-restart`、`parink-workbench-steps`、`parink-workbench-step-{id}`、`parink-workbench-save` |
 
 ## Windows 本机使用方式
 
 启动 Parink 桌面端（开发态或安装包）后，在仓库根目录执行：
 
 ```powershell
-# 1. 列出所有已挂载的 gorp-* 控件与边界
+# 1. 列出所有已挂载的 parink-* 控件与边界
 pwsh -File desktop/scripts/uia-debug.ps1 -Action list
 
 # 2. 导出完整 UIA 控制树 JSON
@@ -32,7 +32,7 @@ pwsh -File desktop/scripts/uia-debug.ps1 -Action tree -MaxDepth 8 -OutFile .veri
 pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -FocusWindow -OutFile .verify-win/main.png
 
 # 4. 按 AutomationId 定位截取子区域
-pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -FocusWindow -AutomationId gorp-inspector -OutFile .verify-win/inspector.png
+pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -FocusWindow -AutomationId parink-inspector -OutFile .verify-win/inspector.png
 
 # 5. 按 UIA Name 定位截取控件
 pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -FocusWindow -Name "设置与 API Key" -OutFile .verify-win/settings-entry.png

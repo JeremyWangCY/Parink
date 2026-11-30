@@ -1,15 +1,15 @@
 use std::fs;
 use std::path::Path;
 
-use gorp_core::llm::stream_model;
-use gorp_core::memory::ChatMemory;
-use gorp_core::model::{CharacterCard, Message, ModelConfig, ModelProfile, PromptMessage};
-use gorp_core::review::{self, Fix};
-use gorp_core::sheets::{Sheet, TableData};
-use gorp_core::story::StoryState;
-use gorp_core::toolbudget::ToolBudget;
-use gorp_core::usage::Usage;
-use gorp_core::CardSettings;
+use parink_core::llm::stream_model;
+use parink_core::memory::ChatMemory;
+use parink_core::model::{CharacterCard, Message, ModelConfig, ModelProfile, PromptMessage};
+use parink_core::review::{self, Fix};
+use parink_core::sheets::{Sheet, TableData};
+use parink_core::story::StoryState;
+use parink_core::toolbudget::ToolBudget;
+use parink_core::usage::Usage;
+use parink_core::CardSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
@@ -34,7 +34,7 @@ fn text(error: impl std::fmt::Display) -> String {
 }
 
 fn model_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     profile_id: &str,
     temperature: f64,
     max_tokens: i64,
@@ -57,7 +57,7 @@ fn model_config(
 
 /// 阶段模型解析：卡级 `stageModel` 命中已存在的 profile 就换 profile，否则回退。
 fn resolve_profile(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     fallback_id: &str,
     stage: &str,
     settings: &CardSettings,
@@ -71,7 +71,7 @@ fn resolve_profile(
         .ok_or_else(|| "请选择模型配置".to_owned())
 }
 
-fn story_state(store: &gorp_core::Store, chat_id: &str) -> StoryState {
+fn story_state(store: &parink_core::Store, chat_id: &str) -> StoryState {
     store
         .doc_get(STORY_KIND, chat_id)
         .ok()
@@ -86,7 +86,7 @@ pub(crate) fn card_context(card: &CharacterCard) -> String {
     // 两条只读语义（对齐 Kotlin，不许顺手持久化）：
     // 1. 模板里的 `setvar` 只改本次任务内存副本，结果不写回楼层/全局持久状态；
     // 2. `activewi` 拉进来的条目只作只读参考编号，不改正文的激活状态。
-    let enabled: Vec<&gorp_core::model::WorldEntry> = card
+    let enabled: Vec<&parink_core::model::WorldEntry> = card
         .book
         .as_ref()
         .map(|book| book.entries.iter().filter(|entry| entry.enabled).collect())
@@ -99,7 +99,7 @@ pub(crate) fn card_context(card: &CharacterCard) -> String {
         ("示例", card.mes_example.as_str()),
     ];
 
-    let mut context = gorp_core::ejs::EjsContext::new("", &card.name);
+    let mut context = parink_core::ejs::EjsContext::new("", &card.name);
     context.card = [
         ("name", card.name.as_str()),
         ("description", card.description.as_str()),
@@ -112,7 +112,7 @@ pub(crate) fn card_context(card: &CharacterCard) -> String {
     .collect();
     context.entries = enabled
         .iter()
-        .map(|entry| gorp_core::ejs::EjsEntry {
+        .map(|entry| parink_core::ejs::EjsEntry {
             uid: entry.id.unwrap_or_default(),
             comment: entry.comment.clone(),
             content: entry.content.clone(),
@@ -126,7 +126,7 @@ pub(crate) fn card_context(card: &CharacterCard) -> String {
     for (index, entry) in enabled.iter().enumerate() {
         texts.push((format!("wi:{index}"), entry.content.clone()));
     }
-    let result = gorp_core::ejs::render(&texts, &mut context);
+    let result = parink_core::ejs::render(&texts, &mut context);
 
     let mut out = format!("【人物卡：{}】\n", card.name);
     for (index, (label, value)) in fields.iter().enumerate() {
@@ -228,7 +228,7 @@ fn recap_sheets<'a>(
         .iter()
         .filter(|sheet| {
             let override_frequency = settings.frequency_override(&sheet.name);
-            gorp_core::sheets::resolved_frequency(
+            parink_core::sheets::resolved_frequency(
                 sheet,
                 override_frequency,
                 periodic_default,
@@ -388,12 +388,12 @@ fn fill_prompt(
     let option_check_block = build_option_check_block(sheets, data, dice_enabled);
     format!(
         "{}{}\n\n【表格规则】\n{}{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
-        gorp_core::writing::UPDATE,
+        parink_core::writing::UPDATE,
         guidance_block,
-        gorp_core::sheets::rules(sheets),
+        parink_core::sheets::rules(sheets),
         option_check_block,
         recap_note,
-        gorp_core::sheets::for_update(sheets, data),
+        parink_core::sheets::for_update(sheets, data),
         prev_block,
         story,
         span_block,
@@ -401,17 +401,17 @@ fn fill_prompt(
     )
 }
 
-pub(crate) fn writing_catalog(store: &gorp_core::Store) -> Vec<gorp_core::writing::Skill> {
+pub(crate) fn writing_catalog(store: &parink_core::Store) -> Vec<parink_core::writing::Skill> {
     let raw = store
         .setting("writing_skills")
         .ok()
         .flatten()
         .unwrap_or_default();
-    let custom = serde_json::from_str::<Vec<gorp_core::writing::Skill>>(&raw).unwrap_or_default();
-    gorp_core::writing::catalog(&custom)
+    let custom = serde_json::from_str::<Vec<parink_core::writing::Skill>>(&raw).unwrap_or_default();
+    parink_core::writing::catalog(&custom)
 }
 
-pub(crate) fn skills_from_settings(store: &gorp_core::Store) -> Vec<gorp_core::writing::Skill> {
+pub(crate) fn skills_from_settings(store: &parink_core::Store) -> Vec<parink_core::writing::Skill> {
     let enabled = store
         .setting("writing_skills_enabled")
         .ok()
@@ -425,18 +425,18 @@ pub(crate) fn skills_from_settings(store: &gorp_core::Store) -> Vec<gorp_core::w
 }
 
 pub(crate) fn skills_for_stage(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     stage: &str,
-) -> Vec<gorp_core::writing::Skill> {
-    gorp_core::writing::for_stage(&skills_from_settings(store), stage)
+) -> Vec<parink_core::writing::Skill> {
+    parink_core::writing::for_stage(&skills_from_settings(store), stage)
 }
 
 /// 按卡级 `stage_skills` 覆盖取指定阶段启用的写作 Skill；未覆盖时回退全局同阶段启用列表。
 pub(crate) fn skills_for_card_stage(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     settings: &CardSettings,
     stage: &str,
-) -> Vec<gorp_core::writing::Skill> {
+) -> Vec<parink_core::writing::Skill> {
     if let Some(selected) = settings.stage_skills(stage) {
         return writing_catalog(store)
             .into_iter()
@@ -454,7 +454,7 @@ pub fn list_writing_skills(state: State<'_, AppState>) -> Result<Value, String> 
         .ok()
         .flatten()
         .unwrap_or_default();
-    let custom = serde_json::from_str::<Vec<gorp_core::writing::Skill>>(&raw).unwrap_or_default();
+    let custom = serde_json::from_str::<Vec<parink_core::writing::Skill>>(&raw).unwrap_or_default();
     let enabled = state
         .store
         .setting("writing_skills_enabled")
@@ -462,7 +462,7 @@ pub fn list_writing_skills(state: State<'_, AppState>) -> Result<Value, String> 
         .flatten()
         .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
         .unwrap_or_else(|| vec!["文风·克制".into(), "收尾留钩".into()]);
-    let catalog = gorp_core::writing::catalog(&custom);
+    let catalog = parink_core::writing::catalog(&custom);
     Ok(json!({
         "catalog": catalog,
         "enabled": enabled,
@@ -471,7 +471,7 @@ pub fn list_writing_skills(state: State<'_, AppState>) -> Result<Value, String> 
 
 #[tauri::command]
 pub fn save_writing_skills(
-    custom: Vec<gorp_core::writing::Skill>,
+    custom: Vec<parink_core::writing::Skill>,
     enabled: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -496,15 +496,15 @@ pub(crate) async fn distill_writing_skill_with_config(
     sample: &str,
     request: Option<&str>,
     stage: &str,
-) -> Result<gorp_core::writing::Skill, String> {
+) -> Result<parink_core::writing::Skill, String> {
     if sample.trim().is_empty() {
         return Err("样文不能为空".into());
     }
-    let prompt = gorp_core::writing::distill_prompt(sample, request);
+    let prompt = parink_core::writing::distill_prompt(sample, request);
     let reply = stream_model(config, &prompt, CancellationToken::new(), |_| {})
         .await
         .map_err(text)?;
-    gorp_core::writing::parse_distilled_skill(&reply, stage).map_err(text)
+    parink_core::writing::parse_distilled_skill(&reply, stage).map_err(text)
 }
 
 #[tauri::command]
@@ -514,7 +514,7 @@ pub async fn distill_writing_skill(
     stage: Option<String>,
     profile_id: String,
     state: State<'_, AppState>,
-) -> Result<gorp_core::writing::Skill, String> {
+) -> Result<parink_core::writing::Skill, String> {
     let settings = CardSettings::default();
     let stage_profile = resolve_profile(&state.store, &profile_id, "write", &settings)?;
     let config = model_config(&state.store, &stage_profile.id, 0.3, 8192)?;
@@ -580,7 +580,7 @@ pub async fn plan_turn(
 
 pub(crate) struct PlanTurnOutput {
     pub text: String,
-    pub usage: gorp_core::usage::Usage,
+    pub usage: parink_core::usage::Usage,
     pub tool_calls: u64,
     pub first_token_millis: u64,
 }
@@ -595,7 +595,7 @@ pub(crate) async fn run_plan_agent<D: ToolDispatcher>(
     tools: &[AgentTool],
     dispatcher: &D,
     chat_id: &str,
-) -> Result<AgentOutcome, gorp_core::CoreError> {
+) -> Result<AgentOutcome, parink_core::CoreError> {
     run_plan_agent_with_cancel(
         config,
         messages,
@@ -614,7 +614,7 @@ pub(crate) async fn run_plan_agent_with_cancel<D: ToolDispatcher>(
     dispatcher: &D,
     chat_id: &str,
     cancel: CancellationToken,
-) -> Result<AgentOutcome, gorp_core::CoreError> {
+) -> Result<AgentOutcome, parink_core::CoreError> {
     crate::agent::run(
         config,
         messages,
@@ -671,12 +671,12 @@ pub(crate) async fn plan_turn_inner(
     }
     let story_prompt = story_parts.join("\n\n");
     let plan_skills = skills_for_card_stage(&state.store, settings, "plan");
-    let mut system = gorp_core::writing::PLAN.to_owned();
+    let mut system = parink_core::writing::PLAN.to_owned();
     if !plan_guidance.trim().is_empty() {
         system.push_str("\n\n【本卡的构思要求】\n");
         system.push_str(plan_guidance.trim());
     }
-    if let Some(skills_note) = gorp_core::writing::prompt(&plan_skills, false) {
+    if let Some(skills_note) = parink_core::writing::prompt(&plan_skills, false) {
         system.push_str("\n\n");
         system.push_str(&skills_note);
     }
@@ -854,7 +854,7 @@ pub async fn review_message(
         issues: verdict.issues.clone(),
         fixes: verdict.fixes.clone(),
         applied,
-        at: gorp_core::now_millis(),
+        at: parink_core::now_millis(),
         model: config.model,
     };
     let id = format!("{chat_id}:{message_id}");
@@ -889,7 +889,7 @@ pub fn restore_review(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill_sheet_sql_with_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     config: &ModelConfig,
     sheets: &[Sheet],
@@ -898,7 +898,7 @@ pub(crate) async fn fill_sheet_sql_with_config(
     messages: &[Message],
     settings: &CardSettings,
     refill_guidance: Option<&str>,
-) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
+) -> Result<(String, parink_core::sheets::Applied, Usage), String> {
     let profile = workbench::load_profile(store, card_id)?;
     let floor_every = crate::commands::fill_every(store);
     let recap = recap_sheets(sheets, settings, settings.summary_every(), floor_every);
@@ -922,7 +922,7 @@ pub(crate) async fn fill_sheet_sql_with_config(
         settings.checks.unwrap_or(true),
     );
     let update_skills = skills_for_card_stage(store, settings, "update");
-    if let Some(skills_note) = gorp_core::writing::prompt(&update_skills, false) {
+    if let Some(skills_note) = parink_core::writing::prompt(&update_skills, false) {
         request.push_str("\n\n");
         request.push_str(&skills_note);
     }
@@ -930,8 +930,8 @@ pub(crate) async fn fill_sheet_sql_with_config(
     let reply = stream_model(config, &request, CancellationToken::new(), |_| {})
         .await
         .map_err(text)?;
-    let sql = gorp_core::sheets::extract_sql(&reply).unwrap_or_default();
-    let applied = gorp_core::sheets::apply_sql(sheets, data, &sql);
+    let sql = parink_core::sheets::extract_sql(&reply).unwrap_or_default();
+    let applied = parink_core::sheets::apply_sql(sheets, data, &sql);
     Ok((sql, applied, Usage::default()))
 }
 
@@ -946,7 +946,7 @@ async fn fill_sheet_sql(
     messages: &[Message],
     settings: &CardSettings,
     refill_guidance: Option<&str>,
-) -> Result<(String, gorp_core::sheets::Applied, Usage), String> {
+) -> Result<(String, parink_core::sheets::Applied, Usage), String> {
     let stage_profile = resolve_profile(&state.store, profile_id, "update", settings)?;
     let config = model_config(&state.store, &stage_profile.id, 0.1, 8192)?;
     fill_sheet_sql_with_config(
@@ -983,7 +983,7 @@ pub async fn update_tables(
 
 /// 填表执行核心：使用已解析好的 `config` 和 `sheets` 执行单次填表（含到期定期表 recap）并落库。
 pub(crate) async fn update_tables_with_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     card_id: &str,
     config: &ModelConfig,
@@ -1101,18 +1101,18 @@ pub struct SheetRefillResult {
     pub changed: usize,
     pub failures: Vec<String>,
     pub sql: String,
-    pub before: Vec<gorp_core::sheets::Row>,
-    pub after: Vec<gorp_core::sheets::Row>,
+    pub before: Vec<parink_core::sheets::Row>,
+    pub after: Vec<parink_core::sheets::Row>,
     /// 重填后的整份表数据；失败时是未改动的上一份成功结果。
     pub data: TableData,
 }
 
 fn commit_sheet_refill(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     at: i64,
     sheet: &Sheet,
-    applied: &gorp_core::sheets::Applied,
+    applied: &parink_core::sheets::Applied,
     sql: String,
 ) -> Result<SheetRefillResult, String> {
     let table = sheet.schema().map_err(text)?.table;
@@ -1121,8 +1121,8 @@ fn commit_sheet_refill(
     let before = before_data.get(&table).cloned().unwrap_or_default();
     let payload = |changed,
                    failures,
-                   before: Vec<gorp_core::sheets::Row>,
-                   after: Vec<gorp_core::sheets::Row>,
+                   before: Vec<parink_core::sheets::Row>,
+                   after: Vec<parink_core::sheets::Row>,
                    data: TableData| {
         SheetRefillResult {
             sheet: sheet.name.clone(),
@@ -1198,7 +1198,7 @@ pub async fn refill_sheet(
         .map(|message| message.id)
         .collect();
     let memory = features::load_memory(&state.store, &chat_id)?;
-    let base = gorp_core::memory::sheet_refill_plan(&assistant_ids, target.id, &memory)?;
+    let base = parink_core::memory::sheet_refill_plan(&assistant_ids, target.id, &memory)?;
     let (sql, applied, _usage) = fill_sheet_sql(
         &state,
         &chat.card_id,
@@ -1271,8 +1271,8 @@ pub fn export_novel(
         .flatten()
         .map(|v| v.trim() != "false")
         .unwrap_or(true);
-    let options = gorp_core::novel::ExportOptions {
-        mode: gorp_core::novel::NovelMode::PureNovel,
+    let options = parink_core::novel::ExportOptions {
+        mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
         chronicle_titles,
         cover_png: cover_png.as_deref(),
@@ -1280,7 +1280,7 @@ pub fn export_novel(
         illustrations,
         compress_images,
     };
-    gorp_core::novel::write_epub_with_options(
+    parink_core::novel::write_epub_with_options(
         Path::new(&path),
         &title,
         &user_name,
@@ -1303,16 +1303,16 @@ pub fn export_card(
 /// 按勾选分类导出选择性备份包。Key 只存系统凭据库，包内只含服务参数、不落明文。
 #[tauri::command]
 pub async fn export_selected_bundle(
-    selection: gorp_core::backup::ExportSelection,
+    selection: parink_core::backup::ExportSelection,
     path: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<gorp_core::backup::ExportReport, String> {
+) -> Result<parink_core::backup::ExportReport, String> {
     let root = state.store.root().to_path_buf();
     let db_path = root.join("gorp.db");
     tauri::async_runtime::spawn_blocking(move || {
         crate::features::write_backup_file(&app, &path, |file| {
-            gorp_core::backup::export_selected_to_file(&root, &db_path, &selection, file)
+            parink_core::backup::export_selected_to_file(&root, &db_path, &selection, file)
                 .map_err(|error| error.to_string())
         })
     })
@@ -1321,10 +1321,10 @@ pub async fn export_selected_bundle(
 }
 
 fn optional_stage_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     fallback_id: &str,
     stage: &str,
-    settings: &gorp_core::cardsetup::CardSettings,
+    settings: &parink_core::cardsetup::CardSettings,
     temperature: f64,
     max_tokens: i64,
 ) -> Option<ModelConfig> {
@@ -1333,7 +1333,7 @@ fn optional_stage_config(
 }
 
 pub(crate) async fn edit_message_and_recompute_with_configs(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     message_id: i64,
     content: &str,
@@ -1353,7 +1353,7 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
     let mut memory = crate::features::load_memory(store, chat_id)?;
 
     let alive_ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
-    let plan = gorp_core::memory::edit_recompute_plan(&alive_ids, message_id, &memory);
+    let plan = parink_core::memory::edit_recompute_plan(&alive_ids, message_id, &memory);
     if !plan.allowed {
         return Err(plan.reason.unwrap_or_else(|| "无法重算状态".into()));
     }
@@ -1376,12 +1376,12 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
     });
     let base_stat = base_variables
         .as_ref()
-        .and_then(|value| value.get(gorp_core::mvu::STAT).cloned())
-        .or_else(|| gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes));
+        .and_then(|value| value.get(parink_core::mvu::STAT).cloned())
+        .or_else(|| parink_core::mvu::initial(card.book.as_ref(), &card.first_mes));
 
-    let inline_ops = gorp_core::mvu::inline_operations(content);
-    let extracted_sql = gorp_core::sheets::extract_sql(content);
-    let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(content));
+    let inline_ops = parink_core::mvu::inline_operations(content);
+    let extracted_sql = parink_core::sheets::extract_sql(content);
+    let stripped = parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(content));
     let clean_content = if stripped.trim().is_empty() {
         content.trim().to_owned()
     } else {
@@ -1392,16 +1392,16 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
     let encoded_variables = if mvu_enabled {
         if let Some(stat) = base_stat {
             let next_stat = if let Some(ops) = inline_ops {
-                let applied = gorp_core::mvu::apply(&stat, &ops);
+                let applied = parink_core::mvu::apply(&stat, &ops);
                 if !applied.failures.is_empty() {
                     return Err(format!("MVU 拒绝：{}", applied.failures.join("；")));
                 }
                 applied.stat
             } else {
-                let rules = gorp_core::mvu::rules(card.book.as_ref());
+                let rules = parink_core::mvu::rules(card.book.as_ref());
                 if !rules.is_empty() {
                     if let Some(config) = mvu_config {
-                        let prompt = gorp_core::mvu::request(&rules, &stat, &clean_content, None);
+                        let prompt = parink_core::mvu::request(&rules, &stat, &clean_content, None);
                         let mut computed = None;
                         for attempt in 0..2 {
                             let req = if attempt == 0 {
@@ -1416,8 +1416,8 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
                             if let Ok(answer) =
                                 stream_model(config, &req, CancellationToken::new(), |_| {}).await
                             {
-                                if let Ok(ops) = gorp_core::mvu::parse_reply(&answer) {
-                                    let applied = gorp_core::mvu::apply(&stat, &ops);
+                                if let Ok(ops) = parink_core::mvu::parse_reply(&answer) {
+                                    let applied = parink_core::mvu::apply(&stat, &ops);
                                     if applied.failures.is_empty() {
                                         computed = Some(applied.stat);
                                         break;
@@ -1438,7 +1438,7 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            root.insert(gorp_core::mvu::STAT.into(), next_stat);
+            root.insert(parink_core::mvu::STAT.into(), next_stat);
             Some(serde_json::to_string(&Value::Object(root)).map_err(text)?)
         } else {
             None
@@ -1459,7 +1459,7 @@ pub(crate) async fn edit_message_and_recompute_with_configs(
         let sheets = crate::features::resolve_card_sheets(store, &chat.card_id)?;
         if !sheets.is_empty() {
             if let Some(sql) = extracted_sql {
-                let applied = gorp_core::sheets::apply_sql(&sheets, &plan.table_base, &sql);
+                let applied = parink_core::sheets::apply_sql(&sheets, &plan.table_base, &sql);
                 if !applied.failures.is_empty() {
                     return Err(format!("记录表拒绝：{}", applied.failures.join("；")));
                 }
@@ -1598,7 +1598,7 @@ pub(crate) struct RollbackSnapshot {
     pub after_message_count: usize,
     pub preview: String,
     pub messages: Vec<Message>,
-    pub memory: gorp_core::memory::ChatMemory,
+    pub memory: parink_core::memory::ChatMemory,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1618,7 +1618,7 @@ fn rollback_snapshots_key(chat_id: &str) -> String {
 }
 
 fn load_rollback_snapshots(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
 ) -> Result<Vec<RollbackSnapshot>, String> {
     let raw = store
@@ -1631,7 +1631,7 @@ fn load_rollback_snapshots(
 }
 
 fn save_rollback_snapshots(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     snapshots: &[RollbackSnapshot],
 ) -> Result<(), String> {
@@ -1642,7 +1642,7 @@ fn save_rollback_snapshots(
 }
 
 pub(crate) fn delete_after_inner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     keep_through_seq: i32,
 ) -> Result<usize, String> {
@@ -1672,7 +1672,7 @@ pub(crate) fn delete_after_inner(
             RollbackSnapshot {
                 id: uuid::Uuid::new_v4().to_string(),
                 chat_id: chat_id.to_owned(),
-                created_at: gorp_core::now_millis(),
+                created_at: parink_core::now_millis(),
                 keep_through_seq,
                 before_message_count: before_messages.len(),
                 after_message_count: before_messages.len().saturating_sub(will_delete),
@@ -1695,7 +1695,7 @@ pub(crate) fn delete_after_inner(
 }
 
 pub(crate) fn list_rollback_snapshots_inner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
 ) -> Result<Vec<RollbackSnapshotSummary>, String> {
     let snapshots = load_rollback_snapshots(store, chat_id)?;
@@ -1714,7 +1714,7 @@ pub(crate) fn list_rollback_snapshots_inner(
 }
 
 pub(crate) fn restore_rollback_snapshot_inner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     snapshot_id: &str,
 ) -> Result<usize, String> {
@@ -1775,13 +1775,13 @@ pub fn dice_check(
         .chat(&chat_id)
         .input(format!("expr={expression}, dc={dc}, mode={mode}"));
     // COC 1d100 口径，与正文检定 `check_outcome` 一致；掷骰固定 1d100，旧 `expression` 仅回显。
-    let roll = gorp_core::dice::roll("1d100").map_err(text)?;
+    let roll = parink_core::dice::roll("1d100").map_err(text)?;
     let difficulty = normalize_difficulty(&mode);
-    let outcome = gorp_core::dice::check_outcome("", roll.total, roll.modifier, dc, &difficulty)
+    let outcome = parink_core::dice::check_outcome("", roll.total, roll.modifier, dc, &difficulty)
         .map_err(text)?;
     let success = !matches!(
         outcome.tier,
-        gorp_core::dice::Tier::Failure | gorp_core::dice::Tier::CriticalFailure
+        parink_core::dice::Tier::Failure | parink_core::dice::Tier::CriticalFailure
     );
     let total = outcome.roll + outcome.modifier;
     let margin = outcome.threshold - total;
@@ -1807,7 +1807,7 @@ pub fn dice_check(
         "attribute": "",
         "text": outcome.text,
         "candidates": Vec::<Value>::new(),
-        "at": gorp_core::now_millis(),
+        "at": parink_core::now_millis(),
     });
     state
         .store
@@ -1826,7 +1826,7 @@ pub fn dice_opposed(
     mode: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    let result = gorp_core::dice::opposed(&left, &right, dc, &mode).map_err(text)?;
+    let result = parink_core::dice::opposed(&left, &right, dc, &mode).map_err(text)?;
     let id = uuid::Uuid::new_v4().to_string();
     let data = json!({
         "chatId": chat_id,
@@ -1835,7 +1835,7 @@ pub fn dice_opposed(
         "right": result.right,
         "winner": result.winner,
         "margin": result.margin,
-        "at": gorp_core::now_millis(),
+        "at": parink_core::now_millis(),
     });
     state
         .store
@@ -1853,7 +1853,7 @@ pub fn dice_opposed(
 pub fn dice_stats(
     chat_id: String,
     state: State<'_, AppState>,
-) -> Result<Vec<gorp_core::dice::DiceStat>, String> {
+) -> Result<Vec<parink_core::dice::DiceStat>, String> {
     let logs = crate::commands::dice_log(chat_id, state)?;
     let values = logs
         .iter()
@@ -1864,13 +1864,13 @@ pub fn dice_stats(
             ))
         })
         .collect::<Vec<_>>();
-    Ok(gorp_core::dice::stats(&values))
+    Ok(parink_core::dice::stats(&values))
 }
 
 pub(crate) fn build_dice_world(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
-) -> Result<gorp_core::acu_dice::DiceWorld, String> {
+) -> Result<parink_core::acu_dice::DiceWorld, String> {
     let chat = store
         .get_chat(chat_id)
         .map_err(text)?
@@ -1886,9 +1886,9 @@ pub(crate) fn build_dice_world(
                 .variables
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .and_then(|value| value.get(gorp_core::mvu::STAT).cloned())
+                .and_then(|value| value.get(parink_core::mvu::STAT).cloned())
         })
-        .or_else(|| gorp_core::mvu::initial(card.book.as_ref(), &card.first_mes));
+        .or_else(|| parink_core::mvu::initial(card.book.as_ref(), &card.first_mes));
     let (sheets, tables) = if features::table_enabled(store).unwrap_or(true) {
         let sheets = features::resolve_card_sheets(store, &chat.card_id)?;
         let memory = features::load_memory(store, chat_id)?;
@@ -1896,7 +1896,7 @@ pub(crate) fn build_dice_world(
     } else {
         (Vec::new(), TableData::new())
     };
-    Ok(gorp_core::acu_dice::DiceWorld::of(
+    Ok(parink_core::acu_dice::DiceWorld::of(
         &sheets,
         &tables,
         stat.as_ref(),
@@ -1904,8 +1904,8 @@ pub(crate) fn build_dice_world(
 }
 
 pub(crate) fn acu_dice_state_value(
-    store: &gorp_core::Store,
-    dice: &gorp_core::acu_dice::DiceService,
+    store: &parink_core::Store,
+    dice: &parink_core::acu_dice::DiceService,
     chat_id: &str,
 ) -> Result<Value, String> {
     let world = build_dice_world(store, chat_id)?;
@@ -1938,13 +1938,13 @@ pub(crate) fn acu_dice_state_value(
             .suggestions
             .iter()
             .map(
-                |item| match gorp_core::acu_dice::parse_command(&item.command) {
+                |item| match parink_core::acu_dice::parse_command(&item.command) {
                     Ok(parsed) => {
                         let unknown_diff = match &parsed {
-                            gorp_core::acu_dice::DiceCommand::Check {
+                            parink_core::acu_dice::DiceCommand::Check {
                                 difficulty: Some(diff),
                                 ..
-                            } if !gorp_core::acu_dice::knows_difficulty(Some(diff)) => {
+                            } if !parink_core::acu_dice::knows_difficulty(Some(diff)) => {
                                 Some(diff.clone())
                             }
                             _ => None,
@@ -1970,7 +1970,7 @@ pub(crate) fn acu_dice_state_value(
             )
             .collect()
     };
-    let history = dice.history(chat_id, gorp_core::acu_dice::DEFAULT_LIMIT, None);
+    let history = dice.history(chat_id, parink_core::acu_dice::DEFAULT_LIMIT, None);
     let pending_count = dice.pending(chat_id).len();
     Ok(json!({
         "roster": roster,
@@ -1983,7 +1983,7 @@ pub(crate) fn acu_dice_state_value(
         "suggestions": suggestions,
         "options": world.options,
         "tableChips": world.table_chips,
-        "history": gorp_core::acu_dice::wire_entries(&history),
+        "history": parink_core::acu_dice::wire_entries(&history),
         "pendingCount": pending_count,
     }))
 }
@@ -1994,8 +1994,8 @@ pub fn acu_dice_state(chat_id: String, state: State<'_, AppState>) -> Result<Val
 }
 
 pub(crate) fn acu_dice_call_inner(
-    store: &gorp_core::Store,
-    dice: &gorp_core::acu_dice::DiceService,
+    store: &parink_core::Store,
+    dice: &parink_core::acu_dice::DiceService,
     chat_id: &str,
     method: &str,
     args: Option<Value>,
@@ -2006,7 +2006,7 @@ pub(crate) fn acu_dice_call_inner(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    gorp_core::acu_dice::call_method(dice, chat_id, method, &arg_map, &world).map_err(text)
+    parink_core::acu_dice::call_method(dice, chat_id, method, &arg_map, &world).map_err(text)
 }
 
 #[tauri::command]
@@ -2019,7 +2019,7 @@ pub fn acu_dice_call(
     acu_dice_call_inner(&state.store, &state.dice, &chat_id, &method, args)
 }
 
-/// Import a GoRP Android backup without overwriting the current desktop data.
+/// Import a Parink Android backup without overwriting the current desktop data.
 /// It reads the backed-up SQLite database through a staging Store, then copies
 /// cards, chats and messages into the desktop library.
 #[tauri::command]
@@ -2066,7 +2066,7 @@ pub fn import_android_backup(path: String, state: State<'_, AppState>) -> Result
             }
         }
     }
-    let source = gorp_core::Store::open(&library).map_err(text)?;
+    let source = parink_core::Store::open(&library).map_err(text)?;
     let imported_cards = source.list_cards().map_err(text)?;
     let mut cards = 0usize;
     let mut chats = 0usize;
@@ -2212,7 +2212,9 @@ pub fn android_backup_probe(path: String) -> Result<Value, String> {
         })
         .collect::<Vec<_>>();
     Ok(json!({
-        "marker": names.iter().any(|name| name == "gorp-backup.json"),
+        "marker": names
+            .iter()
+            .any(|name| name == "parink-backup.json" || name == "gorp-backup.json"),
         "database": names.iter().any(|name| name == "databases/gorp.db"),
         "entries": names.len(),
     }))
@@ -2489,10 +2491,10 @@ fn contains_ci(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
-fn render_row(sheet_name: &str, row: &gorp_core::sheets::Row) -> String {
+fn render_row(sheet_name: &str, row: &parink_core::sheets::Row) -> String {
     let cells: Vec<String> = row
         .iter()
-        .filter(|(key, _)| key.as_str() != gorp_core::sheets::ROW_ID)
+        .filter(|(key, _)| key.as_str() != parink_core::sheets::ROW_ID)
         .map(|(key, value)| format!("{key}：{value}"))
         .collect();
     format!("· 【{}】{}", sheet_name, cells.join("，"))
@@ -2508,7 +2510,7 @@ fn find_row(tables: &TableData, wanted: &str) -> Option<String> {
     for (sheet_name, rows) in tables {
         for row in rows {
             let row_id = row
-                .get(gorp_core::sheets::ROW_ID)
+                .get(parink_core::sheets::ROW_ID)
                 .map(String::as_str)
                 .unwrap_or_default();
             let composite = format!("表格/{sheet_name}/{row_id}");

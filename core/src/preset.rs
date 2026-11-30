@@ -1410,7 +1410,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_refactored_preset_entries_mapped_with_gorp_macros() {
+    fn preserves_refactored_preset_entries_mapped_with_parink_macros() {
         let raw = json!({
             "prompts": [
                 {"identifier":"pov","name":"📝人称控制","role":"system","content":"人称方面：{{gorp_person}}w"},

@@ -22,7 +22,7 @@ fn build_once(
     if let Some(existing) = cell.get() {
         return Ok(existing.clone());
     }
-    gorp_core::ensure_rustls_provider();
+    parink_core::ensure_rustls_provider();
     let built = reqwest::Client::builder()
         .redirect(policy)
         .build()

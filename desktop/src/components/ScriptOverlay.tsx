@@ -75,13 +75,13 @@ export const ScriptOverlay = forwardRef<ScriptOverlayHandle, Props>(function Scr
     () => ({
       clickButton(script: string, name: string) {
         iframeRef.current?.contentWindow?.postMessage(
-          { __gorpHost: frameId, kind: 'button', script, name },
+          { __parinkHost: frameId, kind: 'button', script, name },
           '*',
         );
       },
       emitEvent(name: string, ...args: unknown[]) {
         iframeRef.current?.contentWindow?.postMessage(
-          { __gorpHost: frameId, kind: 'event', name, args },
+          { __parinkHost: frameId, kind: 'event', name, args },
           '*',
         );
       },
@@ -121,7 +121,7 @@ export const ScriptOverlay = forwardRef<ScriptOverlayHandle, Props>(function Scr
     if (serialized === lastSnapshotRef.current) return;
     lastSnapshotRef.current = serialized;
     iframeRef.current?.contentWindow?.postMessage(
-      { __gorpHost: frameId, kind: 'update', payload },
+      { __parinkHost: frameId, kind: 'update', payload },
       '*',
     );
   }, [data, messageIndex, frameId]);

@@ -2,7 +2,7 @@ use std::fs;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use gorp_core::model::DocumentSummary;
+use parink_core::model::DocumentSummary;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
@@ -97,8 +97,8 @@ pub fn import_key_file(
         return Err("请输入导出 Key 文件时设置的密码".into());
     }
     let blob = fs::read(&path).map_err(|error| format!("读取 Key 文件失败：{error}"))?;
-    let plain = gorp_core::keyvault::decrypt(&blob, &password).map_err(stringify)?;
-    let services = gorp_core::keyvault::parse_services(&plain).map_err(stringify)?;
+    let plain = parink_core::keyvault::decrypt(&blob, &password).map_err(stringify)?;
+    let services = parink_core::keyvault::parse_services(&plain).map_err(stringify)?;
     if services.is_empty() {
         return Err("Key 文件里没有可用的服务 Key".into());
     }
@@ -169,8 +169,8 @@ pub async fn generate_image(
         return Err("图片提示词为空".into());
     }
     let media = crate::media::image_config(&state.store)?;
-    let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
-        gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+    let api = parink_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+        parink_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
     });
     if api.needs_key() && media.api_key.trim().is_empty() {
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
@@ -179,7 +179,7 @@ pub async fn generate_image(
     let model = media.model;
     let size = media.size;
     let api_key = media.api_key;
-    let options = gorp_core::imagegen::ImageOptions {
+    let options = parink_core::imagegen::ImageOptions {
         api: media.api,
         vendor: media.vendor,
         style: media.style,
@@ -199,8 +199,8 @@ pub async fn generate_image(
         .model(&model)
         .input(&prompt)
         .meta(serde_json::json!({ "endpoint": endpoint, "size": size }));
-    let bytes = match gorp_core::imagegen::generate_ex(
-        &gorp_core::imagegen::ImageConfig {
+    let bytes = match parink_core::imagegen::generate_ex(
+        &parink_core::imagegen::ImageConfig {
             endpoint,
             model: model.clone(),
             api_key,
@@ -418,14 +418,14 @@ pub async fn test_media_service(
             if media.endpoint.trim().is_empty() || media.model.trim().is_empty() {
                 return Err("请先填写生图服务的地址与模型".into());
             }
-            let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
-                gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+            let api = parink_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+                parink_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
             });
             if api.needs_key() && media.api_key.trim().is_empty() {
                 return Err("该生图服务尚未保存 API Key".into());
             }
-            let bytes = gorp_core::imagegen::generate_ex(
-                &gorp_core::imagegen::ImageConfig {
+            let bytes = parink_core::imagegen::generate_ex(
+                &parink_core::imagegen::ImageConfig {
                     endpoint: media.endpoint,
                     model: media.model.clone(),
                     api_key: media.api_key,
@@ -436,7 +436,7 @@ pub async fn test_media_service(
                 } else {
                     media.size.as_str()
                 },
-                &gorp_core::imagegen::ImageOptions {
+                &parink_core::imagegen::ImageOptions {
                     api: media.api,
                     vendor: media.vendor,
                     style: String::new(),

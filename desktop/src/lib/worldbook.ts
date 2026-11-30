@@ -182,7 +182,7 @@ function normalizeImportedEntry(raw: Record<string, unknown>, idx: number): Worl
   };
 }
 
-/** 解析 SillyTavern / GoRP 世界书 JSON（支持数组、{ entries: [] }、{ entries: { "0": {} } }）。 */
+/** 解析 SillyTavern / Parink 世界书 JSON（支持数组、{ entries: [] }、{ entries: { "0": {} } }）。 */
 export function parseImportedWorldbookJson(
   rawText: string,
   fallbackName: string,

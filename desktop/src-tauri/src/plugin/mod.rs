@@ -1,4 +1,4 @@
-//! 外部 JS 插件宿主：按 Kotlin `PluginHost` 的语义解析 `/*@gorp` 清单，
+//! 外部 JS 插件宿主：按 Kotlin `PluginHost` 的语义解析 `/*@parink` 清单，
 //! 在隐藏模板沙箱里运行，处理 fetch / ask 请求和 storage、effects。
 
 pub mod builtin;
@@ -6,22 +6,22 @@ pub mod hooks;
 pub mod host;
 
 pub use builtin::*;
+pub use hooks::*;
+pub use host::*;
 #[allow(unused_imports)]
-pub use gorp_core::plugin_manifest::{
+pub use parink_core::plugin_manifest::{
     parse_manifest as parse, parse_panel_nodes, Manifest, PanelKeyValueItem, PanelListItem,
     PanelNode, PanelStepItem, PluginCommandSpec, PluginConfigField, PluginContributes,
     PluginPanelSpec, PluginSlotAction, PluginStaticEffect, PluginStripSpec, PluginTurnNoteSpec,
     MAX_SOURCE, PANEL_MAX_DEPTH, PANEL_MAX_NODES, PANEL_TEXT_LIMIT,
 };
-pub use hooks::*;
-pub use host::*;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 pub(super) fn policy_with_context(
     manifest: &Manifest,
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: Option<&str>,
 ) -> Value {
     let mut p = manifest.policy();
@@ -35,7 +35,7 @@ pub(super) fn policy_with_context(
 }
 
 /// 把文档里的 data 解析成 (源码, 是否启用)。兼容桌面现有的纯 JSON 配置和 Android 的 `{source}`。
-fn plugin_doc(store: &gorp_core::Store, name: &str) -> Result<Option<(String, bool)>, String> {
+fn plugin_doc(store: &parink_core::Store, name: &str) -> Result<Option<(String, bool)>, String> {
     let raw = store
         .doc_get(crate::features::PLUGIN_KIND, name)
         .map_err(|error| error.to_string())?;
@@ -53,7 +53,7 @@ fn plugin_doc(store: &gorp_core::Store, name: &str) -> Result<Option<(String, bo
     Ok(Some((source, enabled)))
 }
 
-fn enabled_plugins(store: &gorp_core::Store) -> Vec<(String, String, bool)> {
+fn enabled_plugins(store: &parink_core::Store) -> Vec<(String, String, bool)> {
     store
         .doc_list(crate::features::PLUGIN_KIND)
         .unwrap_or_default()
@@ -131,8 +131,8 @@ mod tests {
 
     #[test]
     fn parses_a_kotlin_plugin_manifest() {
-        let source = r#"/*@gorp {"id":"smoke-test","name":"冒烟","permissions":["storage","prompt"],"hooks":["prompt"],"hosts":[]} */
-gorp.on('prompt', () => 'ok')
+        let source = r#"/*@parink {"id":"smoke-test","name":"冒烟","permissions":["storage","prompt"],"hooks":["prompt"],"hosts":[]} */
+parink.on('prompt', () => 'ok')
 "#;
         let manifest = parse(source).unwrap();
         assert_eq!(manifest.id, "smoke-test");
@@ -141,24 +141,35 @@ gorp.on('prompt', () => 'ok')
         assert!(manifest.hooks.contains("prompt"));
     }
 
+    /// 旧插件文件头是 `/*@gorp`：升级后必须还能解析（历史插件/卡片脚本不动）。
+    #[test]
+    fn parses_legacy_gorp_manifest_marker() {
+        let source = r#"/*@gorp {"id":"legacy","name":"旧插件","permissions":["prompt"],"hooks":["prompt"]} */
+gorp.on('prompt', () => 'ok')
+"#;
+        let manifest = parse(source).unwrap();
+        assert_eq!(manifest.id, "legacy");
+        assert!(manifest.allows("prompt"));
+    }
+
     #[test]
     fn rejects_prompt_hook_without_permission() {
         let source =
-            r#"/*@gorp {"id":"bad","name":"坏插件","permissions":[],"hooks":["prompt"]} */"#;
+            r#"/*@parink {"id":"bad","name":"坏插件","permissions":[],"hooks":["prompt"]} */"#;
         assert!(parse(source).is_err());
     }
 
     #[test]
     fn parses_tools_and_rejects_reserved_names() {
-        let source = r#"/*@gorp {"id":"tool-demo","name":"工具","permissions":["tools"],"tools":[{"name":"my_tool","description":"做一件事","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}]} */"#;
+        let source = r#"/*@parink {"id":"tool-demo","name":"工具","permissions":["tools"],"tools":[{"name":"my_tool","description":"做一件事","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}]} */"#;
         let manifest = parse(source).unwrap();
         assert_eq!(manifest.tools.len(), 1);
         assert_eq!(manifest.tools[0].name, "my_tool");
 
-        let reserved = r#"/*@gorp {"id":"tool-bad","name":"坏","permissions":["tools"],"tools":[{"name":"web_search","description":"x"}]} */"#;
+        let reserved = r#"/*@parink {"id":"tool-bad","name":"坏","permissions":["tools"],"tools":[{"name":"web_search","description":"x"}]} */"#;
         assert!(parse(reserved).is_err());
 
-        let duplicate = r#"/*@gorp {"id":"tool-dup","name":"重","permissions":["tools"],"tools":[{"name":"a","description":"x"},{"name":"a","description":"y"}]} */"#;
+        let duplicate = r#"/*@parink {"id":"tool-dup","name":"重","permissions":["tools"],"tools":[{"name":"a","description":"x"},{"name":"a","description":"y"}]} */"#;
         assert!(parse(duplicate).is_err());
     }
 
@@ -176,9 +187,10 @@ gorp.on('prompt', () => 'ok')
         assert!(!host_ok(&["example.com".into()], "http://example.com/x"));
     }
 
-    fn temp_store(tag: &str) -> gorp_core::Store {
-        let dir = std::env::temp_dir().join(format!("gorp-plugin-{tag}-{}", uuid::Uuid::new_v4()));
-        gorp_core::Store::open(dir).expect("临时 Store 打开失败")
+    fn temp_store(tag: &str) -> parink_core::Store {
+        let dir =
+            std::env::temp_dir().join(format!("parink-plugin-{tag}-{}", uuid::Uuid::new_v4()));
+        parink_core::Store::open(dir).expect("临时 Store 打开失败")
     }
 
     #[test]
@@ -199,7 +211,7 @@ gorp.on('prompt', () => 'ok')
         assert!(manifest.hooks.contains("prompt"));
         assert!(manifest.allows("prompt"));
         // 钩子返回体里带得到导演规则。
-        assert!(source.contains("gorp.on('prompt'"));
+        assert!(source.contains("parink.on('prompt'"));
         assert!(source.contains("每轮必出图"));
     }
 
@@ -300,7 +312,7 @@ gorp.on('prompt', () => 'ok')
         assert!(manifest.allows("prompt"));
         assert!(manifest.allows("net"));
         assert!(!manifest.hosts.is_empty());
-        assert!(source.contains("gorp.on('prompt'"));
+        assert!(source.contains("parink.on('prompt'"));
     }
 
     #[test]
@@ -363,9 +375,9 @@ gorp.on('prompt', () => 'ok')
     #[test]
     fn web_search_enabled_persists_across_store_reopen() {
         let dir =
-            std::env::temp_dir().join(format!("gorp-plugin-webpersist-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("parink-plugin-webpersist-{}", uuid::Uuid::new_v4()));
         {
-            let store = gorp_core::Store::open(dir.clone()).expect("临时 Store 打开失败");
+            let store = parink_core::Store::open(dir.clone()).expect("临时 Store 打开失败");
             seed_builtin_plugin(&store).expect("播种失败");
             let raw = store
                 .doc_get(crate::features::PLUGIN_KIND, WEB_SEARCH_PLUGIN_ID)
@@ -385,7 +397,7 @@ gorp.on('prompt', () => 'ok')
         }
 
         // 重新打开同一数据目录：启用状态必须来自持久化文档，而不是进程内内存。
-        let reopened = gorp_core::Store::open(dir.clone()).expect("重开 Store 失败");
+        let reopened = parink_core::Store::open(dir.clone()).expect("重开 Store 失败");
         assert!(web_search_plugin_enabled(&reopened));
         // 重启后的首启播种也不得把用户已启用的状态改回默认关。
         seed_builtin_plugin(&reopened).expect("重开后再播种失败");
@@ -447,14 +459,13 @@ gorp.on('prompt', () => 'ok')
 
     #[test]
     fn ui_permission_and_panel_node_parser_match_kotlin_limits() {
-        let src = r#"/*@gorp {"id":"ui-panel","name":"状态卡片","permissions":["ui","chat"],"hooks":["panel"]} */
-gorp.on('panel', function () { return [] })"#;
+        let src = r#"/*@parink {"id":"ui-panel","name":"状态卡片","permissions":["ui","chat"],"hooks":["panel"]} */
+parink.on('panel', function () { return [] })"#;
         let manifest = parse(src).expect("带 ui 权限和 panel 钩子的清单应合法");
         assert!(manifest.allows("ui"));
         assert!(manifest.hooks.contains("panel"));
 
-        let missing_ui =
-            r#"/*@gorp {"id":"bad-panel","name":"无权面板","permissions":[],"hooks":["panel"]} */"#;
+        let missing_ui = r#"/*@parink {"id":"bad-panel","name":"无权面板","permissions":[],"hooks":["panel"]} */"#;
         assert!(parse(missing_ui).is_err());
 
         let nodes = parse_panel_nodes(&json!([
@@ -521,7 +532,7 @@ gorp.on('panel', function () { return [] })"#;
     #[test]
     fn plugin_budget_enforces_caps_atomically_across_concurrent_calls() {
         let dir = std::env::temp_dir().join(format!("parink-pbudget-{}", uuid::Uuid::new_v4()));
-        let store = std::sync::Arc::new(gorp_core::Store::open(&dir).unwrap());
+        let store = std::sync::Arc::new(parink_core::Store::open(&dir).unwrap());
         let logger = std::sync::Arc::new(crate::logger::RuntimeLogger::new(store.clone()));
         let state = std::sync::Arc::new(AppState {
             store,
@@ -532,7 +543,7 @@ gorp.on('panel', function () { return [] })"#;
             plugin_budget: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
-            dice: std::sync::Arc::new(gorp_core::acu_dice::DiceService::new()),
+            dice: std::sync::Arc::new(parink_core::acu_dice::DiceService::new()),
             logger,
         });
 

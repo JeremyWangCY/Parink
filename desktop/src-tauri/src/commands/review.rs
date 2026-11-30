@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use gorp_core::model::{CharacterCard, Message, ModelConfig, PromptMessage};
-use gorp_core::review;
-use gorp_core::toolbudget::ToolBudget;
-use gorp_core::usage::Usage;
-use gorp_core::writing;
+use parink_core::model::{CharacterCard, Message, ModelConfig, PromptMessage};
+use parink_core::review;
+use parink_core::toolbudget::ToolBudget;
+use parink_core::usage::Usage;
+use parink_core::writing;
 use tokio_util::sync::CancellationToken;
 
 use super::stringify;
@@ -66,7 +66,7 @@ pub(crate) async fn auto_review(
     ];
     let started = Instant::now();
     let mut first_token_at: Option<Instant> = None;
-    let stream_outcome = gorp_core::llm::stream_with_tools(
+    let stream_outcome = parink_core::llm::stream_with_tools(
         config,
         &messages,
         &[],

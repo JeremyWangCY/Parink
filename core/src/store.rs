@@ -1021,14 +1021,14 @@ impl Store {
     pub fn export_jsonl_with_state(
         &self,
         chat_id: &str,
-        state: Option<&crate::state_bundle::GorpState>,
+        state: Option<&crate::state_bundle::ParinkState>,
     ) -> Result<String> {
         let chat = self
             .get_chat(chat_id)?
             .ok_or_else(|| CoreError::Invalid("对话不存在".into()))?;
         let messages = self.all_messages(chat_id)?;
         let mut metadata = json!({
-            "gorp": true,
+            "parink": true,
             "chatId": chat.id,
             "title": chat.title,
         });
@@ -2529,19 +2529,19 @@ mod tests {
         assert_eq!(latest.swipe_id, 0);
 
         let all = store.all_messages(&chat.id).unwrap();
-        let mut gorp_state = crate::state_bundle::GorpState {
+        let mut chat_state = crate::state_bundle::ParinkState {
             floor_ids: all.iter().map(|m| m.id).collect(),
             ..Default::default()
         };
-        gorp_state
+        chat_state
             .memory
             .put_summary(all[0].id, all[2].id, "初期摘要".into());
 
         let exported = store
-            .export_jsonl_with_state(&chat.id, Some(&gorp_state))
+            .export_jsonl_with_state(&chat.id, Some(&chat_state))
             .unwrap();
         let parsed_state = crate::state_bundle::read_state_from_jsonl(&exported).unwrap();
-        assert_eq!(parsed_state.floor_ids, gorp_state.floor_ids);
+        assert_eq!(parsed_state.floor_ids, chat_state.floor_ids);
 
         let (imported_chat, new_ids) = store.import_jsonl(&card_id, "备用标题", &exported).unwrap();
         assert_eq!(new_ids.len(), all.len());

@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  GoRP Windows UI Automation (UIA) 控制树导出与按控件定位截图工具（issue #23）。
+  Parink Windows UI Automation (UIA) 控制树导出与按控件定位截图工具（issue #23）。
   仅作本地开发/验收调试使用，不进入生产 UI，也不依赖 CDP 9222 调试端口。
 
 .EXAMPLE
-  # 列出当前 GoRP 窗口下所有 gorp-* 稳定 AutomationId 控件
+  # 列出当前 Parink 窗口下所有 parink-* 稳定 AutomationId 控件
   pwsh -File desktop/scripts/uia-debug.ps1 -Action list
 
 .EXAMPLE
@@ -12,12 +12,12 @@
   pwsh -File desktop/scripts/uia-debug.ps1 -Action tree -MaxDepth 8 -OutFile .verify-win/uia-tree.json
 
 .EXAMPLE
-  # 截取整个 GoRP 主窗口
+  # 截取整个 Parink 主窗口
   pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -OutFile .verify-win/main.png
 
 .EXAMPLE
   # 按 AutomationId 定位截取特定区域（如 Inspector 或设置中心）
-  pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -AutomationId gorp-inspector -OutFile .verify-win/inspector.png
+  pwsh -File desktop/scripts/uia-debug.ps1 -Action capture -AutomationId parink-inspector -OutFile .verify-win/inspector.png
 
 .EXAMPLE
   # 按 UIA Name 定位截取控件
@@ -30,8 +30,8 @@ param(
   [ValidateSet('list', 'tree', 'capture')]
   [string]$Action = 'list',
 
-  [string]$WindowTitle = 'GoRP',
-  [string]$ProcessName = 'gorp-desktop',
+  [string]$WindowTitle = 'Parink',
+  [string]$ProcessName = 'parink-desktop',
   [string]$AutomationId = '',
   [string]$Name = '',
   [int]$MaxDepth = 10,
@@ -51,7 +51,7 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 
-public static class GorpWin32 {
+public static class ParinkWin32 {
   [DllImport("user32.dll")]
   public static extern bool SetForegroundWindow(IntPtr hWnd);
 
@@ -63,9 +63,9 @@ public static class GorpWin32 {
 }
 "@
 
-[void][GorpWin32]::SetProcessDPIAware()
+[void][ParinkWin32]::SetProcessDPIAware()
 
-function Find-GorpWindow {
+function Find-ParinkWindow {
   $root = [System.Windows.Automation.AutomationElement]::RootElement
   $children = $root.FindAll(
     [System.Windows.Automation.TreeScope]::Children,
@@ -90,7 +90,7 @@ function Find-GorpWindow {
     }
   }
 
-  throw "未找到 GoRP 窗口（WindowTitle='$WindowTitle', ProcessName='$ProcessName'）。请先启动 GoRP 桌面端。"
+  throw "未找到 Parink 窗口（WindowTitle='$WindowTitle', ProcessName='$ProcessName'）。请先启动 Parink 桌面端。"
 }
 
 function Format-Rect([System.Windows.Rect]$rect) {
@@ -131,9 +131,9 @@ function Export-Node([System.Windows.Automation.AutomationElement]$el, [int]$dep
   return $node
 }
 
-function Collect-GorpIds([System.Windows.Automation.AutomationElement]$el, [int]$depth, [System.Collections.ArrayList]$acc) {
+function Collect-ParinkIds([System.Windows.Automation.AutomationElement]$el, [int]$depth, [System.Collections.ArrayList]$acc) {
   $cur = $el.Current
-  if ($cur.AutomationId -like 'gorp-*') {
+  if ($cur.AutomationId -like 'parink-*') {
     [void]$acc.Add([ordered]@{
       automationId = $cur.AutomationId
       name         = $cur.Name
@@ -147,7 +147,7 @@ function Collect-GorpIds([System.Windows.Automation.AutomationElement]$el, [int]
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   $child = $walker.GetFirstChild($el)
   while ($null -ne $child) {
-    Collect-GorpIds -el $child -depth ($depth + 1) -acc $acc
+    Collect-ParinkIds -el $child -depth ($depth + 1) -acc $acc
     $child = $walker.GetNextSibling($child)
   }
 }
@@ -188,8 +188,8 @@ function Save-ElementScreenshot([System.Windows.Automation.AutomationElement]$wi
   if ($FocusWindow) {
     $hwnd = [IntPtr]$win.Current.NativeWindowHandle
     if ($hwnd -ne [IntPtr]::Zero) {
-      [void][GorpWin32]::ShowWindow($hwnd, 9)
-      [void][GorpWin32]::SetForegroundWindow($hwnd)
+      [void][ParinkWin32]::ShowWindow($hwnd, 9)
+      [void][ParinkWin32]::SetForegroundWindow($hwnd)
       Start-Sleep -Milliseconds 250
     }
   }
@@ -227,18 +227,18 @@ function Save-ElementScreenshot([System.Windows.Automation.AutomationElement]$wi
   }
 }
 
-$win = Find-GorpWindow
+$win = Find-ParinkWindow
 
 switch ($Action) {
   'list' {
     $acc = New-Object System.Collections.ArrayList
-    Collect-GorpIds -el $win -depth 0 -acc $acc
+    Collect-ParinkIds -el $win -depth 0 -acc $acc
     $json = $acc.ToArray() | ConvertTo-Json -Depth 6
     if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
       $dir = Split-Path -Parent $OutFile
       if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
       Set-Content -Path $OutFile -Value $json -Encoding utf8
-      Write-Output "已导出 $($acc.Count) 个 gorp-* 控件到 $OutFile"
+      Write-Output "已导出 $($acc.Count) 个 parink-* 控件到 $OutFile"
     } else {
       Write-Output $json
     }
@@ -257,7 +257,7 @@ switch ($Action) {
   }
   'capture' {
     if ([string]::IsNullOrWhiteSpace($OutFile)) {
-      $OutFile = Join-Path $env:TEMP "gorp-uia-capture.png"
+      $OutFile = Join-Path $env:TEMP "parink-uia-capture.png"
     }
     $target = Find-TargetElement -win $win
     $meta = Save-ElementScreenshot -win $win -target $target -path $OutFile

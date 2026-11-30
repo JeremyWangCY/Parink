@@ -96,15 +96,15 @@ function runJobInIframe(job: MobilePluginJob, runtimeCode: string): Promise<void
         var d = ev.data;
         if (!d || d.__parinkResume !== JID) return;
         Promise.resolve()
-          .then(function(){ return window.__gorpResume(d.responses); })
+          .then(function(){ return window.__parinkResume(d.responses); })
           .then(function(reply){ post({ kind: 'step', step: JSON.parse(String(reply)) }); })
           .catch(function(e){ post({ kind: 'error', error: String((e && e.message) || e) }); });
       });
       Promise.resolve()
         .then(function(){
           var fn = new Function('gorp', 'parink', 'console', SRC);
-          fn(window.gorp, window.parink || window.gorp, window.console);
-          return window.__gorpStart(EVT, PAYLOAD, STORAGE, CFG);
+          fn(window.gorp, window.parink, window.console);
+          return window.__parinkStart(EVT, PAYLOAD, STORAGE, CFG);
         })
         .then(function(reply){ post({ kind: 'step', step: JSON.parse(String(reply)) }); })
         .catch(function(e){ post({ kind: 'error', error: String((e && e.message) || e) }); });

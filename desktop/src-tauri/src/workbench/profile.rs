@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use gorp_core::model::CharacterCard;
-use gorp_core::sheets::Sheet;
+use parink_core::model::CharacterCard;
+use parink_core::sheets::Sheet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
@@ -192,7 +192,7 @@ pub struct Inventory {
     pub regex: usize,
 }
 
-pub fn load_profile(store: &gorp_core::Store, card_id: &str) -> Result<CardProfile, String> {
+pub fn load_profile(store: &parink_core::Store, card_id: &str) -> Result<CardProfile, String> {
     let text = store
         .doc_get(PROFILE_KIND, card_id)
         .map_err(|error| error.to_string())?;
@@ -205,7 +205,7 @@ pub fn load_profile(store: &gorp_core::Store, card_id: &str) -> Result<CardProfi
 /// 落盘前统一锁定验收清单：固定项由程序补齐，追加项重新过校验。
 /// 这是模型无法删改固定清单的最后一道闸，所有写 profile 的路径都经过它。
 fn save_profile_locked(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     profile: &CardProfile,
 ) -> Result<(), String> {
@@ -222,7 +222,7 @@ fn save_profile_locked(
 }
 
 pub(crate) fn save_profile(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     profile: &CardProfile,
 ) -> Result<(), String> {
@@ -231,8 +231,8 @@ pub(crate) fn save_profile(
 
 pub(crate) fn parse_profile_book_edits(
     value: &Value,
-    entries: &[gorp_core::model::WorldEntry],
-) -> Vec<gorp_core::book_edits::BookEdit> {
+    entries: &[parink_core::model::WorldEntry],
+) -> Vec<parink_core::book_edits::BookEdit> {
     let Some(items) = value.as_array() else {
         return Vec::new();
     };
@@ -240,14 +240,14 @@ pub(crate) fn parse_profile_book_edits(
     for item in items {
         if item.get("fields").is_some_and(Value::is_object) {
             if let Ok(mut edit) =
-                serde_json::from_value::<gorp_core::book_edits::BookEdit>(item.clone())
+                serde_json::from_value::<parink_core::book_edits::BookEdit>(item.clone())
             {
                 if edit.hash == 0 {
                     if let Some(entry) = edit.index.and_then(|i| entries.get(i)) {
                         if edit.comment.is_empty() {
                             edit.comment = entry.comment.clone();
                         }
-                        edit.hash = gorp_core::book_edits::java_string_hash(&entry.content);
+                        edit.hash = parink_core::book_edits::java_string_hash(&entry.content);
                     }
                 }
                 out.push(edit);
@@ -270,7 +270,7 @@ pub(crate) fn parse_profile_book_edits(
             .unwrap_or_default()
             .to_owned();
         let mut fields = serde_json::Map::new();
-        for key in gorp_core::book_edits::FIELDS {
+        for key in parink_core::book_edits::FIELDS {
             if let Some(val) = obj.get(key) {
                 let skip_empty = match val {
                     Value::String(s) => s.trim().is_empty(),
@@ -283,7 +283,7 @@ pub(crate) fn parse_profile_book_edits(
             }
         }
         if action == "add" {
-            out.push(gorp_core::book_edits::BookEdit {
+            out.push(parink_core::book_edits::BookEdit {
                 action: "add".into(),
                 index: None,
                 comment: String::new(),
@@ -302,11 +302,11 @@ pub(crate) fn parse_profile_book_edits(
             let Some(entry) = entries.get(idx) else {
                 continue;
             };
-            out.push(gorp_core::book_edits::BookEdit {
+            out.push(parink_core::book_edits::BookEdit {
                 action: action.to_owned(),
                 index: Some(idx),
                 comment: entry.comment.clone(),
-                hash: gorp_core::book_edits::java_string_hash(&entry.content),
+                hash: parink_core::book_edits::java_string_hash(&entry.content),
                 fields: if action == "drop" {
                     serde_json::Map::new()
                 } else {
@@ -322,7 +322,7 @@ pub(crate) fn parse_profile_book_edits(
 /// 将工作台/调试器改造结果（世界书补丁与正则修改）在运行期覆盖到角色卡副本上，原卡文件保持不动。
 /// 当卡级设置 `profile == Some(false)` 时直接返回原卡。
 pub(crate) fn apply_profile_to_card(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     mut card: CharacterCard,
 ) -> CharacterCard {
@@ -344,7 +344,7 @@ pub(crate) fn apply_profile_to_card(
             .unwrap_or(&[]);
         let edits = parse_profile_book_edits(&profile.book, entries);
         if !edits.is_empty() {
-            card.book = gorp_core::book_edits::apply_book_edits(card.book.as_ref(), &edits);
+            card.book = parink_core::book_edits::apply_book_edits(card.book.as_ref(), &edits);
         }
     }
     if let Some(regex_items) = profile.regex.as_array().filter(|arr| !arr.is_empty()) {
@@ -358,7 +358,7 @@ pub(crate) fn apply_profile_to_card(
                 .and_then(Value::as_array)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            gorp_core::regex_scripts::apply_regex_decisions(&profile.regex, current)
+            parink_core::regex_scripts::apply_regex_decisions(&profile.regex, current)
                 .map(Value::Array)
                 .ok()
         } else {
@@ -374,10 +374,10 @@ pub(crate) fn apply_profile_to_card(
         }
     }
     if let Ok(binding) = store.worldbook_binding(card_id) {
-        let mut extra_entries: Vec<gorp_core::model::WorldEntry> = Vec::new();
+        let mut extra_entries: Vec<parink_core::model::WorldEntry> = Vec::new();
         for book_name in &binding.additional {
             if let Ok(Some(raw_entries)) = store.worldbook_read(book_name) {
-                let parsed = gorp_core::card::parse_world_entries(&raw_entries);
+                let parsed = parink_core::card::parse_world_entries(&raw_entries);
                 let applied =
                     crate::workbench_assets::apply_worldbook_profile(store, book_name, parsed);
                 extra_entries.extend(applied);
@@ -387,7 +387,7 @@ pub(crate) fn apply_profile_to_card(
             let mut book = card
                 .book
                 .take()
-                .unwrap_or_else(|| gorp_core::model::CharacterBook {
+                .unwrap_or_else(|| parink_core::model::CharacterBook {
                     name: String::new(),
                     entries: Vec::new(),
                     scan_depth: 4,
@@ -418,7 +418,7 @@ pub fn workbench_save(
     let mut profile = profile;
     // 前端可以把整个 profile 传回来，这里按程序清单重建验收项，防止固定项被删改。
     lock_accept_checklist(&mut profile);
-    profile.updated_at = gorp_core::now_millis();
+    profile.updated_at = parink_core::now_millis();
     set_status(&mut profile, STEP_SAVE, "保存", "success", None, 1);
     save_profile(&state.store, &card_id, &profile)?;
     Ok(profile)

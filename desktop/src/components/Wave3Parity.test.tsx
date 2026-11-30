@@ -307,7 +307,7 @@ describe('Wave 3 parity UI surfaces', () => {
 
     // 关闭「显示掷骰结果」开关：隐藏小字，但发送仍附带结果
     act(() => {
-      window.dispatchEvent(new CustomEvent('gorp:setting-changed', { detail: { key: 'show_dice_outcome', value: 'false' } }));
+      window.dispatchEvent(new CustomEvent('parink:setting-changed', { detail: { key: 'show_dice_outcome', value: 'false' } }));
     });
     await flush();
     expect(container.querySelectorAll('.composer-dice-note').length).toBe(0);

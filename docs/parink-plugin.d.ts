@@ -115,5 +115,6 @@ export interface ParinkSDK {
 
 declare global {
   const parink: ParinkSDK;
+  /** 旧插件文件里的别名，等价于 `parink`；新插件只用 `parink`。 */
   const gorp: ParinkSDK;
 }

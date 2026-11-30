@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gorp_core::model::ToolSpec;
+use parink_core::model::ToolSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
@@ -45,7 +45,7 @@ pub fn enabled_plugin_tools(state: &AppState) -> Vec<PluginToolEntry> {
 }
 
 /// 避免把分镜/出图指令耦合进正文写作提示词（其他 prompt 插件如 `web-search` 照常运行）。
-pub(crate) fn write_prompt_plugins(store: &gorp_core::Store) -> Vec<(String, String, Manifest)> {
+pub(crate) fn write_prompt_plugins(store: &parink_core::Store) -> Vec<(String, String, Manifest)> {
     enabled_plugins(store)
         .into_iter()
         .filter(|(_, _, enabled)| *enabled)
@@ -67,7 +67,7 @@ pub async fn prompt_notes(
     app: &AppHandle,
     state: &AppState,
     chat_id: &str,
-    history: &[gorp_core::Message],
+    history: &[parink_core::Message],
     profile_id: &str,
 ) -> Option<String> {
     let mut notes = Vec::new();
@@ -164,7 +164,7 @@ pub async fn after_reply(
     app: &AppHandle,
     state: &AppState,
     chat_id: &str,
-    message: &gorp_core::Message,
+    message: &parink_core::Message,
     profile_id: &str,
 ) {
     let payload = json!({ "chatId": chat_id, "message": {
@@ -229,7 +229,7 @@ pub async fn after_reply(
 // SDK v2：插件配置、斜杠命令、beforeSend / afterGenerate / 生命周期钩子
 // =========================================================================
 
-pub fn list_plugin_commands_inner(store: &gorp_core::Store) -> Vec<PluginCommandSpec> {
+pub fn list_plugin_commands_inner(store: &parink_core::Store) -> Vec<PluginCommandSpec> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (_id, source, enabled) in enabled_plugins(store) {
@@ -616,7 +616,7 @@ fn slot_disabled_key(id: &str) -> String {
     format!("plugin_slot_disabled:{id}")
 }
 
-fn read_disabled_slots(store: &gorp_core::Store, id: &str) -> Vec<String> {
+fn read_disabled_slots(store: &parink_core::Store, id: &str) -> Vec<String> {
     store
         .setting(&slot_disabled_key(id))
         .ok()

@@ -22,7 +22,7 @@ fn preset_review_uses_runtime_prompt_order_for_tag_checks() {
 fn sheet_workbench_rejects_a_partial_or_broken_template() {
     let sheets: Vec<_> = ["clues", "cast", "chronicle"]
         .into_iter()
-        .map(|table| gorp_core::sheets::Sheet {
+        .map(|table| parink_core::sheets::Sheet {
             name: table.into(),
             ddl: format!("CREATE TABLE {table} (\nrow_id INTEGER PRIMARY KEY,\nnote TEXT\n);"),
             note: "Record known facts".into(),
@@ -63,7 +63,7 @@ fn require_env_path(name: &str) -> Option<std::path::PathBuf> {
 }
 
 fn dragon_raja_test_store() -> Option<(Store, std::path::PathBuf)> {
-    let raw = ["PARINK_TEST_DRAGON_DIR", "GORP_DRAGON_TEST_DIR"]
+    let raw = ["PARINK_TEST_DRAGON_DIR", "PARINK_DRAGON_TEST_DIR"]
         .into_iter()
         .find_map(|name| {
             std::env::var(name)
@@ -71,7 +71,7 @@ fn dragon_raja_test_store() -> Option<(Store, std::path::PathBuf)> {
                 .filter(|val| !val.trim().is_empty())
         });
     let Some(raw) = raw else {
-        println!("SKIP: PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR) not set");
+        println!("SKIP: PARINK_TEST_DRAGON_DIR (or PARINK_DRAGON_TEST_DIR) not set");
         return None;
     };
     let path = std::path::PathBuf::from(raw.trim());
@@ -94,19 +94,19 @@ async fn live_dragon_raja_workbenches() {
     };
     let model = "dragon-raja-acceptance";
     store
-        .save_profile(&gorp_core::ModelProfile {
+        .save_profile(&parink_core::ModelProfile {
             id: model.into(),
             name: "Dragon Raja acceptance".into(),
             kind: "openai".into(),
-            endpoint: std::env::var("GORP_LIVE_TEST_URL").unwrap(),
-            model: std::env::var("GORP_LIVE_TEST_MODEL").unwrap(),
+            endpoint: std::env::var("PARINK_LIVE_TEST_URL").unwrap(),
+            model: std::env::var("PARINK_LIVE_TEST_MODEL").unwrap(),
             max_tokens: 65536,
             context_size: 131072,
             reasoning: Some("low".into()),
             ..Default::default()
         })
         .unwrap();
-    assert!(std::env::var("GORP_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
+    assert!(std::env::var("PARINK_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
     store.ensure_default_sheets().unwrap();
     store.set_setting("active_sheet", Some("默认表格")).unwrap();
 
@@ -115,7 +115,7 @@ async fn live_dragon_raja_workbenches() {
         std::fs::read_to_string(card_id_file).unwrap()
     } else {
         let bytes = std::fs::read(fixtures.join("微信图片_20261102113226_169_7.png")).unwrap();
-        let card = gorp_core::card_file::decode_card_bytes(&bytes).unwrap();
+        let card = parink_core::card_file::decode_card_bytes(&bytes).unwrap();
         let imported = store.import_card(card).unwrap();
         println!(
             "DRAGON fixture bytes={} name={}",
@@ -182,7 +182,7 @@ async fn live_dragon_raja_workbenches() {
                 .collect();
             let raw =
                 apply_preset_profile(&store, preset, serde_json::from_str(&raw_preset).unwrap());
-            let effective = gorp_core::preset::Preset::parse(preset, raw).unwrap();
+            let effective = parink_core::preset::Preset::parse(preset, raw).unwrap();
             let macros: Vec<_> = [
                 "gorp_person",
                 "gorp_words",
@@ -212,11 +212,11 @@ async fn live_dragon_raja_workbenches() {
 }
 
 #[tokio::test]
-#[ignore = "needs PARINK_TEST_DRAGON_DIR (or GORP_DRAGON_TEST_DIR); plays ten paid DeepSeek turns using previously generated Dragon Raja workbench artifacts"]
+#[ignore = "needs PARINK_TEST_DRAGON_DIR (or PARINK_DRAGON_TEST_DIR); plays ten paid DeepSeek turns using previously generated Dragon Raja workbench artifacts"]
 async fn live_dragon_raja_ten_floors() {
-    use gorp_core::cardsetup::CardSettings;
-    use gorp_core::novel::{self, ExportOptions};
-    use gorp_core::preset::{build_prompt, BuildOptions};
+    use parink_core::cardsetup::CardSettings;
+    use parink_core::novel::{self, ExportOptions};
+    use parink_core::preset::{build_prompt, BuildOptions};
     use tokio_util::sync::CancellationToken;
 
     let Some((store, path)) = dragon_raja_test_store() else {
@@ -227,7 +227,7 @@ async fn live_dragon_raja_ten_floors() {
     let preset_name = "Reborn2.3.json";
     let mut profile = crate::workbench::load_profile(&store, &card_id).unwrap();
     assert!(!profile.analysis.is_empty() && !profile.guidance.write.is_empty());
-    let audit_only = std::env::var("GORP_DRAGON_AUDIT_ONLY").as_deref() == Ok("1");
+    let audit_only = std::env::var("PARINK_DRAGON_AUDIT_ONLY").as_deref() == Ok("1");
     if !audit_only {
         assert!(profile
             .step_statuses
@@ -276,7 +276,7 @@ async fn live_dragon_raja_ten_floors() {
                 },
                 Some(&preset),
             );
-            let fitted = gorp_core::llm::fit_context_window(
+            let fitted = parink_core::llm::fit_context_window(
                 &prompt.messages,
                 write_config.context_size,
                 write_config.max_tokens,
@@ -440,7 +440,7 @@ async fn live_dragon_raja_ten_floors() {
                 override_words: true,
                 override_hijack: true,
                 note: Some(note),
-                table_context: gorp_core::sheets::for_story(&sheets, &tables, &recent),
+                table_context: parink_core::sheets::for_story(&sheets, &tables, &recent),
                 extra_macros,
                 ..Default::default()
             },
@@ -455,7 +455,7 @@ async fn live_dragon_raja_ten_floors() {
         let input_exact = joined.contains(input);
         let input_prefix = joined.contains(&input.chars().take(12).collect::<String>());
         let style_present = joined.contains(style);
-        let unresolved = joined.contains("{{gorp_");
+        let unresolved = joined.contains("{{parink_");
         if !input_exact || !style_present || unresolved {
             let issue = format!("F{floor:02} prompt: exact_input={input_exact} input_prefix={input_prefix} style={style_present} unresolved_macros={unresolved}");
             println!("{issue}");
@@ -466,7 +466,7 @@ async fn live_dragon_raja_ten_floors() {
             joined.chars().count(),
             prompt.activated.len()
         );
-        let outcome = gorp_core::llm::stream_with_tools(
+        let outcome = parink_core::llm::stream_with_tools(
             &write_config,
             &prompt.messages,
             &[],
@@ -561,7 +561,7 @@ async fn live_dragon_raja_ten_floors() {
         "<next",
         "<time",
         "INSERT INTO",
-        "{{gorp_",
+        "{{parink_",
     ] {
         assert!(!txt_body.contains(marker), "novel includes {marker}");
         assert!(
@@ -584,17 +584,17 @@ async fn live_dragon_raja_ten_floors() {
 async fn live_workbench_artifact_acceptance() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
-    let profile = gorp_core::ModelProfile {
+    let profile = parink_core::ModelProfile {
         id: "workbench-acceptance".into(),
         name: "Acceptance".into(),
         kind: "openai".into(),
-        endpoint: std::env::var("GORP_LIVE_TEST_URL").expect("set test endpoint"),
-        model: std::env::var("GORP_LIVE_TEST_MODEL").expect("set test model"),
+        endpoint: std::env::var("PARINK_LIVE_TEST_URL").expect("set test endpoint"),
+        model: std::env::var("PARINK_LIVE_TEST_MODEL").expect("set test model"),
         max_tokens: 8192,
         context_size: 131072,
         ..Default::default()
     };
-    assert!(std::env::var("GORP_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
+    assert!(std::env::var("PARINK_LIVE_TEST_KEY").is_ok_and(|k| !k.trim().is_empty()));
     store.save_profile(&profile).unwrap();
     let model = profile.id.as_str();
     let config = resolve_model_config(&store, model, 2048).unwrap();
@@ -606,7 +606,7 @@ async fn live_workbench_artifact_acceptance() {
         }))
         .unwrap();
     let chat = store.create_chat(&card.id, None).unwrap();
-    let sheet: gorp_core::sheets::Sheet = serde_json::from_value(json!({
+    let sheet: parink_core::sheets::Sheet = serde_json::from_value(json!({
         "name":"线索表","ddl":"CREATE TABLE clues (\nrow_id INTEGER PRIMARY KEY,\nclue TEXT\n);",
         "note":"记录已经确认的重要线索。","examples":"INSERT INTO clues (row_id, clue) VALUES (1, '灯塔齿轮停转');",
         "frequency":1
@@ -682,7 +682,7 @@ async fn live_workbench_artifact_acceptance() {
     match preset_result {
         Ok(result) => {
             let applied = apply_preset_profile(&store, preset, original.clone());
-            let parse = gorp_core::preset::Preset::parse(preset, applied).is_ok();
+            let parse = parink_core::preset::Preset::parse(preset, applied).is_ok();
             let source_unchanged =
                 store.doc_get(PRESET_KIND, preset).unwrap().as_deref() == Some(raw_preset.as_str());
             let failed: Vec<_> = result
@@ -751,7 +751,7 @@ async fn live_workbench_artifact_acceptance() {
                 .iter()
                 .filter(|s| {
                     let result =
-                        gorp_core::sheets::apply_sql(&saved, &Default::default(), &s.examples);
+                        parink_core::sheets::apply_sql(&saved, &Default::default(), &s.examples);
                     result.failures.is_empty() && result.changed > 0
                 })
                 .count();
@@ -1035,9 +1035,9 @@ async fn live_api_prompt_benchmark() {
         .first()
         .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
-    let out_dir = std::env::var("GORP_BENCH_OUT_DIR")
+    let out_dir = std::env::var("PARINK_BENCH_OUT_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-prompt-bench"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-prompt-bench"));
     std::fs::create_dir_all(&out_dir).expect("create bench out dir");
     println!(
         "=== Benchmark profile: {} ({}) | out_dir={} ===",
@@ -1319,27 +1319,27 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     use std::collections::HashMap;
     use std::time::Instant;
 
-    let Ok(url) = std::env::var("GORP_LIVE_TEST_URL") else {
-        println!("SKIP: GORP_LIVE_TEST_URL not set");
+    let Ok(url) = std::env::var("PARINK_LIVE_TEST_URL") else {
+        println!("SKIP: PARINK_LIVE_TEST_URL not set");
         return;
     };
-    let Ok(model) = std::env::var("GORP_LIVE_TEST_MODEL") else {
-        println!("SKIP: GORP_LIVE_TEST_MODEL not set");
+    let Ok(model) = std::env::var("PARINK_LIVE_TEST_MODEL") else {
+        println!("SKIP: PARINK_LIVE_TEST_MODEL not set");
         return;
     };
-    let api_key = std::env::var("GORP_LIVE_TEST_KEY").unwrap_or_default();
+    let api_key = std::env::var("PARINK_LIVE_TEST_KEY").unwrap_or_default();
     if api_key.trim().is_empty() {
-        println!("SKIP: GORP_LIVE_TEST_KEY not set");
+        println!("SKIP: PARINK_LIVE_TEST_KEY not set");
         return;
     }
 
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let temp_root = std::env::temp_dir().join(format!("gorp-3way-wb-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("parink-3way-wb-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
 
-    let model_profile = gorp_core::ModelProfile {
+    let model_profile = parink_core::ModelProfile {
         id: "live-ds".into(),
         name: "DeepSeek".into(),
         kind: "openai".into(),
@@ -1434,7 +1434,7 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     // 3) 导入真实卡【怪谈社】并单独过【角色卡工作台】（与预设解耦）
     let card_bytes =
         std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
-    let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+    let raw_card = parink_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let t2 = Instant::now();
     let card_wb =
@@ -1456,7 +1456,7 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     store
         .worldbook_set_binding(
             &imported.id,
-            &gorp_core::worldbooks::Binding {
+            &parink_core::worldbooks::Binding {
                 primary: None,
                 additional: vec![book_name.to_owned()],
             },
@@ -1481,7 +1481,7 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     );
 
     let chat = store.create_chat(&imported.id, None).expect("create_chat");
-    let chat_cfg = gorp_core::ModelConfig {
+    let chat_cfg = parink_core::ModelConfig {
         kind: "openai".into(),
         endpoint: url,
         model,
@@ -1491,14 +1491,14 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
         reasoning: None,
         context_size: 131072,
     };
-    let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+    let mut combined_rx = parink_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
     if let Some(preset_rx) = eff_preset
         .raw
         .get("extensions")
         .and_then(|e| e.get("regex_scripts"))
         .and_then(Value::as_array)
     {
-        combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+        combined_rx.extend(parink_core::regex_scripts::from_extensions(Some(&json!({
             "regex_scripts": preset_rx
         }))));
     }
@@ -1510,10 +1510,10 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
     for (i, user_msg) in turns.iter().enumerate() {
         store.append_user(&chat.id, user_msg).expect("append_user");
         let history = store.all_messages(&chat.id).expect("history");
-        let mut built = gorp_core::preset::build_prompt(
+        let mut built = parink_core::preset::build_prompt(
             &eff_card,
             &history,
-            &gorp_core::preset::BuildOptions {
+            &parink_core::preset::BuildOptions {
                 user_name: "新社员".into(),
                 extra_macros: HashMap::new(),
                 ..Default::default()
@@ -1523,13 +1523,13 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
         if !card_wb.profile.guidance.write.trim().is_empty() {
             built
                 .messages
-                .push(gorp_core::PromptMessage::system(format!(
+                .push(parink_core::PromptMessage::system(format!(
                     "【正文阶段要求】\n{}",
                     card_wb.profile.guidance.write
                 )));
         }
         let t_turn = Instant::now();
-        let raw_reply = gorp_core::llm::stream_model(
+        let raw_reply = parink_core::llm::stream_model(
             &chat_cfg,
             &built.messages,
             tokio_util::sync::CancellationToken::new(),
@@ -1537,8 +1537,8 @@ async fn live_three_way_workbench_assembly_with_deepseek() {
         )
         .await
         .expect("deepseek turn");
-        let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
-        let rendered = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+        let stripped = parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(&raw_reply));
+        let rendered = parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
         let has_contents = stripped.contains("<contents>");
         let has_thinkings = raw_reply.contains("<thinkings>");
         let has_old_game = stripped.contains("<game>") || stripped.contains("<game_content>");
@@ -1584,9 +1584,9 @@ async fn live_assembled_card_preset_playtest() {
         .first()
         .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
-    let out_path = std::env::var("GORP_ASSEMBLY_OUT")
+    let out_path = std::env::var("PARINK_ASSEMBLY_OUT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-assembly-playtest.md"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-assembly-playtest.md"));
     if let Some(parent) = out_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -1594,8 +1594,10 @@ async fn live_assembled_card_preset_playtest() {
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let temp_root =
-        std::env::temp_dir().join(format!("gorp-assembled-playtest-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!(
+        "parink-assembled-playtest-{}",
+        uuid::Uuid::new_v4()
+    ));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     store
         .save_profile(prof)
@@ -1655,7 +1657,7 @@ async fn live_assembled_card_preset_playtest() {
     // 2) 角色卡工作台 5 步改造 怪谈社
     let card_bytes =
         std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
-    let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+    let raw_card = parink_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let t1 = Instant::now();
     let card_wb =
@@ -1693,14 +1695,14 @@ async fn live_assembled_card_preset_playtest() {
     let chat = store.create_chat(&imported.id, None).expect("create_chat");
     let chat_cfg = resolve_model_config(&store, &prof.id, 4096).expect("resolve chat_cfg");
 
-    let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+    let mut combined_rx = parink_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
     if let Some(preset_rx) = eff_preset
         .raw
         .get("extensions")
         .and_then(|e| e.get("regex_scripts"))
         .and_then(Value::as_array)
     {
-        combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+        combined_rx.extend(parink_core::regex_scripts::from_extensions(Some(&json!({
             "regex_scripts": preset_rx
         }))));
     }
@@ -1717,10 +1719,10 @@ async fn live_assembled_card_preset_playtest() {
     for (i, user_msg) in turns.iter().enumerate() {
         store.append_user(&chat.id, user_msg).expect("append_user");
         let history = store.all_messages(&chat.id).expect("history");
-        let mut built = gorp_core::preset::build_prompt(
+        let mut built = parink_core::preset::build_prompt(
             &eff_card,
             &history,
-            &gorp_core::preset::BuildOptions {
+            &parink_core::preset::BuildOptions {
                 user_name: "新社员".into(),
                 extra_macros: HashMap::new(),
                 ..Default::default()
@@ -1730,7 +1732,7 @@ async fn live_assembled_card_preset_playtest() {
         if !card_wb.profile.guidance.write.trim().is_empty() {
             built
                 .messages
-                .push(gorp_core::PromptMessage::system(format!(
+                .push(parink_core::PromptMessage::system(format!(
                     "【正文阶段要求】\n{}",
                     card_wb.profile.guidance.write
                 )));
@@ -1741,7 +1743,7 @@ async fn live_assembled_card_preset_playtest() {
             .map(|m| m.content.chars().count())
             .sum();
         let t_turn = Instant::now();
-        let raw_reply = gorp_core::llm::stream_model(
+        let raw_reply = parink_core::llm::stream_model(
             &chat_cfg,
             &built.messages,
             tokio_util::sync::CancellationToken::new(),
@@ -1751,12 +1753,13 @@ async fn live_assembled_card_preset_playtest() {
         .expect("live turn failed");
         let turn_sec = t_turn.elapsed().as_secs_f64();
 
-        let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&raw_reply));
+        let stripped = parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(&raw_reply));
         // placement=2 (AI 输出显示渲染)
         let rendered_display =
-            gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+            parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
         // placement=2 prompt_only=true (回传 AI 历史清理)
-        let rendered_prompt = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+        let rendered_prompt =
+            parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
 
         let leftover = leftover_old_tags(&raw_reply);
         let has_contents = raw_reply.contains("<contents>") && raw_reply.contains("</contents>");
@@ -1849,7 +1852,7 @@ async fn live_10_turn_real_user_playtest() {
             } else {
                 expression.trim()
             };
-            let out = match gorp_core::dice::roll(expr) {
+            let out = match parink_core::dice::roll(expr) {
                 Ok(r) => format!("{expr} = {}", r.total),
                 Err(e) => format!("掷骰失败：{e}"),
             };
@@ -1904,12 +1907,12 @@ async fn live_10_turn_real_user_playtest() {
         .first()
         .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
-    let out_path = std::env::var("GORP_PLAYTEST_OUT")
+    let out_path = std::env::var("PARINK_PLAYTEST_OUT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-playtest.md"));
-    let cache_dir = std::env::var("GORP_PLAYTEST_CACHE")
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-10-floor-playtest.md"));
+    let cache_dir = std::env::var("PARINK_PLAYTEST_CACHE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-cache"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-10-floor-cache"));
     let _ = std::fs::create_dir_all(&cache_dir);
     if let Some(parent) = out_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1918,7 +1921,7 @@ async fn live_10_turn_real_user_playtest() {
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let temp_root = std::env::temp_dir().join(format!("gorp-10floor-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("parink-10floor-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     store.save_profile(prof).expect("save profile metadata");
 
@@ -1959,7 +1962,7 @@ async fn live_10_turn_real_user_playtest() {
     // 2) 加载或生成缓存的改造角色卡 怪谈社
     let card_bytes =
         std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
-    let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+    let raw_card = parink_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
 
     let card_cache = cache_dir.join("guaitanshe_card_profile.json");
@@ -2002,23 +2005,24 @@ async fn live_10_turn_real_user_playtest() {
     let chat = store.create_chat(&imported.id, None).expect("create_chat");
     let chat_cfg = resolve_model_config(&store, &prof.id, 4096).expect("resolve chat_cfg");
 
-    let mut combined_rx = gorp_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
+    let mut combined_rx = parink_core::regex_scripts::from_extensions(Some(&eff_card.extensions));
     if let Some(preset_rx) = eff_preset
         .raw
         .get("extensions")
         .and_then(|e| e.get("regex_scripts"))
         .and_then(Value::as_array)
     {
-        combined_rx.extend(gorp_core::regex_scripts::from_extensions(Some(&json!({
+        combined_rx.extend(parink_core::regex_scripts::from_extensions(Some(&json!({
             "regex_scripts": preset_rx
         }))));
     }
 
     // 初始化 MVU stat_data（若卡内有 InitVar）
-    let mut stat_data: Value = gorp_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
-        .unwrap_or_else(|| json!({}));
+    let mut stat_data: Value =
+        parink_core::mvu::initial(eff_card.book.as_ref(), &eff_card.first_mes)
+            .unwrap_or_else(|| json!({}));
 
-    let mvu_rules_vec = gorp_core::mvu::rules(eff_card.book.as_ref());
+    let mvu_rules_vec = parink_core::mvu::rules(eff_card.book.as_ref());
     let mvu_rules = (!mvu_rules_vec.is_empty()).then(|| mvu_rules_vec.join("\n"));
 
     struct FloorSpec {
@@ -2147,7 +2151,7 @@ async fn live_10_turn_real_user_playtest() {
     let mut details_md = String::new();
 
     let tools = vec![crate::agent::AgentTool {
-        spec: gorp_core::model::ToolSpec {
+        spec: parink_core::model::ToolSpec {
             name: "roll_dice".into(),
             description:
                 "按标准掷骰表达式真实掷骰，如 1d100、1d20、2d6+3。高风险或对抗检定时可直接调用。"
@@ -2161,11 +2165,11 @@ async fn live_10_turn_real_user_playtest() {
             }),
         },
         kind: crate::agent::ToolKind::RollDice,
-        flags: gorp_core::toolbudget::ToolFlags::other(),
+        flags: parink_core::toolbudget::ToolFlags::other(),
     }];
 
     for spec in &plan {
-        let settings = gorp_core::cardsetup::CardSettings {
+        let settings = parink_core::cardsetup::CardSettings {
             person: Some(spec.person.to_owned()),
             words_min: Some(spec.words_min),
             words_max: Some(spec.words_max),
@@ -2198,17 +2202,17 @@ async fn live_10_turn_real_user_playtest() {
             note.push_str("\n\n【检定】本轮检定已开启（COC 1d100：普通 ≤目标值，困难 ≤目标值/2，极难 ≤目标值/5；属性：力量、敏捷、体质、智力、感知、魅力）。\n- 只有结果有悬念、有风险或与人对抗时才检定；稳稳能做到的日常举动不要检定。\n- 若当前工具列表包含 `roll_dice`，写到需要判定成败的关键动作前**优先调用 `roll_dice(expression=\"1d100\")` 获取真实骰点**，再严格按真实成败结果书写本轮后续剧情（大失败必须落实严重受挫，绝不强行圆成成功）。\n- 若无掷骰工具，则在对应位置单独写一行 `<check 属性=力量 DC=60 难度=普通>`，由程序落楼前真实掷骰并替换进正文，不要自报骰点。");
         }
 
-        let options = gorp_core::preset::BuildOptions {
+        let options = parink_core::preset::BuildOptions {
             user_name: "新社员".into(),
             note: Some(note),
             mvu_rules: mvu_rules.clone(),
-            extra_macros: gorp_core::mvu::macro_values(Some(&stat_data))
+            extra_macros: parink_core::mvu::macro_values(Some(&stat_data))
                 .into_iter()
                 .collect(),
             ..Default::default()
         };
         let built =
-            gorp_core::preset::build_prompt(&eff_card, &history, &options, Some(&eff_preset));
+            parink_core::preset::build_prompt(&eff_card, &history, &options, Some(&eff_preset));
 
         let dispatcher = PlaytestDispatcher {
             dice_calls: Mutex::new(Vec::new()),
@@ -2217,7 +2221,7 @@ async fn live_10_turn_real_user_playtest() {
         let mut outcome_opt = None;
         let mut last_err = String::new();
         for attempt in 0..3 {
-            let budget = gorp_core::toolbudget::ToolBudget::new(8, 0, None);
+            let budget = parink_core::toolbudget::ToolBudget::new(8, 0, None);
             match crate::agent::run(
                 &chat_cfg,
                 &built.messages,
@@ -2256,8 +2260,8 @@ async fn live_10_turn_real_user_playtest() {
         let mut processed = raw_reply.clone();
         for tag in &check_tags {
             if tag.error.is_none() {
-                if let Ok(r) = gorp_core::dice::roll("1d100") {
-                    if let Ok(co) = gorp_core::dice::check_outcome(
+                if let Ok(r) = parink_core::dice::roll("1d100") {
+                    if let Ok(co) = parink_core::dice::check_outcome(
                         &tag.attribute,
                         r.total,
                         r.modifier,
@@ -2273,18 +2277,19 @@ async fn live_10_turn_real_user_playtest() {
 
         // 应用 MVU 变量更新
         let mut mvu_changed = false;
-        if let Some(ops) = gorp_core::mvu::inline_operations(&processed) {
-            let applied = gorp_core::mvu::apply(&stat_data, &ops);
+        if let Some(ops) = parink_core::mvu::inline_operations(&processed) {
+            let applied = parink_core::mvu::apply(&stat_data, &ops);
             if applied.stat != stat_data {
                 stat_data = applied.stat;
                 mvu_changed = true;
             }
         }
 
-        let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&processed));
+        let stripped = parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(&processed));
         let rendered_display =
-            gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
-        let rendered_prompt = gorp_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
+            parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, false);
+        let rendered_prompt =
+            parink_core::regex_scripts::apply(&stripped, &combined_rx, 2, 0, true);
 
         let contents = extract_contents(&processed);
         let content_chars = contents.chars().count();
@@ -2415,12 +2420,12 @@ async fn live_10_floor_sheets_and_pov_test() {
         .first()
         .expect("no configured model profile in PARINK_TEST_DATA_DIR");
 
-    let out_path = std::env::var("GORP_SHEETS_OUT")
+    let out_path = std::env::var("PARINK_SHEETS_OUT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-sheets.md"));
-    let cache_dir = std::env::var("GORP_PLAYTEST_CACHE")
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-10-floor-sheets.md"));
+    let cache_dir = std::env::var("PARINK_PLAYTEST_CACHE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir().join("gorp-10-floor-cache"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("parink-10-floor-cache"));
     let _ = std::fs::create_dir_all(&cache_dir);
     if let Some(parent) = out_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -2429,7 +2434,7 @@ async fn live_10_floor_sheets_and_pov_test() {
     let Some(fixture_dir) = require_env_path("PARINK_TEST_FIXTURES") else {
         return;
     };
-    let temp_root = std::env::temp_dir().join(format!("gorp-10sheets-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("parink-10sheets-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     store.save_profile(prof).expect("save profile metadata");
 
@@ -2468,7 +2473,7 @@ async fn live_10_floor_sheets_and_pov_test() {
 
     let card_bytes =
         std::fs::read(fixture_dir.join("微信图片_20261104084728_180_7.png")).expect("read 怪谈社");
-    let raw_card = gorp_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
+    let raw_card = parink_core::card_file::decode_card_bytes(&card_bytes).expect("decode card");
     let imported = store.import_card(raw_card).expect("import card");
     let card_cache = cache_dir.join("guaitanshe_card_profile.json");
     if card_cache.exists() {
@@ -2527,7 +2532,7 @@ async fn live_10_floor_sheets_and_pov_test() {
 
     for (idx, (person, user_input)) in floors.iter().enumerate() {
         let floor_no = idx + 1;
-        let settings = gorp_core::cardsetup::CardSettings {
+        let settings = parink_core::cardsetup::CardSettings {
             person: Some((*person).to_owned()),
             words_min: Some(500),
             words_max: Some(900),
@@ -2552,7 +2557,7 @@ async fn live_10_floor_sheets_and_pov_test() {
         let mut note = settings.person_note().unwrap_or_default();
         note.push_str("\n\n【正文篇幅硬约束】本轮 <contents> 正文字数控制在 500–900 字之间。");
 
-        let options = gorp_core::preset::BuildOptions {
+        let options = parink_core::preset::BuildOptions {
             user_name: feature.user_name.clone(),
             persona: feature.persona.clone(),
             person: Some((*person).to_owned()),
@@ -2567,8 +2572,12 @@ async fn live_10_floor_sheets_and_pov_test() {
             mvu_rules: feature.mvu_rules.clone(),
             ..Default::default()
         };
-        let built =
-            gorp_core::preset::build_prompt(&eff_card, &history, &options, feature.preset.as_ref());
+        let built = parink_core::preset::build_prompt(
+            &eff_card,
+            &history,
+            &options,
+            feature.preset.as_ref(),
+        );
 
         let joined_prompt: String = built
             .messages
@@ -2586,7 +2595,7 @@ async fn live_10_floor_sheets_and_pov_test() {
         // 生成本楼回复（带 3 次瞬时重试）
         let mut reply = String::new();
         for attempt in 0..3 {
-            match gorp_core::llm::stream_model(
+            match parink_core::llm::stream_model(
                 &write_cfg,
                 &built.messages,
                 tokio_util::sync::CancellationToken::new(),
@@ -2606,7 +2615,7 @@ async fn live_10_floor_sheets_and_pov_test() {
         }
         assert!(!reply.is_empty(), "Floor {floor_no} reply empty");
 
-        let stripped = gorp_core::sheets::strip_table_edits(&gorp_core::mvu::strip(&reply));
+        let stripped = parink_core::sheets::strip_table_edits(&parink_core::mvu::strip(&reply));
         let msg = store
             .commit_assistant(&chat.id, &stripped, None)
             .expect("commit_assistant");
@@ -2638,7 +2647,7 @@ async fn live_10_floor_sheets_and_pov_test() {
             .ok()
             .flatten()
             .unwrap_or_default();
-        let tbl_data: gorp_core::sheets::TableData =
+        let tbl_data: parink_core::sheets::TableData =
             serde_json::from_str(&tbl_json).unwrap_or_default();
         let mut non_empty_tables: Vec<String> = tbl_data
             .iter()
@@ -2703,23 +2712,23 @@ async fn live_10_floor_sheets_and_pov_test() {
 }
 
 #[tokio::test]
-#[ignore = "needs PARINK_TEST_FIXTURES (and PARINK_TEST_DATA_DIR when GORP_LIVE_TEST_* unset); live DeepSeek verification of built-in preset refactor + GoRP macro mapping"]
+#[ignore = "needs PARINK_TEST_FIXTURES (and PARINK_TEST_DATA_DIR when PARINK_LIVE_TEST_* unset); live DeepSeek verification of built-in preset refactor + Parink macro mapping"]
 async fn live_deepseek_preset_macro_refactor_verify() {
     use std::collections::HashMap;
     use std::time::Instant;
 
-    let out_path = std::env::var("GORP_VERIFY_OUT")
+    let out_path = std::env::var("PARINK_VERIFY_OUT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("deepseek-preset-macro-verify.md"));
 
-    let temp_root = std::env::temp_dir().join(format!("gorp-ds-macro-{}", uuid::Uuid::new_v4()));
+    let temp_root = std::env::temp_dir().join(format!("parink-ds-macro-{}", uuid::Uuid::new_v4()));
     let store = Store::open(temp_root.clone()).expect("open temp store");
     let (profile, model) = if let (Ok(url), Ok(m), Ok(_key)) = (
-        std::env::var("GORP_LIVE_TEST_URL"),
-        std::env::var("GORP_LIVE_TEST_MODEL"),
-        std::env::var("GORP_LIVE_TEST_KEY"),
+        std::env::var("PARINK_LIVE_TEST_URL"),
+        std::env::var("PARINK_LIVE_TEST_MODEL"),
+        std::env::var("PARINK_LIVE_TEST_KEY"),
     ) {
-        let p = gorp_core::ModelProfile {
+        let p = parink_core::ModelProfile {
             id: "ds-live-verify".into(),
             name: "DeepSeek Verify".into(),
             kind: "openai".into(),
@@ -2769,14 +2778,14 @@ async fn live_deepseek_preset_macro_refactor_verify() {
     let elapsed = t0.elapsed().as_secs_f64();
 
     let eff_raw = apply_preset_profile(&store, "Reborn2.3.json", raw_val);
-    let eff_preset = gorp_core::preset::Preset::parse("Reborn2.3.json", eff_raw)
+    let eff_preset = parink_core::preset::Preset::parse("Reborn2.3.json", eff_raw)
         .expect("parse effective preset");
     let uses_person = eff_preset.uses_macro("gorp_person");
     let uses_words = eff_preset.uses_macro("gorp_words");
     let uses_hijack = eff_preset.uses_macro("gorp_hijack");
     let uses_style = eff_preset.uses_macro("gorp_style");
 
-    let card = gorp_core::card::parse_card(json!({
+    let card = parink_core::card::parse_card(json!({
         "name": "测试角色",
         "description": "测试设定",
         "first_mes": "你好。"
@@ -2791,10 +2800,10 @@ async fn live_deepseek_preset_macro_refactor_verify() {
         "严禁替玩家抢话、代写额外动作或心理，不机械复述玩家输入，直接从玩家行动之后推进".into(),
     );
     macros_a.insert("gorp_style".into(), "冷峻写实，细腻克制".into());
-    let built_a = gorp_core::preset::build_prompt(
+    let built_a = parink_core::preset::build_prompt(
         &card,
         &[],
-        &gorp_core::preset::BuildOptions {
+        &parink_core::preset::BuildOptions {
             user_name: "林默".into(),
             person: Some("third".into()),
             override_words: true,
@@ -2819,10 +2828,10 @@ async fn live_deepseek_preset_macro_refactor_verify() {
         "允许自然衔接并适度补全玩家行动细节与简短应答，但不得违背玩家意图".into(),
     );
     macros_b.insert("gorp_style".into(), "日系轻小说 + NSFW 细腻张力".into());
-    let built_b = gorp_core::preset::build_prompt(
+    let built_b = parink_core::preset::build_prompt(
         &card,
         &[],
-        &gorp_core::preset::BuildOptions {
+        &parink_core::preset::BuildOptions {
             user_name: "林默".into(),
             person: Some("first".into()),
             override_words: true,
@@ -2896,18 +2905,18 @@ async fn live_deepseek_preset_macro_refactor_verify() {
 #[tokio::test]
 #[ignore = "needs PARINK_TEST_DATA_DIR and PARINK_TEST_FIXTURES"]
 async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
-    use gorp_core::cardsetup::CardSettings;
-    use gorp_core::llm::stream_model;
-    use gorp_core::model::ModelConfig;
-    use gorp_core::preset::{build_prompt, BuildOptions, Preset};
+    use parink_core::cardsetup::CardSettings;
+    use parink_core::llm::stream_model;
+    use parink_core::model::ModelConfig;
+    use parink_core::preset::{build_prompt, BuildOptions, Preset};
     use std::collections::HashMap;
     use std::time::Instant;
     use tokio_util::sync::CancellationToken;
 
-    let url =
-        std::env::var("GORP_DEEPSEEK_URL").unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
-    let key = std::env::var("GORP_DEEPSEEK_KEY").expect("GORP_DEEPSEEK_KEY missing");
-    let model = std::env::var("GORP_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
+    let url = std::env::var("PARINK_DEEPSEEK_URL")
+        .unwrap_or_else(|_| "https://api.deepseek.com/v1".into());
+    let key = std::env::var("PARINK_DEEPSEEK_KEY").expect("PARINK_DEEPSEEK_KEY missing");
+    let model = std::env::var("PARINK_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
 
     let Some(data_dir) = require_env_path("PARINK_TEST_DATA_DIR") else {
         return;
@@ -2920,7 +2929,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
     let report_dir = base_scratch.join("e2e_10floor_report");
     let snap10_dir = base_scratch.join("e2e_floor10_snapshot");
     let snap5_dir = base_scratch.join("e2e_floor5_snapshot");
-    let reuse_refactor = std::env::var("GORP_E2E_REUSE_REFACTOR").as_deref() == Ok("1")
+    let reuse_refactor = std::env::var("PARINK_E2E_REUSE_REFACTOR").as_deref() == Ok("1")
         && sandbox_dir.join("gorp.db").exists();
     for d in [&report_dir, &snap10_dir, &snap5_dir] {
         let _ = std::fs::remove_dir_all(d);
@@ -2935,7 +2944,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
     let store = Store::open(sandbox_dir.clone()).expect("open sandbox store");
 
     // 1. Save DeepSeek profile & API key
-    let profile = gorp_core::ModelProfile {
+    let profile = parink_core::ModelProfile {
         id: "ds-e2e".into(),
         name: format!("DeepSeek · {model}"),
         kind: "openai".into(),
@@ -3151,8 +3160,8 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
 
     let mut floor_reports = Vec::new();
     let mut floor5_seq: i32 = 0;
-    let mut floor5_tables = gorp_core::sheets::TableData::new();
-    let mut floor10_tables = gorp_core::sheets::TableData::new();
+    let mut floor5_tables = parink_core::sheets::TableData::new();
+    let mut floor10_tables = parink_core::sheets::TableData::new();
 
     for (idx, player_input) in player_turns.iter().enumerate() {
         let floor_no = idx + 1;
@@ -3173,7 +3182,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
         let tables_prompt = if sheets.is_empty() {
             None
         } else {
-            gorp_core::sheets::for_story(&sheets, &table_data, &recent_for_tables)
+            parink_core::sheets::for_story(&sheets, &table_data, &recent_for_tables)
         };
 
         let mut extra = HashMap::new();
@@ -3237,7 +3246,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
                 &joined_prompt,
             );
         }
-        let has_raw_macro = joined_prompt.contains("{{gorp_");
+        let has_raw_macro = joined_prompt.contains("{{parink_");
         let has_chronicle_in_prompt = (joined_prompt.contains("纪要表")
             || joined_prompt.contains("session_chronicle"))
             && table_data
@@ -3305,7 +3314,7 @@ async fn live_e2e_guaitanshe_reborn23_10floors_and_rollback() {
             "first_person_hits": first_person_hits,
             "write_has_prev_floor": write_has_prev,
             "write_has_curr_input": write_has_curr,
-            "has_raw_gorp_macro": has_raw_macro,
+            "has_raw_parink_macro": has_raw_macro,
             "has_chronicle_in_prompt": has_chronicle_in_prompt,
             "prompt_chars": joined_prompt.chars().count(),
             "fill_ok": fill_ok,
@@ -3503,7 +3512,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
     std::fs::copy(&src_db, sandbox_dir.join("gorp.db")).expect("copy floor10 db");
 
     crate::secrets::init_data_root(sandbox_dir.clone());
-    let store = gorp_core::Store::open(&sandbox_dir).expect("open sandbox db");
+    let store = parink_core::Store::open(&sandbox_dir).expect("open sandbox db");
     let ds_prof = store
         .profile("ds-e2e")
         .expect("read ds-e2e")
@@ -3559,7 +3568,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         .expect("preset missing");
     let settings = store.card_settings(&card_sum.id).expect("card settings");
 
-    let write_cfg = gorp_core::model::ModelConfig {
+    let write_cfg = parink_core::model::ModelConfig {
         kind: ds_prof.kind.clone(),
         endpoint: ds_prof.endpoint.clone(),
         model: ds_prof.model.clone(),
@@ -3569,7 +3578,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         reasoning: None,
         context_size: 128_000,
     };
-    let fill_cfg = gorp_core::model::ModelConfig {
+    let fill_cfg = parink_core::model::ModelConfig {
         kind: ds_prof.kind.clone(),
         endpoint: ds_prof.endpoint.clone(),
         model: ds_prof.model.clone(),
@@ -3676,10 +3685,10 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         }
         note.push_str("【检定规则】已开启检定；若玩家本轮附带检定结果，严格按成败推进剧情。");
 
-        let built = gorp_core::preset::build_prompt(
+        let built = parink_core::preset::build_prompt(
             &effective_card,
             &history,
-            &gorp_core::preset::BuildOptions {
+            &parink_core::preset::BuildOptions {
                 user_name: "林砚".into(),
                 person: settings.person.clone(),
                 override_words: true,
@@ -3705,9 +3714,9 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         let curr_snippet: String = user_input.chars().take(24).collect();
         let has_prev = prev_snippet.is_empty() || prompt_dump.contains(&prev_snippet);
         let has_curr = prompt_dump.contains(&curr_snippet);
-        let has_raw_macro = prompt_dump.contains("{{gorp_");
+        let has_raw_macro = prompt_dump.contains("{{parink_");
 
-        let reply = gorp_core::llm::stream_model(
+        let reply = parink_core::llm::stream_model(
             &write_cfg,
             &built.messages,
             tokio_util::sync::CancellationToken::new(),
@@ -3740,7 +3749,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
             "prompt_chars": prompt_dump.chars().count(),
             "has_prev_floor": has_prev,
             "has_curr_input": has_curr,
-            "has_raw_gorp_macro": has_raw_macro,
+            "has_raw_parink_macro": has_raw_macro,
             "char_count": char_count,
             "first_person_hits": first_person_hits,
             "reply_preview": reply.chars().take(220).collect::<String>(),
@@ -3750,7 +3759,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
     // 3. Now refill ALL 15 floors from scratch using the Default 10-table template!
     let all_15_msgs = store.all_messages(&chat.id).expect("all 15 msgs");
     let last_msg = all_15_msgs.last().expect("last msg").clone();
-    let mut fresh_tables = gorp_core::sheets::TableData::new();
+    let mut fresh_tables = parink_core::sheets::TableData::new();
 
     // Build full 15-floor transcript span for full-history refill
     let full_15_span = all_15_msgs
@@ -3767,7 +3776,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
         .collect::<Vec<_>>()
         .join("\n\n");
 
-    let is_opt = |s: &gorp_core::sheets::Sheet| {
+    let is_opt = |s: &parink_core::sheets::Sheet| {
         let nl = s.name.to_lowercase();
         let dl = s.ddl.to_lowercase();
         nl.contains("option")
@@ -3846,7 +3855,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
     // Persist fresh 15-floor default-table memory
     let mut mem15 = crate::features::load_memory(&store, &chat.id).expect("load mem15");
     mem15.tables.clear();
-    mem15.tables.push(gorp_core::memory::TableSnapshot {
+    mem15.tables.push(parink_core::memory::TableSnapshot {
         at: last_msg.id,
         data: fresh_tables.clone(),
         filled: default_sheets.iter().map(|s| s.name.clone()).collect(),
@@ -3859,7 +3868,7 @@ async fn live_e2e_floors_11_to_15_default_sheets_and_rollback_restore() {
     );
 
     // Verify AcuDice state (parsed COC check suggestions from action_options!)
-    let dice_svc = gorp_core::acu_dice::DiceService::default();
+    let dice_svc = parink_core::acu_dice::DiceService::default();
     let dice_state = crate::extras::acu_dice_state_value(&store, &dice_svc, &chat.id)
         .expect("acu_dice_state_value");
     let _ = std::fs::write(
@@ -3978,10 +3987,10 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
         std::fs::create_dir_all(d).expect("mkdir");
     }
     crate::secrets::init_data_root(sandbox_dir.clone());
-    let store = gorp_core::Store::open(&sandbox_dir).expect("open sandbox db");
+    let store = parink_core::Store::open(&sandbox_dir).expect("open sandbox db");
     let ds_prof = store.profile("ds-e2e").unwrap().expect("ds-e2e");
     let api_key = crate::commands::read_secret(&ds_prof.id).expect("read ds-e2e api key");
-    let fill_cfg = gorp_core::model::ModelConfig {
+    let fill_cfg = parink_core::model::ModelConfig {
         kind: ds_prof.kind.clone(),
         endpoint: ds_prof.endpoint.clone(),
         model: ds_prof.model.clone(),
@@ -4003,7 +4012,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
     crate::workbench::save_profile(&store, &card_sum.id, &card_profile).unwrap();
 
     // Refresh 默认表格 from updated embedded default.json so check_suggestions uses the clean note
-    let parsed_default = gorp_core::sheets::import_template(include_str!(
+    let parsed_default = parink_core::sheets::import_template(include_str!(
         "../../../core/assets/sheets/default.json"
     ))
     .unwrap();
@@ -4044,7 +4053,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
         .collect::<Vec<_>>()
         .join("\n\n");
 
-    let is_opt = |s: &gorp_core::sheets::Sheet| {
+    let is_opt = |s: &parink_core::sheets::Sheet| {
         let nl = s.name.to_lowercase();
         let dl = s.ddl.to_lowercase();
         nl.contains("option")
@@ -4059,7 +4068,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
         .cloned()
         .collect();
 
-    let is_char_or_global = |s: &gorp_core::sheets::Sheet| {
+    let is_char_or_global = |s: &parink_core::sheets::Sheet| {
         s.name.contains("主角") || s.name.contains("角色") || s.name.contains("全局")
     };
     let char_sheets: Vec<_> = core_sheets
@@ -4073,7 +4082,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
         .cloned()
         .collect();
 
-    let mut fresh_tables = gorp_core::sheets::TableData::new();
+    let mut fresh_tables = parink_core::sheets::TableData::new();
     let pass1a_guidance = format!(
         "【全量重填 1-15 楼 · 角色与全局状态】请综合以下完整 1-15 楼剧情，一次性完整填写：\n1) 主角信息（林砚，含 6 项基础属性 5-95，格式为「力量:45 敏捷:62 体质:54 智力:74 感知:68 魅力:49」及身份/穿着/当前状态）；\n2) 重要角色表（白川绮罗香、绪川沙绘，含在场状态与基础属性）；\n3) 全局数据表（当前时间、当前地点、阶段与氛围）。\n\n{full_15_span}"
     );
@@ -4161,7 +4170,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
 
     let mut mem15 = crate::features::load_memory(&store, &chat.id).unwrap();
     mem15.tables.clear();
-    mem15.tables.push(gorp_core::memory::TableSnapshot {
+    mem15.tables.push(parink_core::memory::TableSnapshot {
         at: last_msg.id,
         data: fresh_tables.clone(),
         filled: default_sheets.iter().map(|s| s.name.clone()).collect(),
@@ -4173,7 +4182,7 @@ async fn live_e2e_refill_15floors_and_rollback_verify() {
         serde_json::to_string_pretty(&fresh_tables).unwrap(),
     );
 
-    let dice_svc = gorp_core::acu_dice::DiceService::default();
+    let dice_svc = parink_core::acu_dice::DiceService::default();
     let dice_state = crate::extras::acu_dice_state_value(&store, &dice_svc, &chat.id).unwrap();
     let _ = std::fs::write(
         report_dir.join("floor15_dice_state.json"),
@@ -4245,7 +4254,7 @@ fn export_15floor_novel_v2() {
     };
     let base_scratch = std::env::temp_dir().join("parink-e2e-scratch");
     let sandbox = base_scratch.join("e2e_15floor_sandbox");
-    let store = gorp_core::Store::open(&sandbox).expect("open sandbox");
+    let store = parink_core::Store::open(&sandbox).expect("open sandbox");
     let card = store
         .list_cards()
         .unwrap()
@@ -4275,15 +4284,15 @@ fn export_15floor_novel_v2() {
     let _ = std::fs::create_dir_all(&out_dir);
     let epub_path = out_dir.join("怪谈社_十五楼实测旅程.epub");
     let txt_path = out_dir.join("怪谈社_十五楼实测旅程.txt");
-    let opts = gorp_core::novel::ExportOptions {
-        mode: gorp_core::novel::NovelMode::PureNovel,
+    let opts = parink_core::novel::ExportOptions {
+        mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
         chronicle_titles: chronicle_titles.clone(),
         cover_png: cover_png.as_deref(),
-        author: Some("林砚 × DeepSeek（GoRP）"),
+        author: Some("林砚 × DeepSeek（Parink）"),
         ..Default::default()
     };
-    let epub_ch = gorp_core::novel::write_epub_with_options(
+    let epub_ch = parink_core::novel::write_epub_with_options(
         &epub_path,
         "怪谈社 · 四〇四室与值日的黑板擦",
         "林砚",
@@ -4291,7 +4300,7 @@ fn export_15floor_novel_v2() {
         &opts,
     )
     .expect("write epub");
-    let txt_ch = gorp_core::novel::write_txt_with_options(
+    let txt_ch = parink_core::novel::write_txt_with_options(
         &txt_path,
         "怪谈社 · 四〇四室与值日的黑板擦",
         "林砚",

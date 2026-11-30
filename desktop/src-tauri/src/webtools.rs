@@ -58,7 +58,7 @@ impl Default for WebSearchRuntime {
 
 impl WebSearchRuntime {
     /// 从设置库 + 凭据库读取联网插件运行时配置；读取失败一律回落默认值，不阻断工具循环。
-    pub fn load(store: &gorp_core::Store) -> Self {
+    pub fn load(store: &parink_core::Store) -> Self {
         let raw = store
             .setting(&crate::plugin::web_search_storage_key())
             .ok()
@@ -558,9 +558,9 @@ mod tests {
     #[test]
     fn empty_endpoint_falls_back_to_builtin_ddg() {
         let config = WebSearchRuntime::default();
-        let url = search_url("GoRP", &config).expect("URL 构造失败");
+        let url = search_url("Parink", &config).expect("URL 构造失败");
         assert!(url.starts_with("https://html.duckduckgo.com/html/"));
-        assert!(url.contains("q=GoRP"));
+        assert!(url.contains("q=Parink"));
         assert!(url.contains("kl=zh-CN"));
     }
 
@@ -573,9 +573,9 @@ mod tests {
             timeout_secs: 15,
             api_key: "secret".into(),
         };
-        let url = search_url("GoRP", &config).expect("URL 构造失败");
+        let url = search_url("Parink", &config).expect("URL 构造失败");
         assert!(url.starts_with("https://api.example.com/search"));
-        assert!(url.contains("q=GoRP"));
+        assert!(url.contains("q=Parink"));
         assert!(url.contains("region=en-US"));
         assert!(url.contains("count=5"));
     }
@@ -591,8 +591,8 @@ mod tests {
 
     #[test]
     fn runtime_loads_from_store_and_clamps() {
-        let dir = std::env::temp_dir().join(format!("gorp-webtools-{}", uuid::Uuid::new_v4()));
-        let store = gorp_core::Store::open(dir).expect("临时 Store 打开失败");
+        let dir = std::env::temp_dir().join(format!("parink-webtools-{}", uuid::Uuid::new_v4()));
+        let store = parink_core::Store::open(dir).expect("临时 Store 打开失败");
         store
             .set_setting(
                 &crate::plugin::web_search_storage_key(),

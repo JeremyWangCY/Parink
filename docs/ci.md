@@ -19,7 +19,7 @@
 | `cargo-test` | `windows-latest` | `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` | Rust 格式不符、workspace 单测失败或 Clippy lint 告警 |
 | `release` | `windows-latest`（`needs: [tsc, vitest, cargo-test]`） | `npm ci`、`npm run tauri build`（NSIS）、校验产物名为 `Parink_<version>_x64-setup.exe`、上传 Artifact | 前三项全部通过后才执行；失败代表 Vite 生产构建、Tauri/NSIS 打包或安装包命名校验异常 |
 
-> 说明：`cargo-test` 使用 `windows-latest` 与既有的 Windows CI 保持一致；Linux 无 DBus Secret Service 时，全量 `cargo test -p gorp-desktop` 中的 `plugin::tests::web_search_config_round_trips_non_secret_fields` 可能因缺少系统凭据服务而失败。
+> 说明：`cargo-test` 使用 `windows-latest` 与既有的 Windows CI 保持一致；Linux 无 DBus Secret Service 时，全量 `cargo test -p parink-desktop` 中的 `plugin::tests::web_search_config_round_trips_non_secret_fields` 可能因缺少系统凭据服务而失败。
 
 ## 2. 从 GitHub Actions 下载 NSIS 安装包
 
@@ -50,7 +50,7 @@ cd desktop && npm ci
   cd desktop; npm run check:version; npx tsc --noEmit; npx vitest run
   ```
 
-如仅针对特定 Rust/密钥环问题做按需自检，可在有需要时单独执行 `cargo test -p gorp-core` 或 `bash desktop/scripts/verify-model-settings-keyring.sh`，无需作为每次改动的默认必跑项。
+如仅针对特定 Rust/密钥环问题做按需自检，可在有需要时单独执行 `cargo test -p parink-core` 或 `bash desktop/scripts/verify-model-settings-keyring.sh`，无需作为每次改动的默认必跑项。
 
 ## 4. 环境限制
 

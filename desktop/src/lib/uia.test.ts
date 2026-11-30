@@ -9,26 +9,26 @@ import workbenchSource from '../components/Workbench.tsx?raw';
 
 describe('UIA automation identifiers (#23)', () => {
   it('emits stable id, data-testid, and optional aria-label', () => {
-    expect(uia('gorp-topbar', '顶栏')).toEqual({
-      id: 'gorp-topbar',
-      'data-testid': 'gorp-topbar',
+    expect(uia('parink-topbar', '顶栏')).toEqual({
+      id: 'parink-topbar',
+      'data-testid': 'parink-topbar',
       'aria-label': '顶栏',
     });
-    expect(uia('gorp-topbar-brand')).toEqual({
-      id: 'gorp-topbar-brand',
-      'data-testid': 'gorp-topbar-brand',
+    expect(uia('parink-topbar-brand')).toEqual({
+      id: 'parink-topbar-brand',
+      'data-testid': 'parink-topbar-brand',
     });
   });
 
-  it('keeps all static AutomationId values unique and prefixed with gorp-', () => {
+  it('keeps all static AutomationId values unique and prefixed with parink-', () => {
     const ids: string[] = [];
     for (const group of Object.values(UIA_IDS)) {
       for (const [key, value] of Object.entries(group)) {
         if (key.endsWith('Prefix')) {
-          expect(value.startsWith('gorp-')).toBe(true);
+          expect(value.startsWith('parink-')).toBe(true);
           continue;
         }
-        expect(value.startsWith('gorp-')).toBe(true);
+        expect(value.startsWith('parink-')).toBe(true);
         ids.push(value);
       }
     }

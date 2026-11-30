@@ -4,26 +4,26 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gorp_core::booktools;
-use gorp_core::ejs::{EjsContext, EjsEntry, EjsMessage};
-use gorp_core::llm::stream_model;
-use gorp_core::macros::Macros;
-use gorp_core::memory::ChatMemory;
-use gorp_core::model::{
+use parink_core::booktools;
+use parink_core::ejs::{EjsContext, EjsEntry, EjsMessage};
+use parink_core::llm::stream_model;
+use parink_core::macros::Macros;
+use parink_core::memory::ChatMemory;
+use parink_core::model::{
     CharacterCard, ChatSummary, GenerationEvent, Message, ModelConfig, ModelProfile, ToolSpec,
 };
-use gorp_core::mvu;
-use gorp_core::preset::{build_prompt, BuildOptions, Sampling};
-use gorp_core::prompt::{trim_history, DEFAULT_CHAR_BUDGET};
-use gorp_core::review;
-use gorp_core::sheets::{self, Sheet};
-use gorp_core::story::StoryState;
-use gorp_core::toolbudget::{ToolBudget, ToolFlags};
-use gorp_core::usage::{Usage, UsageRecord};
-use gorp_core::worldbook;
-use gorp_core::writing;
-use gorp_core::CardSettings;
-use gorp_core::CoreError;
+use parink_core::mvu;
+use parink_core::preset::{build_prompt, BuildOptions, Sampling};
+use parink_core::prompt::{trim_history, DEFAULT_CHAR_BUDGET};
+use parink_core::review;
+use parink_core::sheets::{self, Sheet};
+use parink_core::story::StoryState;
+use parink_core::toolbudget::{ToolBudget, ToolFlags};
+use parink_core::usage::{Usage, UsageRecord};
+use parink_core::worldbook;
+use parink_core::writing;
+use parink_core::CardSettings;
+use parink_core::CoreError;
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
@@ -66,7 +66,7 @@ pub(crate) fn config_for_profile(profile: &ModelProfile) -> ModelConfig {
 
 /// 阶段模型解析：卡级 `stageModel` 命中已存在的 profile 就换 profile，否则回退请求里的 profile。
 pub(crate) fn resolve_stage_profile(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     fallback_id: &str,
     stage: &str,
     settings: &CardSettings,
@@ -84,7 +84,7 @@ pub(crate) fn resolve_stage_profile(
 /// [`ToolFlags::book`]，本地资料（变量、历史）挂 [`ToolFlags::local`]，由 [`ToolBudget`] 分层计数。
 /// 构思与正文共用这套工具表，但各持独立预算实例。
 /// 布尔设置：仅显式 `"true"`/`"1"` 视为开；键缺失或其他值一律视为关（对齐 UI 默认关闭）。
-pub(crate) fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
+pub(crate) fn setting_on(store: &parink_core::Store, key: &str) -> bool {
     matches!(
         store.setting(key).ok().flatten().as_deref(),
         Some("true") | Some("1")
@@ -93,7 +93,7 @@ pub(crate) fn setting_on(store: &gorp_core::Store, key: &str) -> bool {
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_write_tools(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     state: &AppState,
     card: Option<&CharacterCard>,
     stat: Option<&Value>,
@@ -103,7 +103,7 @@ pub(crate) fn build_write_tools(
 }
 
 pub(crate) fn build_agent_tools(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     state: &AppState,
     card: Option<&CharacterCard>,
     card_id: Option<&str>,
@@ -333,7 +333,7 @@ pub(crate) fn build_agent_tools(
 /// 构思/正文 agent 共用的派发上下文：记忆、变量快照、玩家称呼。
 /// 两个阶段各持独立 [`ToolBudget`] 实例，但派发时看到的资料口径一致。
 pub(crate) fn agent_dispatch_context(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card: &CharacterCard,
     card_id: &str,
     chat_id: &str,
@@ -396,7 +396,7 @@ impl<'a> AgentDispatcher<'a> {
     }
 
     /// 批量跑一遍世界书条目的 EJS 工具路径渲染（对齐 Kotlin `renderAll`）：
-    /// 先展开宏，再交 [`gorp_core::ejs::render_for_tool`]；失败降级空白给 `OMITTED` 占位。
+    /// 先展开宏，再交 [`parink_core::ejs::render_for_tool`]；失败降级空白给 `OMITTED` 占位。
     /// 结果按条目编号缓存，反复读 / 反复搜不再跑沙箱。
     fn rendered_book(&self) -> HashMap<String, String> {
         let mut guard = self.rendered.lock().unwrap_or_else(|e| e.into_inner());
@@ -451,7 +451,7 @@ impl<'a> AgentDispatcher<'a> {
             .collect();
         context.variables = values;
 
-        let rendered = gorp_core::ejs::render_for_tool(&texts, &mut context);
+        let rendered = parink_core::ejs::render_for_tool(&texts, &mut context);
         *guard = Some(rendered.clone());
         rendered
     }
@@ -488,7 +488,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
     }
 
     fn roll_dice(&self, expression: &str) -> String {
-        match gorp_core::dice::roll(expression) {
+        match parink_core::dice::roll(expression) {
             Ok(result) => {
                 let id = uuid::Uuid::new_v4().to_string();
                 let data = serde_json::json!({
@@ -498,7 +498,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
                     "rolls": result.rolls,
                     "kept": result.kept,
                     "modifier": result.modifier,
-                    "at": gorp_core::now_millis(),
+                    "at": parink_core::now_millis(),
                 });
                 let _ =
                     self.state
@@ -593,7 +593,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
         }
         let query_trimmed = query.trim();
         let query_lower = query_trimmed.to_ascii_lowercase();
-        let matched: Vec<gorp_core::sheets::Row> = if query_lower.is_empty() {
+        let matched: Vec<parink_core::sheets::Row> = if query_lower.is_empty() {
             rows.to_vec()
         } else {
             rows.iter()
@@ -610,7 +610,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
         const MAX_ROWS: usize = 30;
         let start = offset.min(matched.len());
         let end = (start + MAX_ROWS).min(matched.len());
-        let rendered = match gorp_core::sheets::rows_text(sheet, &matched[start..end]) {
+        let rendered = match parink_core::sheets::rows_text(sheet, &matched[start..end]) {
             Ok(text) => text,
             Err(error) => return format!("错误：{error}"),
         };
@@ -674,7 +674,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
 // 拆结构体要在调用处重新组装；保持扁平签名与记录字段一一对应。
 #[allow(clippy::too_many_arguments)]
 fn record_stage_usage(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     stage: &str,
     model: &str,
@@ -689,7 +689,7 @@ fn record_stage_usage(
         stage.to_owned()
     };
     let record = UsageRecord {
-        at: gorp_core::now_millis(),
+        at: parink_core::now_millis(),
         chat_id: chat_id.to_owned(),
         stage,
         model: model.to_owned(),
@@ -699,14 +699,14 @@ fn record_stage_usage(
         millis,
         first_token_millis,
         tool_calls,
-        cost_usd: gorp_core::estimate_cost_usd(model, usage.input, usage.cached, usage.output),
+        cost_usd: parink_core::estimate_cost_usd(model, usage.input, usage.cached, usage.output),
     };
     let _ = store.record_usage(&record);
 }
 
 /// 全局最小填表间隔（对齐 Kotlin `fillEvery`，CardSetups.kt:79）；设置键 `fill_every`，
 /// 默认 1，解析失败或缺失回落 1，最小不小于 1。
-pub(crate) fn fill_every(store: &gorp_core::Store) -> u32 {
+pub(crate) fn fill_every(store: &parink_core::Store) -> u32 {
     store
         .setting("fill_every")
         .ok()
@@ -772,7 +772,7 @@ pub(super) fn due_sheet(
 /// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
 /// 调用方若刚修改了 `memory`（如编辑重算清掉旧快照后），应直接传入更新后的 `memory` 避免误命中旧楼快照。
 pub(crate) fn due_sheets_for_turn_with_memory(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     floor: i32,
     settings: &CardSettings,
@@ -796,7 +796,7 @@ pub(crate) fn due_sheets_for_turn_with_memory(
 
 /// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
 pub(super) fn due_sheets_for_turn(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     chat_id: &str,
     floor: i32,
@@ -851,8 +851,8 @@ fn is_prose_option_entry(title: &str, content: &str) -> bool {
 }
 
 pub(super) fn disable_prose_option_entries(
-    card: &mut gorp_core::CharacterCard,
-    preset: &mut Option<gorp_core::preset::Preset>,
+    card: &mut parink_core::CharacterCard,
+    preset: &mut Option<parink_core::preset::Preset>,
 ) {
     if let Some(p) = preset.as_mut() {
         for item in &mut p.prompts {
@@ -872,7 +872,7 @@ pub(super) fn disable_prose_option_entries(
 
 #[cfg(test)]
 pub(crate) async fn run_due_fill_with_config(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat: &ChatSummary,
     message: &Message,
     settings: &CardSettings,
@@ -1632,7 +1632,7 @@ pub async fn generate(
                         .map(|verdict| verdict.fixes.clone())
                         .unwrap_or_default(),
                     applied: outcome.applied,
-                    at: gorp_core::now_millis(),
+                    at: parink_core::now_millis(),
                     model: review_model,
                 };
                 let id = format!("{}:{}", request.chat_id, message.id);
@@ -1928,7 +1928,7 @@ pub(crate) fn write_stage_skills_prompt(skills: &[writing::Skill]) -> Option<Str
 }
 
 pub(crate) fn load_generation_features(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card: &CharacterCard,
     card_id: &str,
     chat_id: &str,
@@ -2032,7 +2032,7 @@ pub(crate) fn apply_sampling(config: &mut ModelConfig, sampling: &Sampling) {
 }
 
 pub(super) fn finish_turn(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     raw: String,
     replace: Option<i64>,

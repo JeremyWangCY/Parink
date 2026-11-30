@@ -12,12 +12,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Instant;
 
-use gorp_core::agent_budget::{bypasses_dedup_cache, dedup_cache_key, LOCAL_SPENT};
-pub use gorp_core::agent_budget::{ToolBudget, ToolFlags, ToolKind};
-use gorp_core::llm::stream_with_tools;
-use gorp_core::model::{ModelConfig, PromptMessage, ToolCall, ToolSpec};
-use gorp_core::usage::Usage;
-use gorp_core::CoreError;
+use parink_core::agent_budget::{bypasses_dedup_cache, dedup_cache_key, LOCAL_SPENT};
+pub use parink_core::agent_budget::{ToolBudget, ToolFlags, ToolKind};
+use parink_core::llm::stream_with_tools;
+use parink_core::model::{ModelConfig, PromptMessage, ToolCall, ToolSpec};
+use parink_core::usage::Usage;
+use parink_core::CoreError;
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

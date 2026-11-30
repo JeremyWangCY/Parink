@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
-use gorp_core::imagegen::{self, ImageConfig};
-use gorp_core::model::PromptMessage;
+use parink_core::imagegen::{self, ImageConfig};
+use parink_core::model::PromptMessage;
 use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
@@ -152,7 +152,7 @@ pub struct GalleryGroup {
 /// 从登记的生图服务 JSON 里取标签系附带参数（负向 / 步数 / CFG / 采样器）；
 /// 取不到就用 [`imagegen::ImageOptions`] 默认值。厂商随配置一起带入家族判定。
 fn image_options(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     media: &crate::media::MediaConfig,
 ) -> imagegen::ImageOptions {
     let mut options = imagegen::ImageOptions {
@@ -203,7 +203,7 @@ fn image_options(
     options
 }
 
-fn setting_text(store: &gorp_core::Store, key: &str) -> String {
+fn setting_text(store: &parink_core::Store, key: &str) -> String {
     store
         .setting(key)
         .ok()
@@ -242,7 +242,7 @@ fn builtin_style_template(name: &str) -> Option<(&'static str, &'static str)> {
 /// 插图面板当前正/负向提示词：优先用卡级指定的画风名，再看设置里正在编辑的值，
 /// 否则回退到已套用的命名风格（含内置 5 套），再回退到生图服务上的 style / negative。
 fn resolve_style_prompts(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     media: &crate::media::MediaConfig,
     service_negative: &str,
     preferred_style: Option<&str>,
@@ -269,7 +269,7 @@ fn resolve_style_prompts(
             {
                 if let Ok(Some(raw)) = store.doc_get(crate::features::STYLE_KIND, &doc.id) {
                     if let Ok(value) = serde_json::from_str(&raw) {
-                        let preset = gorp_core::preset::parse_image_preset(&doc.name, &value);
+                        let preset = parink_core::preset::parse_image_preset(&doc.name, &value);
                         if positive.is_empty() {
                             positive = preset.positive;
                         }
@@ -304,8 +304,8 @@ fn resolve_style_prompts(
 pub(crate) fn load_chat_illustrations_for_export(
     root: &std::path::Path,
     chat_id: &str,
-) -> std::collections::HashMap<i64, Vec<gorp_core::novel::NovelIllustration>> {
-    let mut map: std::collections::HashMap<i64, Vec<gorp_core::novel::NovelIllustration>> =
+) -> std::collections::HashMap<i64, Vec<parink_core::novel::NovelIllustration>> {
+    let mut map: std::collections::HashMap<i64, Vec<parink_core::novel::NovelIllustration>> =
         std::collections::HashMap::new();
     let Ok(records) = read_index(root, chat_id) else {
         return map;
@@ -344,7 +344,7 @@ pub(crate) fn load_chat_illustrations_for_export(
             if !bytes.is_empty() {
                 map.entry(key.0)
                     .or_default()
-                    .push(gorp_core::novel::NovelIllustration {
+                    .push(parink_core::novel::NovelIllustration {
                         filename: format!("ill_{}.png", rec.id),
                         mime: "image/png".into(),
                         bytes,
@@ -548,10 +548,10 @@ pub(crate) struct AppliedIllustration {
 }
 
 pub(crate) fn prepare_illustration(
-    store: &gorp_core::Store,
-    card: &gorp_core::CharacterCard,
-    history: &[gorp_core::Message],
-    message: &gorp_core::Message,
+    store: &parink_core::Store,
+    card: &parink_core::CharacterCard,
+    history: &[parink_core::Message],
+    message: &parink_core::Message,
     prompt: Option<&str>,
     media: &crate::media::MediaConfig,
     api: imagegen::ImageApi,
@@ -560,7 +560,7 @@ pub(crate) fn prepare_illustration(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    let story: String = gorp_core::novel::story_text(&message.content)
+    let story: String = parink_core::novel::story_text(&message.content)
         .chars()
         .take(2400)
         .collect();
@@ -569,25 +569,25 @@ pub(crate) fn prepare_illustration(
         .clone()
         .unwrap_or_else(|| story.chars().take(1200).collect());
     // 分镜：本楼正文里写好的出图块（标题 + 场景构图 + 角色提示词）；没有块就不出分镜段。
-    let parsed_shots = gorp_core::imagegen::parse_shots(&message.content);
+    let parsed_shots = parink_core::imagegen::parse_shots(&message.content);
     let has_embedded_shots = !parsed_shots.is_empty();
-    let shot = parsed_shots.first().map(gorp_core::imagegen::shot_text);
+    let shot = parsed_shots.first().map(parink_core::imagegen::shot_text);
     // 世界观：按最近对话激活的角色卡世界书条目；空就不出世界观段。
     let recent: Vec<String> = history
         .iter()
         .rev()
         .map(|item| item.content.clone())
         .collect();
-    let worldbook = gorp_core::prompt::worldbook_for_image(card.book.as_ref(), &recent);
+    let worldbook = parink_core::prompt::worldbook_for_image(card.book.as_ref(), &recent);
     let card_context = crate::extras::card_context(card);
 
-    let card_settings = gorp_core::CardSettings::from_card_raw(&card.raw);
+    let card_settings = parink_core::CardSettings::from_card_raw(&card.raw);
     let family = api.family();
     // 插图阶段读取卡级或全局启用的插图 Skill（按后端家族过滤 NAI 条目），不挂载 z-illustration 导演词；
     // stage_pack 只发给分镜规划模型，不直接拼入发给生图 API 的 full_prompt。
     let stage_pack = if card_settings.stage_skills("image").is_some() {
         let selected = crate::extras::skills_for_card_stage(store, &card_settings, "image");
-        let filtered: Vec<gorp_core::writing::Skill> = selected
+        let filtered: Vec<parink_core::writing::Skill> = selected
             .into_iter()
             .filter(|skill| {
                 let declared = skill.family.trim();
@@ -617,7 +617,7 @@ pub(crate) fn prepare_illustration(
         }
     } else {
         let skills = crate::extras::skills_from_settings(store);
-        gorp_core::writing::image_stage_pack(&skills, family.as_str())
+        parink_core::writing::image_stage_pack(&skills, family.as_str())
     };
 
     let mut options = image_options(store, media);
@@ -631,7 +631,7 @@ pub(crate) fn prepare_illustration(
         .first()
         .map(|item| item.characters.join(", "))
         .unwrap_or_default();
-    let (composed_scene, composed_negative) = gorp_core::imagegen::compose_style_prompts(
+    let (composed_scene, composed_negative) = parink_core::imagegen::compose_style_prompts(
         family,
         &scene,
         &style_positive,
@@ -640,7 +640,7 @@ pub(crate) fn prepare_illustration(
         &characters,
     );
     options.negative = composed_negative.clone();
-    let full_prompt = gorp_core::imagegen::compose_image_prompt(
+    let full_prompt = parink_core::imagegen::compose_image_prompt(
         &composed_scene,
         &card.name,
         "",
@@ -1122,10 +1122,10 @@ pub(crate) fn apply_planned_shot(
 
 /// 分镜模型解析顺序：卡级 `stageModel("image")` -> 全局 `default_profile_id` -> 调用方回退（如自动配图时的正文 `request.profile_id`）。
 pub(crate) fn resolve_planner_profile(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     fallback_profile_id: Option<&str>,
-) -> Result<gorp_core::ModelProfile, String> {
+) -> Result<parink_core::ModelProfile, String> {
     let settings = store
         .card_settings(card_id)
         .map_err(|error| error.to_string())?;
@@ -1149,14 +1149,14 @@ pub(crate) fn resolve_planner_profile(
 }
 
 async fn call_storyboard_planner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     fallback_profile_id: Option<&str>,
     messages: &[PromptMessage],
 ) -> Result<String, String> {
     let profile = resolve_planner_profile(store, card_id, fallback_profile_id)?;
     let api_key = crate::commands::read_secret(&profile.id)?;
-    let config = gorp_core::ModelConfig {
+    let config = parink_core::ModelConfig {
         kind: profile.kind,
         endpoint: profile.endpoint,
         model: profile.model,
@@ -1166,13 +1166,13 @@ async fn call_storyboard_planner(
         reasoning: profile.reasoning.or_else(|| Some("low".into())),
         context_size: profile.context_size,
     };
-    gorp_core::llm::stream_model(&config, messages, CancellationToken::new(), |_| {})
+    parink_core::llm::stream_model(&config, messages, CancellationToken::new(), |_| {})
         .await
         .map_err(|error| format!("插图分镜模型调用失败：{error}"))
 }
 
 fn resolve_illustration_size(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     media: &crate::media::MediaConfig,
 ) -> String {
     if !media.size.is_empty() {
@@ -1192,7 +1192,7 @@ fn resolve_illustration_size(
 /// - 仅当 `stage_pack` 为 `None` 时回退到正文直出。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn illustrate_message_with<FPlan, PlanFut, FGen, GenFut>(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     message_id: i64,
     prompt: Option<&str>,
@@ -1323,7 +1323,7 @@ where
         model,
         floor: Some(message.seq),
         slot: 0,
-        created_at: gorp_core::now_millis(),
+        created_at: parink_core::now_millis(),
         seed,
         characters: saved_characters,
         block: block_idx,
@@ -1342,9 +1342,9 @@ where
 
 /// 今日（本地时区）该对话还能自动画几张；budget <= 0 表示不限，返回单楼上限。
 pub(crate) fn daily_budget_left(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
-    settings: &gorp_core::CardSettings,
+    settings: &parink_core::CardSettings,
 ) -> usize {
     let budget = settings.image_budget();
     if budget == 0 {
@@ -1358,7 +1358,7 @@ pub(crate) fn daily_budget_left(
     imagegen::budget_left(
         &created,
         budget,
-        gorp_core::now_millis(),
+        parink_core::now_millis(),
         chrono::Local::now().offset().local_minus_utc(),
     )
 }
@@ -1381,7 +1381,7 @@ impl Default for IllustrationQueuePolicy {
     }
 }
 
-pub fn read_queue_policy(store: &gorp_core::Store) -> IllustrationQueuePolicy {
+pub fn read_queue_policy(store: &parink_core::Store) -> IllustrationQueuePolicy {
     let parse_u64 = |key: &str, fallback: u64, min: u64, max: u64| {
         store
             .setting(key)
@@ -1477,8 +1477,8 @@ pub(crate) async fn illustrate_message(
         .ok_or_else(|| "对话不存在".to_owned())?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
     let media = crate::media::image_config_for(&state.store, settings.image_profile.as_deref())?;
-    let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
-        gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
+    let api = parink_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
+        parink_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
     });
     if api.needs_key() && media.api_key.trim().is_empty() {
         return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
@@ -1590,7 +1590,7 @@ async fn regenerate_existing_illustration(
         model: media.model,
         floor: target.floor,
         slot: target.slot,
-        created_at: gorp_core::now_millis(),
+        created_at: parink_core::now_millis(),
         seed: next_seed,
         characters: target.characters,
         block: target.block,
@@ -1632,9 +1632,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn temp_store(tag: &str) -> gorp_core::Store {
-        let dir = std::env::temp_dir().join(format!("gorp-illust-{tag}-{}", uuid::Uuid::new_v4()));
-        gorp_core::Store::open(dir).expect("临时 Store 打开失败")
+    fn temp_store(tag: &str) -> parink_core::Store {
+        let dir =
+            std::env::temp_dir().join(format!("parink-illust-{tag}-{}", uuid::Uuid::new_v4()));
+        parink_core::Store::open(dir).expect("临时 Store 打开失败")
     }
 
     #[test]
@@ -1825,7 +1826,7 @@ mod tests {
     fn setup_sample_chat(
         tag: &str,
         assistant_content: &str,
-    ) -> (gorp_core::Store, gorp_core::CardSummary, String, i64) {
+    ) -> (parink_core::Store, parink_core::CardSummary, String, i64) {
         let store = temp_store(tag);
         crate::plugin::seed_builtin_plugin(&store).expect("播种失败");
         store
@@ -2086,7 +2087,7 @@ mod tests {
     #[test]
     fn resolve_planner_profile_prefers_card_image_stage_then_default_then_fallback() {
         let store = temp_store("profile-res");
-        let make_profile = |id: &str, name: &str| gorp_core::ModelProfile {
+        let make_profile = |id: &str, name: &str| parink_core::ModelProfile {
             id: id.into(),
             name: name.into(),
             kind: "openai".into(),
@@ -2135,7 +2136,7 @@ mod tests {
         assert_eq!(default.id, "prof-default");
 
         // 设置卡级 stageModel("image") 后优先级最高。
-        let mut settings = gorp_core::CardSettings::default();
+        let mut settings = parink_core::CardSettings::default();
         settings.stage_models.image = Some("prof-img".into());
         store.save_card_settings(&summary.id, &settings).unwrap();
         let card_stage =
@@ -2150,7 +2151,7 @@ mod tests {
             "app-seed-budget",
             "艾拉撑伞走过石板长街，灯火昏黄闪烁。\n\n林澈站在廊柱旁等她，衣角被雨打湿。",
         );
-        let mut settings = gorp_core::CardSettings {
+        let mut settings = parink_core::CardSettings {
             image_seed: Some(true),
             image_budget: Some(1),
             ..Default::default()

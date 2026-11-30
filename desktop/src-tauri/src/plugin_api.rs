@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use gorp_core::model::WorldEntry;
-use gorp_core::story::StoryState;
+use parink_core::model::WorldEntry;
+use parink_core::story::StoryState;
 use serde_json::{json, Value};
 
 use crate::AppState;
@@ -41,7 +41,7 @@ fn resolve_chat_id<'a>(
 }
 
 fn resolve_card_id(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<String, String> {
@@ -229,7 +229,7 @@ pub fn handle_request(
 }
 
 fn handle_chat_info(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -249,7 +249,7 @@ fn handle_chat_info(
 }
 
 fn handle_chat_messages(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -262,7 +262,7 @@ fn handle_chat_messages(
     let offset = request.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let role_filter = req_str(request, "role");
     let history = store.all_messages(chat_id).map_err(|e| e.to_string())?;
-    let filtered: Vec<&gorp_core::Message> = history
+    let filtered: Vec<&parink_core::Message> = history
         .iter()
         .filter(|m| role_filter.is_none_or(|r| m.role == r))
         .collect();
@@ -286,7 +286,7 @@ fn handle_chat_messages(
 }
 
 fn handle_chat_search(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -314,7 +314,7 @@ fn handle_chat_search(
     Ok(Value::Array(items))
 }
 
-fn handle_chat_edit_message(store: &gorp_core::Store, request: &Value) -> Result<Value, String> {
+fn handle_chat_edit_message(store: &parink_core::Store, request: &Value) -> Result<Value, String> {
     let message_id = request
         .get("messageId")
         .and_then(Value::as_i64)
@@ -330,7 +330,7 @@ fn handle_chat_edit_message(store: &gorp_core::Store, request: &Value) -> Result
 }
 
 fn handle_chat_append_message(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -355,7 +355,7 @@ fn handle_chat_append_message(
 }
 
 fn handle_card_get(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -375,7 +375,7 @@ fn handle_card_get(
     }))
 }
 
-fn handle_persona_get(store: &gorp_core::Store) -> Result<Value, String> {
+fn handle_persona_get(store: &parink_core::Store) -> Result<Value, String> {
     let name = store
         .setting("user_name")
         .ok()
@@ -386,12 +386,12 @@ fn handle_persona_get(store: &gorp_core::Store) -> Result<Value, String> {
 }
 
 fn collect_bound_entries(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
 ) -> Result<Vec<WorldEntry>, String> {
     let card = store.read_card(card_id).map_err(|e| e.to_string())?;
     let mut entries: Vec<WorldEntry> = card.book.map(|b| b.entries).unwrap_or_default();
-    let wb = gorp_core::worldbooks::Worldbooks::new(store.root().join("worldbooks"));
+    let wb = parink_core::worldbooks::Worldbooks::new(store.root().join("worldbooks"));
     let binding = wb.binding(card_id).unwrap_or_default();
     let mut book_names: Vec<String> = Vec::new();
     if let Some(p) = binding.primary.filter(|s| !s.trim().is_empty()) {
@@ -415,7 +415,7 @@ fn collect_bound_entries(
 }
 
 fn handle_worldbook_list(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -440,7 +440,7 @@ fn handle_worldbook_list(
 }
 
 fn handle_worldbook_search(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -479,7 +479,7 @@ fn handle_worldbook_search(
 }
 
 fn handle_worldbook_get(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -499,7 +499,7 @@ fn handle_worldbook_get(
 }
 
 fn handle_worldbook_upsert(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -512,7 +512,7 @@ fn handle_worldbook_upsert(
         return Err("entry 必须是对象".into());
     }
 
-    let wb = gorp_core::worldbooks::Worldbooks::new(store.root().join("worldbooks"));
+    let wb = parink_core::worldbooks::Worldbooks::new(store.root().join("worldbooks"));
     let binding = wb.binding(&card_id).unwrap_or_default();
     let target_book = req_str(request, "book")
         .map(str::to_owned)
@@ -553,7 +553,7 @@ fn handle_worldbook_upsert(
 }
 
 fn handle_sheets_list(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -565,7 +565,7 @@ fn handle_sheets_list(
     let items: Vec<Value> = sheets
         .into_iter()
         .map(|s| {
-            let columns: Vec<String> = gorp_core::sheets::Schema::parse(&s.ddl)
+            let columns: Vec<String> = parink_core::sheets::Schema::parse(&s.ddl)
                 .map(|schema| schema.columns.into_iter().map(|c| c.name).collect())
                 .unwrap_or_default();
             json!({
@@ -580,7 +580,7 @@ fn handle_sheets_list(
 }
 
 fn handle_sheets_read(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -595,7 +595,7 @@ fn handle_sheets_read(
 }
 
 fn handle_sheets_write(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -654,7 +654,7 @@ fn set_json_path(root: &mut Value, path: &str, value: Value) {
 }
 
 fn handle_variables_get(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -676,7 +676,7 @@ fn handle_variables_get(
 }
 
 fn handle_variables_set(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -705,7 +705,7 @@ fn handle_variables_set(
 }
 
 fn handle_story_get(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -726,7 +726,7 @@ fn handle_story_get(
 }
 
 fn handle_story_save(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     request: &Value,
     default_chat_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -758,7 +758,7 @@ fn handle_story_save(
 
 fn handle_dice_roll(request: &Value) -> Result<Value, String> {
     let expr = req_str(request, "expression").unwrap_or("1d20");
-    let result = gorp_core::dice::roll(expr).map_err(|e| e.to_string())?;
+    let result = parink_core::dice::roll(expr).map_err(|e| e.to_string())?;
     serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
@@ -766,11 +766,11 @@ fn handle_dice_check(request: &Value) -> Result<Value, String> {
     let expr = req_str(request, "expression").unwrap_or("1d20");
     let dc = request.get("dc").and_then(Value::as_i64).unwrap_or(10);
     let mode = req_str(request, "mode").unwrap_or("normal");
-    let result = gorp_core::dice::check(expr, dc, mode).map_err(|e| e.to_string())?;
+    let result = parink_core::dice::check(expr, dc, mode).map_err(|e| e.to_string())?;
     serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
-fn handle_models_list(store: &gorp_core::Store) -> Result<Value, String> {
+fn handle_models_list(store: &parink_core::Store) -> Result<Value, String> {
     let profiles = store.profiles().map_err(|e| e.to_string())?;
     let items: Vec<Value> = profiles
         .into_iter()
@@ -788,7 +788,7 @@ fn handle_models_list(store: &gorp_core::Store) -> Result<Value, String> {
 }
 
 fn handle_chat_storage_get(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     plugin_id: &str,
     request: &Value,
     default_chat_id: Option<&str>,
@@ -807,7 +807,7 @@ fn handle_chat_storage_get(
 }
 
 fn handle_chat_storage_set(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     plugin_id: &str,
     request: &Value,
     default_chat_id: Option<&str>,
@@ -848,7 +848,7 @@ mod tests {
 
     fn test_state(tag: &str) -> AppState {
         let dir = std::env::temp_dir().join(format!("parink-papi-{tag}-{}", uuid::Uuid::new_v4()));
-        let store = std::sync::Arc::new(gorp_core::Store::open(dir).expect("open store"));
+        let store = std::sync::Arc::new(parink_core::Store::open(dir).expect("open store"));
         let logger = std::sync::Arc::new(crate::logger::RuntimeLogger::new(store.clone()));
         AppState {
             store,
@@ -859,7 +859,7 @@ mod tests {
             plugin_budget: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
-            dice: std::sync::Arc::new(gorp_core::acu_dice::DiceService::new()),
+            dice: std::sync::Arc::new(parink_core::acu_dice::DiceService::new()),
             logger,
         }
     }

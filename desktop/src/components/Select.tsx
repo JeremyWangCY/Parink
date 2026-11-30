@@ -201,7 +201,7 @@ export function Select({
       aria-label={ariaLabel}
       aria-activedescendant={activeIndex >= 0 ? `${baseOptionId}-${activeIndex}` : undefined}
       tabIndex={-1}
-      className="gorp-select-popover"
+      className="parink-select-popover"
       style={popoverStyle ? {
         top: popoverStyle.top !== undefined ? `${popoverStyle.top}px` : undefined,
         bottom: popoverStyle.bottom !== undefined ? `${popoverStyle.bottom}px` : undefined,
@@ -218,7 +218,7 @@ export function Select({
       onKeyDown={onListKeyDown}
     >
       {options.length === 0 ? (
-        <div className="gorp-select-empty">暂无可选项</div>
+        <div className="parink-select-empty">暂无可选项</div>
       ) : (
         options.map((opt, index) => {
           const isSelected = opt.value === value;
@@ -231,7 +231,7 @@ export function Select({
               role="option"
               aria-selected={isSelected}
               disabled={opt.disabled}
-              className={`gorp-select-option ${isSelected ? 'selected' : ''} ${isActive ? 'active' : ''}`}
+              className={`parink-select-option ${isSelected ? 'selected' : ''} ${isActive ? 'active' : ''}`}
               onMouseEnter={() => {
                 if (!opt.disabled) setActiveIndex(index);
               }}
@@ -240,11 +240,11 @@ export function Select({
                 selectAt(index);
               }}
             >
-              <span className="gorp-select-option-text">
+              <span className="parink-select-option-text">
                 <strong>{opt.label}</strong>
                 {opt.description && <small>{opt.description}</small>}
               </span>
-              {isSelected && <Check size={14} className="gorp-select-check" aria-hidden="true" />}
+              {isSelected && <Check size={14} className="parink-select-check" aria-hidden="true" />}
             </button>
           );
         })
@@ -253,7 +253,7 @@ export function Select({
   ) : null;
 
   return (
-    <div ref={rootRef} className={`gorp-select ${open ? 'open' : ''} ${className ?? ''}`.trim()}>
+    <div ref={rootRef} className={`parink-select ${open ? 'open' : ''} ${className ?? ''}`.trim()}>
       <button
         ref={triggerRef}
         id={id}
@@ -264,17 +264,17 @@ export function Select({
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
-        className="gorp-select-trigger"
+        className="parink-select-trigger"
         onClick={() => {
           if (open) closeMenu(false);
           else openMenu();
         }}
         onKeyDown={onTriggerKeyDown}
       >
-        <span className={`gorp-select-value ${selectedOption ? '' : 'placeholder'}`}>
+        <span className={`parink-select-value ${selectedOption ? '' : 'placeholder'}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
-        <ChevronDown size={14} className="gorp-select-chevron" aria-hidden="true" />
+        <ChevronDown size={14} className="parink-select-chevron" aria-hidden="true" />
       </button>
       {popoverNode && (typeof document !== 'undefined' && document.body
         ? createPortal(popoverNode, document.body)

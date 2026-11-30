@@ -28,7 +28,7 @@ export function BackupPanel({ notify }: { notify: (message: string) => void }) {
     let applying = false;
     let reloading = false;
     try {
-      const path = await pickFile({ multiple: false, filters: [{ name: 'Parink 备份', extensions: ['zip', 'gorpbackup'] }] });
+      const path = await pickFile({ multiple: false, filters: [{ name: 'Parink 备份', extensions: ['zip', 'parinkbackup', 'gorpbackup'] }] });
       if (!path) return;
       const preview = await api.inspectBackup(path);
       const { selection } = preview;

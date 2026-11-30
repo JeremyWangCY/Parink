@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use gorp_core::card_frames::{self, FrameMessage, ScriptLayerScript};
-use gorp_core::llm::stream_model;
-use gorp_core::macros::Macros;
-use gorp_core::model::{CharacterCard, Message, PromptMessage};
-use gorp_core::preset::{build_prompt, BuildOptions};
-use gorp_core::worldbook;
-use gorp_core::worldbooks::{helper_entries, primary_name, Binding};
+use parink_core::card_frames::{self, FrameMessage, ScriptLayerScript};
+use parink_core::llm::stream_model;
+use parink_core::macros::Macros;
+use parink_core::model::{CharacterCard, Message, PromptMessage};
+use parink_core::preset::{build_prompt, BuildOptions};
+use parink_core::worldbook;
+use parink_core::worldbooks::{helper_entries, primary_name, Binding};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, State};
@@ -96,7 +96,7 @@ fn message_swipes(message: &Message, card: &CharacterCard) -> Option<Vec<String>
     None
 }
 
-fn load_global_vars(store: &gorp_core::Store) -> Value {
+fn load_global_vars(store: &parink_core::Store) -> Value {
     store
         .setting(GLOBAL_VAR_KEY)
         .ok()
@@ -107,7 +107,7 @@ fn load_global_vars(store: &gorp_core::Store) -> Value {
 }
 
 pub(crate) fn build_frame_context(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
 ) -> Result<FrameContext, String> {
     let chat = store
@@ -238,7 +238,7 @@ fn raw_card_book_entries(raw_card: &CharacterCard) -> Option<Vec<Value>> {
 }
 
 fn read_book_entries(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     card_id: &str,
     raw_card: &CharacterCard,
     name: &str,
@@ -268,7 +268,7 @@ fn arg_name(args: &Value) -> Result<String, String> {
 }
 
 fn replace_variables(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     args: &Value,
 ) -> Result<Value, String> {
@@ -367,8 +367,8 @@ fn helper_regex(raw: &Value, index: usize) -> Option<Value> {
 }
 
 pub(crate) fn frame_call_sync(
-    store: &gorp_core::Store,
-    dice: &gorp_core::acu_dice::DiceService,
+    store: &parink_core::Store,
+    dice: &parink_core::acu_dice::DiceService,
     chat_id: &str,
     method: &str,
     args: Value,
@@ -785,7 +785,7 @@ async fn run_frame_generate(
             mvu_rules: feature.mvu_rules.clone(),
             local_vars: Default::default(),
             global_vars: Default::default(),
-            extra_macros: gorp_core::mvu::macro_values(feature.stat.as_ref())
+            extra_macros: parink_core::mvu::macro_values(feature.stat.as_ref())
                 .into_iter()
                 .collect(),
         };
@@ -803,7 +803,7 @@ async fn run_frame_generate(
 }
 
 pub(crate) fn set_frame_message(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     index: i64,
     content_text: Option<&str>,
@@ -904,9 +904,9 @@ pub fn frame_set_message(
 mod tests {
     use super::*;
 
-    fn seed_card_and_chat() -> (tempfile::TempDir, gorp_core::Store, String, String) {
+    fn seed_card_and_chat() -> (tempfile::TempDir, parink_core::Store, String, String) {
         let dir = tempfile::tempdir().unwrap();
-        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let store = parink_core::Store::open(dir.path()).unwrap();
         let card = store
             .import_card(json!({
                 "spec": "chara_card_v2",
@@ -973,7 +973,7 @@ mod tests {
         assert_eq!(rt.scripts.len(), 4);
         assert!(rt.scripts[2].contains("window.TavernHelper"));
         assert!(rt.scripts[3].contains("window.AcuDice"));
-        assert!(rt.layer.contains("gorp-tavern-root"));
+        assert!(rt.layer.contains("parink-tavern-root"));
     }
 
     #[test]
@@ -996,7 +996,7 @@ mod tests {
     #[test]
     fn frame_call_handles_dice_gate_variables_worldbooks_and_read_apis() {
         let (_dir, store, _card_id, chat_id) = seed_card_and_chat();
-        let dice = gorp_core::acu_dice::DiceService::new();
+        let dice = parink_core::acu_dice::DiceService::new();
 
         // 1. 骰子插件关着时返回明确错误对象而不抛错/不写记录
         let denied = frame_call_sync(

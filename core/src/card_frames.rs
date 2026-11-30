@@ -4,7 +4,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-pub const FRAME_ORIGIN: &str = "https://gorp.local";
+pub const FRAME_ORIGIN: &str = "https://parink.local";
 const FONT_AWESOME_CSS: &str =
     "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css";
 const MVU_LOADER_MAX_LEN: usize = 400;
@@ -34,7 +34,7 @@ pub struct ScriptLayerScript {
     pub buttons: Vec<String>,
 }
 
-/// 构造给卡片页面的 `window.__gorp` 共享数据（对齐 Kotlin `CardFrames.data`）。
+/// 构造给卡片页面的 `window.__parink` 共享数据（对齐 Kotlin `CardFrames.data`）。
 #[allow(clippy::too_many_arguments)]
 pub fn build_frame_data(
     messages: &[FrameMessage],
@@ -167,7 +167,7 @@ pub fn transform_script_module(source: &str) -> String {
             body.push('\n');
         }
     }
-    format!("(async function(){{'use strict';\nawait window.__gorpDeps;\n{body}\n}})();")
+    format!("(async function(){{'use strict';\nawait window.__parinkDeps;\n{body}\n}})();")
 }
 
 fn extract_buttons(obj: &Map<String, Value>) -> Vec<String> {
@@ -241,7 +241,7 @@ pub fn build_document(
         "<link rel=\"stylesheet\" href=\"{FONT_AWESOME_CSS}\" media=\"print\" onload=\"this.media='all'\">"
     ));
     head.push_str("<style>html,body{margin:0;background:transparent}</style>");
-    head.push_str("<script>window.__gorp=");
+    head.push_str("<script>window.__parink=");
     head.push_str(&script_safe(data_json));
     head.push_str(";</script>");
     for script in scripts {
@@ -256,14 +256,14 @@ pub fn build_document(
         body.push_str(&script_safe(layer_script));
         body.push_str("</script>");
         if helpers.iter().any(|h| uses_zod(&h.code)) {
-            body.push_str("<script>__gorpZod()</script>");
+            body.push_str("<script>__parinkZod()</script>");
         }
         for script in helpers {
             let buttons_json =
                 Value::Array(script.buttons.iter().cloned().map(Value::String).collect())
                     .to_string();
             let name_json = Value::String(script.name.clone()).to_string();
-            body.push_str("<script>window.__gorpScriptBegin&&__gorpScriptBegin(");
+            body.push_str("<script>window.__parinkScriptBegin&&__parinkScriptBegin(");
             body.push_str(&script_safe(&name_json));
             body.push(',');
             body.push_str(&script_safe(&buttons_json));
@@ -373,7 +373,7 @@ mod tests {
             &[],
             None,
         );
-        assert!(html_doc.contains("window.__gorp="));
+        assert!(html_doc.contains("window.__parink="));
         assert!(html_doc.contains("<title>x</title>"));
         assert!(!html_doc.contains("正文</script>"));
         assert!(html_doc.contains("正文<\\/script>"));
@@ -391,7 +391,7 @@ mod tests {
             Some("/*layer*/"),
         );
         assert!(layer_doc.contains("/*layer*/"));
-        assert!(layer_doc.contains("__gorpZod()"));
-        assert!(layer_doc.contains("__gorpScriptBegin(\"HudScript\",[\"按钮A\"])"));
+        assert!(layer_doc.contains("__parinkZod()"));
+        assert!(layer_doc.contains("__parinkScriptBegin(\"HudScript\",[\"按钮A\"])"));
     }
 }

@@ -1,17 +1,17 @@
 use super::{saved_turn_input, GENERATION_STAGES};
 use super::{Arc, Mutex, Value};
-use gorp_core::memory::ChatMemory;
-use gorp_core::model::{CharacterBook, CharacterCard, Message, WorldEntry};
-use gorp_core::sheets::{self, empty_sheet, TableData};
-use gorp_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS};
+use parink_core::memory::ChatMemory;
+use parink_core::model::{CharacterBook, CharacterCard, Message, WorldEntry};
+use parink_core::sheets::{self, empty_sheet, TableData};
+use parink_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_CALLS};
 use std::collections::HashMap;
 
-fn temp_store(tag: &str) -> gorp_core::Store {
-    let dir = std::env::temp_dir().join(format!("gorp-cmd-{tag}-{}", uuid::Uuid::new_v4()));
-    gorp_core::Store::open(dir).expect("临时 Store 打开失败")
+fn temp_store(tag: &str) -> parink_core::Store {
+    let dir = std::env::temp_dir().join(format!("parink-cmd-{tag}-{}", uuid::Uuid::new_v4()));
+    parink_core::Store::open(dir).expect("临时 Store 打开失败")
 }
 
-fn test_state(store: gorp_core::Store) -> super::AppState {
+fn test_state(store: parink_core::Store) -> super::AppState {
     let store = Arc::new(store);
     let logger = Arc::new(crate::logger::RuntimeLogger::new(Arc::clone(&store)));
     super::AppState {
@@ -19,12 +19,12 @@ fn test_state(store: gorp_core::Store) -> super::AppState {
         cancellations: Arc::new(Mutex::new(HashMap::new())),
         sandbox: crate::sandbox::SandboxState::default(),
         plugin_budget: Arc::new(Mutex::new(HashMap::new())),
-        dice: Arc::new(gorp_core::acu_dice::DiceService::new()),
+        dice: Arc::new(parink_core::acu_dice::DiceService::new()),
         logger,
     }
 }
 
-fn set_web_search_enabled(store: &gorp_core::Store, enabled: bool) {
+fn set_web_search_enabled(store: &parink_core::Store, enabled: bool) {
     let raw = store
         .doc_get(
             crate::features::PLUGIN_KIND,
@@ -176,7 +176,7 @@ fn legacy_empty_filled_snapshots_do_not_advance_unchanged_periodic_sheet() {
     assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 5);
     assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 8);
 
-    let settings = gorp_core::CardSettings::default();
+    let settings = parink_core::CardSettings::default();
     // 第 8 层：距第 5 层只过 3 层，纪要表未到期；角色表（每层）到期。
     assert!(!super::due_sheet(
         &recap, &memory, &messages, 8, &settings, 1
@@ -340,7 +340,7 @@ fn regenerate_clears_replaced_floor_snapshot_so_due_fill_runs_again() {
         None,
     )
     .unwrap();
-    let settings = gorp_core::CardSettings::default();
+    let settings = parink_core::CardSettings::default();
     let due =
         super::due_sheets_for_turn(&store, &card.id, &chat.id, target.seq, &settings).unwrap();
     assert_eq!(due.len(), 1);
@@ -478,7 +478,7 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
         }
     });
 
-    let config = gorp_core::model::ModelConfig {
+    let config = parink_core::model::ModelConfig {
         kind: "openai".into(),
         endpoint: format!("http://{addr}/v1"),
         model: "fake-fill".into(),
@@ -487,7 +487,7 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
         max_tokens: 400,
         ..Default::default()
     };
-    let mut settings = gorp_core::CardSettings::default();
+    let mut settings = parink_core::CardSettings::default();
 
     // 第 1 轮 (seq=2) & 第 2 轮 (seq=4)：纪要表(5层)未到期，每次仅发 1 个填表请求（仅角色表）。
     for turn_idx in 1..=2 {
@@ -786,7 +786,7 @@ mod isolated_keyring_ab {
         save_tts_service_key, SaveProfileRequest,
     };
     use super::test_state;
-    use gorp_core::model::ModelProfile;
+    use parink_core::model::ModelProfile;
     use std::collections::HashMap;
     use std::fs;
     use std::io::Write;
@@ -828,8 +828,8 @@ fi
   echo "gkd_pid=$gkd_pid"
   echo "shell_pid=$$"
   echo "locked=$locked"
-} > "$GORP_ISOL_META_FILE"
-"$GORP_ISOL_TEST_BIN" "$GORP_ISOL_TEST_FILTER" --exact --ignored --nocapture
+} > "$PARINK_ISOL_META_FILE"
+"$PARINK_ISOL_TEST_BIN" "$PARINK_ISOL_TEST_FILTER" --exact --ignored --nocapture
 "#;
 
     struct SessionMeta {
@@ -872,9 +872,9 @@ fi
             "isolated root must reside under /tmp/: {text}"
         );
         for forbidden in [
-            "/tmp/agy-gorp-15-persist-isol",
-            "/tmp/agy-gorp-rust-isolated",
-            "/tmp/gorp-wt13-verify-target",
+            "/tmp/agy-parink-15-persist-isol",
+            "/tmp/agy-parink-rust-isolated",
+            "/tmp/parink-wt13-verify-target",
         ] {
             assert!(
                 !text.starts_with(forbidden),
@@ -884,7 +884,7 @@ fi
     }
 
     fn prepare_isolated_root() -> (PathBuf, bool) {
-        if let Ok(explicit) = std::env::var("GORP_ISOL_ROOT") {
+        if let Ok(explicit) = std::env::var("PARINK_ISOL_ROOT") {
             let path = PathBuf::from(explicit);
             validate_isolated_root(&path);
             let _ = fs::remove_dir_all(&path);
@@ -892,13 +892,13 @@ fi
             (path, true)
         } else {
             let path = PathBuf::from(format!(
-                "/tmp/agy-gorp-15-prodtcmd-isol-{}",
+                "/tmp/agy-parink-15-prodtcmd-isol-{}",
                 std::process::id()
             ));
             validate_isolated_root(&path);
             let _ = fs::remove_dir_all(&path);
             create_isolated_subdirs(&path);
-            (path, std::env::var_os("GORP_ISOL_KEEP").is_some())
+            (path, std::env::var_os("PARINK_ISOL_KEEP").is_some())
         }
     }
 
@@ -932,13 +932,13 @@ fi
             .env("XDG_DATA_HOME", &data)
             .env("XDG_CACHE_HOME", &cache)
             .env("XDG_RUNTIME_DIR", &runtime)
-            .env("GORP_ISOL_PHASE", phase)
-            .env("GORP_ISOL_ROOT", root)
-            .env("GORP_ISOL_RUN_ID", run_id)
-            .env("GORP_ISOL_SECRET_SEED", secret_seed)
-            .env("GORP_ISOL_TEST_BIN", test_bin)
-            .env("GORP_ISOL_TEST_FILTER", TEST_FILTER_NAME)
-            .env("GORP_ISOL_META_FILE", &meta_file)
+            .env("PARINK_ISOL_PHASE", phase)
+            .env("PARINK_ISOL_ROOT", root)
+            .env("PARINK_ISOL_RUN_ID", run_id)
+            .env("PARINK_ISOL_SECRET_SEED", secret_seed)
+            .env("PARINK_ISOL_TEST_BIN", test_bin)
+            .env("PARINK_ISOL_TEST_FILTER", TEST_FILTER_NAME)
+            .env("PARINK_ISOL_META_FILE", &meta_file)
             .stdin(Stdio::piped())
             .spawn()
             .expect("spawn isolated dbus-run-session");
@@ -1050,9 +1050,9 @@ fi
             xdg_data.starts_with("/tmp/"),
             "XDG_DATA_HOME must be isolated under /tmp/"
         );
-        let root = PathBuf::from(std::env::var("GORP_ISOL_ROOT").expect("GORP_ISOL_ROOT"));
-        let run_id = std::env::var("GORP_ISOL_RUN_ID").expect("GORP_ISOL_RUN_ID");
-        let seed = std::env::var("GORP_ISOL_SECRET_SEED").expect("GORP_ISOL_SECRET_SEED");
+        let root = PathBuf::from(std::env::var("PARINK_ISOL_ROOT").expect("PARINK_ISOL_ROOT"));
+        let run_id = std::env::var("PARINK_ISOL_RUN_ID").expect("PARINK_ISOL_RUN_ID");
+        let seed = std::env::var("PARINK_ISOL_SECRET_SEED").expect("PARINK_ISOL_SECRET_SEED");
         (root, run_id, seed)
     }
 
@@ -1079,7 +1079,7 @@ fi
         let (text_key, img_key, tts_key) = placeholder_keys(&seed);
 
         let store_dir = root.join("store");
-        let store = gorp_core::Store::open(&store_dir).expect("open session_a store");
+        let store = parink_core::Store::open(&store_dir).expect("open session_a store");
         let img_services = serde_json::json!([{
             "id": img_svc_id,
             "name": "Isolated Image Service",
@@ -1150,7 +1150,7 @@ fi
         let (expected_text_key, expected_img_key, expected_tts_key) = placeholder_keys(&seed);
 
         let store_dir = root.join("store");
-        let store = gorp_core::Store::open(&store_dir).expect("reopen session_b store");
+        let store = parink_core::Store::open(&store_dir).expect("reopen session_b store");
         let app = tauri::test::mock_app();
         app.manage(test_state(store));
         let state = app.state::<super::super::AppState>();
@@ -1203,7 +1203,7 @@ fi
     #[test]
     #[ignore = "requires isolated dbus-run-session + gnome-keyring-daemon; run explicitly with --ignored"]
     fn model_settings_persist_across_isolated_dbus_sessions() {
-        match std::env::var("GORP_ISOL_PHASE").as_deref() {
+        match std::env::var("PARINK_ISOL_PHASE").as_deref() {
             Ok("session_a") => {
                 run_session_a();
                 return;
@@ -1212,7 +1212,7 @@ fi
                 run_session_b();
                 return;
             }
-            Ok(other) => panic!("unknown GORP_ISOL_PHASE: {other}"),
+            Ok(other) => panic!("unknown PARINK_ISOL_PHASE: {other}"),
             Err(_) => {}
         }
 
@@ -1342,8 +1342,8 @@ fn fork_export_and_import_jsonl_round_trip_full_chat_state() {
     memory.put_script(a1.id, 120);
     crate::features::save_memory(&store, &chat.id, &memory).unwrap();
 
-    let story = gorp_core::story::StoryState {
-        threads: vec![gorp_core::story::Thread {
+    let story = parink_core::story::StoryState {
+        threads: vec![parink_core::story::Thread {
             id: "t1".into(),
             title: "追踪线索".into(),
             status: "进行中".into(),
@@ -1434,7 +1434,7 @@ fn fork_export_and_import_jsonl_round_trip_full_chat_state() {
     assert_eq!(forked_mem.script.len(), 1);
     assert_eq!(forked_mem.script[0].at, new_a1_id);
 
-    let forked_story: gorp_core::story::StoryState = serde_json::from_str(
+    let forked_story: parink_core::story::StoryState = serde_json::from_str(
         &store
             .doc_get(crate::extras::STORY_KIND, &forked.id)
             .unwrap()
@@ -1507,7 +1507,7 @@ fn threads_and_read_table_persist_and_rewind_on_fork_and_delete() {
             "data": {"name": "艾拉", "first_mes": "开场"}
         }))
         .unwrap();
-    let sheet = gorp_core::sheets::empty_sheet("actors", "角色表");
+    let sheet = parink_core::sheets::empty_sheet("actors", "角色表");
     store
         .doc_put(
             crate::features::SHEET_KIND,
@@ -1533,10 +1533,10 @@ fn threads_and_read_table_persist_and_rewind_on_fork_and_delete() {
     memory.put_tables_with_filled(a1.id, tables, vec!["角色表".into()]);
     crate::features::save_memory(&store, &chat.id, &memory).unwrap();
 
-    let rendered_row = gorp_core::sheets::rows_text(&sheet, &[row]).unwrap();
+    let rendered_row = parink_core::sheets::rows_text(&sheet, &[row]).unwrap();
     assert!(rendered_row.contains("港口观察船只"));
 
-    let mut book = gorp_core::threads::ThreadBook::default();
+    let mut book = parink_core::threads::ThreadBook::default();
     let id1 = book
         .open_thread(a1.seq, "码头货箱异常", "第4章查明")
         .unwrap();
@@ -1592,7 +1592,7 @@ fn acu_dice_prompt_note_injects_once_and_card_stage_skills_override_global() {
     let state = test_state(store);
     assert!(super::dice_prompt_note(&state.store, &state.dice, &chat.id).is_none());
     let world = crate::extras::build_dice_world(&state.store, &chat.id).unwrap();
-    let rolled = gorp_core::acu_dice::call_method(
+    let rolled = parink_core::acu_dice::call_method(
         &state.dice,
         &chat.id,
         "AcuDice.roll",
@@ -1630,7 +1630,7 @@ fn acu_dice_prompt_note_injects_once_and_card_stage_skills_override_global() {
             Some(r#"["文风·克制","动作描写"]"#),
         )
         .unwrap();
-    let mut card_settings = gorp_core::CardSettings::default();
+    let mut card_settings = parink_core::CardSettings::default();
     let inherited = crate::extras::skills_for_card_stage(&state.store, &card_settings, "write");
     assert!(inherited.iter().any(|s| s.name == "文风·克制"));
     assert!(!inherited.iter().any(|s| s.name == "收尾留钩"));
@@ -1647,7 +1647,7 @@ fn acu_dice_prompt_note_injects_once_and_card_stage_skills_override_global() {
 
 #[test]
 fn summarize_prompt_worldbook_tracks_chars_and_activation_states() {
-    let entry_on = gorp_core::model::WorldEntry {
+    let entry_on = parink_core::model::WorldEntry {
         id: Some(1),
         comment: "常驻".into(),
         keys: vec![],
@@ -1686,7 +1686,7 @@ fn summarize_prompt_worldbook_tracks_chars_and_activation_states() {
         tags: vec![],
         alternate_greetings: vec![],
         extensions: Value::Null,
-        book: Some(gorp_core::model::CharacterBook {
+        book: Some(parink_core::model::CharacterBook {
             name: "默认".into(),
             entries: vec![entry_on.clone(), entry_wait, entry_off],
             scan_depth: 2,
@@ -1729,7 +1729,7 @@ fn summarize_prompt_worldbook_tracks_chars_and_activation_states() {
 #[test]
 fn saved_turn_retry_reads_the_original_input_without_appending_it() {
     let directory = tempfile::tempdir().unwrap();
-    let store = gorp_core::Store::open(directory.path()).unwrap();
+    let store = parink_core::Store::open(directory.path()).unwrap();
     let card = store
         .import_card(
             serde_json::json!({"spec":"chara_card_v2","data":{"name":"Retry","first_mes":"Hello"}}),
@@ -1834,12 +1834,12 @@ async fn auto_review_propagates_real_usage_and_plan_context() {
         }
     });
 
-    let card = gorp_core::card::parse_card(serde_json::json!({
+    let card = parink_core::card::parse_card(serde_json::json!({
         "spec": "chara_card_v2",
         "data": { "name": "角色" }
     }))
     .unwrap();
-    let config = gorp_core::model::ModelConfig {
+    let config = parink_core::model::ModelConfig {
         kind: "openai".into(),
         endpoint: format!("http://{addr}/v1"),
         model: "review-model-x".into(),

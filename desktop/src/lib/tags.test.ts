@@ -73,7 +73,7 @@ describe('parseReplyTags', () => {
     expect(tags.options).toEqual(['旧写法选项一']);
   });
 
-  it('recognizes GoRP plural canonical tags <contents>/<thinkings>/<plans>/<summarys> and <game_content>', () => {
+  it('recognizes Parink plural canonical tags <contents>/<thinkings>/<plans>/<summarys> and <game_content>', () => {
     const tags = parseReplyTags([
       '<thinkings>先理清角色动机。</thinkings>',
       '<plans>第一幕先冲突再停顿。</plans>',

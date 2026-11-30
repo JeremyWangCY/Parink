@@ -16,11 +16,11 @@
     debug('window-error: ' + (event.message || '') + ' @ ' + (event.filename || ''));
   });
 
-  debug('script-start; runtime=' + typeof window.GoRPTemplate + '; ejs=' + typeof window.ejs);
+  debug('script-start; runtime=' + typeof window.ParinkTemplate + '; ejs=' + typeof window.ejs);
 
-  window.__gorpRender = function (id, input) {
+  window.__parinkRender = function (id, input) {
     Promise.resolve()
-      .then(function () { return window.GoRPTemplate.run(input); })
+      .then(function () { return window.ParinkTemplate.run(input); })
       .then(function (output) { send(id, output, null); })
       .catch(function (err) {
         const text = err && (err.stack || err.message) ? (err.stack || err.message) : String(err);
@@ -28,13 +28,14 @@
       });
   };
 
-  window.__gorpPluginRun = function (id, source, event, payload, storage, policyText) {
+  window.__parinkPluginRun = function (id, source, event, payload, storage, policyText) {
     const policy = JSON.parse(policyText || '{}');
     Promise.resolve()
       .then(function () {
+        // 第一个形参是旧插件文件用的别名 gorp，第二个是当前 SDK 名 parink。
         const factory = new Function('gorp', 'parink', 'console', String(source) + '\n//# sourceURL=parink-plugin-' + id + '.js');
-        factory(window.gorp, window.parink || window.gorp, window.console);
-        return window.__gorpStart(event, JSON.stringify(payload || {}), storage || '{}', JSON.stringify(policy.config || {}));
+        factory(window.gorp, window.parink, window.console);
+        return window.__parinkStart(event, JSON.stringify(payload || {}), storage || '{}', JSON.stringify(policy.config || {}));
       })
       .then(async function (first) {
         let reply = String(first);
@@ -52,7 +53,7 @@
             policy: policy,
             profileId: policy.profileId || null,
           });
-          reply = String(await window.__gorpResume(JSON.stringify(responses)));
+          reply = String(await window.__parinkResume(JSON.stringify(responses)));
         }
       })
       .catch(function (err) {

@@ -81,9 +81,9 @@ export function MultiSelect({
         aria-multiselectable="true"
         aria-label={ariaLabel}
         aria-labelledby={labelledBy}
-        className={`gorp-multiselect gorp-multiselect-${variant} ${className ?? ''}`.trim()}
+        className={`parink-multiselect parink-multiselect-${variant} ${className ?? ''}`.trim()}
       >
-        <div className="gorp-multiselect-empty">{emptyText}</div>
+        <div className="parink-multiselect-empty">{emptyText}</div>
       </div>
     );
   }
@@ -95,16 +95,16 @@ export function MultiSelect({
       aria-multiselectable="true"
       aria-label={ariaLabel}
       aria-labelledby={labelledBy}
-      className={`gorp-multiselect gorp-multiselect-${variant} ${className ?? ''}`.trim()}
+      className={`parink-multiselect parink-multiselect-${variant} ${className ?? ''}`.trim()}
     >
       {options.map((opt, index) => {
         const selected = values.includes(opt.value);
         return (
           <div
             key={opt.value}
-            className={`gorp-multiselect-item ${selected ? 'selected' : ''} ${opt.disabled ? 'disabled' : ''}`.trim()}
+            className={`parink-multiselect-item ${selected ? 'selected' : ''} ${opt.disabled ? 'disabled' : ''}`.trim()}
           >
-            <div className="gorp-multiselect-row">
+            <div className="parink-multiselect-row">
               <button
                 ref={(el) => { optionRefs.current[index] = el; }}
                 type="button"
@@ -112,25 +112,25 @@ export function MultiSelect({
                 aria-selected={selected}
                 aria-disabled={opt.disabled ? true : undefined}
                 disabled={opt.disabled}
-                className="gorp-multiselect-option"
+                className="parink-multiselect-option"
                 onClick={() => toggleOption(opt)}
                 onKeyDown={(event) => onOptionKeyDown(event, index, opt)}
               >
-                <span className={`gorp-multiselect-box ${selected ? 'checked' : ''}`} aria-hidden="true">
+                <span className={`parink-multiselect-box ${selected ? 'checked' : ''}`} aria-hidden="true">
                   {selected && <Check size={12} />}
                 </span>
-                <span className="gorp-multiselect-copy">
-                  <span className="gorp-multiselect-title">
+                <span className="parink-multiselect-copy">
+                  <span className="parink-multiselect-title">
                     <strong>{opt.label}</strong>
-                    {opt.meta && <em className="gorp-multiselect-meta">{opt.meta}</em>}
+                    {opt.meta && <em className="parink-multiselect-meta">{opt.meta}</em>}
                   </span>
                   {opt.description && <small>{opt.description}</small>}
                 </span>
-                {opt.badge && <span className="gorp-multiselect-badge">{opt.badge}</span>}
+                {opt.badge && <span className="parink-multiselect-badge">{opt.badge}</span>}
               </button>
-              {opt.action && <div className="gorp-multiselect-action">{opt.action}</div>}
+              {opt.action && <div className="parink-multiselect-action">{opt.action}</div>}
             </div>
-            {opt.footer && <div className="gorp-multiselect-footer">{opt.footer}</div>}
+            {opt.footer && <div className="parink-multiselect-footer">{opt.footer}</div>}
           </div>
         );
       })}

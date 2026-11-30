@@ -194,10 +194,10 @@ export function IllustrationPanel({
           family: styleFamily,
         };
     const fileName = selected
-      ? `gorp-style-${selected.name}.json`
+      ? `parink-style-${selected.name}.json`
       : customPresets.length > 0
-        ? 'gorp-style-presets.json'
-        : `gorp-style-${styleName.trim() || 'custom'}.json`;
+        ? 'parink-style-presets.json'
+        : `parink-style-${styleName.trim() || 'custom'}.json`;
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

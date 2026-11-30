@@ -55,10 +55,10 @@ describe('Wave 4 parity helpers & components', () => {
       scripts: ['window.__helperLoaded = true;'],
       frameId: 'f-1',
     });
-    expect(doc).toContain('window.__gorp=');
+    expect(doc).toContain('window.__parink=');
     expect(doc).toContain('<\\/script>');
-    expect(doc).toContain('window.GoRPHost=');
-    expect(doc.indexOf('window.GoRPHost=')).toBeLessThan(doc.indexOf('window.__helperLoaded'));
+    expect(doc).toContain('window.ParinkHost=');
+    expect(doc.indexOf('window.ParinkHost=')).toBeLessThan(doc.indexOf('window.__helperLoaded'));
 
     const layerDoc = buildFrameDocument({
       html: '',
@@ -68,8 +68,8 @@ describe('Wave 4 parity helpers & components', () => {
       helpers: [{ name: 'HUD', code: 'const schema = z.object({});', buttons: ['打开面板'] }],
       layer: '/*layer*/',
     });
-    expect(layerDoc).toContain('__gorpZod()');
-    expect(layerDoc).toContain('__gorpScriptBegin("HUD",["打开面板"])');
+    expect(layerDoc).toContain('__parinkZod()');
+    expect(layerDoc).toContain('__parinkScriptBegin("HUD",["打开面板"])');
 
     expect(hitRectsToClipPath([])).toBeUndefined();
     expect(hitRectsToClipPath([{ x: 10, y: 20, w: 100, h: 40 }])).toBe('path("M10 20H110V60H10Z")');

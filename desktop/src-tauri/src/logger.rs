@@ -3,12 +3,12 @@
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use gorp_core::model::PromptMessage;
-use gorp_core::runtime_log::{
+use parink_core::model::PromptMessage;
+use parink_core::runtime_log::{
     analyze_error_ex, extract_http_status, redact_and_truncate, NewRuntimeLog, RuntimeLogConfig,
     RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery,
 };
-use gorp_core::Store;
+use parink_core::Store;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 

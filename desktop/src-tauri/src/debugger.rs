@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use gorp_core::llm::stream_with_tools;
-use gorp_core::macros::Macros;
-use gorp_core::model::{CharacterCard, Message, ModelConfig, PromptMessage, ToolCall, ToolSpec};
-use gorp_core::{mvu, regex_scripts};
+use parink_core::llm::stream_with_tools;
+use parink_core::macros::Macros;
+use parink_core::model::{CharacterCard, Message, ModelConfig, PromptMessage, ToolCall, ToolSpec};
+use parink_core::{mvu, regex_scripts};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
@@ -525,7 +525,7 @@ pub async fn run_debugger(
 }
 
 pub(crate) fn apply_debugger_regex_inner(
-    store: &gorp_core::Store,
+    store: &parink_core::Store,
     chat_id: &str,
     regex_decisions: &Value,
 ) -> Result<(), String> {
@@ -656,7 +656,7 @@ mod tests {
     #[tokio::test]
     async fn run_debugger_calls_tools_retries_bad_regex_and_applies_to_profile_only() {
         let dir = tempfile::tempdir().unwrap();
-        let store = gorp_core::Store::open(dir.path()).unwrap();
+        let store = parink_core::Store::open(dir.path()).unwrap();
         let imported = store
             .import_card(json!({
                 "spec": "chara_card_v2",

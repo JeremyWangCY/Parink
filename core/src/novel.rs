@@ -756,7 +756,7 @@ pub fn write_epub_with_options(
         .author
         .filter(|a| !a.trim().is_empty())
         .unwrap_or(speaker);
-    let book_id = format!("urn:uuid:gorp-{}", now());
+    let book_id = format!("urn:uuid:parink-{}", now());
     let modified = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let file = std::fs::File::create(path)?;
     let mut zip = zip::ZipWriter::new(file);

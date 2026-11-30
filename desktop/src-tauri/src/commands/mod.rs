@@ -17,10 +17,10 @@ pub(crate) use review::*;
 #[cfg(test)]
 #[allow(unused_imports)]
 use crate::AppState;
-use gorp_core::memory::ChatMemory;
-use gorp_core::sheets::{Sheet, TableData};
-use gorp_core::story::StoryState;
-use gorp_core::writing;
+use parink_core::memory::ChatMemory;
+use parink_core::sheets::{Sheet, TableData};
+use parink_core::story::StoryState;
+use parink_core::writing;
 #[cfg(test)]
 #[allow(unused_imports)]
 use serde_json::Value;
@@ -36,7 +36,7 @@ pub(crate) fn stringify(error: impl std::fmt::Display) -> String {
 pub(crate) struct FeatureContext {
     pub(crate) user_name: String,
     pub(crate) persona: String,
-    pub(crate) preset: Option<gorp_core::preset::Preset>,
+    pub(crate) preset: Option<parink_core::preset::Preset>,
     pub(crate) memory: ChatMemory,
     pub(crate) cleared_replaced_snapshot: bool,
     pub(crate) stat: Option<serde_json::Value>,

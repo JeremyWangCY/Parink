@@ -8,10 +8,10 @@ use crate::story::StoryState;
 use crate::threads::PlotThread;
 
 /// jsonl 首行 `chat_metadata.gorp_state` 承载的单局对话完整状态（不含插图 PNG）。
-/// 对齐 Kotlin `StateBundle.GorpState`：插图只在同库分支时按映射整目录拷，绝不进 jsonl。
+/// 对齐 Kotlin `StateBundle.ParinkState`：插图只在同库分支时按映射整目录拷，绝不进 jsonl。
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct GorpState {
+pub struct ParinkState {
     /// 导出时按楼层顺序记下的旧楼 id；导入时与新插入楼 id 一一配对重映射。
     pub floor_ids: Vec<i64>,
     pub memory: ChatMemory,
@@ -116,14 +116,14 @@ pub fn remap_reviews(
 /// 从 JSONL 首行 `chat_metadata.gorp_state` 读取私有状态包；老格式或格式损坏一律返回 `None`，
 /// 调用方按普通对话楼层继续导入，不报错。
 #[must_use]
-pub fn read_state_from_jsonl(jsonl: &str) -> Option<GorpState> {
+pub fn read_state_from_jsonl(jsonl: &str) -> Option<ParinkState> {
     let head = jsonl.lines().map(str::trim).find(|line| !line.is_empty())?;
     let root: Value = serde_json::from_str(head).ok()?;
     let state_value = root.get("chat_metadata")?.get("gorp_state")?;
     if !state_value.is_object() {
         return None;
     }
-    let mut state: GorpState = serde_json::from_value(state_value.clone()).ok()?;
+    let mut state: ParinkState = serde_json::from_value(state_value.clone()).ok()?;
     state.memory.ensure_codes();
     Some(state)
 }
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn read_state_from_jsonl_round_trips_and_returns_none_on_legacy() {
-        let state = GorpState {
+        let state = ParinkState {
             floor_ids: vec![10, 20],
             memory: ChatMemory {
                 summaries: vec![Summary {
@@ -308,7 +308,7 @@ mod tests {
 
         let head = json!({
             "chat_metadata": {
-                "gorp": true,
+                "parink": true,
                 "chatId": "c1",
                 "title": "测试",
                 "gorp_state": state,
