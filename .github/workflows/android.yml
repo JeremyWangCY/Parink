@@ -9,15 +9,61 @@ on:
 jobs:
   android-apk:
     runs-on: ubuntu-latest
+    # Release 签名材料只从 repository secret 取；缺任何一个都让 job 明确失败（见下个 step），
+    # 绝不回落到 debug keystore，也不静默跳过签名。口令不进命令行、不打日志，只经 env 传给 apksigner。
+    # KEY_ALIAS 不走 secret：alias 不是敏感信息，而 secret 的值会被 GitHub 在日志里全局打码，
+    # 把 `parink` 当成 secret 会让产物名/路径在日志里变成 `***-android-...`，反而难排查。
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEY_ALIAS: parink
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check release signing secrets
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::缺少 Android release 签名 secret:$missing"
+            {
+              echo "### Android 签名材料缺失"
+              echo ""
+              echo "缺少 secret:$missing"
+              echo ""
+              echo "这个 workflow 只发布用 release keystore 签名的 APK，不会退回 debug 签名，因此直接失败。"
+              echo "需要在仓库 Settings → Secrets and variables → Actions 里补齐三个 secret："
+              echo "\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_KEYSTORE_PASSWORD\` / \`ANDROID_KEY_PASSWORD\`，"
+              echo "来源与保管方式见 \`docs/release-android.md\`。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "签名 secret 均存在（值不打印）；alias=$ANDROID_KEY_ALIAS"
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Import release keystore into runner temp
+        run: |
+          set -euo pipefail
+          KS_PATH="$RUNNER_TEMP/parink-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          # 提前用 keytool 验证 keystore 与口令/别名匹配，避免等到打包 20 分钟后才在签名步骤炸掉；
+          # -alias 找不到条目时 keytool 自身以非 0 退出（不依赖日志语言的 grep）
+          keytool -list -keystore "$KS_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD > /dev/null
+          echo "Keystore 导入完成：$KS_PATH（内容不打印）"
+          echo "KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -97,9 +143,81 @@ jobs:
           echo "$BADGING" | grep -q "application-label:'Parink'"
           echo "$BADGING" | grep -q "versionName='$EXPECTED_VERSION'"
 
-      - name: Upload Android APK artifact
+      - name: Sign release APK with release keystore
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version)")
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
+          test -n "$APK"
+          test -f "$KEYSTORE_PATH"
+          OUT_DIR="$GITHUB_WORKSPACE/dist/android"
+          mkdir -p "$OUT_DIR"
+          OUT="$OUT_DIR/parink-android-$EXPECTED_VERSION-aarch64.apk"
+          # 口令只通过 env: 前缀引用变量名，命令行与日志里都不出现口令原文
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$OUT" \
+            "$APK"
+          test -f "$OUT"
+          echo "签名产物：$OUT ($(stat -c '%s' "$OUT") bytes)"
+          echo "SIGNED_APK=$OUT" >> "$GITHUB_ENV"
+
+      - name: Verify signed APK signature
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          APK="${SIGNED_APK:?缺少 SIGNED_APK}"
+          case "$(basename "$APK")" in
+            *unsigned*) echo "::error::签名产物名里仍带 unsigned：$APK"; exit 1 ;;
+          esac
+
+          # apksigner verify 校验失败会以非 0 退出，这里不吞返回码
+          "$APKSIGNER" verify --print-certs --verbose "$APK" | tee "$RUNNER_TEMP/apksigner-verify.txt"
+
+          # 必须是 release 证书签的，不能是 debug keystore 冒充
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/apksigner-verify.txt"; then
+            echo "::error::APK 用的是 debug 证书，不是 release keystore"
+            exit 1
+          fi
+          grep -q "CN=Parink" "$RUNNER_TEMP/apksigner-verify.txt" || {
+            echo "::error::APK 签发证书 subject 不是 CN=Parink"
+            exit 1
+          }
+
+          # 签名后的成品同样要做包名/版本/应用名核对，避免签名步骤动了 zip 内容
+          EXPECTED_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('desktop/src-tauri/tauri.conf.json','utf8')).version)")
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | grep -q "application-label:'Parink'"
+          echo "$BADGING" | grep -q "versionName='$EXPECTED_VERSION'"
+
+          {
+            echo "### 签名 APK"
+            echo ""
+            echo "- artifact：\`dist/android/$(basename "$APK")\`"
+            echo "- 证书 SHA-256："
+            echo ""
+            echo '```'
+            grep "SHA-256" "$RUNNER_TEMP/apksigner-verify.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: parink-android-apk
-          path: desktop/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          # 只上传签名后的成品（dist/android 在 aapt2 断言里已核对过包名/版本）
+          path: dist/android/*.apk
           if-no-files-found: error
+
+      - name: Remove keystore from runner temp
+        if: always()
+        run: |
+          rm -f "${KEYSTORE_PATH:-$RUNNER_TEMP/parink-release.jks}"
+          echo "临时 keystore 已删除"
