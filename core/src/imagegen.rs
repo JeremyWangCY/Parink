@@ -245,6 +245,7 @@ fn image_http_client() -> Result<&'static reqwest::Client> {
     if let Some(client) = CLIENT.get() {
         return Ok(client);
     }
+    crate::ensure_rustls_provider();
     let built = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
@@ -836,17 +837,34 @@ pub struct Shot {
     pub characters: Vec<String>,
 }
 
+fn imgthink_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<imgthink>[\s\S]*?(?:</imgthink>|$)").unwrap())
+}
+
+fn image_block_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)(?:【([^】\n]{1,40})】[ \t]*\n\s*)?image###([\s\S]*?)(?:###|$)").unwrap()
+    })
+}
+
+fn shot_field_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(Scene Composition|Scene UC|Character\s*(\d+)\s*(Prompt|UC))\s*[:：]\s*(.*)$",
+        )
+        .unwrap()
+    })
+}
+
 /// 解析正文里写好的 `image### … ###` 出图块（对齐 Kotlin `ImageBlocks.parse`），按出现顺序返回。
 /// 没收尾的块、缺 Scene Composition 的块不算一张分镜。
 pub fn parse_shots(text: &str) -> Vec<Shot> {
-    let think = Regex::new(r"(?is)<imgthink>[\s\S]*?(?:</imgthink>|$)").unwrap();
-    let source = think.replace_all(text, "");
-    let block =
-        Regex::new(r"(?is)(?:【([^】\n]{1,40})】[ \t]*\n\s*)?image###([\s\S]*?)(?:###|$)").unwrap();
-    let field = Regex::new(
-        r"(?i)^\s*(Scene Composition|Scene UC|Character\s*(\d+)\s*(Prompt|UC))\s*[:：]\s*(.*)$",
-    )
-    .unwrap();
+    let source = imgthink_re().replace_all(text, "");
+    let block = image_block_re();
+    let field = shot_field_re();
     let mut shots = Vec::new();
     for capture in block.captures_iter(&source) {
         let Some(body) = capture.get(2) else { continue };
@@ -963,7 +981,10 @@ pub fn apply_style_template(template: &str, scene: &str, characters: &str) -> St
     if template.is_empty() {
         return scene.to_owned();
     }
-    let placeholder = Regex::new(r"\{\{\w+\}\}").expect("valid placeholder regex");
+    static PLACEHOLDER_RE: OnceLock<Regex> = OnceLock::new();
+    static SETTING_RE: OnceLock<Regex> = OnceLock::new();
+    let placeholder =
+        PLACEHOLDER_RE.get_or_init(|| Regex::new(r"\{\{\w+\}\}").expect("valid placeholder regex"));
     if !placeholder.is_match(template) {
         return normalize_tag_list(&format!("{template}, {scene}"));
     }
@@ -972,14 +993,18 @@ pub fn apply_style_template(template: &str, scene: &str, characters: &str) -> St
     positive = positive.replace("{{scene}}", scene);
     let action = if has_scene_slot { "" } else { scene };
     positive = positive.replace("{{action}}", action);
-    let setting = Regex::new(r"\{\{(setting|lighting|camera)\}\}").expect("valid slot regex");
+    let setting = SETTING_RE.get_or_init(|| {
+        Regex::new(r"\{\{(setting|lighting|camera)\}\}").expect("valid slot regex")
+    });
     let positive = setting.replace_all(&positive, "");
     normalize_tag_list(&positive)
 }
 
 fn normalize_tag_list(input: &str) -> String {
-    let comma = Regex::new(r"\s*,\s*").expect("valid comma regex");
-    let multi = Regex::new(r"(, ){2,}").expect("valid multi-comma regex");
+    static COMMA_RE: OnceLock<Regex> = OnceLock::new();
+    static MULTI_RE: OnceLock<Regex> = OnceLock::new();
+    let comma = COMMA_RE.get_or_init(|| Regex::new(r"\s*,\s*").expect("valid comma regex"));
+    let multi = MULTI_RE.get_or_init(|| Regex::new(r"(, ){2,}").expect("valid multi-comma regex"));
     let text = comma.replace_all(input, ", ");
     let text = multi.replace_all(&text, ", ");
     text.trim().trim_matches(',').trim().to_owned()
@@ -1498,17 +1523,15 @@ pub struct ImageBlockPayload {
 
 /// 完整解析 `image### … ###` 出图块（含 `Scene UC`、`Character N UC`、`|centers:x,y` 与 `1girl/1boy` 规范化）。
 pub fn parse_image_blocks(text: &str) -> Vec<ImageBlockPayload> {
-    let think = Regex::new(r"(?is)<imgthink>[\s\S]*?(?:</imgthink>|$)").unwrap();
-    let source = think.replace_all(text, "");
-    let block =
-        Regex::new(r"(?is)(?:【([^】\n]{1,40})】[ \t]*\n\s*)?image###([\s\S]*?)(?:###|$)").unwrap();
-    let field = Regex::new(
-        r"(?i)^\s*(Scene Composition|Scene UC|Character\s*(\d+)\s*(Prompt|UC))\s*[:：]\s*(.*)$",
-    )
-    .unwrap();
-    let center_re =
-        Regex::new(r"(?i)\|\s*centers?\s*[:：]\s*\[?\s*([\d.]+)\s*,\s*([\d.]+)").unwrap();
-    let count_word_re = Regex::new(r"(?i)\b1(girl|boy)\b").unwrap();
+    static CENTER_RE: OnceLock<Regex> = OnceLock::new();
+    static COUNT_WORD_RE: OnceLock<Regex> = OnceLock::new();
+    let source = imgthink_re().replace_all(text, "");
+    let block = image_block_re();
+    let field = shot_field_re();
+    let center_re = CENTER_RE.get_or_init(|| {
+        Regex::new(r"(?i)\|\s*centers?\s*[:：]\s*\[?\s*([\d.]+)\s*,\s*([\d.]+)").unwrap()
+    });
+    let count_word_re = COUNT_WORD_RE.get_or_init(|| Regex::new(r"(?i)\b1(girl|boy)\b").unwrap());
 
     let mut out = Vec::new();
     for capture in block.captures_iter(&source) {

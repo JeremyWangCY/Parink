@@ -13,8 +13,8 @@ Parink 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automatio
 | 顶栏 | `gorp-topbar` | `gorp-topbar-model-trigger`、`gorp-topbar-reading-trigger`、`gorp-topbar-more-trigger`、`gorp-topbar-settings`、`gorp-topbar-win-{min,max,close}` |
 | 侧栏 | `gorp-sidebar` | `gorp-sidebar-new-chat`、`gorp-sidebar-import-card`、`gorp-sidebar-settings`、`gorp-sidebar-worldbooks`、`gorp-sidebar-search`、`gorp-sidebar-cards`、`gorp-sidebar-chats` |
 | 对话 | `gorp-chat` / `gorp-chat-empty` | `gorp-chat-messages`、`gorp-chat-load-older`、`gorp-chat-search`、`gorp-chat-composer`、`gorp-chat-send`、`gorp-chat-stop`、`gorp-chat-gallery-drawer` |
-| Inspector | `gorp-inspector` | `gorp-inspector-tabs`、`gorp-inspector-tab-{state,table,memory,prompt,card,run}`、`gorp-inspector-content`、`gorp-inspector-variables`、`gorp-inspector-settle-mvu` |
-| 设置中心 | `gorp-settings` | `gorp-settings-nav`、`gorp-settings-tab-{models,presets,sheets,illustration,writing,plugins,user,general,usage,gallery,about}`、`gorp-settings-main`、`gorp-settings-close` |
+| Inspector | `gorp-inspector` | `gorp-inspector-tabs`、`gorp-inspector-tab-{state,table}`、`gorp-inspector-content`、`gorp-inspector-variables`、`gorp-inspector-settle-mvu` |
+| 设置中心 | `gorp-settings` | `gorp-settings-nav`、`gorp-settings-tab-{models,presets,sheets,illustration,writing,plugins,user,general,backup,usage,about,logs}`、`gorp-settings-main`、`gorp-settings-close` |
 | 工作台 | `gorp-workbench` | `gorp-workbench-init`、`gorp-workbench-resume`、`gorp-workbench-restart`、`gorp-workbench-steps`、`gorp-workbench-step-{id}`、`gorp-workbench-save` |
 
 ## Windows 本机使用方式

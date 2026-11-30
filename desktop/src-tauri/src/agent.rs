@@ -12,9 +12,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Instant;
 
+use gorp_core::agent_budget::{bypasses_dedup_cache, dedup_cache_key, LOCAL_SPENT};
+pub use gorp_core::agent_budget::{ToolBudget, ToolFlags, ToolKind};
 use gorp_core::llm::stream_with_tools;
 use gorp_core::model::{ModelConfig, PromptMessage, ToolCall, ToolSpec};
-use gorp_core::toolbudget::{ToolBudget, ToolFlags, LOCAL_SPENT};
 use gorp_core::usage::Usage;
 use gorp_core::CoreError;
 use serde::Serialize;
@@ -29,26 +30,6 @@ pub const MAX_TOOL_ROUNDS: usize = 6;
 const CALL_LIMITED: &str = "工具次数用完了，根据已有的资料直接给出最终结果。";
 /// 单条工具结果回灌给模型的字符上限（对齐 Kotlin RESULT_LIMIT 8000）。
 const RESULT_LIMIT: usize = 8_000;
-
-/// 工具种类：内置联网 / 本地骰子 / 外部插件 / 原生查书 / 原生本地资料。
-pub enum ToolKind {
-    WebSearch,
-    FetchUrl,
-    RollDice,
-    Plugin {
-        plugin_id: String,
-        tool_name: String,
-    },
-    ListBook,
-    ReadEntries,
-    SearchBook,
-    ReadVariables,
-    ReadTable,
-    RecallHistory,
-    ThreadOpen,
-    ThreadClose,
-    ReadSkill,
-}
 
 pub struct AgentTool {
     pub spec: ToolSpec,
@@ -193,12 +174,14 @@ where
         let offer: Vec<ToolSpec> = open.iter().map(|tool| tool.spec.clone()).collect();
         let round_started = Instant::now();
         let mut first_token_at: Option<Instant> = None;
+        let mut round_text = String::new();
 
         let outcome = stream_with_tools(config, &messages, &offer, cancel.clone(), |delta| {
             if first_token_at.is_none() {
                 first_token_at = Some(Instant::now());
             }
-            on_delta(delta);
+            round_text.push_str(delta);
+            on_delta(&round_text);
         })
         .await?;
 
@@ -212,9 +195,17 @@ where
         usage.output += outcome.usage.output;
 
         if outcome.calls.is_empty() || offer.is_empty() {
+            if round_text != outcome.text {
+                on_delta(&outcome.text);
+            }
             final_text = outcome.text;
             finish_reason = outcome.finish_reason;
             break;
+        }
+
+        // 前导工具轮已推给流式回调的碎片文本需要清零，避免与后续正文拼接失真。
+        if !round_text.is_empty() {
+            on_delta("");
         }
 
         rounds += 1;
@@ -247,9 +238,8 @@ where
                 CALL_LIMITED.to_owned()
             } else {
                 budget.record(flags);
-                let bypass_cache =
-                    matches!(kind, Some(ToolKind::ThreadOpen | ToolKind::ThreadClose));
-                let key = format!("{}|{}", call.name, call.arguments);
+                let bypass_cache = bypasses_dedup_cache(kind);
+                let key = dedup_cache_key(&call.name, &call.arguments);
                 if !bypass_cache && seen.contains(&key) {
                     "（同样的参数前面已经查过，结果见上文，不再重复）".to_owned()
                 } else {
@@ -326,5 +316,171 @@ async fn execute<D: ToolDispatcher>(
         ToolKind::ThreadOpen => dispatcher.thread_open(&call.arguments),
         ToolKind::ThreadClose => dispatcher.thread_close(&call.arguments),
         ToolKind::ReadSkill => dispatcher.read_skill(&call.arguments),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn read_http_body(socket: &mut tokio::net::TcpStream) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while buf.len() < end + 4 + len {
+                    if socket.read(&mut chunk).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                break;
+            }
+            let n = socket.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    fn spawn_sse_server(replies: Vec<String>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let idx = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                read_http_body(&mut socket).await;
+                let i = idx.fetch_add(1, Ordering::SeqCst);
+                let body = replies.get(i).cloned().unwrap_or_default();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    struct MockDispatcher {
+        dice_hits: AtomicUsize,
+    }
+
+    impl ToolDispatcher for MockDispatcher {
+        fn plugin_tool<'a>(
+            &'a self,
+            _plugin_id: &str,
+            _tool_name: &str,
+            _args: &Value,
+            _chat_id: &str,
+        ) -> Pin<Box<dyn Future<Output = String> + Send + 'a>> {
+            Box::pin(async { String::new() })
+        }
+        fn roll_dice(&self, expression: &str) -> String {
+            let n = self.dice_hits.fetch_add(1, Ordering::SeqCst) + 1;
+            format!("{expression}=>{n}")
+        }
+        fn list_book(&self, _args: &Value) -> String {
+            String::new()
+        }
+        fn read_entries(&self, _args: &Value) -> String {
+            String::new()
+        }
+        fn search_book(&self, _args: &Value) -> String {
+            String::new()
+        }
+        fn read_variables(&self, _args: &Value) -> String {
+            String::new()
+        }
+        fn recall_history(&self, _args: &Value) -> String {
+            String::new()
+        }
+        fn web_search_runtime(&self) -> webtools::WebSearchRuntime {
+            webtools::WebSearchRuntime::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn roll_dice_bypasses_dedup_cache_and_resets_preamble_stream() {
+        let round0 = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"让我先掷骰\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[",
+            "{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"roll_dice\",\"arguments\":\"{\\\"expression\\\":\\\"1d20\\\"}\"}},",
+            "{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"roll_dice\",\"arguments\":\"{\\\"expression\\\":\\\"1d20\\\"}\"}}",
+            "]}}]}\n\n",
+            "data: [DONE]\n\n"
+        )
+        .to_owned();
+        let round1 = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"最终\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"正文\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        )
+        .to_owned();
+        let endpoint = spawn_sse_server(vec![round0, round1]);
+        let config = ModelConfig {
+            kind: "openai".into(),
+            endpoint,
+            model: "fake".into(),
+            temperature: 0.5,
+            max_tokens: 256,
+            ..Default::default()
+        };
+        let tools = vec![AgentTool {
+            spec: ToolSpec {
+                name: "roll_dice".into(),
+                description: "roll".into(),
+                parameters: json!({"type":"object"}),
+            },
+            kind: ToolKind::RollDice,
+            flags: ToolFlags::other(),
+        }];
+        let dispatcher = MockDispatcher {
+            dice_hits: AtomicUsize::new(0),
+        };
+        let streamed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let streamed_clone = streamed.clone();
+        let outcome = run(
+            &config,
+            &[PromptMessage::user("攻击")],
+            &tools,
+            ToolBudget::write(),
+            CancellationToken::new(),
+            &dispatcher,
+            "chat-1",
+            move |current| {
+                streamed_clone.lock().unwrap().push(current.to_owned());
+            },
+        )
+        .await
+        .expect("agent run succeeds");
+
+        // 同参数 roll_dice 不走去重缓存，两次都真实执行。
+        assert_eq!(dispatcher.dice_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(outcome.text, "最终正文");
+
+        let events = streamed.lock().unwrap();
+        assert_eq!(events.as_slice(), &["让我先掷骰", "", "最终", "最终正文"]);
+        assert_eq!(events.last().map(String::as_str), Some("最终正文"));
     }
 }

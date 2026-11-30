@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::backup::{selected_document, ExportSelection};
@@ -19,10 +19,14 @@ use crate::usage::{UsageRecord, UsageSummary};
 use crate::{now, CoreError, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
+pub const DEFAULT_RUNTIME_LOG_PRUNE_INTERVAL: usize = 50;
+
 pub struct Store {
     root: PathBuf,
     conn: Mutex<Connection>,
     restore_lock: Mutex<()>,
+    log_inserts: AtomicUsize,
+    log_prune_every: AtomicUsize,
 }
 
 /// 表格模板文档的 kind（与 desktop `SHEET_KIND` 对齐）。
@@ -41,7 +45,21 @@ impl Store {
             root,
             conn: Mutex::new(conn),
             restore_lock: Mutex::new(()),
+            log_inserts: AtomicUsize::new(0),
+            log_prune_every: AtomicUsize::new(DEFAULT_RUNTIME_LOG_PRUNE_INTERVAL),
         })
+    }
+
+    pub(crate) fn next_runtime_log_should_prune(&self) -> bool {
+        let interval = self.log_prune_every.load(Ordering::Relaxed).max(1);
+        let count = self.log_inserts.fetch_add(1, Ordering::Relaxed) + 1;
+        count.is_multiple_of(interval)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_runtime_log_prune_every_for_test(&self, interval: usize) {
+        self.log_prune_every
+            .store(interval.max(1), Ordering::Relaxed);
     }
 
     pub fn root(&self) -> &Path {
@@ -59,7 +77,7 @@ impl Store {
     pub fn import_card(&self, raw: Value) -> Result<CardSummary> {
         let card = parse_card(raw.clone())?;
         let bytes = serde_json::to_vec_pretty(&raw)?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = crate::sha256_hex(&bytes);
         let id = Uuid::new_v4().to_string();
         let now = now();
         let summary = CardSummary {
@@ -91,7 +109,7 @@ impl Store {
         let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
         let raw = decode_card_bytes(bytes)?;
         let mut summary = self.import_card(raw)?;
-        let source_sha256 = format!("{:x}", Sha256::digest(bytes));
+        let source_sha256 = crate::sha256_hex(bytes);
         if is_png {
             write_atomic(
                 &self.root.join("cards").join(&summary.id).join("cover.png"),
@@ -180,7 +198,7 @@ impl Store {
     pub fn save_card_raw(&self, id: &str, raw: Value) -> Result<CardSummary> {
         let card = parse_card(raw.clone())?;
         let bytes = serde_json::to_vec_pretty(&raw)?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = crate::sha256_hex(&bytes);
         let conn = self.lock_conn()?;
         let previous = conn
             .query_row(
@@ -1306,7 +1324,7 @@ impl Store {
         let path = self.root.join("cards").join(card_id).join("card.json");
         let bytes = fs::read(&path)?;
         let card = parse_card(serde_json::from_slice(&bytes)?)?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let digest = crate::sha256_hex(&bytes);
         let conn = self.lock_conn()?;
         let previous = conn
             .query_row(

@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { api } from '../lib/api';
 
@@ -46,11 +45,10 @@ function runJobInIframe(job: MobilePluginJob, runtimeCode: string): Promise<void
       resolve();
     };
     const finish = (result: unknown | null, error: string | null) => {
-      void invoke('plugin_result', {
-        id: job.id,
-        result: result == null ? null : JSON.stringify(result),
-        error,
-      }).finally(cleanup);
+      void api
+        .pluginResult(job.id, result == null ? null : JSON.stringify(result), error)
+        .catch(() => undefined)
+        .finally(cleanup);
     };
 
     let rounds = 0;
@@ -132,11 +130,7 @@ export function MobilePluginBridge() {
       void loadPluginRuntimeCode()
         .then((code) => runJobInIframe(job, code))
         .catch((err) => {
-          void invoke('plugin_result', {
-            id: job.id,
-            result: null,
-            error: String(err),
-          });
+          void api.pluginResult(job.id, null, String(err)).catch(() => undefined);
         });
     }).then((fn) => {
       if (active) unlisten = fn;

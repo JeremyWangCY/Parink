@@ -1,27 +1,22 @@
 use std::collections::HashMap;
-use std::fs;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use std::future::Future;
-use std::pin::Pin;
-
-use crate::secrets::Entry;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use gorp_core::booktools;
 use gorp_core::ejs::{EjsContext, EjsEntry, EjsMessage};
-use gorp_core::llm::{list_models, stream_model};
+use gorp_core::llm::stream_model;
 use gorp_core::macros::Macros;
 use gorp_core::memory::ChatMemory;
 use gorp_core::model::{
-    CardSummary, CharacterCard, ChatSummary, DocumentSummary, GenerationEvent, Message,
-    ModelConfig, ModelProfile, PromptMessage, ToolSpec,
+    CharacterCard, ChatSummary, GenerationEvent, Message, ModelConfig, ModelProfile, ToolSpec,
 };
 use gorp_core::mvu;
 use gorp_core::preset::{build_prompt, BuildOptions, Sampling};
 use gorp_core::prompt::{trim_history, DEFAULT_CHAR_BUDGET};
 use gorp_core::review;
-use gorp_core::sheets::{self, Sheet, TableData};
+use gorp_core::sheets::{self, Sheet};
 use gorp_core::story::StoryState;
 use gorp_core::toolbudget::{ToolBudget, ToolFlags};
 use gorp_core::usage::{Usage, UsageRecord};
@@ -29,771 +24,23 @@ use gorp_core::worldbook;
 use gorp_core::writing;
 use gorp_core::CardSettings;
 use gorp_core::CoreError;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 
+use super::chat::{load_threads, save_threads};
+use super::dice::{check_note, dice_prompt_note, process_checks};
+use super::profile::read_secret;
+use super::review::{auto_review, select_review_plan};
+use super::{stringify, FeatureContext};
 use crate::agent::{self, AgentTool, ToolDispatcher};
 use crate::features;
 use crate::AppState;
 
-#[tauri::command]
-pub fn list_cards(state: State<'_, AppState>) -> Result<Vec<CardSummary>, String> {
-    state.store.list_cards().map_err(stringify)
-}
-
-#[tauri::command]
-pub fn import_card(raw: Value, state: State<'_, AppState>) -> Result<CardSummary, String> {
-    state.store.import_card(raw).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn import_card_file(path: String, state: State<'_, AppState>) -> Result<CardSummary, String> {
-    let bytes = fs::read(path).map_err(stringify)?;
-    state.store.import_card_bytes(&bytes).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn card_cover(id: String, state: State<'_, AppState>) -> Result<Option<String>, String> {
-    Ok(state
-        .store
-        .card_cover(&id)
-        .map_err(stringify)?
-        .map(|bytes| format!("data:image/png;base64,{}", BASE64.encode(bytes))))
-}
-
-#[tauri::command]
-pub async fn test_profile(
-    profile_id: String,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    let profile = state
-        .store
-        .profile(&profile_id)
-        .map_err(stringify)?
-        .ok_or_else(|| "配置不存在".to_owned())?;
-    let kind = profile.kind.trim().to_ascii_lowercase();
-    let api_key = read_secret(&profile.id)?;
-    if kind == "embedding" {
-        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
-        let cfg = gorp_core::retrieval::RetrievalConfig {
-            vendor,
-            base_url: profile.endpoint,
-            model: profile.model,
-            api_key,
-        };
-        let vectors = gorp_core::retrieval::embed(&cfg, &["hi".into()])
-            .await
-            .map_err(stringify)?;
-        let dims = vectors.first().map(Vec::len).unwrap_or(0);
-        return Ok(format!("{dims} 维"));
-    }
-    if kind == "rerank" {
-        let vendor = gorp_core::retrieval::infer_vendor(&kind, &profile.endpoint, &profile.style);
-        let cfg = gorp_core::retrieval::RetrievalConfig {
-            vendor,
-            base_url: profile.endpoint,
-            model: profile.model,
-            api_key,
-        };
-        let ranked = gorp_core::retrieval::rerank(&cfg, "hi", &["hello".into(), "world".into()], 2)
-            .await
-            .map_err(stringify)?;
-        return Ok(format!("排出 {} 条", ranked.len()));
-    }
-    let config = ModelConfig {
-        kind: profile.kind,
-        endpoint: profile.endpoint,
-        model: profile.model,
-        api_key,
-        temperature: 0.0,
-        max_tokens: 16,
-        ..Default::default()
-    };
-    let prompt = vec![PromptMessage::user("只回复 OK 两个字母，不要解释。")];
-    let span = state
-        .logger
-        .span(
-            crate::logger::RuntimeLogger::new_trace_id("test"),
-            "llm",
-            "llm.test_profile",
-        )
-        .model(&config.model)
-        .input(crate::logger::format_prompt_messages(&prompt))
-        .meta(serde_json::json!({ "endpoint": config.endpoint, "kind": config.kind }));
-    match stream_model(&config, &prompt, CancellationToken::new(), |_| {}).await {
-        Ok(answer) => {
-            let trimmed: String = answer.trim().chars().take(120).collect();
-            span.finish_ok(
-                format!("连通测试成功：{}", config.model),
-                Some(trimmed.clone()),
-            );
-            Ok(trimmed)
-        }
-        Err(error) => {
-            let msg = stringify(error);
-            span.finish_err(format!("连通测试失败：{}", config.model), &msg, None);
-            Err(msg)
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn list_profile_models(
-    profile_id: Option<String>,
-    endpoint: Option<String>,
-    kind: Option<String>,
-    api_key: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
-    let profile = profile_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .and_then(|id| state.store.profile(id).ok().flatten());
-    let endpoint = endpoint
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| profile.as_ref().map(|item| item.endpoint.clone()))
-        .ok_or_else(|| "接口地址不能为空".to_owned())?;
-    let key = api_key
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_owned())
-        .or_else(|| profile_id.as_deref().and_then(|id| read_secret(id).ok()))
-        .unwrap_or_default();
-    list_models(&ModelConfig {
-        kind: kind
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| profile.as_ref().map(|item| item.kind.clone()))
-            .unwrap_or_else(|| "openai".to_owned()),
-        endpoint,
-        model: String::new(),
-        api_key: key,
-        temperature: 0.0,
-        max_tokens: 0,
-        ..Default::default()
-    })
-    .await
-    .map_err(stringify)
-}
-
-#[tauri::command]
-pub fn save_image_key(key: String) -> Result<(), String> {
-    save_service_secret("image-service", &key, "图片")
-}
-
-#[tauri::command]
-pub fn save_image_service_key(service_id: String, key: String) -> Result<(), String> {
-    save_service_secret(&format!("image:{service_id}"), &key, "图片服务")
-}
-
-#[tauri::command]
-pub fn save_tts_service_key(service_id: String, key: String) -> Result<(), String> {
-    save_service_secret(&format!("tts:{service_id}"), &key, "语音服务")
-}
-
-#[tauri::command]
-pub fn media_key_present(kind: String, service_id: String) -> Result<bool, String> {
-    let prefix = match kind.as_str() {
-        "image" => "image",
-        "tts" => "tts",
-        _ => return Err("未知的媒体服务类型".into()),
-    };
-    let entry = crate::secrets::Entry::new("dev.gorp.GoRP", &format!("{prefix}:{service_id}"))
-        .map_err(|error| format!("系统凭据库不可用：{error}"))?;
-    Ok(match entry.get_password() {
-        Ok(secret) => !secret.trim().is_empty(),
-        Err(crate::secrets::Error::NoEntry) => false,
-        Err(error) => return Err(format!("读取服务 Key 失败：{error}")),
-    })
-}
-
-fn save_service_secret(service: &str, key: &str, label: &str) -> Result<(), String> {
-    if key.is_empty() {
-        return Ok(());
-    }
-    Entry::new("dev.gorp.GoRP", service)
-        .map_err(|error| format!("系统凭据库不可用：{error}"))?
-        .set_password(key)
-        .map_err(|error| format!("{label}密钥保存失败：{error}"))
-}
-
-#[tauri::command]
-pub fn profile_key_present(profile_id: String, state: State<'_, AppState>) -> Result<bool, String> {
-    if !read_secret(&profile_id)?.trim().is_empty() {
-        return Ok(true);
-    }
-    let service_id = state
-        .store
-        .profile(&profile_id)
-        .map_err(stringify)?
-        .map(|profile| profile.service_id)
-        .unwrap_or_default();
-    if service_id.is_empty() || service_id == profile_id {
-        return Ok(false);
-    }
-    Ok(!service_secret_entry(&service_id)?
-        .get_password()
-        .unwrap_or_default()
-        .trim()
-        .is_empty())
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KeyImportResult {
-    pub service_count: usize,
-    pub applied_text: bool,
-    pub kept_existing: bool,
-    pub message: String,
-}
-
-/// 导入 Android `keys.enc`：解密后把每个服务 Key 存进 Windows 凭据库；
-/// 若目标文本模型还没有 Key，则把文件里的第一个服务 Key 写给它。
-/// 已有 Key 永不覆盖，避免一份旧文件把正在用的 Key 冲掉。
-#[tauri::command]
-pub fn import_key_file(
-    path: String,
-    password: String,
-    profile_id: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<KeyImportResult, String> {
-    if password.is_empty() {
-        return Err("请输入导出 Key 文件时设置的密码".into());
-    }
-    let blob = fs::read(&path).map_err(|error| format!("读取 Key 文件失败：{error}"))?;
-    let plain = gorp_core::keyvault::decrypt(&blob, &password).map_err(stringify)?;
-    let services = gorp_core::keyvault::parse_services(&plain).map_err(stringify)?;
-    if services.is_empty() {
-        return Err("Key 文件里没有可用的服务 Key".into());
-    }
-    for (service_id, key) in &services {
-        if key.trim().is_empty() {
-            continue;
-        }
-        if let Ok(entry) = Entry::new("dev.gorp.GoRP", &format!("android-service:{service_id}")) {
-            let _ = entry.set_password(key);
-        }
-    }
-    let profiles = state.store.profiles().map_err(stringify)?;
-    let target = profile_id
-        .filter(|id| !id.trim().is_empty())
-        .and_then(|id| profiles.iter().find(|profile| profile.id == id).cloned())
-        .or_else(|| (profiles.len() == 1).then(|| profiles[0].clone()));
-    let Some(target) = target else {
-        return Ok(KeyImportResult {
-            service_count: services.len(),
-            applied_text: false,
-            kept_existing: false,
-            message: format!(
-                "已解密 {} 个服务 Key 并存入凭据库；请先选择一个文本模型，再决定写给它哪一个。",
-                services.len()
-            ),
-        });
-    };
-    let existing = read_secret(&target.id)?;
-    if !existing.trim().is_empty() {
-        return Ok(KeyImportResult {
-            service_count: services.len(),
-            applied_text: false,
-            kept_existing: true,
-            message: format!(
-                "已解密 {} 个服务 Key；当前模型「{}」已有 Key，未覆盖。",
-                services.len(),
-                target.name
-            ),
-        });
-    }
-    let (service_id, key) = services
-        .iter()
-        .find(|(_, key)| !key.trim().is_empty())
-        .ok_or_else(|| "Key 文件里的 Key 都是空值".to_owned())?;
-    secret_entry(&target.id)?
-        .set_password(key)
-        .map_err(|error| format!("密钥写入失败：{error}"))?;
-    Ok(KeyImportResult {
-        service_count: services.len(),
-        applied_text: true,
-        kept_existing: false,
-        message: format!(
-            "已解密 {} 个服务 Key，并把服务 {} 的 Key 写给了「{}」。",
-            services.len(),
-            service_id,
-            target.name
-        ),
-    })
-}
-
-#[tauri::command]
-pub async fn generate_image(
-    prompt: String,
-    state: State<'_, AppState>,
-) -> Result<DocumentSummary, String> {
-    let prompt = prompt.trim().to_owned();
-    if prompt.is_empty() {
-        return Err("图片提示词为空".into());
-    }
-    let media = crate::media::image_config(&state.store)?;
-    let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
-        gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
-    });
-    if api.needs_key() && media.api_key.trim().is_empty() {
-        return Err("这个生图服务还没有保存 API Key，请到「设置 → 模型」的服务卡片里填写".into());
-    }
-    let endpoint = media.endpoint;
-    let model = media.model;
-    let size = media.size;
-    let api_key = media.api_key;
-    let options = gorp_core::imagegen::ImageOptions {
-        api: media.api,
-        vendor: media.vendor,
-        style: media.style,
-        workflow: media.workflow,
-        steps: media.steps,
-        cfg: media.cfg,
-        sampler: media.sampler,
-        ..Default::default()
-    };
-    let span = state
-        .logger
-        .span(
-            crate::logger::RuntimeLogger::new_trace_id("img"),
-            "media",
-            "media.generate_image",
-        )
-        .model(&model)
-        .input(&prompt)
-        .meta(serde_json::json!({ "endpoint": endpoint, "size": size }));
-    let bytes = match gorp_core::imagegen::generate_ex(
-        &gorp_core::imagegen::ImageConfig {
-            endpoint,
-            model: model.clone(),
-            api_key,
-        },
-        &prompt,
-        &size,
-        &options,
-    )
-    .await
-    {
-        Ok(bytes) => {
-            span.finish_ok(
-                format!("生图完成（{} KB）", bytes.len() / 1024),
-                Some(format!("size={size}, bytes={}", bytes.len())),
-            );
-            bytes
-        }
-        Err(error) => {
-            let msg = stringify(error);
-            span.finish_err(format!("生图失败：{model}"), &msg, None);
-            return Err(msg);
-        }
-    };
-    let id = uuid::Uuid::new_v4().to_string();
-    let directory = state.store.root().join("images");
-    fs::create_dir_all(&directory).map_err(stringify)?;
-    fs::write(directory.join(format!("{id}.png")), &bytes).map_err(stringify)?;
-    let name: String = prompt.chars().take(40).collect();
-    state
-        .store
-        .doc_put(
-            "gallery",
-            &id,
-            &name,
-            &serde_json::json!({ "path": format!("images/{id}.png"), "prompt": prompt, "size": size })
-                .to_string(),
-        )
-        .map_err(stringify)?;
-    state
-        .store
-        .doc_list("gallery")
-        .map_err(stringify)?
-        .into_iter()
-        .find(|item| item.id == id)
-        .ok_or_else(|| "图片已保存但索引读取失败".to_owned())
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeechReply {
-    pub audio: String,
-    pub format: String,
-}
-
-async fn synthesize_speech(
-    config: &crate::media::MediaConfig,
-    text: &str,
-) -> Result<SpeechReply, String> {
-    if config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
-        return Err("先在「设置 → 模型」登记语音服务和模型".into());
-    }
-    if config.api_key.trim().is_empty() {
-        return Err("这个语音服务还没有保存 API Key".into());
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(90))
-        .build()
-        .map_err(stringify)?;
-    let endpoint = config.endpoint.trim().trim_end_matches('/');
-    let vendor = config.vendor.to_ascii_lowercase();
-    if vendor == "gemini" {
-        let root = if endpoint.contains("/v1beta") || endpoint.contains("/v1") {
-            endpoint.to_owned()
-        } else {
-            format!("{endpoint}/v1beta")
-        };
-        let url = format!("{root}/models/{}:generateContent", config.model);
-        let body = serde_json::json!({
-            "contents": [{ "parts": [{ "text": text }] }],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": if config.size.is_empty() { "Kore" } else { config.size.as_str() } } }
-                }
-            }
-        });
-        let response = client
-            .post(&url)
-            .header("x-goog-api-key", &config.api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(stringify)?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(stringify)?.to_vec();
-        if !status.is_success() {
-            return Err(format!(
-                "语音服务返回 {status}：{}",
-                String::from_utf8_lossy(&bytes)
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            ));
-        }
-        let value: Value = serde_json::from_slice(&bytes).map_err(stringify)?;
-        let data = value["candidates"][0]["content"]["parts"]
-            .as_array()
-            .and_then(|parts| {
-                parts
-                    .iter()
-                    .find_map(|part| part["inlineData"]["data"].as_str())
-            })
-            .ok_or_else(|| "Gemini 返回里没有音频".to_owned())?;
-        let pcm = BASE64.decode(data).map_err(stringify)?;
-        let wav = pcm_to_wav(&pcm, 24_000);
-        return Ok(SpeechReply {
-            audio: format!("data:audio/wav;base64,{}", BASE64.encode(wav)),
-            format: "wav".into(),
-        });
-    }
-    if vendor == "minimax" {
-        let url = format!("{endpoint}/t2a_v2");
-        let body = serde_json::json!({
-            "model": config.model,
-            "text": text,
-            "stream": false,
-            "voice_setting": { "voice_id": if config.size.is_empty() { "female-shaonv" } else { config.size.as_str() } },
-            "audio_setting": { "format": "mp3" }
-        });
-        let response = client
-            .post(&url)
-            .bearer_auth(&config.api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(stringify)?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(stringify)?.to_vec();
-        if !status.is_success() {
-            return Err(format!(
-                "语音服务返回 {status}：{}",
-                String::from_utf8_lossy(&bytes)
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            ));
-        }
-        let value: Value = serde_json::from_slice(&bytes).map_err(stringify)?;
-        let hex = value["data"]["audio"]
-            .as_str()
-            .ok_or_else(|| "MiniMax 返回里没有音频".to_owned())?
-            .trim();
-        let hex_bytes = hex.as_bytes();
-        let (pairs, remainder) = hex_bytes.as_chunks::<2>();
-        if !remainder.is_empty() {
-            return Err("音频解码失败：十六进制长度不为偶数".into());
-        }
-        let mut audio = Vec::with_capacity(pairs.len());
-        for pair in pairs {
-            let pair_str =
-                std::str::from_utf8(pair).map_err(|error| format!("音频解码失败：{error}"))?;
-            let byte = u8::from_str_radix(pair_str, 16)
-                .map_err(|error| format!("音频解码失败：{error}"))?;
-            audio.push(byte);
-        }
-        return Ok(SpeechReply {
-            audio: format!("data:audio/mp3;base64,{}", BASE64.encode(audio)),
-            format: "mp3".into(),
-        });
-    }
-    let url = if endpoint.ends_with("/audio/speech") {
-        endpoint.to_owned()
-    } else {
-        format!("{endpoint}/audio/speech")
-    };
-    let body = serde_json::json!({
-        "model": config.model,
-        "input": text,
-        "voice": if config.size.is_empty() { "alloy" } else { config.size.as_str() },
-        "response_format": "mp3"
-    });
-    let response = client
-        .post(&url)
-        .bearer_auth(&config.api_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(stringify)?;
-    let status = response.status();
-    let bytes = response.bytes().await.map_err(stringify)?.to_vec();
-    if !status.is_success() {
-        return Err(format!(
-            "语音服务返回 {status}：{}",
-            String::from_utf8_lossy(&bytes)
-                .chars()
-                .take(300)
-                .collect::<String>()
-        ));
-    }
-    Ok(SpeechReply {
-        audio: format!("data:audio/mp3;base64,{}", BASE64.encode(bytes)),
-        format: "mp3".into(),
-    })
-}
-
-/// 朗读：只使用模型页登记的语音服务和它自己的 Key，不碰正文模型的 Key。
-#[tauri::command]
-pub async fn speak_text(text: String, state: State<'_, AppState>) -> Result<SpeechReply, String> {
-    let text = text.trim().to_owned();
-    if text.is_empty() {
-        return Err("朗读文本为空".into());
-    }
-    let config = crate::media::tts_config(&state.store)?;
-    synthesize_speech(&config, &text).await
-}
-
-/// 测试媒体服务连通性（生图 / 语音），对齐 Kotlin `Probe.kt`。
-#[tauri::command]
-pub async fn test_media_service(
-    kind: String,
-    service_id: String,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    match kind.trim().to_ascii_lowercase().as_str() {
-        "image" => {
-            let media = crate::media::image_config_for(&state.store, Some(&service_id))?;
-            if media.endpoint.trim().is_empty() || media.model.trim().is_empty() {
-                return Err("请先填写生图服务的地址与模型".into());
-            }
-            let api = gorp_core::imagegen::ImageApi::from_name(&media.api).unwrap_or_else(|| {
-                gorp_core::imagegen::image_api_of(&media.endpoint, &media.model, &media.vendor)
-            });
-            if api.needs_key() && media.api_key.trim().is_empty() {
-                return Err("该生图服务尚未保存 API Key".into());
-            }
-            let bytes = gorp_core::imagegen::generate_ex(
-                &gorp_core::imagegen::ImageConfig {
-                    endpoint: media.endpoint,
-                    model: media.model.clone(),
-                    api_key: media.api_key,
-                },
-                "minimalist blue dot on white background",
-                if media.size.is_empty() {
-                    "512x512"
-                } else {
-                    media.size.as_str()
-                },
-                &gorp_core::imagegen::ImageOptions {
-                    api: media.api,
-                    vendor: media.vendor,
-                    style: String::new(),
-                    workflow: media.workflow,
-                    steps: media.steps.min(12),
-                    cfg: media.cfg,
-                    sampler: media.sampler,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(stringify)?;
-            Ok(format!(
-                "生图连通成功（{} KB · {}）",
-                (bytes.len() / 1024).max(1),
-                media.model
-            ))
-        }
-        "tts" => {
-            let config = crate::media::tts_config_for(&state.store, Some(&service_id))?;
-            let reply = synthesize_speech(&config, "你好").await?;
-            Ok(format!(
-                "语音连通成功（{} · {} KB）",
-                reply.format,
-                (reply.audio.len() / 1024).max(1)
-            ))
-        }
-        other => Err(format!("不支持的媒体服务类型：{other}")),
-    }
-}
-
-fn pcm_to_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
-    let data_len = pcm.len() as u32;
-    let mut wav = Vec::with_capacity(44 + pcm.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.extend_from_slice(pcm);
-    wav
-}
-
-#[tauri::command]
-pub fn image_data(id: String, state: State<'_, AppState>) -> Result<String, String> {
-    if !id
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    {
-        return Err("图片 id 无效".into());
-    }
-    let bytes = fs::read(state.store.root().join("images").join(format!("{id}.png")))
-        .map_err(|error| format!("图片读取失败：{error}"))?;
-    Ok(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
-}
-
-#[tauri::command]
-pub fn delete_image(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    if !id
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    {
-        return Err("图片 id 无效".into());
-    }
-    let _ = fs::remove_file(state.store.root().join("images").join(format!("{id}.png")));
-    state.store.doc_delete("gallery", &id).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn read_card(id: String, state: State<'_, AppState>) -> Result<CharacterCard, String> {
-    state.store.read_card(&id).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn delete_card(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.store.delete_card(&id).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn list_chats(card_id: String, state: State<'_, AppState>) -> Result<Vec<ChatSummary>, String> {
-    state.store.list_chats(&card_id).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn recent_chats(state: State<'_, AppState>) -> Result<Vec<ChatSummary>, String> {
-    state.store.recent_chats().map_err(stringify)
-}
-
-#[tauri::command]
-pub fn create_chat(
-    card_id: String,
-    opening_id: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<ChatSummary, String> {
-    let chat = state
-        .store
-        .create_chat(&card_id, opening_id.as_deref())
-        .map_err(stringify)?;
-    let profile = crate::workbench::load_profile(&state.store, &card_id)?;
-    let key = opening_id.unwrap_or_else(|| chat.opening_id.clone());
-    if let Some(text) = profile.openings.get(&key) {
-        let opening = state
-            .store
-            .messages_page(&chat.id, None, 4)
-            .map_err(stringify)?
-            .into_iter()
-            .find(|message| message.seq == 0);
-        if let Some(message) = opening {
-            state
-                .store
-                .update_message(message.id, Some(text), None)
-                .map_err(stringify)?;
-        }
-    }
-    Ok(chat)
-}
-
-#[tauri::command]
-pub fn rename_chat(id: String, title: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.store.rename_chat(&id, &title).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn delete_chat(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.store.delete_chat(&id).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn list_messages(
-    chat_id: String,
-    before: Option<i32>,
-    limit: Option<u32>,
-    from: Option<i32>,
-    state: State<'_, AppState>,
-) -> Result<Vec<Message>, String> {
-    let limit = limit.unwrap_or(80).clamp(1, 200);
-    match (before, from) {
-        (Some(_), Some(_)) => Err("不能同时指定前向和后向分页".into()),
-        (None, Some(from)) => state
-            .store
-            .messages_from(&chat_id, from, limit)
-            .map_err(stringify),
-        (before, None) => state
-            .store
-            .messages_page(&chat_id, before, limit)
-            .map_err(stringify),
-    }
-}
-
-#[tauri::command]
-pub fn save_user_message(
-    chat_id: String,
-    text: String,
-    state: State<'_, AppState>,
-) -> Result<Message, String> {
-    if text.trim().is_empty() {
-        return Err("发言不能为空".into());
-    }
-    state.store.append_user(&chat_id, &text).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn search_messages(
-    chat_id: String,
-    query: String,
-    state: State<'_, AppState>,
-) -> Result<Vec<Message>, String> {
-    state
-        .store
-        .search_messages(&chat_id, &query, 100)
-        .map_err(stringify)
-}
-
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationRequest {
     pub chat_id: String,
@@ -1096,105 +343,6 @@ pub(crate) fn agent_dispatch_context(
     Ok((feature.memory, feature.stat, feature.user_name))
 }
 
-/// 检定开启时写进正文 note 的规则段（COC 1d100：优先调用 roll_dice 工具即时判定影响本轮，无工具时写 <check> 由程序回填）。
-fn check_note(sheets: &[Sheet]) -> String {
-    let attrs = crate::extras::check_attributes(sheets);
-    let attr_list = attrs.join("、");
-    format!(
-        "【检定】本轮检定已开启（COC 1d100：普通 ≤目标值，困难 ≤目标值/2，极难 ≤目标值/5；属性：{attr_list}）。\n\
-         - 只有结果有悬念、有风险或与人对抗时才检定；稳稳能做到的日常举动不要检定。\n\
-         - 若当前工具列表包含 `roll_dice`，写到需要判定成败的关键动作前**优先调用 `roll_dice(expression=\"1d100\")` 获取真实骰点**，再严格按真实成败结果书写本轮后续剧情（大失败必须落实严重受挫，绝不强行圆成成功）。\n\
-         - 若无掷骰工具，则在对应位置单独写一行 `<check 属性=力量 DC=60 难度=普通>`，由程序落楼前真实掷骰并替换进正文，不要自报骰点。"
-    )
-}
-
-/// 掷一条模型写出的检定标签（COC 1d100，对齐 Kotlin `CheckRoller`），结果落进现有 dice 文档存储。
-fn roll_check_tag(
-    store: &gorp_core::Store,
-    chat_id: &str,
-    tag: &crate::extras::CheckTag,
-) -> Result<gorp_core::dice::CheckOutcome, String> {
-    if let Some(error) = &tag.error {
-        return Err(error.clone());
-    }
-    let target = tag.target.unwrap_or(0);
-    let roll = gorp_core::dice::roll("1d100").map_err(stringify)?;
-    let outcome = gorp_core::dice::check_outcome(
-        &tag.attribute,
-        roll.total,
-        roll.modifier,
-        target,
-        &tag.difficulty,
-    )
-    .map_err(stringify)?;
-    let success = !matches!(
-        outcome.tier,
-        gorp_core::dice::Tier::Failure | gorp_core::dice::Tier::CriticalFailure
-    );
-    let margin = outcome.threshold - outcome.roll - outcome.modifier;
-    let id = uuid::Uuid::new_v4().to_string();
-    let data = serde_json::json!({
-        "chatId": chat_id,
-        "kind": "check",
-        "attribute": tag.attribute,
-        "roll": outcome.roll,
-        "modifier": outcome.modifier,
-        "target": outcome.target,
-        "threshold": outcome.threshold,
-        "difficulty": tag.difficulty,
-        "tier": outcome.tier.label(),
-        "grade": outcome.grade.map(|grade| grade.label()),
-        "success": success,
-        "margin": margin,
-        "mode": tag.mode,
-        "at": chrono::Utc::now().timestamp_millis(),
-    });
-    store
-        .doc_put("dice", &id, "1d100", &data.to_string())
-        .map_err(stringify)?;
-    Ok(outcome)
-}
-
-/// 解析正文里的 `<check>` 行并逐条掷骰落库；原位替换成可读结果。
-/// 关闭开关时整段剥掉标签；解析不了/未闭合的脏标签也剥掉，只留能解析的结果文本。
-fn process_checks(
-    store: &gorp_core::Store,
-    app: &AppHandle,
-    chat_id: &str,
-    generation_id: &str,
-    text: &str,
-    enabled: bool,
-) -> String {
-    if !enabled {
-        return crate::extras::strip_check_tags(text);
-    }
-    let tags = crate::extras::parse_check_tags(text);
-    let mut out = text.to_owned();
-    for tag in tags {
-        let replacement = match roll_check_tag(store, chat_id, &tag) {
-            Ok(outcome) => outcome.text,
-            Err(error) => {
-                if tag.error.is_none() {
-                    emit(
-                        app,
-                        chat_id,
-                        generation_id,
-                        "error",
-                        "",
-                        Some(format!("检定掷骰失败（{}）：{error}", tag.attribute)),
-                    );
-                }
-                // 脏标签不留裸文本：剥掉原位标签，正文其余部分保留。
-                String::new()
-            }
-        };
-        out = out.replace(&tag.raw, &replacement);
-    }
-    // 兜底：剥掉解析器没覆盖到的未闭合/残留标签。
-    // 替换产生的空标签位置可能留下多余空行，交给上游正文；仅返回剥离结果。
-    crate::extras::strip_check_tags(&out)
-}
-
 /// 工具循环派发钩子：插件工具回跑沙箱，骰子本地掷骰并落骰志；原生查书 / 本地工具
 /// 直接读本实例持有的卡、纪要、变量快照与历史楼层，不发网络。
 pub(crate) struct AgentDispatcher<'a> {
@@ -1350,7 +498,7 @@ impl ToolDispatcher for AgentDispatcher<'_> {
                     "rolls": result.rolls,
                     "kept": result.kept,
                     "modifier": result.modifier,
-                    "at": chrono::Utc::now().timestamp_millis(),
+                    "at": gorp_core::now_millis(),
                 });
                 let _ =
                     self.state
@@ -1541,7 +689,7 @@ fn record_stage_usage(
         stage.to_owned()
     };
     let record = UsageRecord {
-        at: chrono::Utc::now().timestamp_millis(),
+        at: gorp_core::now_millis(),
         chat_id: chat_id.to_owned(),
         stage,
         model: model.to_owned(),
@@ -1570,7 +718,7 @@ pub(crate) fn fill_every(store: &gorp_core::Store) -> u32 {
 
 /// 上次填表覆盖到第几层（对齐 Kotlin `TableSchedule.lastFilled`）：优先读这一轮记录的
 /// `filled` 表名清单；旧快照清单为空时退回对比相邻快照里该表数据是否变化（首张快照看非空）。
-fn last_filled_floor(memory: &ChatMemory, messages: &[Message], sheet: &Sheet) -> i32 {
+pub(super) fn last_filled_floor(memory: &ChatMemory, messages: &[Message], sheet: &Sheet) -> i32 {
     let table = sheet
         .schema()
         .map(|schema| schema.table)
@@ -1601,7 +749,7 @@ fn last_filled_floor(memory: &ChatMemory, messages: &[Message], sheet: &Sheet) -
 /// 到期判定（对齐 Kotlin `TableSchedule.due`）：优先级为 卡级覆盖 > 表自带频率 > 周期默认
 /// `periodic_default`（卡设置 `summary_every`，默认 5 层）> 非周期表 1；`floor_every` 是全局
 /// 最小填表间隔（Kotlin `fillEvery`，设置键 `fill_every`，默认 1）。
-fn due_sheet(
+pub(super) fn due_sheet(
     sheet: &Sheet,
     memory: &ChatMemory,
     messages: &[Message],
@@ -1647,7 +795,7 @@ pub(crate) fn due_sheets_for_turn_with_memory(
 }
 
 /// 筛选这一楼到期的记录表；关闭 `table_enabled` 或卡无可用表时返回空列表。
-fn due_sheets_for_turn(
+pub(super) fn due_sheets_for_turn(
     store: &gorp_core::Store,
     card_id: &str,
     chat_id: &str,
@@ -1702,7 +850,7 @@ fn is_prose_option_entry(title: &str, content: &str) -> bool {
     false
 }
 
-fn disable_prose_option_entries(
+pub(super) fn disable_prose_option_entries(
     card: &mut gorp_core::CharacterCard,
     preset: &mut Option<gorp_core::preset::Preset>,
 ) {
@@ -1847,6 +995,40 @@ async fn run_due_fill(
     }
 }
 
+pub(super) struct CancelGuard {
+    cancellations: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    chat_id: String,
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.cancellations.lock() {
+            map.remove(&self.chat_id);
+        }
+    }
+}
+
+pub(super) fn acquire_generation_slot(
+    cancellations: &Arc<Mutex<HashMap<String, CancellationToken>>>,
+    chat_id: &str,
+    token: CancellationToken,
+) -> Result<CancelGuard, String> {
+    use std::collections::hash_map::Entry;
+    let mut map = cancellations
+        .lock()
+        .map_err(|_| "生成状态不可用".to_owned())?;
+    match map.entry(chat_id.to_owned()) {
+        Entry::Occupied(_) => Err("这个对话已有生成任务在运行".into()),
+        Entry::Vacant(slot) => {
+            slot.insert(token);
+            Ok(CancelGuard {
+                cancellations: Arc::clone(cancellations),
+                chat_id: chat_id.to_owned(),
+            })
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn generate(
     request: GenerationRequest,
@@ -1855,13 +1037,8 @@ pub async fn generate(
 ) -> Result<Message, String> {
     let store = state.store.clone();
     let cancellations = state.cancellations.clone();
-    if cancellations
-        .lock()
-        .map_err(|_| "生成状态不可用".to_owned())?
-        .contains_key(&request.chat_id)
-    {
-        return Err("这个对话已有生成任务在运行".into());
-    }
+    let cancel = CancellationToken::new();
+    let _cancel_guard = acquire_generation_slot(&cancellations, &request.chat_id, cancel.clone())?;
     let chat = store
         .get_chat(&request.chat_id)
         .map_err(stringify)?
@@ -1893,6 +1070,7 @@ pub async fn generate(
         .filter(|message| Some(message.id) != request.replace_message_id)
         .collect::<Vec<_>>();
 
+    let generation_id = uuid::Uuid::new_v4().to_string();
     let trace_id = crate::logger::RuntimeLogger::new_trace_id("gen");
     let turn_span = state
         .logger
@@ -1919,27 +1097,54 @@ pub async fn generate(
         &plan_profile.id,
         &input_text,
         &settings,
+        cancel.clone(),
     )
     .await
     {
-        Ok(text) => {
+        Ok(plan_out) => {
+            if cancel.is_cancelled() {
+                plan_span.finish_warn("构思阶段已取消", None);
+                turn_span.finish_warn("本轮生成已取消", None);
+                emit(
+                    &app,
+                    &request.chat_id,
+                    &generation_id,
+                    "cancelled",
+                    "",
+                    Some("生成已取消".into()),
+                );
+                return Err("生成已取消".into());
+            }
             plan_span.finish_ok(
-                format!("构思完成（{} 字）", text.chars().count()),
-                Some(text.clone()),
+                format!("构思完成（{} 字）", plan_out.text.chars().count()),
+                Some(plan_out.text.clone()),
             );
             record_stage_usage(
                 &store,
                 &chat.id,
                 "plan",
                 &plan_profile.model,
-                &Usage::default(),
+                &plan_out.usage,
                 plan_started.elapsed().as_millis() as u64,
-                0,
-                0,
+                plan_out.first_token_millis,
+                plan_out.tool_calls,
             );
-            Some(text)
+            Some(plan_out.text)
         }
         Err(error) => {
+            if cancel.is_cancelled() {
+                plan_span.finish_warn("构思阶段已取消", None);
+                turn_span.finish_warn("本轮生成已取消", None);
+                emit(
+                    &app,
+                    &request.chat_id,
+                    &generation_id,
+                    "cancelled",
+                    "",
+                    Some("生成已取消".into()),
+                );
+                return Err("生成已取消".into());
+            }
             if !error.contains("未开启") && !error.contains("跳过") {
                 plan_span.finish_err("构思阶段失败（已跳过继续正文）", &error, None);
             }
@@ -1955,6 +1160,18 @@ pub async fn generate(
             None
         }
     };
+    if cancel.is_cancelled() {
+        turn_span.finish_warn("本轮生成已取消", None);
+        emit(
+            &app,
+            &request.chat_id,
+            &generation_id,
+            "cancelled",
+            "",
+            Some("生成已取消".into()),
+        );
+        return Err("生成已取消".into());
+    }
 
     let feature = load_generation_features(
         &store,
@@ -2101,6 +1318,18 @@ pub async fn generate(
         note.push_str("\n\n");
         note.push_str(&notes);
     }
+    if cancel.is_cancelled() {
+        turn_span.finish_warn("本轮生成已取消", None);
+        emit(
+            &app,
+            &request.chat_id,
+            &generation_id,
+            "cancelled",
+            "",
+            Some("生成已取消".into()),
+        );
+        return Err("生成已取消".into());
+    }
     let mut extra_macros: std::collections::HashMap<String, String> =
         mvu::macro_values(feature.stat.as_ref())
             .into_iter()
@@ -2147,6 +1376,18 @@ pub async fn generate(
     let floor_vars =
         crate::ejs::render_prompt(&app, &state, &card, &history, &options, &mut prompt, true)
             .await?;
+    if cancel.is_cancelled() {
+        turn_span.finish_warn("本轮生成已取消", None);
+        emit(
+            &app,
+            &request.chat_id,
+            &generation_id,
+            "cancelled",
+            "",
+            Some("生成已取消".into()),
+        );
+        return Err("生成已取消".into());
+    }
     apply_sampling(&mut config, &prompt.sampling);
     if let Some(temperature) = settings.temperature {
         config.temperature = temperature;
@@ -2163,12 +1404,6 @@ pub async fn generate(
         &history_full,
         true,
     );
-    let generation_id = uuid::Uuid::new_v4().to_string();
-    let cancel = CancellationToken::new();
-    cancellations
-        .lock()
-        .map_err(|_| "生成状态不可用".to_owned())?
-        .insert(request.chat_id.clone(), cancel.clone());
     emit(&app, &request.chat_id, &generation_id, "running", "", None);
     let buffer = Arc::new(Mutex::new(String::new()));
     let callback_buffer = buffer.clone();
@@ -2213,10 +1448,10 @@ pub async fn generate(
         &dispatcher,
         &chat.id,
         Some((&state.logger, &trace_id)),
-        |delta| {
+        |current| {
             let mut text = callback_buffer.lock().unwrap_or_else(|e| e.into_inner());
-            text.push_str(delta);
-            if last_emit.elapsed() >= Duration::from_millis(60) {
+            *text = current.to_owned();
+            if text.is_empty() || last_emit.elapsed() >= Duration::from_millis(60) {
                 emit(
                     &callback_app,
                     &callback_chat,
@@ -2231,10 +1466,6 @@ pub async fn generate(
     )
     .await;
     let partial = buffer.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    cancellations
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&request.chat_id);
     match result {
         Ok(outcome) => {
             write_span
@@ -2264,8 +1495,9 @@ pub async fn generate(
             let text = outcome.text;
             let review_setting =
                 store.setting("writing_review").ok().flatten().as_deref() == Some("true");
-            let mut reviewed = None;
+            let mut reviewed: Option<(review::Outcome, String)> = None;
             let review_started = Instant::now();
+            let review_plan = select_review_plan(plan_clean.as_deref(), request.plan.as_deref());
             let text = if review_setting {
                 let review_profile =
                     match resolve_stage_profile(&store, &request.profile_id, "review", &settings) {
@@ -2307,26 +1539,26 @@ pub async fn generate(
                     &card,
                     &text,
                     &history,
-                    request.plan.as_deref(),
+                    review_plan,
                     &review_rules,
                     &review_skills,
                     &review_config,
                 )
                 .await
                 {
-                    Ok(outcome) => {
+                    Ok(run) => {
                         record_stage_usage(
                             &store,
                             &chat.id,
                             "review",
                             &review_profile.model,
-                            &Usage::default(),
+                            &run.usage,
                             review_started.elapsed().as_millis() as u64,
-                            0,
+                            run.first_token_millis,
                             0,
                         );
-                        let revised = outcome.text.clone();
-                        reviewed = Some(outcome);
+                        let revised = run.outcome.text.clone();
+                        reviewed = Some((run.outcome, review_profile.model.clone()));
                         revised
                     }
                     Err(error) => {
@@ -2382,7 +1614,7 @@ pub async fn generate(
                 &feature,
                 floor_vars.as_ref(),
             )?;
-            if let Some(outcome) = reviewed {
+            if let Some((outcome, review_model)) = reviewed {
                 let record = crate::extras::ReviewRecord {
                     message_id: message.id,
                     chat_id: request.chat_id.clone(),
@@ -2400,8 +1632,8 @@ pub async fn generate(
                         .map(|verdict| verdict.fixes.clone())
                         .unwrap_or_default(),
                     applied: outcome.applied,
-                    at: chrono::Utc::now().timestamp_millis(),
-                    model: config.model.clone(),
+                    at: gorp_core::now_millis(),
+                    model: review_model,
                 };
                 let id = format!("{}:{}", request.chat_id, message.id);
                 let _ = store.doc_put(
@@ -2574,7 +1806,7 @@ pub async fn generate(
     }
 }
 
-fn saved_turn_input(
+pub(super) fn saved_turn_input(
     history: &[Message],
     user_message_id: Option<i64>,
     replace_message_id: Option<i64>,
@@ -2590,103 +1822,6 @@ fn saved_turn_input(
         .filter(|message| message.id == id && message.role == "user")
         .map(|message| message.content.clone())
         .ok_or_else(|| "只能接着最后一条玩家发言生成".to_owned())
-}
-
-async fn auto_review(
-    card: &CharacterCard,
-    raw: &str,
-    history: &[Message],
-    plan: Option<&str>,
-    rules: &str,
-    skills: &[writing::Skill],
-    config: &ModelConfig,
-) -> Result<review::Outcome, String> {
-    // 评审阶段预算实例（对齐 Kotlin STAGE_LOCAL_CALLS）；评审仍是单轮流式，未接工具循环。
-    let _stage_budget = ToolBudget::stage();
-    let previous = history
-        .iter()
-        .rev()
-        .take(6)
-        .map(|message| {
-            let role = match message.role.as_str() {
-                "user" => "玩家",
-                "opening" => "开场白",
-                _ => "角色",
-            };
-            format!("【{role}】\n{}", message.content)
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let prompt = review::task(
-        &crate::extras::card_context(card),
-        &previous,
-        plan,
-        Some(rules),
-        raw,
-        skills,
-    );
-    let messages = vec![
-        PromptMessage::system(review::SYSTEM.to_owned()),
-        PromptMessage::user(prompt),
-    ];
-    let reply = stream_model(config, &messages, CancellationToken::new(), |_| {})
-        .await
-        .map_err(stringify)?;
-    let verdict = review::parse(&reply).map_err(stringify)?;
-    let (text, applied) = review::apply(raw, &verdict.fixes);
-    Ok(review::Outcome {
-        text,
-        original: raw.to_owned(),
-        verdict: Some(verdict),
-        applied,
-    })
-}
-
-#[tauri::command]
-pub fn roll_dice(
-    chat_id: String,
-    expression: String,
-    state: State<'_, AppState>,
-) -> Result<Value, String> {
-    let result = gorp_core::dice::roll(&expression).map_err(stringify)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let data = serde_json::json!({
-        "chatId": chat_id,
-        "expression": result.expression,
-        "total": result.total,
-        "rolls": result.rolls,
-        "kept": result.kept,
-        "modifier": result.modifier,
-        "at": chrono::Utc::now().timestamp_millis(),
-    });
-    state
-        .store
-        .doc_put("dice", &id, &result.expression, &data.to_string())
-        .map_err(stringify)?;
-    Ok(data)
-}
-
-#[tauri::command]
-pub fn dice_log(chat_id: String, state: State<'_, AppState>) -> Result<Vec<Value>, String> {
-    let docs = state.store.doc_list("dice").map_err(stringify)?;
-    let mut out = Vec::new();
-    for doc in docs {
-        if let Some(text) = state.store.doc_get("dice", &doc.id).map_err(stringify)? {
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                if value.get("chatId").and_then(Value::as_str) == Some(chat_id.as_str()) {
-                    out.push(value);
-                }
-            }
-        }
-    }
-    out.sort_by_key(|value| {
-        std::cmp::Reverse(value.get("at").and_then(Value::as_i64).unwrap_or(0))
-    });
-    out.truncate(50);
-    Ok(out)
 }
 
 #[tauri::command]
@@ -2767,443 +1902,7 @@ pub async fn settle_variables(
     }))
 }
 
-#[tauri::command]
-pub fn stop_generation(chat_id: String, state: State<'_, AppState>) -> Result<bool, String> {
-    let token = state
-        .cancellations
-        .lock()
-        .map_err(|_| "生成状态不可用")?
-        .get(&chat_id)
-        .cloned();
-    if let Some(token) = token {
-        token.cancel();
-        Ok(true)
-    } else {
-        Ok(false)
-    }
-}
-
-#[tauri::command]
-pub fn select_swipe(
-    message_id: i64,
-    index: usize,
-    state: State<'_, AppState>,
-) -> Result<Message, String> {
-    state
-        .store
-        .select_swipe(message_id, index)
-        .map_err(stringify)
-}
-
-#[tauri::command]
-pub fn update_variables(
-    message_id: i64,
-    variables: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    state
-        .store
-        .update_variables(message_id, variables.as_deref())
-        .map_err(stringify)
-}
-
-pub const THREADS_KIND: &str = "threads";
-
-pub(crate) fn load_threads(
-    store: &gorp_core::Store,
-    chat_id: &str,
-) -> Result<gorp_core::threads::ThreadBook, String> {
-    let items: Vec<gorp_core::threads::PlotThread> = store
-        .doc_get(THREADS_KIND, chat_id)
-        .map_err(stringify)?
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default();
-    Ok(gorp_core::threads::ThreadBook { items })
-}
-
-pub(crate) fn save_threads(
-    store: &gorp_core::Store,
-    chat_id: &str,
-    book: &gorp_core::threads::ThreadBook,
-) -> Result<(), String> {
-    let encoded = serde_json::to_string(&book.items).map_err(stringify)?;
-    store
-        .doc_put(THREADS_KIND, chat_id, chat_id, &encoded)
-        .map_err(stringify)
-}
-
-pub(crate) fn rewind_threads(
-    store: &gorp_core::Store,
-    chat_id: &str,
-    floor: i32,
-) -> Result<(), String> {
-    let mut book = load_threads(store, chat_id)?;
-    if book.items.is_empty() {
-        return Ok(());
-    }
-    book.rewind(floor);
-    save_threads(store, chat_id, &book)
-}
-
-#[tauri::command]
-pub fn list_plot_threads(
-    chat_id: String,
-    state: State<'_, AppState>,
-) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
-    load_threads(&state.store, &chat_id).map(|book| book.items)
-}
-
-#[tauri::command]
-pub fn save_plot_threads(
-    chat_id: String,
-    items: Vec<gorp_core::threads::PlotThread>,
-    state: State<'_, AppState>,
-) -> Result<Vec<gorp_core::threads::PlotThread>, String> {
-    let book = gorp_core::threads::ThreadBook { items };
-    save_threads(&state.store, &chat_id, &book)?;
-    Ok(book.items)
-}
-
-fn retrieval_config_for_profile(
-    store: &gorp_core::Store,
-    profile_id: &str,
-) -> Result<gorp_core::retrieval::RetrievalConfig, String> {
-    let profile = store
-        .profile(profile_id)
-        .map_err(stringify)?
-        .ok_or_else(|| "模型配置不存在".to_owned())?;
-    let vendor =
-        gorp_core::retrieval::infer_vendor(&profile.kind, &profile.endpoint, &profile.style);
-    Ok(gorp_core::retrieval::RetrievalConfig {
-        vendor,
-        base_url: profile.endpoint,
-        model: profile.model,
-        api_key: read_secret(&profile.id)?,
-    })
-}
-
-#[tauri::command]
-pub async fn embed_texts(
-    profile_id: String,
-    texts: Vec<String>,
-    state: State<'_, AppState>,
-) -> Result<Vec<Vec<f32>>, String> {
-    let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
-    gorp_core::retrieval::embed(&cfg, &texts)
-        .await
-        .map_err(stringify)
-}
-
-#[tauri::command]
-pub async fn rerank_documents(
-    profile_id: String,
-    query: String,
-    documents: Vec<String>,
-    top: Option<usize>,
-    state: State<'_, AppState>,
-) -> Result<Vec<(usize, f64)>, String> {
-    let cfg = retrieval_config_for_profile(&state.store, &profile_id)?;
-    let limit = top.unwrap_or(documents.len()).max(1);
-    gorp_core::retrieval::rerank(&cfg, &query, &documents, limit)
-        .await
-        .map_err(stringify)
-}
-
-fn collect_chat_state(
-    store: &gorp_core::Store,
-    chat_id: &str,
-) -> Result<gorp_core::state_bundle::GorpState, String> {
-    let floor_ids = store
-        .all_messages(chat_id)
-        .map_err(stringify)?
-        .into_iter()
-        .map(|message| message.id)
-        .collect();
-    let memory = features::load_memory(store, chat_id)?;
-    let story = store
-        .doc_get(crate::extras::STORY_KIND, chat_id)
-        .map_err(stringify)?
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<gorp_core::story::StoryState>(text).ok())
-        .unwrap_or_default();
-    let threads = load_threads(store, chat_id)?.items;
-    let prefix = format!("{chat_id}:");
-    let mut reviews = std::collections::BTreeMap::new();
-    for summary in store
-        .doc_list(crate::extras::REVIEW_KIND)
-        .map_err(stringify)?
-    {
-        let Some(suffix) = summary.id.strip_prefix(&prefix) else {
-            continue;
-        };
-        let Ok(message_id) = suffix.parse::<i64>() else {
-            continue;
-        };
-        if let Some(raw) = store
-            .doc_get(crate::extras::REVIEW_KIND, &summary.id)
-            .map_err(stringify)?
-        {
-            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
-                reviews.insert(message_id, value);
-            }
-        }
-    }
-    Ok(gorp_core::state_bundle::GorpState {
-        floor_ids,
-        memory,
-        story,
-        threads,
-        reviews,
-        branches: Vec::new(),
-    })
-}
-
-fn restore_chat_state(
-    store: &gorp_core::Store,
-    target_chat_id: &str,
-    state: &gorp_core::state_bundle::GorpState,
-    id_map: &std::collections::BTreeMap<i64, i64>,
-) -> Result<(), String> {
-    let remapped_memory = gorp_core::state_bundle::remap_memory(&state.memory, id_map);
-    features::save_memory(store, target_chat_id, &remapped_memory)?;
-    if !state.story.threads.is_empty()
-        || !state.story.clues.is_empty()
-        || !state.story.options.is_empty()
-    {
-        let encoded_story = serde_json::to_string(&state.story).map_err(stringify)?;
-        store
-            .doc_put(
-                crate::extras::STORY_KIND,
-                target_chat_id,
-                target_chat_id,
-                &encoded_story,
-            )
-            .map_err(stringify)?;
-    }
-    if !state.threads.is_empty() {
-        let book = gorp_core::threads::ThreadBook {
-            items: state.threads.clone(),
-        };
-        save_threads(store, target_chat_id, &book)?;
-    }
-    let remapped_reviews =
-        gorp_core::state_bundle::remap_reviews(&state.reviews, id_map, target_chat_id);
-    if !remapped_reviews.is_empty() {
-        let seq_by_id: std::collections::BTreeMap<i64, i32> = store
-            .all_messages(target_chat_id)
-            .map_err(stringify)?
-            .into_iter()
-            .map(|message| (message.id, message.seq))
-            .collect();
-        for (new_id, review) in remapped_reviews {
-            let doc_id = format!("{target_chat_id}:{new_id}");
-            let name = seq_by_id
-                .get(&new_id)
-                .map(|seq| format!("#{seq}"))
-                .unwrap_or_else(|| format!("#{new_id}"));
-            let encoded = serde_json::to_string(&review).map_err(stringify)?;
-            store
-                .doc_put(crate::extras::REVIEW_KIND, &doc_id, &name, &encoded)
-                .map_err(stringify)?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn fork_chat_with_state(
-    store: &gorp_core::Store,
-    chat_id: &str,
-    through_seq: Option<i32>,
-) -> Result<ChatSummary, String> {
-    let mut source_state = collect_chat_state(store, chat_id)?;
-    let (forked, pairs) = store
-        .fork_chat_with_map(chat_id, through_seq)
-        .map_err(stringify)?;
-    let fork_floor = store
-        .all_messages(&forked.id)
-        .map_err(stringify)?
-        .last()
-        .map(|message| message.seq)
-        .unwrap_or(0);
-    if !source_state.threads.is_empty() {
-        let mut book = gorp_core::threads::ThreadBook {
-            items: source_state.threads,
-        };
-        book.rewind(fork_floor);
-        source_state.threads = book.items;
-    }
-    let id_map: std::collections::BTreeMap<i64, i64> = pairs.into_iter().collect();
-    restore_chat_state(store, &forked.id, &source_state, &id_map)?;
-    crate::illustrations::copy_for_fork(store.root(), chat_id, &forked.id, &id_map)?;
-    Ok(forked)
-}
-
-pub(crate) fn export_chat_jsonl(store: &gorp_core::Store, chat_id: &str) -> Result<String, String> {
-    let state = collect_chat_state(store, chat_id)?;
-    store
-        .export_jsonl_with_state(chat_id, Some(&state))
-        .map_err(stringify)
-}
-
-pub(crate) fn import_chat_jsonl(
-    store: &gorp_core::Store,
-    card_id: &str,
-    default_title: &str,
-    raw: &str,
-) -> Result<ChatSummary, String> {
-    let (chat, new_ids) = store
-        .import_jsonl(card_id, default_title, raw)
-        .map_err(stringify)?;
-    if let Some(gorp_state) = gorp_core::state_bundle::read_state_from_jsonl(raw) {
-        let id_map = gorp_core::state_bundle::build_id_map(&gorp_state.floor_ids, &new_ids);
-        restore_chat_state(store, &chat.id, &gorp_state, &id_map)?;
-    }
-    Ok(chat)
-}
-
-#[tauri::command]
-pub fn fork_chat(
-    chat_id: String,
-    through_seq: Option<i32>,
-    state: State<'_, AppState>,
-) -> Result<ChatSummary, String> {
-    fork_chat_with_state(&state.store, &chat_id, through_seq)
-}
-
-#[tauri::command]
-pub fn export_chat(
-    chat_id: String,
-    path: String,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let content = export_chat_jsonl(&state.store, &chat_id)?;
-    fs::write(path, content).map_err(stringify)
-}
-
-#[tauri::command]
-pub fn import_chat(
-    card_id: String,
-    path: String,
-    state: State<'_, AppState>,
-) -> Result<ChatSummary, String> {
-    let raw = fs::read_to_string(&path).map_err(stringify)?;
-    let default_title = std::path::Path::new(&path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("导入对话");
-    import_chat_jsonl(&state.store, &card_id, default_title, &raw)
-}
-
-#[tauri::command]
-pub fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ModelProfile>, String> {
-    state.store.profiles().map_err(stringify)
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SaveProfileRequest {
-    pub profile: ModelProfile,
-    pub api_key: Option<String>,
-}
-
-#[tauri::command]
-pub fn save_profile(
-    request: SaveProfileRequest,
-    state: State<'_, AppState>,
-) -> Result<ModelProfile, String> {
-    let mut profile = request.profile;
-    if profile.id.is_empty() {
-        profile.id = uuid::Uuid::new_v4().to_string();
-    }
-    profile.updated_at = chrono::Utc::now().timestamp_millis();
-    if profile.endpoint.trim().is_empty() || profile.model.trim().is_empty() {
-        return Err("接口地址与模型名称不能为空".into());
-    }
-    if profile.service_id.trim().is_empty() {
-        profile.service_id = profile.id.clone();
-    }
-    if profile.service_name.trim().is_empty() {
-        profile.service_name = profile.name.clone();
-    }
-    if let Some(key) = request.api_key.filter(|key| !key.is_empty()) {
-        service_secret_entry(&profile.service_id)?
-            .set_password(&key)
-            .map_err(|error| format!("服务密钥保存失败：{error}"))?;
-        // Kotlin 的同一个 Service 下所有模型共用一把 Key；保存时同步整组，
-        // 否则老模型仍会拿旧 Key 发请求。
-        let siblings = state.store.profiles().map_err(stringify)?;
-        for item in siblings
-            .iter()
-            .filter(|item| item.service_id == profile.service_id)
-        {
-            secret_entry(&item.id)?
-                .set_password(&key)
-                .map_err(|error| format!("密钥同步失败：{error}"))?;
-        }
-        secret_entry(&profile.id)?
-            .set_password(&key)
-            .map_err(|error| format!("密钥保存失败：{error}"))?;
-    } else if let Ok(key) = service_secret_entry(&profile.service_id)?.get_password() {
-        if !key.trim().is_empty() && profile.id != profile.service_id {
-            secret_entry(&profile.id)?
-                .set_password(&key)
-                .map_err(|error| format!("密钥同步失败：{error}"))?;
-        }
-    }
-    state.store.save_profile(&profile).map_err(stringify)?;
-    state
-        .store
-        .update_service(
-            &profile.service_id,
-            &profile.service_name,
-            &profile.endpoint,
-        )
-        .map_err(stringify)?;
-    Ok(profile)
-}
-
-#[tauri::command]
-pub fn delete_profile(id: String, state: State<'_, AppState>) -> Result<bool, String> {
-    let profiles = state.store.profiles().map_err(stringify)?;
-    let Some(target) = profiles.iter().find(|item| item.id == id) else {
-        return Ok(false);
-    };
-    state.store.delete_profile(&id).map_err(stringify)?;
-    if let Ok(entry) = secret_entry(&id) {
-        let _ = entry.delete_credential();
-    }
-    let service_id = target.service_id.clone();
-    let remaining = profiles
-        .iter()
-        .any(|item| item.id != id && item.service_id == service_id);
-    if !remaining && !service_id.is_empty() {
-        if let Ok(entry) = service_secret_entry(&service_id) {
-            let _ = entry.delete_credential();
-        }
-    }
-    Ok(!remaining)
-}
-
-pub(crate) fn read_secret(profile_id: &str) -> Result<String, String> {
-    match secret_entry(profile_id)?.get_password() {
-        Ok(secret) => Ok(secret),
-        Err(crate::secrets::Error::NoEntry) => Ok(String::new()),
-        Err(error) => Err(format!("密钥读取失败：{error}")),
-    }
-}
-
-fn secret_entry(profile_id: &str) -> Result<Entry, String> {
-    Entry::new("dev.gorp.GoRP", &format!("profile:{profile_id}"))
-        .map_err(|error| format!("系统凭据库不可用：{error}"))
-}
-
-fn service_secret_entry(service_id: &str) -> Result<Entry, String> {
-    Entry::new("dev.gorp.GoRP", &format!("service:{service_id}"))
-        .map_err(|error| format!("系统凭据库不可用：{error}"))
-}
-
-fn emit(
+pub(super) fn emit(
     app: &AppHandle,
     chat_id: &str,
     generation_id: &str,
@@ -3226,40 +1925,6 @@ fn emit(
 pub(crate) fn write_stage_skills_prompt(skills: &[writing::Skill]) -> Option<String> {
     let write_skills = writing::for_stage(skills, "write");
     writing::prompt(&write_skills, false)
-}
-
-pub(crate) fn dice_prompt_note(
-    store: &gorp_core::Store,
-    dice: &gorp_core::acu_dice::DiceService,
-    chat_id: &str,
-) -> Option<String> {
-    if store.setting("plugin_dice").ok().flatten().as_deref() == Some("false") {
-        return None;
-    }
-    dice.prompt_note(chat_id)
-}
-
-fn stringify(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct FeatureContext {
-    pub(crate) user_name: String,
-    pub(crate) persona: String,
-    pub(crate) preset: Option<gorp_core::preset::Preset>,
-    pub(crate) memory: ChatMemory,
-    pub(crate) cleared_replaced_snapshot: bool,
-    pub(crate) stat: Option<Value>,
-    pub(crate) variables: Option<Value>,
-    pub(crate) sheets: Vec<Sheet>,
-    pub(crate) tables: TableData,
-    pub(crate) table_context: Option<String>,
-    pub(crate) table_rules: Option<String>,
-    pub(crate) mvu_rules: Option<String>,
-    pub(crate) profile: crate::workbench::CardProfile,
-    pub(crate) story: StoryState,
-    pub(crate) skills: Vec<writing::Skill>,
 }
 
 pub(crate) fn load_generation_features(
@@ -3366,7 +2031,7 @@ pub(crate) fn apply_sampling(config: &mut ModelConfig, sampling: &Sampling) {
     }
 }
 
-fn finish_turn(
+pub(super) fn finish_turn(
     store: &gorp_core::Store,
     chat_id: &str,
     raw: String,
@@ -3463,234 +2128,3 @@ fn finish_turn(
     features::save_memory(store, chat_id, &memory)?;
     Ok(message)
 }
-
-/// 楼层显示渲染：对可见楼层跑 `runType = "render"` 的同一套 EJS（Kotlin `MessageRenderer`
-/// 语义，最近 20 楼、变量只读、`[RENDER:BEFORE/AFTER]` 钩子）。没有 `<%` 也没有渲染钩子的
-/// 楼层不出现在返回里，前端沿用正则后的正文。
-#[tauri::command]
-pub async fn render_floors(
-    chat_id: String,
-    message_ids: Vec<i64>,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<std::collections::HashMap<i64, String>, String> {
-    let chat = state
-        .store
-        .get_chat(&chat_id)
-        .map_err(stringify)?
-        .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = crate::workbench::apply_profile_to_card(
-        &state.store,
-        &chat.card_id,
-        state.store.read_card(&chat.card_id).map_err(stringify)?,
-    );
-    let history = state.store.all_messages(&chat_id).map_err(stringify)?;
-    let mut rendered = std::collections::HashMap::new();
-    for id in message_ids {
-        let Some(index) = history.iter().position(|message| message.id == id) else {
-            continue;
-        };
-        match crate::ejs::render_display(&app, &state, &card, &history, index).await {
-            Ok(Some(text)) => {
-                rendered.insert(id, text);
-            }
-            Ok(None) => {}
-            Err(error) => eprintln!("floor render skipped: {error}"),
-        }
-    }
-    Ok(rendered)
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorldBookPreviewEntry {
-    pub index: usize,
-    pub uid: Option<i64>,
-    pub comment: String,
-    pub keys: Vec<String>,
-    pub enabled: bool,
-    pub constant: bool,
-    pub activated: bool,
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptPreview {
-    pub messages: Vec<gorp_core::model::PromptMessage>,
-    pub tokens: usize,
-    pub activated_world_book: Vec<String>,
-    #[serde(default)]
-    pub user_chars: usize,
-    #[serde(default)]
-    pub assistant_chars: usize,
-    #[serde(default)]
-    pub world_book_entries: Vec<WorldBookPreviewEntry>,
-}
-
-/// 统计玩家与助手非空白字数，并比对世界书全量条目的激活/未激活/未启用状态。
-pub(crate) fn summarize_prompt_worldbook(
-    card: &CharacterCard,
-    history: &[Message],
-    activated: &[gorp_core::model::WorldEntry],
-) -> (usize, usize, Vec<WorldBookPreviewEntry>) {
-    let mut user_chars = 0usize;
-    let mut assistant_chars = 0usize;
-    for msg in history {
-        let count = msg.content.chars().filter(|c| !c.is_whitespace()).count();
-        if msg.role == "user" {
-            user_chars += count;
-        } else {
-            assistant_chars += count;
-        }
-    }
-    let entries = card
-        .book
-        .as_ref()
-        .map(|book| {
-            book.entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| {
-                    let is_activated = entry.enabled
-                        && activated.iter().any(|hit| {
-                            (entry.id.is_some() && hit.id == entry.id)
-                                || (hit.comment == entry.comment && hit.content == entry.content)
-                        });
-                    WorldBookPreviewEntry {
-                        index,
-                        uid: entry.id,
-                        comment: if entry.comment.trim().is_empty() {
-                            entry.content.chars().take(24).collect()
-                        } else {
-                            entry.comment.clone()
-                        },
-                        keys: entry.keys.clone(),
-                        enabled: entry.enabled,
-                        constant: entry.constant,
-                        activated: is_activated,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    (user_chars, assistant_chars, entries)
-}
-
-pub(crate) async fn build_preview_prompt(
-    app: &AppHandle,
-    state: &AppState,
-    chat_id: &str,
-) -> Result<PromptPreview, String> {
-    let chat = state
-        .store
-        .get_chat(chat_id)
-        .map_err(stringify)?
-        .ok_or_else(|| "对话不存在".to_owned())?;
-    let card = crate::workbench::apply_profile_to_card(
-        &state.store,
-        &chat.card_id,
-        state.store.read_card(&chat.card_id).map_err(stringify)?,
-    );
-    let history = state.store.all_messages(chat_id).map_err(stringify)?;
-    let feature =
-        load_generation_features(&state.store, &card, &chat.card_id, chat_id, &history, None)?;
-    let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
-    let (pw_min, pw_max) = settings.words();
-    let mut preview_macros: std::collections::HashMap<String, String> =
-        mvu::macro_values(feature.stat.as_ref())
-            .into_iter()
-            .collect();
-    preview_macros.insert(
-        "gorp_person".into(),
-        match settings.person.as_deref().unwrap_or("third") {
-            "first" => "第一人称",
-            _ => "第三人称",
-        }
-        .into(),
-    );
-    let preview_style = if settings.stage_skills("write").is_some() {
-        let write_skills = crate::extras::skills_for_card_stage(&state.store, &settings, "write");
-        writing::prompt(&write_skills, false).unwrap_or_default()
-    } else {
-        write_stage_skills_prompt(&feature.skills).unwrap_or_default()
-    };
-    preview_macros.insert("gorp_words".into(), format!("{pw_min}–{pw_max} 字"));
-    preview_macros.insert("gorp_hijack".into(), settings.hijack_macro().into());
-    preview_macros.insert("gorp_paraphrase".into(), settings.paraphrase_macro().into());
-    preview_macros.insert("gorp_style".into(), preview_style);
-    let options = BuildOptions {
-        user_name: feature.user_name,
-        persona: feature.persona,
-        person: Some(settings.person.clone().unwrap_or_else(|| "third".into())),
-        override_words: true,
-        override_hijack: true,
-        note: None,
-        // 长期记忆已并入记录表的纪要表。
-        memory: None,
-        table_context: feature.table_context,
-        table_rules: feature.table_rules,
-        mvu_rules: feature.mvu_rules,
-        local_vars: Default::default(),
-        global_vars: Default::default(),
-        extra_macros: preview_macros,
-    };
-    let mut effective_card = card.clone();
-    let mut effective_preset = feature.preset.clone();
-    if settings.prose_options != Some(true) {
-        disable_prose_option_entries(&mut effective_card, &mut effective_preset);
-    }
-    let mut prompt = build_prompt(
-        &effective_card,
-        &history,
-        &options,
-        effective_preset.as_ref(),
-    );
-    // 预览只渲染不落盘：setvar 的产物在这里丢弃。
-    crate::ejs::render_prompt(app, state, &card, &history, &options, &mut prompt, false).await?;
-    let tokens = prompt
-        .messages
-        .iter()
-        .map(|message| {
-            let ascii = message
-                .content
-                .chars()
-                .filter(|c| (*c as u32) < 128)
-                .count();
-            let other = message.content.chars().count().saturating_sub(ascii);
-            (ascii as f64 / 4.0 + other as f64 * 0.6) as usize
-        })
-        .sum();
-    let (user_chars, assistant_chars, world_book_entries) =
-        summarize_prompt_worldbook(&card, &history, &prompt.activated);
-    Ok(PromptPreview {
-        messages: prompt.messages,
-        tokens,
-        activated_world_book: prompt
-            .activated
-            .iter()
-            .map(|entry| {
-                if entry.comment.trim().is_empty() {
-                    entry.content.chars().take(24).collect()
-                } else {
-                    entry.comment.clone()
-                }
-            })
-            .collect(),
-        user_chars,
-        assistant_chars,
-        world_book_entries,
-    })
-}
-
-#[tauri::command]
-pub async fn preview_prompt(
-    chat_id: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<PromptPreview, String> {
-    build_preview_prompt(&app, &state, &chat_id).await
-}
-
-#[cfg(test)]
-#[path = "commands_tests.rs"]
-mod tests;

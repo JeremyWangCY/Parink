@@ -4,6 +4,8 @@ use serde_json::Value;
 
 /// One local edit produced by the editor. `find` must occur verbatim in the body.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Fix {
     pub find: String,

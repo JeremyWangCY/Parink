@@ -564,14 +564,31 @@ pub async fn plan_turn(
         .map_err(text)?
         .ok_or_else(|| "对话不存在".to_owned())?;
     let settings = state.store.card_settings(&chat.card_id).unwrap_or_default();
-    let plan = plan_turn_inner(&state, &app, &chat_id, &profile_id, &input, &settings).await?;
+    let plan = plan_turn_inner(
+        &state,
+        &app,
+        &chat_id,
+        &profile_id,
+        &input,
+        &settings,
+        CancellationToken::new(),
+    )
+    .await?;
     // 回前端的构思文本不带 <recall> 块；召回核对在 generate 链路里做。
-    Ok(recall_strip(&plan))
+    Ok(recall_strip(&plan.text))
+}
+
+pub(crate) struct PlanTurnOutput {
+    pub text: String,
+    pub usage: gorp_core::usage::Usage,
+    pub tool_calls: u64,
+    pub first_token_millis: u64,
 }
 
 /// 构思阶段工具循环：与正文共用同一套工具与派发器，但持独立预算实例
 /// [`ToolBudget::plan()`]（本地查资料 20 次；联网 / 骰子 / 插件另计），
 /// 与正文 [`ToolBudget::write()`] 的计数互不影响。
+#[cfg(test)]
 pub(crate) async fn run_plan_agent<D: ToolDispatcher>(
     config: &ModelConfig,
     messages: &[PromptMessage],
@@ -579,12 +596,31 @@ pub(crate) async fn run_plan_agent<D: ToolDispatcher>(
     dispatcher: &D,
     chat_id: &str,
 ) -> Result<AgentOutcome, gorp_core::CoreError> {
+    run_plan_agent_with_cancel(
+        config,
+        messages,
+        tools,
+        dispatcher,
+        chat_id,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+pub(crate) async fn run_plan_agent_with_cancel<D: ToolDispatcher>(
+    config: &ModelConfig,
+    messages: &[PromptMessage],
+    tools: &[AgentTool],
+    dispatcher: &D,
+    chat_id: &str,
+    cancel: CancellationToken,
+) -> Result<AgentOutcome, gorp_core::CoreError> {
     crate::agent::run(
         config,
         messages,
         tools,
         ToolBudget::plan(),
-        CancellationToken::new(),
+        cancel,
         dispatcher,
         chat_id,
         |_| {},
@@ -599,7 +635,8 @@ pub(crate) async fn plan_turn_inner(
     profile_id: &str,
     input: &str,
     settings: &CardSettings,
-) -> Result<String, String> {
+    cancel: CancellationToken,
+) -> Result<PlanTurnOutput, String> {
     let chat = state
         .store
         .get_chat(chat_id)
@@ -678,9 +715,10 @@ pub(crate) async fn plan_turn_inner(
         history,
         user_name,
     );
-    let outcome = run_plan_agent(&config, &messages, &tools, &dispatcher, chat_id)
-        .await
-        .map_err(text)?;
+    let outcome =
+        run_plan_agent_with_cancel(&config, &messages, &tools, &dispatcher, chat_id, cancel)
+            .await
+            .map_err(text)?;
     let reply = outcome.text;
     if reply.trim().is_empty() {
         return Err("模型没有返回正文".into());
@@ -694,7 +732,12 @@ pub(crate) async fn plan_turn_inner(
         (None, Some(raw)) => format!("<recall>{raw}</recall>"),
         (None, None) => reply.trim().to_owned(),
     };
-    Ok(combined)
+    Ok(PlanTurnOutput {
+        text: combined,
+        usage: outcome.usage,
+        tool_calls: outcome.tool_calls,
+        first_token_millis: outcome.first_token_millis,
+    })
 }
 
 fn plan_text(reply: &str) -> Option<String> {
@@ -713,6 +756,8 @@ fn plan_text(reply: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewRecord {
     pub message_id: i64,
@@ -809,7 +854,7 @@ pub async fn review_message(
         issues: verdict.issues.clone(),
         fixes: verdict.fixes.clone(),
         applied,
-        at: chrono::Utc::now().timestamp_millis(),
+        at: gorp_core::now_millis(),
         model: config.model,
     };
     let id = format!("{chat_id}:{message_id}");
@@ -1627,10 +1672,7 @@ pub(crate) fn delete_after_inner(
             RollbackSnapshot {
                 id: uuid::Uuid::new_v4().to_string(),
                 chat_id: chat_id.to_owned(),
-                created_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0),
+                created_at: gorp_core::now_millis(),
                 keep_through_seq,
                 before_message_count: before_messages.len(),
                 after_message_count: before_messages.len().saturating_sub(will_delete),
@@ -1765,7 +1807,7 @@ pub fn dice_check(
         "attribute": "",
         "text": outcome.text,
         "candidates": Vec::<Value>::new(),
-        "at": chrono::Utc::now().timestamp_millis(),
+        "at": gorp_core::now_millis(),
     });
     state
         .store
@@ -1793,7 +1835,7 @@ pub fn dice_opposed(
         "right": result.right,
         "winner": result.winner,
         "margin": result.margin,
-        "at": chrono::Utc::now().timestamp_millis(),
+        "at": gorp_core::now_millis(),
     });
     state
         .store

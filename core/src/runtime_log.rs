@@ -808,7 +808,7 @@ impl Store {
             ],
         )?;
         let id = conn.last_insert_rowid();
-        if max_rows > 0 {
+        if max_rows > 0 && self.next_runtime_log_should_prune() {
             let _ = conn.execute(
                 "DELETE FROM runtime_logs WHERE id NOT IN (SELECT id FROM runtime_logs ORDER BY id DESC LIMIT ?1)",
                 params![max_rows as i64],
@@ -1126,6 +1126,7 @@ mod tests {
     fn store_inserts_queries_prunes_and_fetches_trace() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
+        store.set_runtime_log_prune_every_for_test(1);
 
         for i in 0..5 {
             let is_err = i == 3;
@@ -1182,5 +1183,110 @@ mod tests {
         let detail = store.get_runtime_log_detail(err_row.id).unwrap().unwrap();
         assert_eq!(detail.input_text.as_deref(), Some("input-3"));
         assert_eq!(detail.error_analysis.unwrap().code, "SQL_ERROR");
+    }
+
+    #[test]
+    fn insert_runtime_log_prunes_in_batches_of_fifty() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+
+        for i in 0..49 {
+            let entry = NewRuntimeLog {
+                trace_id: format!("trace-{i}"),
+                category: "llm".into(),
+                level: "info".into(),
+                action: "batch.step".into(),
+                status: "ok".into(),
+                summary: format!("step {i}"),
+                ..Default::default()
+            };
+            store.insert_runtime_log(&entry, 4).unwrap();
+        }
+        // 前 49 次不触发 DELETE 修剪
+        let before = store
+            .query_runtime_logs(&RuntimeLogQuery::default())
+            .unwrap();
+        assert_eq!(before.total, 49);
+
+        // 第 50 次触发批量修剪，仅保留最近 4 条
+        store
+            .insert_runtime_log(
+                &NewRuntimeLog {
+                    trace_id: "trace-49".into(),
+                    category: "llm".into(),
+                    level: "info".into(),
+                    action: "batch.step".into(),
+                    status: "ok".into(),
+                    summary: "step 49".into(),
+                    ..Default::default()
+                },
+                4,
+            )
+            .unwrap();
+        let after = store
+            .query_runtime_logs(&RuntimeLogQuery::default())
+            .unwrap();
+        assert_eq!(after.total, 4);
+        assert_eq!(after.items[0].trace_id, "trace-49");
+    }
+
+    #[test]
+    fn query_filters_clear_and_status_extraction_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.set_runtime_log_prune_every_for_test(1);
+
+        for (cat, lvl, sum, chat) in [
+            ("llm", "info", "alpha ok", Some("c1")),
+            ("tool", "warn", "beta warn", Some("c1")),
+            ("media", "error", "gamma fail", Some("c2")),
+        ] {
+            store
+                .insert_runtime_log(
+                    &NewRuntimeLog {
+                        trace_id: format!("t-{cat}"),
+                        category: cat.into(),
+                        level: lvl.into(),
+                        action: format!("act.{cat}"),
+                        status: if lvl == "error" { "error" } else { "ok" }.into(),
+                        summary: sum.into(),
+                        chat_id: chat.map(str::to_owned),
+                        ..Default::default()
+                    },
+                    100,
+                )
+                .unwrap();
+        }
+
+        let by_cat = store
+            .query_runtime_logs(&RuntimeLogQuery {
+                categories: Some(vec!["tool".into()]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_cat.total, 1);
+        assert_eq!(by_cat.items[0].summary, "beta warn");
+
+        let by_kw = store
+            .query_runtime_logs(&RuntimeLogQuery {
+                search: Some("gamma".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(by_kw.total, 1);
+        assert_eq!(by_kw.items[0].chat_id.as_deref(), Some("c2"));
+
+        assert_eq!(extract_http_status("上游返回 502 Bad Gateway"), Some(502));
+        assert_eq!(extract_http_status("status=429 too many"), Some(429));
+        assert_eq!(extract_http_status("normal text 200"), None);
+
+        store.clear_runtime_logs(None).unwrap();
+        assert_eq!(
+            store
+                .query_runtime_logs(&RuntimeLogQuery::default())
+                .unwrap()
+                .total,
+            0
+        );
     }
 }

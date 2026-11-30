@@ -184,6 +184,8 @@ pub fn estimate_cost_usd(model: &str, input: u64, cached: u64, output: u64) -> O
 
 /// 一个阶段的调用记录（正文/构思/评审/填表/插图…）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageRecord {
     pub at: i64,
@@ -201,6 +203,8 @@ pub struct UsageRecord {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageTotals {
     pub input_tokens: u64,
@@ -246,6 +250,8 @@ impl UsageTotals {
 
 /// 分阶段用量聚合（对齐 Kotlin `RoundStats.kt` 阶段耗时条与分阶段明细）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct StageTotals {
     pub stage: String,
@@ -260,6 +266,8 @@ pub struct StageTotals {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageSummary {
     pub rounds: Vec<UsageRecord>,

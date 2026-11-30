@@ -73,12 +73,12 @@ function firstClosedBlock(raw: string, tag: string): { inner: string; start: num
 function allClosedBlocks(raw: string, tag: string): string[] {
   const result: string[] = [];
   const regex = blockRegex(tag, true);
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(raw)) !== null) {
+  for (const match of raw.matchAll(regex)) {
+    const matchIndex = match.index ?? 0;
     const openMatch = /^<[^<>]*>/.exec(match[0]);
     const closeMatch = /<\/[^<>]*>$/.exec(match[0]);
     if (!openMatch || !closeMatch) continue;
-    result.push(raw.slice(match.index + openMatch[0].length, match.index + match[0].length - closeMatch[0].length));
+    result.push(raw.slice(matchIndex + openMatch[0].length, matchIndex + match[0].length - closeMatch[0].length));
   }
   return result;
 }

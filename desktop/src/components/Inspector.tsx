@@ -11,7 +11,7 @@ import type {
 import { formatAttrPairs, parseAttrPairs, parseBaseAttributes, parsePairField } from '../lib/sheetAttributes';
 import { Chips } from './Chips';
 import { SheetRefillDialog } from './SheetRefillDialog';
-import { useConfirm } from './ConfirmDialog';
+import { useOptionalConfirm } from './ConfirmDialog';
 import { VariableEditor } from './VariableEditor';
 import { uia, UIA_IDS } from '../lib/uia';
 
@@ -43,10 +43,12 @@ type WorldBookFilter = 'all' | 'active' | 'inactive' | 'disabled';
 
 export function Inspector({ chat, card, messages, generation, profileId, onSaveVariables, onOpenCardStudio, onOpenWorldbooks, onDiceOutcome, dialogView = null, onCloseDialog }: Props) {
   // 宿主可能没有 ConfirmProvider（例如局部渲染或测试），此时退回原生 confirm。
-  let confirm: ReturnType<typeof useConfirm> | null = null;
-  try { confirm = useConfirm(); } catch { confirm = null; }
+  const confirm = useOptionalConfirm();
   const [tab, setTab] = useState<Tab>('state');
   const last = messages.at(-1);
+  const messagesSignature = last
+    ? `${messages.length}:${last.id}:${last.swipeId}:${last.content}`
+    : `${messages.length}`;
   const [variables, setVariables] = useState('');
   const [notice, setNotice] = useState('');
   const [settling, setSettling] = useState(false);
@@ -73,7 +75,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
   useEffect(() => { setVariables(last?.variables ?? '{\n  \n}'); setNotice(''); }, [last?.id, last?.variables]);
   useEffect(() => { setRefillSheet(null); }, [chat?.id]);
   useEffect(() => {
-    if (!chat) { setTables([]); setTableData({}); setPreview(null); return; }
+    if (!chat) { setTables([]); setTableData({}); setPreview(null); setUsage(null); return; }
     if (tab !== 'table') return;
     let alive = true;
     void Promise.all([api.listSheets(), api.getTableData(chat.id)]).then(async ([list, data]) => {
@@ -88,15 +90,23 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       if (alive) { setTableData(data); setTableNotice(''); }
     }).catch((reason) => { if (alive) setTableNotice(String(reason)); });
     return () => { alive = false; };
-  }, [tab, chat?.id, messages]);
+  }, [tab, chat?.id, messagesSignature]);
   useEffect(() => {
     if (!chat || tab !== 'prompt') return;
-    void api.previewPrompt(chat.id).then(setPreview).catch((reason) => setPromptNotice(String(reason)));
-  }, [tab, chat?.id, messages]);
+    let alive = true;
+    void api.previewPrompt(chat.id)
+      .then((result) => { if (alive) setPreview(result); })
+      .catch((reason) => { if (alive) setPromptNotice(String(reason)); });
+    return () => { alive = false; };
+  }, [tab, chat?.id, messagesSignature]);
   useEffect(() => {
     if (!chat || tab !== 'run') return;
-    void api.usageStats(chat.id).then(setUsage).catch(() => setUsage(null));
-  }, [tab, chat?.id, messages]);
+    let alive = true;
+    void api.usageStats(chat.id)
+      .then((result) => { if (alive) setUsage(result); })
+      .catch(() => { if (alive) setUsage(null); });
+    return () => { alive = false; };
+  }, [tab, chat?.id, messagesSignature]);
 
   const settle = async () => {
     if (!chat) return;

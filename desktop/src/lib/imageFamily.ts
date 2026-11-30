@@ -207,10 +207,10 @@ export function splitPositive(positive: string): { front: string; back: string }
   const re = /\{\{\w+\}\}/g;
   const parts: string[] = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text))) {
-    parts.push(text.slice(last, match.index));
-    last = match.index + match[0].length;
+  for (const match of text.matchAll(re)) {
+    const matchIndex = match.index ?? 0;
+    parts.push(text.slice(last, matchIndex));
+    last = matchIndex + match[0].length;
   }
   parts.push(text.slice(last));
   if (parts.length === 1) {

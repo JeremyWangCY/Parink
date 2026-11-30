@@ -6,7 +6,7 @@
 //! 行动选项、会话级 Pending 注记以及 `AcuDice.*` 线协议调度。
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use indexmap::{IndexMap, IndexSet};
 use rand::Rng;
@@ -1645,7 +1645,8 @@ pub fn parse_command(raw: &str) -> Result<DiceCommand> {
             text: text.to_owned(),
         });
     }
-    let sep = regex::Regex::new(r"[\s:：]+").unwrap();
+    static SEP_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let sep = SEP_RE.get_or_init(|| regex::Regex::new(r"[\s:：]+").unwrap());
     let mut split = sep.splitn(text, 2);
     let verb = split.next().unwrap_or("");
     let rest = split.next().unwrap_or("").trim();
@@ -1667,7 +1668,9 @@ fn parse_check_cmd(rest: &str) -> Result<DiceCommand> {
             "检定命令少了角色和属性：写成 检定 角色 属性 [难度=难度]".into(),
         ));
     }
-    let diff_re = regex::Regex::new(r"(?:难度|dc|DC)\s*[=＝:：]\s*(\S+)").unwrap();
+    static DIFF_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let diff_re =
+        DIFF_RE.get_or_init(|| regex::Regex::new(r"(?:难度|dc|DC)\s*[=＝:：]\s*(\S+)").unwrap());
     let mut difficulty = None;
     let body = if let Some(m) = diff_re.find(rest) {
         let caps = diff_re.captures(rest).unwrap();
@@ -1709,7 +1712,9 @@ fn parse_contest_cmd(rest: &str) -> Result<DiceCommand> {
             "对抗命令少了双方：写成 对抗 角色A 属性A vs 角色B 属性B".into(),
         ));
     }
-    let versus = regex::Regex::new(r"\s*(?:vs\.?|VS|Vs|对|对抗)\s*").unwrap();
+    static VERSUS_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let versus =
+        VERSUS_RE.get_or_init(|| regex::Regex::new(r"\s*(?:vs\.?|VS|Vs|对|对抗)\s*").unwrap());
     let sides: Vec<&str> = versus
         .split(rest)
         .filter(|s| !s.trim().is_empty())
@@ -2862,5 +2867,121 @@ mod tests {
             .unwrap(),
             json!([])
         );
+    }
+
+    #[test]
+    fn roll_formula_boundaries_fudge_and_errors() {
+        assert!(roll("").is_err());
+        assert!(roll("0d6").is_err());
+        assert!(roll("201d6").is_err());
+        assert!(roll("1d1001").is_err());
+        assert!(roll("10/0").is_err());
+        assert!(roll("2d6+").is_err());
+
+        let fudge = roll("4df").unwrap();
+        assert_eq!(fudge.dice.len(), 4);
+        assert!(fudge.dice.iter().all(|&d| (-1..=1).contains(&d)));
+        assert_eq!(fudge.total, fudge.dice.iter().sum::<i32>());
+
+        let drop_low = roll("4d6dl1").unwrap();
+        assert_eq!(drop_low.dice.len(), 4);
+        assert_eq!(drop_low.kept.len(), 3);
+
+        let pct = roll("d%").unwrap();
+        assert_eq!(pct.sides, vec![100]);
+        assert!((1..=100).contains(&pct.total));
+    }
+
+    #[test]
+    fn command_parsing_and_coc_difficulty_boundaries() {
+        let empty = parse_command("   ");
+        assert!(empty.is_err());
+        let bad_verb = parse_command("攻击 哥布林");
+        assert!(bad_verb.is_err());
+        let missing_attr = parse_command("检定   ");
+        assert!(missing_attr.is_err());
+        let bad_contest = parse_command("对抗 艾拉 侦查");
+        assert!(bad_contest.is_err());
+
+        let parsed = parse_command("检定 艾拉 侦查 难度=极难").unwrap();
+        assert_eq!(
+            parsed,
+            DiceCommand::Check {
+                name: "艾拉".into(),
+                attribute: "侦查".into(),
+                difficulty: Some("极难".into()),
+            }
+        );
+
+        let contest = parse_command("对抗 艾拉 侦查 vs 守卫 潜行").unwrap();
+        assert!(matches!(contest, DiceCommand::Contest { .. }));
+
+        // 检查非法 target/modifier/criteria/rule 与 COC/DND 边界
+        assert!(check(CheckParams {
+            target: 200_000,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(check(CheckParams {
+            modifier: 20_000,
+            ..Default::default()
+        })
+        .is_err());
+        assert!(check(CheckParams {
+            criteria: Some("invalid"),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(check(CheckParams {
+            rule: Some("unknown"),
+            ..Default::default()
+        })
+        .is_err());
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let coc_chk = check_with(
+            CheckParams {
+                dice_type: "1d100",
+                target: 60,
+                modifier: 0,
+                criteria: None,
+                rule: Some("coc"),
+                attribute: Some("侦查"),
+            },
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(coc_chk.rule, "coc");
+        assert!(!coc_chk.outcome_id.is_empty());
+
+        let dnd_chk = check_with(
+            CheckParams {
+                dice_type: "1d20",
+                target: 15,
+                modifier: 3,
+                criteria: None,
+                rule: Some("dnd"),
+                attribute: Some("察觉"),
+            },
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(dnd_chk.rule, "dnd");
+        assert_eq!(command_modifier_of(Some("困难")), -20);
+        assert!(knows_difficulty(Some("极难")));
+    }
+
+    #[test]
+    fn empty_book_and_service_missing_chat_handling() {
+        let empty = DiceWorld::default();
+        assert!(!empty.has_tables());
+        assert!(empty.book.roster().is_empty());
+        assert_eq!(empty.book.value("艾拉", "侦查").unwrap(), None);
+
+        let service = DiceService::new();
+        assert!(service.prompt_note("missing").is_none());
+        let clear_res =
+            call_method(&service, "missing", "AcuDice.clear", &Map::new(), &empty).unwrap();
+        assert_eq!(clear_res, Value::Bool(true));
     }
 }

@@ -6,11 +6,9 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tauri::State;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -91,7 +89,7 @@ pub fn export_api_bundle(
     }))
     .map_err(|error| error.to_string())?;
     let services_bytes = services_text.as_bytes();
-    let services_sha = hex::encode(Sha256::digest(services_bytes));
+    let services_sha = gorp_core::sha256_hex(services_bytes);
 
     let mut items = Vec::new();
     for profile in &selected {
@@ -105,10 +103,7 @@ pub fn export_api_bundle(
         }));
     }
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0);
+    let now = gorp_core::now_millis().max(0) as u64;
     let manifest = json!({
         "format": "gorp-selective",
         "version": 1,
@@ -216,7 +211,7 @@ pub fn import_api_bundle(
         }
     }
 
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = gorp_core::now_millis();
     let mut imported_services = 0usize;
     let mut imported_models = 0usize;
     let mut imported_keys = 0usize;

@@ -30,9 +30,9 @@ interface Props {
   notify?: (message: string) => void;
   illustrations?: Illustration[];
   busy?: boolean;
-  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
-  onRerollIllustration?: (id: string) => Promise<void>;
-  onDeleteIllustration?: (id: string) => Promise<void>;
+  onRedrawIllustration?: (messageId: number, id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (messageId: number, id: string) => Promise<void>;
+  onDeleteIllustration?: (messageId: number, id: string) => Promise<void>;
 }
 
 const hasHtml = /<(?:div|span|p|table|details|summary|section|article|ul|ol|li|h[1-6]|blockquote|code|pre|img|svg)\b/i;
@@ -121,6 +121,7 @@ export const MessageContent = memo(function MessageContent({
 
 function InlineIllustrationFigure({
   chatId,
+  messageId,
   record,
   busy,
   onRedraw,
@@ -128,11 +129,12 @@ function InlineIllustrationFigure({
   onDelete,
 }: {
   chatId: string;
+  messageId: number;
   record: Illustration;
   busy?: boolean;
-  onRedraw?: (id: string, prompt: string) => Promise<void>;
-  onReroll?: (id: string) => Promise<void>;
-  onDelete?: (id: string) => Promise<void>;
+  onRedraw?: (messageId: number, id: string, prompt: string) => Promise<void>;
+  onReroll?: (messageId: number, id: string) => Promise<void>;
+  onDelete?: (messageId: number, id: string) => Promise<void>;
 }) {
   const [src, setSrc] = useState('');
   const [editing, setEditing] = useState(false);
@@ -156,16 +158,16 @@ function InlineIllustrationFigure({
       <div className="illustration-caption">
         <span>{record.model || '插图'}{record.seed !== null ? ` · seed ${record.seed}` : ''}</span>
         <div className="illustration-actions">
-          {onReroll && <button type="button" disabled={busy} onClick={() => void onReroll(record.id)}><Dices size={13} />重抽</button>}
+          {onReroll && <button type="button" disabled={busy} onClick={() => void onReroll(messageId, record.id)}><Dices size={13} />重抽</button>}
           {onRedraw && <button type="button" disabled={busy} onClick={() => setEditing((v) => !v)}><RotateCcw size={13} />改词</button>}
-          {onDelete && <button type="button" className="danger" disabled={busy} onClick={() => void onDelete(record.id)}><Trash2 size={13} />删除</button>}
+          {onDelete && <button type="button" className="danger" disabled={busy} onClick={() => void onDelete(messageId, record.id)}><Trash2 size={13} />删除</button>}
         </div>
       </div>
       {editing && onRedraw && (
         <div className="message-editor" style={{ marginTop: 6 }}>
           <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} />
           <div className="message-editor-actions">
-            <button type="button" className="text-button" disabled={busy || !draft.trim()} onClick={() => { setEditing(false); void onRedraw(record.id, draft); }}>重新绘制</button>
+            <button type="button" className="text-button" disabled={busy || !draft.trim()} onClick={() => { setEditing(false); void onRedraw(messageId, record.id, draft); }}>重新绘制</button>
             <button type="button" className="text-button" onClick={() => setEditing(false)}>取消</button>
           </div>
         </div>
@@ -277,6 +279,7 @@ function RichProse({ text }: { text: string }) {
 function PlainTextBlock({
   text,
   chatId,
+  messageId,
   selectedInline,
   busy,
   onRedrawIllustration,
@@ -285,11 +288,12 @@ function PlainTextBlock({
 }: {
   text: string;
   chatId?: string;
+  messageId: number;
   selectedInline: Illustration[];
   busy?: boolean;
-  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
-  onRerollIllustration?: (id: string) => Promise<void>;
-  onDeleteIllustration?: (id: string) => Promise<void>;
+  onRedrawIllustration?: (messageId: number, id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (messageId: number, id: string) => Promise<void>;
+  onDeleteIllustration?: (messageId: number, id: string) => Promise<void>;
 }) {
   if (chatId && selectedInline.length > 0) {
     const { pieces } = weaveAnchoredIllustrations(text, selectedInline);
@@ -303,6 +307,7 @@ function PlainTextBlock({
               <InlineIllustrationFigure
                 key={piece.record.id}
                 chatId={chatId}
+                messageId={messageId}
                 record={piece.record}
                 busy={busy}
                 onRedraw={onRedrawIllustration}
@@ -356,9 +361,9 @@ function BodyBlock({
   notify?: (message: string) => void;
   illustrations?: Illustration[];
   busy?: boolean;
-  onRedrawIllustration?: (id: string, prompt: string) => Promise<void>;
-  onRerollIllustration?: (id: string) => Promise<void>;
-  onDeleteIllustration?: (id: string) => Promise<void>;
+  onRedrawIllustration?: (messageId: number, id: string, prompt: string) => Promise<void>;
+  onRerollIllustration?: (messageId: number, id: string) => Promise<void>;
+  onDeleteIllustration?: (messageId: number, id: string) => Promise<void>;
 }) {
   const selectedInline = useMemo(
     () => (illustrations ?? []).filter((item) => item.selected && ((item.anchor && item.anchor.trim().length >= 4) || item.block !== null)),
@@ -394,6 +399,7 @@ function BodyBlock({
               key={`p-${idx}`}
               text={seg.text}
               chatId={chatId}
+              messageId={message.id}
               selectedInline={selectedInline}
               busy={busy}
               onRedrawIllustration={onRedrawIllustration}
@@ -413,6 +419,7 @@ function BodyBlock({
     <PlainTextBlock
       text={renderedText}
       chatId={chatId}
+      messageId={message.id}
       selectedInline={selectedInline}
       busy={busy}
       onRedrawIllustration={onRedrawIllustration}

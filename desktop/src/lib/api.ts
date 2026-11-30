@@ -207,6 +207,8 @@ export const api = {
   readPlugin: (name: string) => invoke<string>('read_plugin', { name }),
   runPlugin: (pluginId: string, event: string, payload: unknown, profileId?: string) => invoke<unknown>('plugin_run', { pluginId, event, payload, profileId }),
   pluginRequests: (id: string, requests: unknown[], policy: unknown, profileId?: string) => invoke<unknown>('plugin_requests', { id, requests, policy, profileId }),
+  pluginResult: (id: string, result: string | null, error: string | null) =>
+    invoke<void>('plugin_result', { id, result, error }),
   deletePlugin: (name: string) => invoke<void>('delete_plugin', { name }),
   listGallery: () => invoke<DocumentSummary[]>('list_gallery'),
   exportBackup: (path: string) => invoke<number>('export_backup', { path }),

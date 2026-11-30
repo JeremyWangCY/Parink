@@ -127,6 +127,7 @@ fn client() -> Result<reqwest::Client> {
     if let Some(existing) = CLIENT.get() {
         return Ok(existing.clone());
     }
+    crate::ensure_rustls_provider();
     let built = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .build()

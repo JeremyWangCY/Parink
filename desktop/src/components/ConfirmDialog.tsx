@@ -178,6 +178,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function useOptionalConfirm(): ConfirmFn | null {
+  return useContext(ConfirmContext);
+}
+
 export function useConfirm(): ConfirmFn {
   const ctx = useContext(ConfirmContext);
   if (!ctx) {

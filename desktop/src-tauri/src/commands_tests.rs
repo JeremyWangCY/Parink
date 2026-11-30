@@ -1749,3 +1749,119 @@ fn saved_turn_retry_reads_the_original_input_without_appending_it() {
     store.commit_assistant(&chat.id, "Reply", None).unwrap();
     assert!(saved_turn_input(&store.all_messages(&chat.id).unwrap(), Some(user.id), None).is_err());
 }
+
+#[test]
+fn acquire_generation_slot_blocks_duplicate_and_releases_on_drop() {
+    let cancellations =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let token1 = tokio_util::sync::CancellationToken::new();
+    let guard = super::acquire_generation_slot(&cancellations, "chat-1", token1.clone()).unwrap();
+
+    // 持锁期间同一对话不能启动第二次生成，且已写入的令牌可被取消。
+    let dup = super::acquire_generation_slot(
+        &cancellations,
+        "chat-1",
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(dup.is_err());
+    assert!(cancellations.lock().unwrap().contains_key("chat-1"));
+    cancellations
+        .lock()
+        .unwrap()
+        .get("chat-1")
+        .unwrap()
+        .cancel();
+    assert!(token1.is_cancelled());
+
+    // 另一对话互不影响。
+    let other = super::acquire_generation_slot(
+        &cancellations,
+        "chat-2",
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(other.is_ok());
+
+    drop(guard);
+    assert!(!cancellations.lock().unwrap().contains_key("chat-1"));
+    assert!(super::acquire_generation_slot(
+        &cancellations,
+        "chat-1",
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .is_ok());
+}
+
+#[test]
+fn select_review_plan_prefers_backend_plan_and_falls_back() {
+    assert_eq!(
+        super::select_review_plan(Some("后端构思"), Some("前端构思")),
+        Some("后端构思")
+    );
+    assert_eq!(
+        super::select_review_plan(Some("   "), Some("前端构思")),
+        Some("前端构思")
+    );
+    assert_eq!(
+        super::select_review_plan(None, Some("前端构思")),
+        Some("前端构思")
+    );
+    assert_eq!(super::select_review_plan(None, Some("")), None);
+}
+
+#[tokio::test]
+async fn auto_review_propagates_real_usage_and_plan_context() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen_body = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen_clone = seen_body.clone();
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 16384];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            *seen_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let sse = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"score\\\":9,\\\"issues\\\":[],\\\"fixes\\\":[]}\"}}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":123,\"completion_tokens\":45,\"prompt_tokens_details\":{\"cached_tokens\":12}}}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+                sse.len()
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let card = gorp_core::card::parse_card(serde_json::json!({
+        "spec": "chara_card_v2",
+        "data": { "name": "角色" }
+    }))
+    .unwrap();
+    let config = gorp_core::model::ModelConfig {
+        kind: "openai".into(),
+        endpoint: format!("http://{addr}/v1"),
+        model: "review-model-x".into(),
+        temperature: 0.2,
+        max_tokens: 1024,
+        ..Default::default()
+    };
+    let run = super::auto_review(
+        &card,
+        "一段待审正文",
+        &[],
+        Some("本轮后端构思内容"),
+        "规则",
+        &[],
+        &config,
+    )
+    .await
+    .expect("auto_review should succeed");
+
+    assert_eq!(run.usage.input, 123);
+    assert_eq!(run.usage.output, 45);
+    assert_eq!(run.usage.cached, 12);
+    assert_eq!(run.outcome.verdict.as_ref().and_then(|v| v.score), Some(9));
+    assert!(seen_body.lock().unwrap().contains("本轮后端构思内容"));
+}

@@ -22,11 +22,10 @@ tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 base64 = "0.22"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 url = "2"
 gorp-core = { path = "../../core" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
-sha2 = "0.10"
 hex = "0.4"
 
 # Windows 仍使用 Credential Manager；Linux / macOS 启用对应原生后端，便于在非 Windows 环境编译。
@@ -46,3 +45,5 @@ tempfile = "3"
 [dev-dependencies]
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }
+ts-rs = "12"
+gorp-core = { path = "../../core", features = ["ts-bindings"] }

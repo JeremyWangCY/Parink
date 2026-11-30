@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
@@ -219,7 +220,8 @@ pub fn is_special(entry: &WorldEntry) -> bool {
 }
 
 pub fn is_mvu_update(entry: &WorldEntry) -> bool {
-    let re = Regex::new(r"(?i)^\s*(?:\d+[a-z]?[_\s.-]*)?\[mvu_update]").unwrap();
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)^\s*(?:\d+[a-z]?[_\s.-]*)?\[mvu_update]").unwrap());
     re.is_match(&entry.comment)
 }
 
@@ -310,7 +312,7 @@ pub fn key_match(text: &str, key: &str, entry: &WorldEntry) -> bool {
             .is_some_and(|character| ('\u{4e00}'..='\u{9fff}').contains(&character));
     if single_han {
         let pattern = format!(
-            r"(?:^|[^\p{{L}}\p{{N}}\p{{M}}_]){}(?=$|[^\p{{L}}\p{{N}}\p{{M}}_])",
+            r"(?:^|[^\p{{L}}\p{{N}}\p{{M}}_]){}(?:$|[^\p{{L}}\p{{N}}\p{{M}}_])",
             regex::escape(&needle)
         );
         return Regex::new(&pattern)
@@ -383,7 +385,8 @@ fn ignore_budget(entry: &WorldEntry) -> bool {
 }
 
 fn regex_key(key: &str) -> Option<Regex> {
-    let re = Regex::new(r"(?s)^/(.*)/([dgimsuvy]*)$").unwrap();
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?s)^/(.*)/([dgimsuvy]*)$").unwrap());
     let captures = re.captures(key.trim())?;
     let pattern = captures.get(1)?.as_str();
     let flags = captures
@@ -447,5 +450,126 @@ mod tests {
             .triggered
             .iter()
             .any(|entry| entry.content == "red door"));
+    }
+
+    #[test]
+    fn selective_logic_whole_word_case_and_regex_keys() {
+        let card = parse_card(json!({
+            "spec": "chara_card_v3",
+            "data": {
+                "name": "WB",
+                "character_book": {
+                    "scan_depth": 4,
+                    "entries": [
+                        {
+                            "id": 1,
+                            "keys": ["guard"],
+                            "secondary_keys": ["gate", "tower"],
+                            "selective": true,
+                            "content": "and_all",
+                            "extensions": { "selectiveLogic": 3 }
+                        },
+                        {
+                            "id": 2,
+                            "keys": ["guard"],
+                            "secondary_keys": ["gate", "tower"],
+                            "selective": true,
+                            "content": "not_all",
+                            "extensions": { "selectiveLogic": 1 }
+                        },
+                        {
+                            "id": 3,
+                            "keys": ["guard"],
+                            "secondary_keys": ["poison"],
+                            "selective": true,
+                            "content": "not_any",
+                            "extensions": { "selectiveLogic": 2 }
+                        },
+                        {
+                            "id": 4,
+                            "keys": ["cat"],
+                            "content": "whole_word",
+                            "extensions": { "match_whole_words": true, "case_sensitive": true }
+                        },
+                        {
+                            "id": 5,
+                            "keys": ["龙"],
+                            "content": "single_han"
+                        },
+                        {
+                            "id": 6,
+                            "keys": ["/phase-\\d+/i"],
+                            "content": "regex_hit"
+                        }
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+
+        // "guards" 不命中 whole_word "cat" / "Cat"，"一条龙" 中单字 "龙" 被前后字母隔开不命中，
+        // "PHASE-2" 命中大小写不敏感正则，selectiveLogic=1/2/3 分支分别验证。
+        let hit = activate(
+            card.book.as_ref(),
+            &["guard at gate, Cat scattered, PHASE-2".into()],
+            &Default::default(),
+        );
+        let contents: Vec<&str> = hit.triggered.iter().map(|e| e.content.as_str()).collect();
+        assert!(!contents.contains(&"and_all"));
+        assert!(contents.contains(&"not_all"));
+        assert!(contents.contains(&"not_any"));
+        assert!(!contents.contains(&"whole_word"));
+        assert!(!contents.contains(&"single_han"));
+        assert!(contents.contains(&"regex_hit"));
+
+        let hit_han_and_all = activate(
+            card.book.as_ref(),
+            &["guard gate tower; cat; 龙!".into()],
+            &Default::default(),
+        );
+        let contents2: Vec<&str> = hit_han_and_all
+            .triggered
+            .iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        assert!(contents2.contains(&"and_all"));
+        assert!(!contents2.contains(&"not_all"));
+        assert!(contents2.contains(&"whole_word"));
+        assert!(contents2.contains(&"single_han"));
+    }
+
+    #[test]
+    fn token_budget_mvu_filter_and_prompt_order() {
+        let card = parse_card(json!({
+            "spec": "chara_card_v3",
+            "data": {
+                "name": "Budget",
+                "character_book": {
+                    "scan_depth": 2,
+                    "token_budget": 10,
+                    "entries": [
+                        { "id": 10, "keys": [], "constant": true, "insertion_order": 50, "position": "after_char", "content": "12345678901234567890" },
+                        { "id": 11, "keys": ["hit"], "insertion_order": 10, "position": "before_char", "content": "small", "extensions": { "ignore_budget": true } },
+                        { "id": 12, "keys": ["hit"], "insertion_order": 20, "position": "before_char", "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+                        { "id": 13, "keys": ["hit"], "comment": "01_[mvu_update]", "content": "rule-body" },
+                        { "id": 14, "keys": ["hit"], "comment": "[RENDER:hud]", "enabled": false, "content": "hud" }
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+
+        assert!(super::has_render_hooks(card.book.as_ref()));
+        assert_eq!(super::mvu_rules(card.book.as_ref()), vec!["rule-body"]);
+
+        let act = activate(card.book.as_ref(), &["hit".into()], &Default::default());
+        // ignore_budget 条目必定保留；超长 id=12 超预算被跳过；[mvu_update] 不进 triggered。
+        assert!(act.triggered.iter().any(|e| e.id == Some(11)));
+        assert!(!act.triggered.iter().any(|e| e.id == Some(12)));
+        assert!(!act.triggered.iter().any(|e| e.id == Some(13)));
+
+        let ordered = super::prompt_order(act.all());
+        assert_eq!(ordered[0].id, Some(11));
+        assert_eq!(ordered[1].id, Some(10));
     }
 }

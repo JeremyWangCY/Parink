@@ -32,16 +32,16 @@ export function splitImageBlocks(text: string): ImageSegment[] {
   let start = 0;
   let index = 0;
   const re = new RegExp(IMAGE_BLOCK_RE.source, 'gi');
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(source)) !== null) {
-    const before = trimEdgeNewlines(source.slice(start, match.index));
+  for (const match of source.matchAll(re)) {
+    const matchIndex = match.index ?? 0;
+    const before = trimEdgeNewlines(source.slice(start, matchIndex));
     if (before.trim()) {
       segments.push({ kind: 'text', text: before });
     }
     if (match[0].endsWith('###')) {
       segments.push({ kind: 'block', index: index++, title: (match[1] ?? '').trim() });
     }
-    start = match.index + match[0].length;
+    start = matchIndex + match[0].length;
   }
   const tail = trimEdgeNewlines(source.slice(start));
   if (tail.trim()) {

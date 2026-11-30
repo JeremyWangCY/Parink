@@ -41,8 +41,13 @@ pub struct Schema {
 
 impl Schema {
     pub fn parse(ddl: &str) -> Result<Self> {
-        let head = Regex::new(r#"(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?(\w+)[`"]?\s*(?:--\s*(.*?))?\s*\("#)
-            .unwrap()
+        static HEAD_RE: OnceLock<Regex> = OnceLock::new();
+        static COLUMN_RE: OnceLock<Regex> = OnceLock::new();
+        let head = HEAD_RE
+            .get_or_init(|| {
+                Regex::new(r#"(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?(\w+)[`"]?\s*(?:--\s*(.*?))?\s*\("#)
+                    .unwrap()
+            })
             .captures(ddl)
             .ok_or_else(|| CoreError::Invalid("不是建表语句".into()))?;
         let table = head.get(1).map(|value| value.as_str()).unwrap_or_default();
@@ -52,7 +57,10 @@ impl Schema {
             .filter(|value| !value.is_empty())
             .unwrap_or(table)
             .to_owned();
-        let column_re = Regex::new(r#"(?i)^\s*(?:--[^\n]*\n\s*)?[`"]?(\w+)[`"]?\s+(INTEGER|TEXT|REAL|NUMERIC|INT)\b(.*?)(?:--\s*(.*))?$"#).unwrap();
+        let column_re = COLUMN_RE.get_or_init(|| {
+            Regex::new(r#"(?i)^\s*(?:--[^\n]*\n\s*)?[`"]?(\w+)[`"]?\s+(INTEGER|TEXT|REAL|NUMERIC|INT)\b(.*?)(?:--\s*(.*))?$"#)
+                .unwrap()
+        });
         let check_single = CHECK_SINGLE_RE
             .get_or_init(|| Regex::new(r"(?i)CHECK\s*\(\s*row_id\s*=\s*1\s*\)").unwrap());
         let check_between = CHECK_BETWEEN_RE.get_or_init(|| {
@@ -671,19 +679,27 @@ pub fn table(columns: &[SheetColumn], rows: &[Row]) -> String {
 }
 
 pub fn strip_table_edits(text: &str) -> String {
-    let table_edit = Regex::new(r"(?is)<tableEdit>[\s\S]*?</tableEdit>").unwrap();
+    static TABLE_EDIT_RE: OnceLock<Regex> = OnceLock::new();
+    static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+    let table_edit =
+        TABLE_EDIT_RE.get_or_init(|| Regex::new(r"(?is)<tableEdit>[\s\S]*?</tableEdit>").unwrap());
     let out = table_edit.replace_all(text, "").into_owned();
     if out == text {
         out
     } else {
-        let blank = Regex::new(r"(?m)(?:[ \t]*\r?\n){3,}").unwrap();
+        let blank = BLANK_RE.get_or_init(|| Regex::new(r"(?m)(?:[ \t]*\r?\n){3,}").unwrap());
         blank.replace_all(&out, "\n\n").trim().to_owned()
     }
 }
 
 pub fn extract_sql(reply: &str) -> Option<String> {
-    let table_edit = Regex::new(r"(?is)<tableEdit>([\s\S]*?)</tableEdit>").unwrap();
-    let fenced = Regex::new(r"(?is)```(?:sql)?\s*\n([\s\S]*?)```").unwrap();
+    static TABLE_EDIT_CAP_RE: OnceLock<Regex> = OnceLock::new();
+    static FENCED_SQL_RE: OnceLock<Regex> = OnceLock::new();
+    static DML_RE: OnceLock<Regex> = OnceLock::new();
+    let table_edit = TABLE_EDIT_CAP_RE
+        .get_or_init(|| Regex::new(r"(?is)<tableEdit>([\s\S]*?)</tableEdit>").unwrap());
+    let fenced =
+        FENCED_SQL_RE.get_or_init(|| Regex::new(r"(?is)```(?:sql)?\s*\n([\s\S]*?)```").unwrap());
     let edits: Vec<String> = table_edit
         .captures_iter(reply)
         .filter_map(|caps| caps.get(1))
@@ -700,10 +716,8 @@ pub fn extract_sql(reply: &str) -> Option<String> {
     if !fences.is_empty() {
         return Some(fences.join("\n"));
     }
-    if Regex::new(r"(?i)\b(INSERT|UPDATE|DELETE|REPLACE)\b")
-        .unwrap()
-        .is_match(reply)
-    {
+    let dml = DML_RE.get_or_init(|| Regex::new(r"(?i)\b(INSERT|UPDATE|DELETE|REPLACE)\b").unwrap());
+    if dml.is_match(reply) {
         Some(reply.to_owned())
     } else {
         None
@@ -711,8 +725,10 @@ pub fn extract_sql(reply: &str) -> Option<String> {
 }
 
 pub fn strip_fence(text: &str) -> String {
-    let fence = Regex::new(r"(?is)```(?:sql)?").unwrap();
-    let comment = Regex::new(r"(?is)<!--|-->").unwrap();
+    static FENCE_RE: OnceLock<Regex> = OnceLock::new();
+    static COMMENT_RE: OnceLock<Regex> = OnceLock::new();
+    let fence = FENCE_RE.get_or_init(|| Regex::new(r"(?is)```(?:sql)?").unwrap());
+    let comment = COMMENT_RE.get_or_init(|| Regex::new(r"(?is)<!--|-->").unwrap());
     comment
         .replace_all(&fence.replace_all(text, ""), "")
         .into_owned()

@@ -111,21 +111,15 @@ fn accept_language(region: &str) -> String {
     }
 }
 
-fn client_with(timeout_secs: u64) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|error| error.to_string())
-}
-
 async fn get_text(
     url: &str,
     config: &WebSearchRuntime,
     attach_key: bool,
 ) -> Result<String, String> {
-    let mut request = client_with(config.timeout_secs)?
+    let mut request = crate::http::shared()?
         .get(url)
+        .timeout(Duration::from_secs(config.timeout_secs))
+        .header("User-Agent", USER_AGENT)
         .header("Accept-Language", accept_language(&config.region));
     if attach_key && !config.api_key.is_empty() {
         // 自定义检索服务鉴权：通用 Bearer 形状；endpoint 协议不同可在此扩展 header。

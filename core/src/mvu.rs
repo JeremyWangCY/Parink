@@ -385,7 +385,8 @@ pub fn strip(text: &str) -> String {
     if out == text {
         return out;
     }
-    let blank = Regex::new(r"(?m)(?:[ \t]*\r?\n){3,}").unwrap();
+    static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+    let blank = BLANK_RE.get_or_init(|| Regex::new(r"(?m)(?:[ \t]*\r?\n){3,}").unwrap());
     blank.replace_all(&out, "\n\n").trim().to_owned()
 }
 
@@ -764,10 +765,13 @@ pub fn stat_from_variables(variables: Option<&str>) -> Option<Value> {
 }
 
 fn patch(text: &str) -> Option<Vec<Op>> {
-    let patch_re =
-        Regex::new(r"(?is)<(?:JSONPatch|json_patch)>([\s\S]*?)</(?:JSONPatch|json_patch)>")
-            .unwrap();
-    let fence_re = Regex::new(r"(?is)```(?:json)?\s*\n([\s\S]*?)```").unwrap();
+    static PATCH_RE: OnceLock<Regex> = OnceLock::new();
+    static FENCE_RE: OnceLock<Regex> = OnceLock::new();
+    let patch_re = PATCH_RE.get_or_init(|| {
+        Regex::new(r"(?is)<(?:JSONPatch|json_patch)>([\s\S]*?)</(?:JSONPatch|json_patch)>").unwrap()
+    });
+    let fence_re =
+        FENCE_RE.get_or_init(|| Regex::new(r"(?is)```(?:json)?\s*\n([\s\S]*?)```").unwrap());
     let body = patch_re
         .captures(text)
         .or_else(|| fence_re.captures(text))?
@@ -804,9 +808,11 @@ fn operations(text: &str) -> Option<Vec<Op>> {
 }
 
 fn commands(text: &str) -> Option<Vec<Op>> {
-    let re =
+    static CMD_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CMD_RE.get_or_init(|| {
         Regex::new(r"(?is)_\.(set|add|insert|assign|remove|unset|delete)\s*\(([\s\S]*?)\)\s*;")
-            .unwrap();
+            .unwrap()
+    });
     let ops: Vec<Op> = re
         .captures_iter(text)
         .filter_map(|caps| {
@@ -928,8 +934,11 @@ fn arguments(text: &str) -> Vec<Value> {
 }
 
 fn dotted(path: &str) -> String {
-    let bracket_quoted = Regex::new(r#"\[\s*['"]([^'"]*)['"]\s*]"#).unwrap();
-    let bracket_index = Regex::new(r"\[(\d+)]").unwrap();
+    static BRACKET_QUOTED_RE: OnceLock<Regex> = OnceLock::new();
+    static BRACKET_INDEX_RE: OnceLock<Regex> = OnceLock::new();
+    let bracket_quoted =
+        BRACKET_QUOTED_RE.get_or_init(|| Regex::new(r#"\[\s*['"]([^'"]*)['"]\s*]"#).unwrap());
+    let bracket_index = BRACKET_INDEX_RE.get_or_init(|| Regex::new(r"\[(\d+)]").unwrap());
     let normalized = bracket_index
         .replace_all(&bracket_quoted.replace_all(path.trim(), ".$1"), ".$1")
         .into_owned();
@@ -1165,11 +1174,15 @@ fn delta(current: Value, amount: &Value) -> Value {
     }
 }
 
-fn initvar_pattern() -> Regex {
-    Regex::new(r"(?is)<initvar>([\s\S]*?)</initvar>").unwrap()
+fn initvar_pattern() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?is)<initvar>([\s\S]*?)</initvar>").unwrap())
 }
-fn update_pattern() -> Regex {
-    Regex::new(r"(?is)<(?:UpdateVariable(?:variable)?|update|variableupdate)\b[^>]*>[\s\S]*?</(?:UpdateVariable(?:variable)?|update|variableupdate)\s*>").unwrap()
+fn update_pattern() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)<(?:UpdateVariable(?:variable)?|update|variableupdate)\b[^>]*>[\s\S]*?</(?:UpdateVariable(?:variable)?|update|variableupdate)\s*>").unwrap()
+    })
 }
 
 #[cfg(test)]

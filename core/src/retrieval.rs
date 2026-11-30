@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use regex::Regex;
@@ -54,7 +55,9 @@ pub fn embed_endpoint_and_body(
     let base = config.base_url.trim().trim_end_matches('/');
     match config.vendor.as_str() {
         "gemini" => {
-            let version_re = Regex::new(r"/v\d+(?:beta|alpha)?$").expect("valid regex");
+            static VERSION_RE: OnceLock<Regex> = OnceLock::new();
+            let version_re = VERSION_RE
+                .get_or_init(|| Regex::new(r"/v\d+(?:beta|alpha)?$").expect("valid regex"));
             let root = if version_re.is_match(base) {
                 base.to_owned()
             } else {
@@ -211,11 +214,14 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
-fn retrieval_client() -> Result<Client> {
-    Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(Into::into)
+fn retrieval_client() -> Result<&'static Client> {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(existing) = CLIENT.get() {
+        return Ok(existing);
+    }
+    crate::ensure_rustls_provider();
+    let built = Client::builder().timeout(Duration::from_secs(60)).build()?;
+    Ok(CLIENT.get_or_init(|| built))
 }
 
 pub async fn embed(config: &RetrievalConfig, texts: &[String]) -> Result<Vec<Vec<f32>>> {

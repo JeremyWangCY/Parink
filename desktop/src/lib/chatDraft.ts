@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 const key = (chatId: string) => `parink:chat-draft:${chatId}`;
 const fallback = new Map<string, string>();
@@ -27,10 +27,10 @@ export function clearChatDraft(chatId: string): void {
 
 export function useChatDraft(chatId?: string) {
   const [, refresh] = useState(0);
-  const setDraft = (text: string) => {
+  const setDraft = useCallback((text: string) => {
     if (!chatId) return;
     writeChatDraft(chatId, text);
     refresh((revision) => revision + 1);
-  };
+  }, [chatId]);
   return [chatId ? readChatDraft(chatId) : '', setDraft] as const;
 }

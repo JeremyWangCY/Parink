@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct CardSummary {
     pub id: String,
@@ -97,6 +99,8 @@ impl CharacterCard {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSummary {
     pub id: String,
@@ -110,6 +114,8 @@ pub struct ChatSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: i64,
@@ -131,6 +137,8 @@ pub struct SwipeVersion {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProfile {
     pub id: String,
@@ -172,6 +180,8 @@ pub struct DocumentSummary {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 pub struct PromptMessage {
     pub role: String,
     pub content: String,
@@ -242,9 +252,12 @@ pub struct ToolSpec {
 
 /// 模型一次工具调用。`arguments` 为已解析的 JSON；非法串保留原文到 `raw`，`arguments` 退化为 `Null`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(any(test, feature = "ts-bindings"), derive(ts_rs::TS))]
+#[cfg_attr(any(test, feature = "ts-bindings"), ts(export))]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
+    #[cfg_attr(any(test, feature = "ts-bindings"), ts(type = "unknown"))]
     pub arguments: Value,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub raw: String,

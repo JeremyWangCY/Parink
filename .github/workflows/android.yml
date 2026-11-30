@@ -52,6 +52,7 @@ jobs:
         working-directory: desktop
         run: |
           sed -i 's/crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
+          grep -q '"cdylib"' src-tauri/Cargo.toml
           npx tauri android init --ci
           node scripts/patch-android-activity.mjs
           npx tauri icon app-icon.svg

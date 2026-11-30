@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Activity, BookOpen, Check, ChevronDown, Clapperboard, Dices, Download, FileText, GitBranch,
@@ -73,11 +73,14 @@ export function TopBar(props: Props) {
 
   const closeMenus = () => { setModelOpen(false); setReadingOpen(false); setMoreOpen(false); };
   const currentProfile = props.profiles.find((profile) => profile.id === props.profileId) ?? null;
-  const filteredProfiles = props.profiles.filter((profile) => `${profile.name} ${profile.serviceName ?? ''} ${profile.model}`.toLowerCase().includes(modelQuery.trim().toLowerCase()));
+  const filteredProfiles = useMemo(
+    () => props.profiles.filter((profile) => `${profile.name} ${profile.serviceName ?? ''} ${profile.model}`.toLowerCase().includes(modelQuery.trim().toLowerCase())),
+    [props.profiles, modelQuery],
+  );
   useEffect(() => {
     const selectedIdx = filteredProfiles.findIndex((profile) => profile.id === props.profileId);
     setModelActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
-  }, [modelOpen, modelQuery, props.profileId]);
+  }, [modelOpen, props.profileId, filteredProfiles]);
   const hasChat = Boolean(props.chat);
   const ImmersedIcon = props.immersed ? Minimize2 : Maximize2;
 

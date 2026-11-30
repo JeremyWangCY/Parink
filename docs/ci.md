@@ -7,14 +7,14 @@
 桌面端工作流位于 [`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml)（Android 构建仍在独立的 [`.github/workflows/android.yml`](../.github/workflows/android.yml)，互不干扰）。
 
 触发条件：
-- `push` / `pull_request`（当 `core/**`、`desktop/**`、`Cargo.toml`、`Cargo.lock`、`.github/workflows/desktop.yml` 或 `docs/ci.md` 发生变化时触发）
+- `push` / `pull_request`（当 `core/**`、`desktop/**`、`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.github/workflows/desktop.yml` 或 `docs/ci.md` 发生变化时触发）
 - `workflow_dispatch`（手动触发）
 
 四个 Job 并行/分段如下：
 
 | Job ID | 运行环境 | 执行内容 | 失败定位含义 |
 |---|---|---|---|
-| `tsc` | `ubuntu-latest` | `npm ci`、`npm run check:version`、`npx tsc --noEmit` | 版本/产品名一致性漂移（`desktop/scripts/check-version.mjs`）或 TypeScript 类型错误 |
+| `tsc` | `ubuntu-latest` | `npm ci`、`npm run check:version`、`npx tsc --noEmit`、`npm run lint`（Biome）、`npm run build`（`tsc --noEmit && vite build`） | 版本/产品名一致性漂移（`desktop/scripts/check-version.mjs`）、TypeScript 类型错误、Biome lint 违规或 Vite 生产构建失败 |
 | `vitest` | `ubuntu-latest` | `npm ci`、`npx vitest run` | 桌面前端 Vitest 单元测试失败 |
 | `cargo-test` | `windows-latest` | `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` | Rust 格式不符、workspace 单测失败或 Clippy lint 告警 |
 | `release` | `windows-latest`（`needs: [tsc, vitest, cargo-test]`） | `npm ci`、`npm run tauri build`（NSIS）、校验产物名为 `Parink_<version>_x64-setup.exe`、上传 Artifact | 前三项全部通过后才执行；失败代表 Vite 生产构建、Tauri/NSIS 打包或安装包命名校验异常 |

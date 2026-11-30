@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gorp_core::memory::{memory_document, ChatMemory};
 use gorp_core::model::{CardSummary, DocumentSummary, Message};
@@ -26,10 +25,7 @@ fn error_text(error: impl std::fmt::Display) -> String {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis() as i64)
-        .unwrap_or_default()
+    gorp_core::now_millis()
 }
 
 #[tauri::command]

@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use gorp_core::card::parse_world_entries;
 use gorp_core::model::{CharacterBook, WorldEntry};
 use gorp_core::worldbooks::entry_to_raw;
@@ -18,12 +16,7 @@ const PRESET_KIND: &str = "preset";
 const PRESET_PROFILE_KIND: &str = "preset_profile";
 const WORLDBOOK_PROFILE_KIND: &str = "worldbook_profile";
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
-}
+use gorp_core::now_millis as now;
 
 fn default_true() -> bool {
     true

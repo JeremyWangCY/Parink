@@ -1323,7 +1323,7 @@ where
         model,
         floor: Some(message.seq),
         slot: 0,
-        created_at: chrono::Utc::now().timestamp_millis(),
+        created_at: gorp_core::now_millis(),
         seed,
         characters: saved_characters,
         block: block_idx,
@@ -1358,7 +1358,7 @@ pub(crate) fn daily_budget_left(
     imagegen::budget_left(
         &created,
         budget,
-        chrono::Utc::now().timestamp_millis(),
+        gorp_core::now_millis(),
         chrono::Local::now().offset().local_minus_utc(),
     )
 }
@@ -1590,7 +1590,7 @@ async fn regenerate_existing_illustration(
         model: media.model,
         floor: target.floor,
         slot: target.slot,
-        created_at: chrono::Utc::now().timestamp_millis(),
+        created_at: gorp_core::now_millis(),
         seed: next_seed,
         characters: target.characters,
         block: target.block,

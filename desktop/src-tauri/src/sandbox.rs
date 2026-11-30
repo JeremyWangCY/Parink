@@ -173,6 +173,22 @@ pub async fn render(_app: &AppHandle, _state: &AppState, _job: Value) -> Result<
     Err("移动端暂不支持隐藏 JS 模板沙箱，已自动回退原生渲染".to_owned())
 }
 
+struct PluginRunGuard<'a> {
+    state: &'a AppState,
+    id: String,
+}
+
+impl Drop for PluginRunGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.state.sandbox.plugin_pending.lock() {
+            pending.remove(&self.id);
+        }
+        if let Ok(mut budgets) = self.state.plugin_budget.lock() {
+            budgets.remove(&self.id);
+        }
+    }
+}
+
 #[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_plugin(
@@ -192,6 +208,10 @@ pub async fn run_plugin(
         .ok_or_else(|| "模板沙箱窗口不可用".to_owned())?;
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = oneshot::channel();
+    let _run_guard = PluginRunGuard {
+        state,
+        id: id.clone(),
+    };
     state
         .sandbox
         .plugin_pending
@@ -214,21 +234,13 @@ pub async fn run_plugin(
     );
     let _ = plugin_id;
     if let Err(error) = window.eval(&script) {
-        if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
-            pending.remove(&id);
-        }
         return Err(format!("无法把插件交给沙箱：{error}"));
     }
 
     match tokio::time::timeout(Duration::from_secs(60), receiver).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("插件沙箱没有返回结果".to_owned()),
-        Err(_) => {
-            if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
-                pending.remove(&id);
-            }
-            Err("插件运行超时（60 秒）".to_owned())
-        }
+        Err(_) => Err("插件运行超时（60 秒）".to_owned()),
     }
 }
 
@@ -247,6 +259,10 @@ pub async fn run_plugin(
 ) -> Result<Value, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = oneshot::channel();
+    let _run_guard = PluginRunGuard {
+        state,
+        id: id.clone(),
+    };
     state
         .sandbox
         .plugin_pending
@@ -268,20 +284,12 @@ pub async fn run_plugin(
         "policy": policy,
     });
     if let Err(error) = app.emit("parink-mobile-plugin-run", job) {
-        if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
-            pending.remove(&id);
-        }
         return Err(format!("移动端插件通道派发失败：{error}"));
     }
     match tokio::time::timeout(Duration::from_secs(60), receiver).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("移动端插件沙箱没有返回结果".to_owned()),
-        Err(_) => {
-            if let Ok(mut pending) = state.sandbox.plugin_pending.lock() {
-                pending.remove(&id);
-            }
-            Err("插件运行超时（60 秒）".to_owned())
-        }
+        Err(_) => Err("插件运行超时（60 秒）".to_owned()),
     }
 }
 
@@ -392,5 +400,53 @@ mod tests {
     fn sandbox_label_is_stable() {
         // 与 capabilities/sandbox.json 的 windows 标签、public/sandbox.js 的宿主约定保持一致。
         assert_eq!(SANDBOX_LABEL, "gorp-template-sandbox");
+    }
+
+    #[test]
+    fn plugin_run_guard_cleans_pending_and_budget_on_drop() {
+        let dir = std::env::temp_dir().join(format!("parink-sbx-{}", uuid::Uuid::new_v4()));
+        let store = std::sync::Arc::new(gorp_core::Store::open(&dir).unwrap());
+        let logger = std::sync::Arc::new(crate::logger::RuntimeLogger::new(store.clone()));
+        let state = AppState {
+            store,
+            cancellations: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            sandbox: SandboxState::default(),
+            plugin_budget: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            dice: std::sync::Arc::new(gorp_core::acu_dice::DiceService::new()),
+            logger,
+        };
+        let (tx, _rx) = oneshot::channel();
+        {
+            let _guard = PluginRunGuard {
+                state: &state,
+                id: "run-1".into(),
+            };
+            state
+                .sandbox
+                .plugin_pending
+                .lock()
+                .unwrap()
+                .insert("run-1".into(), tx);
+            state
+                .plugin_budget
+                .lock()
+                .unwrap()
+                .insert("run-1".into(), (2, 1));
+            assert!(state
+                .sandbox
+                .plugin_pending
+                .lock()
+                .unwrap()
+                .contains_key("run-1"));
+            assert!(state.plugin_budget.lock().unwrap().contains_key("run-1"));
+        }
+        assert!(!state
+            .sandbox
+            .plugin_pending
+            .lock()
+            .unwrap()
+            .contains_key("run-1"));
+        assert!(!state.plugin_budget.lock().unwrap().contains_key("run-1"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

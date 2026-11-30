@@ -8,23 +8,9 @@ import type { ModelProfile } from '../types';
 import { useConfirm } from './ConfirmDialog';
 import { Select } from './Select';
 import { SliderField } from './SliderField';
+import { parseMedia, type MediaService } from './settings/shared';
 
-export type MediaService = {
-  id: string;
-  name: string;
-  endpoint: string;
-  model: string;
-  size?: string;
-  style?: string;
-  voice?: string;
-  vendor?: string;
-  api?: string;
-  workflow?: string;
-  negative?: string;
-  steps?: number;
-  cfg?: number;
-  sampler?: string;
-};
+export type { MediaService };
 
 const emptyProfile: ModelProfile = {
   id: '',
@@ -60,17 +46,6 @@ const IMAGE_MODEL_PRESETS: Record<ImageApi, string[]> = {
   sd_webui: ['sd_xl_base_1.0'],
   comfyui: ['sd_xl_base_1.0.safetensors'],
 };
-
-function parseMedia(text: string | undefined): MediaService[] {
-  try {
-    const value = JSON.parse(text || '[]');
-    return Array.isArray(value)
-      ? value.filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 function newMedia(kind: 'image' | 'tts'): MediaService {
   const id = `${kind}-${Date.now().toString(36)}`;

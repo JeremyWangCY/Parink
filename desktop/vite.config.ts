@@ -19,5 +19,5 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(tauriConfig.version),
   },
-  build: { target: 'es2022', chunkSizeWarningLimit: 1000 },
+  build: { target: 'es2022', chunkSizeWarningLimit: 600 },
 });
