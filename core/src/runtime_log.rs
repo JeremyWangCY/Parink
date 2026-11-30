@@ -768,7 +768,7 @@ impl Store {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO runtime_logs (
                 traceId, parentId, category, level, action, status, summary,
@@ -851,7 +851,7 @@ impl Store {
             _ => "ORDER BY createdAt DESC, id DESC",
         };
 
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
 
         // 1. 列表轻量查询
         let list_sql = format!(
@@ -982,7 +982,7 @@ impl Store {
     }
 
     pub fn get_runtime_log_detail(&self, id: i64) -> Result<Option<RuntimeLogEntry>> {
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT id, traceId, parentId, category, level, action, status, summary,
                     chatId, cardId, messageId, model, durationMs, ttftMs,
@@ -997,7 +997,7 @@ impl Store {
     }
 
     pub fn get_trace_logs(&self, trace_id: &str) -> Result<Vec<RuntimeLogEntry>> {
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, traceId, parentId, category, level, action, status, summary,
                     chatId, cardId, messageId, model, durationMs, ttftMs,
@@ -1014,7 +1014,7 @@ impl Store {
     }
 
     pub fn clear_runtime_logs(&self, category: Option<&str>) -> Result<usize> {
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
         let deleted = match category.map(str::trim).filter(|s| !s.is_empty()) {
             Some(cat) => {
                 conn.execute("DELETE FROM runtime_logs WHERE category = ?1", params![cat])?
@@ -1033,7 +1033,7 @@ impl Store {
                     errorCode, errorMessage, errorAnalysis, metaJson, createdAt
              FROM runtime_logs {where_sql} ORDER BY createdAt DESC, id DESC LIMIT 2000"
         );
-        let conn = self.conn();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_entry)?;
         let mut lines = Vec::new();

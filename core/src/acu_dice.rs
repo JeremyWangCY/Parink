@@ -1964,6 +1964,10 @@ impl DiceService {
         }
     }
 
+    fn lock_log(&self) -> std::sync::MutexGuard<'_, DiceLog> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn roll(&self, chat_id: &str, formula: &str) -> Result<Roll> {
         let mut rng = rand::thread_rng();
         self.roll_with(chat_id, formula, &mut rng)
@@ -1976,7 +1980,7 @@ impl DiceService {
         rng: &mut R,
     ) -> Result<Roll> {
         let result = roll_with(formula, rng)?;
-        self.log.lock().unwrap().record(
+        self.lock_log().record(
             chat_id,
             DiceLogPayload::Rolled(result.clone()),
             crate::now(),
@@ -2002,7 +2006,7 @@ impl DiceService {
         rng: &mut R,
     ) -> Result<Check> {
         let result = Self::resolve(book, options, rng)?;
-        self.log.lock().unwrap().record(
+        self.lock_log().record(
             chat_id,
             DiceLogPayload::Checked(Box::new(result.clone())),
             crate::now(),
@@ -2105,7 +2109,7 @@ impl DiceService {
             json_text(right_obj, "name").as_deref(),
             &tie,
         )?;
-        self.log.lock().unwrap().record(
+        self.lock_log().record(
             chat_id,
             DiceLogPayload::Contested(Box::new(result.clone())),
             crate::now(),
@@ -2189,7 +2193,7 @@ impl DiceService {
                 })
             }
             DiceCommand::Fixed { outcome, text } => {
-                let entry = self.log.lock().unwrap().record(
+                let entry = self.lock_log().record(
                     chat_id,
                     DiceLogPayload::Fixed { text, outcome },
                     crate::now(),
@@ -2221,27 +2225,27 @@ impl DiceService {
     }
 
     pub fn history(&self, chat_id: &str, limit: usize, kind: Option<&str>) -> Vec<DiceLogEntry> {
-        self.log.lock().unwrap().recent(chat_id, limit, kind)
+        self.lock_log().recent(chat_id, limit, kind)
     }
 
     pub fn latest_check(&self, chat_id: &str) -> Option<Check> {
-        self.log.lock().unwrap().latest_check(chat_id)
+        self.lock_log().latest_check(chat_id)
     }
 
     pub fn latest_contest(&self, chat_id: &str) -> Option<Contest> {
-        self.log.lock().unwrap().latest_contest(chat_id)
+        self.lock_log().latest_contest(chat_id)
     }
 
     pub fn pending(&self, chat_id: &str) -> Vec<DiceLogEntry> {
-        self.log.lock().unwrap().pending(chat_id)
+        self.lock_log().pending(chat_id)
     }
 
     pub fn consume(&self, chat_id: &str) {
-        self.log.lock().unwrap().consume(chat_id);
+        self.lock_log().consume(chat_id);
     }
 
     pub fn clear(&self, chat_id: &str) {
-        self.log.lock().unwrap().clear(Some(chat_id));
+        self.lock_log().clear(Some(chat_id));
     }
 
     /// 组装注入正文前导的掷骰结果注记；本轮没有新掷骰则返回 `None`。

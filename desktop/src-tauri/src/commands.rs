@@ -758,8 +758,14 @@ pub fn list_messages(
     let limit = limit.unwrap_or(80).clamp(1, 200);
     match (before, from) {
         (Some(_), Some(_)) => Err("不能同时指定前向和后向分页".into()),
-        (None, Some(from)) => state.store.messages_from(&chat_id, from, limit).map_err(stringify),
-        (before, None) => state.store.messages_page(&chat_id, before, limit).map_err(stringify),
+        (None, Some(from)) => state
+            .store
+            .messages_from(&chat_id, from, limit)
+            .map_err(stringify),
+        (before, None) => state
+            .store
+            .messages_page(&chat_id, before, limit)
+            .map_err(stringify),
     }
 }
 
@@ -1245,7 +1251,7 @@ impl<'a> AgentDispatcher<'a> {
     /// 先展开宏，再交 [`gorp_core::ejs::render_for_tool`]；失败降级空白给 `OMITTED` 占位。
     /// 结果按条目编号缓存，反复读 / 反复搜不再跑沙箱。
     fn rendered_book(&self) -> HashMap<String, String> {
-        let mut guard = self.rendered.lock().unwrap();
+        let mut guard = self.rendered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = guard.as_ref() {
             return cached.clone();
         }
@@ -1849,7 +1855,11 @@ pub async fn generate(
 ) -> Result<Message, String> {
     let store = state.store.clone();
     let cancellations = state.cancellations.clone();
-    if cancellations.lock().unwrap().contains_key(&request.chat_id) {
+    if cancellations
+        .lock()
+        .map_err(|_| "生成状态不可用".to_owned())?
+        .contains_key(&request.chat_id)
+    {
         return Err("这个对话已有生成任务在运行".into());
     }
     let chat = store
@@ -1861,8 +1871,11 @@ pub async fn generate(
     // 卡级设置（窗口/阶段模型/篇幅/人数/纪要周期/自动配图）；取不到时用默认值。
     let settings = store.card_settings(&chat.card_id).unwrap_or_default();
     let persisted = store.all_messages(&request.chat_id).map_err(stringify)?;
-    let input_text =
-        saved_turn_input(&persisted, request.user_message_id, request.replace_message_id)?;
+    let input_text = saved_turn_input(
+        &persisted,
+        request.user_message_id,
+        request.replace_message_id,
+    )?;
     if let Some(id) = request.replace_message_id {
         let previous = persisted
             .iter()
@@ -2154,7 +2167,7 @@ pub async fn generate(
     let cancel = CancellationToken::new();
     cancellations
         .lock()
-        .unwrap()
+        .map_err(|_| "生成状态不可用".to_owned())?
         .insert(request.chat_id.clone(), cancel.clone());
     emit(&app, &request.chat_id, &generation_id, "running", "", None);
     let buffer = Arc::new(Mutex::new(String::new()));
@@ -2201,7 +2214,7 @@ pub async fn generate(
         &chat.id,
         Some((&state.logger, &trace_id)),
         |delta| {
-            let mut text = callback_buffer.lock().unwrap();
+            let mut text = callback_buffer.lock().unwrap_or_else(|e| e.into_inner());
             text.push_str(delta);
             if last_emit.elapsed() >= Duration::from_millis(60) {
                 emit(
@@ -2217,8 +2230,11 @@ pub async fn generate(
         },
     )
     .await;
-    let partial = buffer.lock().unwrap().clone();
-    cancellations.lock().unwrap().remove(&request.chat_id);
+    let partial = buffer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    cancellations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&request.chat_id);
     match result {
         Ok(outcome) => {
             write_span
@@ -3315,12 +3331,12 @@ pub(crate) fn load_generation_features(
     } else {
         None
     };
-    let story =         store
-            .doc_get(crate::extras::STORY_KIND, chat_id)
-            .map_err(stringify)?
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<StoryState>(text).ok())
-            .unwrap_or_default();
+    let story = store
+        .doc_get(crate::extras::STORY_KIND, chat_id)
+        .map_err(stringify)?
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<StoryState>(text).ok())
+        .unwrap_or_default();
     let skills = crate::extras::skills_from_settings(store);
     Ok(FeatureContext {
         user_name,

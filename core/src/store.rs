@@ -48,8 +48,12 @@ impl Store {
         &self.root
     }
 
-    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap()
+    /// Acquires the SQLite connection mutex, guarding against poisoned locks in
+    /// dev/test builds (while release builds use `panic = "abort"`).
+    pub(crate) fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| CoreError::Invalid("数据库连接锁异常".into()))
     }
 
     pub fn import_card(&self, raw: Value) -> Result<CardSummary> {
@@ -72,7 +76,7 @@ impl Store {
         let directory = self.root.join("cards").join(&id);
         fs::create_dir_all(&directory)?;
         write_atomic(&directory.join("card.json"), &bytes)?;
-        let result = self.conn.lock().unwrap().execute(
+        let result = self.lock_conn()?.execute(
             "INSERT INTO cards (id,name,creator,tags,hasCover,sourceSha256,cardSha256,importedAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![id, summary.name, summary.creator, serde_json::to_string(&summary.tags)?, 0, summary.source_sha256, summary.card_sha256, now, now],
         );
@@ -94,7 +98,7 @@ impl Store {
                 bytes,
             )?;
         }
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "UPDATE cards SET sourceSha256 = ?2, hasCover = ?3 WHERE id = ?1",
             params![summary.id, source_sha256, if is_png { 1 } else { 0 }],
         )?;
@@ -121,7 +125,7 @@ impl Store {
         let directory = self.root.join("cards").join(id);
         fs::create_dir_all(&directory)?;
         write_atomic(&directory.join("cover.png"), bytes)?;
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE cards SET hasCover = 1, updatedAt = ?2 WHERE id = ?1",
             params![id, now()],
@@ -130,7 +134,7 @@ impl Store {
     }
 
     pub fn list_cards(&self) -> Result<Vec<CardSummary>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = conn.prepare("SELECT * FROM cards ORDER BY updatedAt DESC")?;
         let rows = statement
             .query_map([], |row| {
@@ -177,7 +181,7 @@ impl Store {
         let card = parse_card(raw.clone())?;
         let bytes = serde_json::to_vec_pretty(&raw)?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let previous = conn
             .query_row(
                 "SELECT sourceSha256, hasCover, importedAt FROM cards WHERE id = ?1",
@@ -219,7 +223,7 @@ impl Store {
     }
 
     pub fn doc_list(&self, kind: &str) -> Result<Vec<DocumentSummary>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = conn.prepare(
             "SELECT kind,id,name,updatedAt FROM documents WHERE kind = ?1 ORDER BY updatedAt DESC",
         )?;
@@ -237,9 +241,7 @@ impl Store {
     }
 
     pub fn doc_get(&self, kind: &str, id: &str) -> Result<Option<String>> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .query_row(
                 "SELECT data FROM documents WHERE kind = ?1 AND id = ?2",
                 params![kind, id],
@@ -254,7 +256,7 @@ impl Store {
             return Err(CoreError::Invalid("文档标识不能为空".into()));
         }
         let now = now();
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "INSERT INTO documents (kind,id,name,data,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)
              ON CONFLICT(kind,id) DO UPDATE SET name=excluded.name, data=excluded.data, updatedAt=excluded.updatedAt",
             params![kind, id, name, data, now, now],
@@ -263,7 +265,7 @@ impl Store {
     }
 
     pub fn doc_delete(&self, kind: &str, id: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "DELETE FROM documents WHERE kind = ?1 AND id = ?2",
             params![kind, id],
         )?;
@@ -271,9 +273,7 @@ impl Store {
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
                 params![key],
@@ -284,7 +284,7 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         if let Some(value) = value {
             conn.execute(
                 "INSERT INTO settings (key,value,updatedAt) VALUES (?1,?2,?3)
@@ -333,7 +333,7 @@ impl Store {
         content: Option<&str>,
         variables: Option<Option<&str>>,
     ) -> Result<Message> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let message = tx.query_row(
             "SELECT * FROM messages WHERE id = ?1",
@@ -361,7 +361,7 @@ impl Store {
     }
 
     pub fn delete_messages_after(&self, chat_id: &str, keep_through_seq: i32) -> Result<usize> {
-        let changed = self.conn.lock().unwrap().execute(
+        let changed = self.lock_conn()?.execute(
             "DELETE FROM messages WHERE chatId = ?1 AND seq > ?2",
             params![chat_id, keep_through_seq],
         )?;
@@ -370,7 +370,7 @@ impl Store {
 
     /// 原子替换指定对话的全部消息（用于回溯快照恢复）。
     pub fn replace_chat_messages(&self, chat_id: &str, messages: &[Message]) -> Result<usize> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM messages WHERE chatId = ?1", params![chat_id])?;
         for msg in messages {
@@ -430,7 +430,7 @@ impl Store {
                 "cover": cover,
             }));
         }
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut chats_statement = conn.prepare(
             "SELECT id,cardId,title,openingId,createdAt,updatedAt FROM chats ORDER BY updatedAt DESC",
         )?;
@@ -534,7 +534,7 @@ impl Store {
         // 目录由备份恢复流程先整体挪入 rollback（见 backup.rs），这里只确保存在，
         // 不再在落库前先删目录，避免中途失败留下空卡片库。
         fs::create_dir_all(&root)?;
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM messages", [])?;
         tx.execute("DELETE FROM chats", [])?;
@@ -585,7 +585,7 @@ impl Store {
             fs::create_dir_all(&root)?;
         }
 
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         // 仅导入文本/对话时目标库可能还没有对应角色卡：事务期间关闭外键检查，
         // 避免 chats(cardId) 触发 FOREIGN KEY constraint failed；守卫保证退出必恢复。
         if selection.texts {
@@ -661,9 +661,7 @@ impl Store {
     }
 
     pub fn delete_card(&self, id: &str) -> Result<()> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .execute("DELETE FROM cards WHERE id = ?1", params![id])?;
         fs::remove_dir_all(self.root.join("cards").join(id)).or_else(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -691,7 +689,7 @@ impl Store {
         } else {
             card.name.clone()
         };
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         tx.execute("INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,?4,?5,?6)",
             params![id, card_id, title, opening_id, now, now])?;
@@ -711,14 +709,14 @@ impl Store {
     }
 
     pub fn get_chat(&self, id: &str) -> Result<Option<ChatSummary>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.query_row(CHAT_SUMMARY_SQL, params![id], map_chat)
             .optional()
             .map_err(Into::into)
     }
 
     pub fn list_chats(&self, card_id: &str) -> Result<Vec<ChatSummary>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement =
             conn.prepare(&CHAT_SUMMARY_SQL.replace("c.id = ?1", "c.cardId = ?1"))?;
         let rows = statement
@@ -728,7 +726,7 @@ impl Store {
     }
 
     pub fn recent_chats(&self) -> Result<Vec<ChatSummary>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let sql = CHAT_SUMMARY_SQL.replace("WHERE c.id = ?1", "");
         let mut statement = conn.prepare(&sql)?;
         let rows = statement
@@ -741,7 +739,7 @@ impl Store {
         if title.trim().is_empty() {
             return Err(CoreError::Invalid("对话标题不能为空".into()));
         }
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "UPDATE chats SET title = ?2, updatedAt = ?3 WHERE id = ?1",
             params![id, title.trim(), now()],
         )?;
@@ -749,9 +747,7 @@ impl Store {
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<()> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .execute("DELETE FROM chats WHERE id = ?1", params![id])?;
         Ok(())
     }
@@ -762,7 +758,7 @@ impl Store {
         before: Option<i32>,
         limit: u32,
     ) -> Result<Vec<Message>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = match before {
             Some(_) => conn.prepare("SELECT * FROM (SELECT * FROM messages WHERE chatId = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3) ORDER BY seq")?,
             None => conn.prepare("SELECT * FROM (SELECT * FROM messages WHERE chatId = ?1 AND ?2 IS NULL ORDER BY seq DESC LIMIT ?3) ORDER BY seq")?,
@@ -774,7 +770,7 @@ impl Store {
     }
 
     pub fn messages_from(&self, chat_id: &str, from: i32, limit: u32) -> Result<Vec<Message>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = conn.prepare(
             "SELECT * FROM messages WHERE chatId = ?1 AND seq >= ?2 ORDER BY seq LIMIT ?3",
         )?;
@@ -785,7 +781,7 @@ impl Store {
     }
 
     pub fn all_messages(&self, chat_id: &str) -> Result<Vec<Message>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement =
             conn.prepare("SELECT * FROM messages WHERE chatId = ?1 ORDER BY seq")?;
         let rows = statement
@@ -795,9 +791,7 @@ impl Store {
     }
 
     pub fn message(&self, id: i64) -> Result<Option<Message>> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .query_row(
                 "SELECT * FROM messages WHERE id = ?1",
                 params![id],
@@ -811,7 +805,7 @@ impl Store {
         if content.trim().is_empty() {
             return Err(CoreError::Invalid("消息不能为空".into()));
         }
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let message = insert_message(&tx, chat_id, "user", content.trim())?;
         tx.execute(
@@ -846,7 +840,7 @@ impl Store {
         if let Some(text) = variables {
             let _: Value = serde_json::from_str(text)?;
         }
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let message = if let Some(id) = replace {
             let previous = tx.query_row(
@@ -893,7 +887,7 @@ impl Store {
     }
 
     pub fn select_swipe(&self, message_id: i64, index: usize) -> Result<Message> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let message = tx.query_row(
             "SELECT * FROM messages WHERE id = ?1",
@@ -920,7 +914,7 @@ impl Store {
         if let Some(text) = variables {
             let _: Value = serde_json::from_str(text)?;
         }
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "UPDATE messages SET variables = ?2 WHERE id = ?1",
             params![message_id, variables],
         )?;
@@ -928,7 +922,7 @@ impl Store {
     }
 
     pub fn search_messages(&self, chat_id: &str, query: &str, limit: u32) -> Result<Vec<Message>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let pattern = format!(
             "%{}%",
             query
@@ -955,7 +949,7 @@ impl Store {
     ) -> Result<(ChatSummary, Vec<(i64, i64)>)> {
         let id = Uuid::new_v4().to_string();
         let now = now();
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let (title, card_id, opening_id) = tx.query_row(
             "SELECT title,cardId,openingId FROM chats WHERE id = ?1",
@@ -1183,7 +1177,7 @@ impl Store {
         }
 
         let id = Uuid::new_v4().to_string();
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO chats (id,cardId,title,openingId,createdAt,updatedAt) VALUES (?1,?2,?3,'',?4,?5)",
@@ -1215,7 +1209,7 @@ impl Store {
     }
 
     pub fn save_profile(&self, profile: &ModelProfile) -> Result<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "INSERT INTO profiles (id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,endpoint=excluded.endpoint,model=excluded.model,temperature=excluded.temperature,maxTokens=excluded.maxTokens,updatedAt=excluded.updatedAt,serviceId=excluded.serviceId,serviceName=excluded.serviceName,size=excluded.size,style=excluded.style,voice=excluded.voice,reasoning=excluded.reasoning,contextSize=excluded.contextSize",
             params![
@@ -1241,15 +1235,13 @@ impl Store {
 
     /// 删除一个模型；同一个服务下还有别的模型时，服务 Key 保留。
     pub fn delete_profile(&self, id: &str) -> Result<()> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()?
             .execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     pub fn profiles(&self) -> Result<Vec<ModelProfile>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = conn.prepare("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles ORDER BY updatedAt DESC")?;
         let rows = statement
             .query_map([], |row| {
@@ -1276,7 +1268,7 @@ impl Store {
     }
 
     pub fn profile(&self, id: &str) -> Result<Option<ModelProfile>> {
-        self.conn.lock().unwrap().query_row("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles WHERE id = ?1",
+        self.lock_conn()?.query_row("SELECT id,name,kind,endpoint,model,temperature,maxTokens,updatedAt,serviceId,serviceName,size,style,voice,reasoning,contextSize FROM profiles WHERE id = ?1",
             params![id], |row| Ok(ModelProfile {
                 id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, endpoint: row.get(3)?, model: row.get(4)?,
                 temperature: row.get(5)?, max_tokens: row.get(6)?, updated_at: row.get(7)?,
@@ -1290,7 +1282,7 @@ impl Store {
         if service_id.trim().is_empty() {
             return Ok(());
         }
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "UPDATE profiles SET serviceName = ?2, endpoint = ?3 WHERE serviceId = ?1",
             params![service_id, name, endpoint],
         )?;
@@ -1315,7 +1307,7 @@ impl Store {
         let bytes = fs::read(&path)?;
         let card = parse_card(serde_json::from_slice(&bytes)?)?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let previous = conn
             .query_row(
                 "SELECT sourceSha256, hasCover, importedAt FROM cards WHERE id = ?1",
@@ -1359,7 +1351,7 @@ impl Store {
 
     /// 记录一个阶段（plan/write/review/update/image）的调用用量。
     pub fn record_usage(&self, record: &UsageRecord) -> Result<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn()?.execute(
             "INSERT INTO usage_log (at, chatId, stage, model, inputTokens, cachedTokens, outputTokens, millis, firstTokenMillis, toolCalls)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
@@ -1382,7 +1374,7 @@ impl Store {
     /// `UsageTotals::add` 聚合。
     pub fn usage_summary(&self, chat_id: Option<&str>, limit: u32) -> Result<UsageSummary> {
         let limit = limit.max(1);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut statement = match chat_id {
             Some(_) => conn.prepare(
                 "SELECT at, chatId, stage, model, inputTokens, cachedTokens, outputTokens, millis, firstTokenMillis, toolCalls
@@ -2116,12 +2108,16 @@ mod tests {
         let chat = store.create_chat(&card_id, None).unwrap();
         let other = store.create_chat(&card_id, None).unwrap();
         for index in 1..=6 {
-            store.append_user(&chat.id, &format!("floor {index}")).unwrap();
+            store
+                .append_user(&chat.id, &format!("floor {index}"))
+                .unwrap();
             store.append_user(&other.id, "other chat").unwrap();
         }
         let page = store.messages_from(&chat.id, 3, 2).unwrap();
         assert_eq!(
-            page.iter().map(|message| (message.seq, message.content.as_str())).collect::<Vec<_>>(),
+            page.iter()
+                .map(|message| (message.seq, message.content.as_str()))
+                .collect::<Vec<_>>(),
             vec![(3, "floor 3"), (4, "floor 4")],
         );
         assert!(store.messages_from(&chat.id, 7, 2).unwrap().is_empty());
