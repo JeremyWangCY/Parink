@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" rx="220" fill="#171a14"/>
-  <rect x="52" y="52" width="920" height="920" rx="180" fill="none" stroke="#2d3227" stroke-width="8"/>
-  <path d="M 706 354 A 292 292 0 1 0 716 672" fill="none" stroke="#b5cda5" stroke-width="44" stroke-linecap="round"/>
-  <path d="M 602 512 H 790" fill="none" stroke="#b5cda5" stroke-width="44" stroke-linecap="round"/>
-  <circle cx="784" cy="512" r="16" fill="#d6b47a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="t">
+  <title id="t">Parink</title>
+  <rect width="1024" height="1024" fill="#171A14"/>
+  <g transform="translate(512 512) scale(4.0) translate(-128 -128)"><path fill="#B5CDA5" d="M 50 30 H 76 V 226 H 50 Z M 76 30 A 76 76 0 0 1 76 182 L 76 156 A 50 50 0 0 0 76 56 Z"/><circle cx="184" cy="206" r="17" fill="#D6B47A"/></g>
 </svg>

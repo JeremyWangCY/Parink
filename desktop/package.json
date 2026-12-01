@@ -11,6 +11,7 @@
     "lint": "biome lint src",
     "test": "vitest run",
     "check:version": "node scripts/check-version.mjs",
+    "icons": "node scripts/apply-icons.mjs",
     "check": "npm run check:version && npm run lint && tsc --noEmit && vitest run",
     "tauri": "tauri"
   },
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
+    "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.20.7",
     "@types/react": "^19.0.0",

@@ -133,7 +133,7 @@ jobs:
           grep -q '"cdylib"' src-tauri/Cargo.toml
           npx tauri android init --ci
           node scripts/patch-android-activity.mjs
-          npx tauri icon app-icon.svg
+          npm run icons
           npx tauri android build --apk --target aarch64
 
       - name: Verify APK metadata with aapt2
