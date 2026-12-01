@@ -219,7 +219,10 @@ fn import_keeps_long_unbreakable_scenario_in_scenario_field() {
     assert_eq!(card.first_mes, "开场白正文");
     // 存储侧仍是原值：场景长串是卡数据本身带来的，不是导入搬错了字段。
     assert_eq!(card.raw["data"]["scenario"], serde_json::json!(jwt));
-    assert_eq!(card.raw["data"]["description"], serde_json::json!("描述正文"));
+    assert_eq!(
+        card.raw["data"]["description"],
+        serde_json::json!("描述正文")
+    );
 }
 
 #[test]
