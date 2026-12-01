@@ -80,6 +80,7 @@ import { ChatView, FloorSearch } from './ChatView';
 import { ExportPanel } from './ExportPanel';
 import { readChatDraft, writeChatDraft } from '../lib/chatDraft';
 import { WorldbookLibrary } from './WorldbookLibrary';
+import { NovelExportDialog } from './NovelExportDialog';
 import { SettingsCenter } from './SettingsCenter';
 import type { CardSummary, CharacterCard, ChatSummary, Illustration, Message, ModelProfile } from '../types';
 import { installMiniDom } from '../test/setupDom';
@@ -136,6 +137,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     dialogMocks.open.mockResolvedValue(null);
     dialogMocks.save.mockResolvedValue(null);
     apiMocks.settingsBundle.mockResolvedValue({});
+    apiMocks.settingSet.mockResolvedValue(undefined);
     apiMocks.listCards.mockResolvedValue([seedCardSummary]);
     apiMocks.readCard.mockResolvedValue(seedCard);
     apiMocks.deleteCard.mockResolvedValue(undefined);
@@ -761,5 +763,101 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     expect(fullRestoreBtn.disabled).toBe(false);
 
     act(() => { root.unmount(); });
+  });
+
+  it('13. 小说导出面板：图片压缩可改、写入同一设置键，设置中心不再提供重复入口', async () => {
+    const { doc } = installMiniDom();
+    const container = doc.createElement('div');
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    const switchesIn = (node: any) => Array.from(node.querySelectorAll('[role="switch"]') as any[]);
+    const epubSwitchesIn = (node: any) => switchesIn(node).filter((item: any) => item.getAttribute('aria-label') === 'EPUB 导出压缩图片');
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <SettingsCenter
+            open
+            initialTab="general"
+            profiles={[]}
+            chatId={null}
+            profileId=""
+            onProfileChange={() => undefined}
+            onClose={() => undefined}
+            onSavedProfile={() => undefined}
+            onProfilesChanged={() => undefined}
+            notify={() => undefined}
+          />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+    expect(epubSwitchesIn(container).length).toBe(0);
+    act(() => {
+      const backupNav = container.querySelectorAll('.settings-rail nav button').find((b: any) => b.textContent.includes('备份与导出'));
+      backupNav.click();
+    });
+    await flush();
+    expect(epubSwitchesIn(container).length).toBe(0);
+    act(() => { root.unmount(); });
+
+    // 对话内小说导出面板：参数与导出动作在同一处。
+    const onExport = vi.fn();
+    const onClose = vi.fn();
+    const dialogRoot = createRoot(doc.createElement('div'));
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    act(() => {
+      dialogRoot.render(
+        <NovelExportDialog open chatTitle="夜雨酒馆" busy={false} onClose={onClose} onExport={onExport} />,
+      );
+    });
+    await flush();
+    const dialog = doc.querySelector('.novel-export-dialog');
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain('章节划分');
+    expect(dialog.textContent).toContain('压缩图片');
+    const toggle = epubSwitchesIn(dialog)[0];
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    act(() => { toggle.click(); });
+    await flush();
+    expect(apiMocks.settingSet).toHaveBeenCalledWith('epub_compress_images', 'false');
+    expect(epubSwitchesIn(dialog)[0].getAttribute('aria-checked')).toBe('false');
+    act(() => {
+      Array.from(dialog.querySelectorAll('.confirm-actions button') as any[]).find((b: any) => b.textContent.includes('导出')).click();
+    });
+    expect(onExport).toHaveBeenCalledTimes(1);
+    act(() => { dialogRoot.unmount(); });
+  });
+
+  it('14. 小说导出面板：开关回读设置真值（含 trim 与缺键默认开）', async () => {
+    const { doc } = installMiniDom();
+    const mountAndRead = async (bundle: Record<string, string>) => {
+      apiMocks.settingsBundle.mockResolvedValue(bundle);
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const root = createRoot(host);
+      act(() => {
+        root.render(
+          <NovelExportDialog open chatTitle="夜雨酒馆" busy={false} onClose={() => undefined} onExport={() => undefined} />,
+        );
+      });
+      await flush();
+      const dialog = doc.querySelector('.novel-export-dialog');
+      const toggle = (Array.from(dialog.querySelectorAll('[role="switch"]') as any[]) as any[])
+        .find((node: any) => node.getAttribute('aria-label') === 'EPUB 导出压缩图片');
+      const checked = toggle.getAttribute('aria-checked');
+      act(() => { root.unmount(); });
+      host.remove();
+      return checked;
+    };
+
+    // 设置真的是「关」时不能显示成「开」：白名单漏登记会让这里恒为 true。
+    expect(await mountAndRead({ epub_compress_images: 'false' })).toBe('false');
+    expect(await mountAndRead({ epub_compress_images: 'true' })).toBe('true');
+    // 前后带空白的脏值按后端同一判据 trim 后再判。
+    expect(await mountAndRead({ epub_compress_images: ' false ' })).toBe('false');
+    // 旧库 / 从没改过：与后端 unwrap_or(true) 对齐，显示「开」。
+    expect(await mountAndRead({})).toBe('true');
   });
 });

@@ -27,6 +27,7 @@ export interface AppOverlayState {
   immersed: boolean;
   galleryOpen: boolean;
   searchOpen: boolean;
+  novelExportOpen: boolean;
 }
 
 const initialState: AppOverlayState = {
@@ -51,6 +52,7 @@ const initialState: AppOverlayState = {
   immersed: false,
   galleryOpen: false,
   searchOpen: false,
+  novelExportOpen: false,
 };
 
 type BooleanOverlayKey =
@@ -61,7 +63,8 @@ type BooleanOverlayKey =
   | 'pluginSheetOpen'
   | 'immersed'
   | 'galleryOpen'
-  | 'searchOpen';
+  | 'searchOpen'
+  | 'novelExportOpen';
 
 type OverlayAction =
   | { type: 'OPEN_SETTINGS'; initialTab: MobileSettingsTab }
@@ -172,6 +175,7 @@ export function useAppOverlays() {
   const toggleGallery = useCallback(() => dispatch({ type: 'TOGGLE_BOOL', key: 'galleryOpen' }), []);
   const setSearchOpen = useCallback((value: boolean) => dispatch({ type: 'SET_BOOL', key: 'searchOpen', value }), []);
   const toggleSearch = useCallback(() => dispatch({ type: 'TOGGLE_BOOL', key: 'searchOpen' }), []);
+  const setNovelExportOpen = useCallback((value: boolean) => dispatch({ type: 'SET_BOOL', key: 'novelExportOpen', value }), []);
 
   const anyBlockingOverlay =
     state.settingsOpen
@@ -181,6 +185,7 @@ export function useAppOverlays() {
     || state.storyOpen
     || state.diceOpen
     || state.pluginSheetOpen
+    || state.novelExportOpen
     || Boolean(state.reviewRecord)
     || state.debugMessageId !== null
     || state.worldbookOpen
@@ -217,6 +222,7 @@ export function useAppOverlays() {
       toggleGallery,
       setSearchOpen,
       toggleSearch,
+      setNovelExportOpen,
     }),
     [
       state,
@@ -248,6 +254,7 @@ export function useAppOverlays() {
       toggleGallery,
       setSearchOpen,
       toggleSearch,
+      setNovelExportOpen,
     ],
   );
 }

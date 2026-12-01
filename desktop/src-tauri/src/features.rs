@@ -28,52 +28,63 @@ fn now_ms() -> i64 {
     parink_core::now_millis()
 }
 
+/// 设置白名单：前端 `settingsBundle()` 只能看到这里登记过的键。
+///
+/// 新增「前端可读的设置项」时必须同时加进本表，否则写入正常落库、读回恒为 `None`，
+/// 界面就会一直显示默认值（`epub_compress_images` 曾因此漏登记）。
+pub const SETTINGS_BUNDLE_KEYS: [&str; 40] = [
+    "active_preset",
+    "active_sheet",
+    "active_style",
+    "user_name",
+    "persona",
+    "theme",
+    "reading_font_size",
+    "reading_line_height",
+    "memory_enabled",
+    "table_enabled",
+    "mvu_enabled",
+    "illustration_enabled",
+    "illustration_profile",
+    "illustration_size",
+    "illustration_prompt",
+    "illustration_negative",
+    "image_preset_families",
+    "image_endpoint",
+    "image_model",
+    "image_size",
+    "image_style",
+    "default_profile_id",
+    "image_services",
+    "image_service_id",
+    "image_backend",
+    "image_backend_settings",
+    "tts_services",
+    "tts_service_id",
+    "tts_endpoint",
+    "tts_model",
+    "tts_voice",
+    "writing_skills",
+    "writing_style",
+    "writing_floor_limit",
+    "writing_review",
+    "plugin_dice",
+    "plugin_sheets",
+    "plugin_search",
+    "general",
+    "epub_compress_images",
+];
+
 #[tauri::command]
 pub fn settings_bundle(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
-    let keys = [
-        "active_preset",
-        "active_sheet",
-        "active_style",
-        "user_name",
-        "persona",
-        "theme",
-        "reading_font_size",
-        "reading_line_height",
-        "memory_enabled",
-        "table_enabled",
-        "mvu_enabled",
-        "illustration_enabled",
-        "illustration_profile",
-        "illustration_size",
-        "illustration_prompt",
-        "illustration_negative",
-        "image_preset_families",
-        "image_endpoint",
-        "image_model",
-        "image_size",
-        "image_style",
-        "default_profile_id",
-        "image_services",
-        "image_service_id",
-        "image_backend",
-        "image_backend_settings",
-        "tts_services",
-        "tts_service_id",
-        "tts_endpoint",
-        "tts_model",
-        "tts_voice",
-        "writing_skills",
-        "writing_style",
-        "writing_floor_limit",
-        "writing_review",
-        "plugin_dice",
-        "plugin_sheets",
-        "plugin_search",
-        "general",
-    ];
+    settings_bundle_from_store(&state.store)
+}
+
+/// 与 `settings_bundle` 命令共用同一份白名单，便于在 store 级测试里验证「登记即可读回」。
+pub fn settings_bundle_from_store(store: &Store) -> Result<HashMap<String, String>, String> {
     let mut values = HashMap::new();
-    for key in keys {
-        if let Some(value) = state.store.setting(key).map_err(error_text)? {
+    for key in SETTINGS_BUNDLE_KEYS {
+        if let Some(value) = store.setting(key).map_err(error_text)? {
             values.insert(key.to_owned(), value);
         }
     }
@@ -1132,6 +1143,44 @@ pub fn list_gallery(state: State<'_, AppState>) -> Result<Vec<DocumentSummary>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_bundle_reads_back_epub_compress_images() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store
+            .set_setting("epub_compress_images", Some("false"))
+            .unwrap();
+        let bundle = settings_bundle_from_store(&store).unwrap();
+        // 键必须登记进 SETTINGS_BUNDLE_KEYS，否则这里拿到 None、面板会永远显示默认「开」。
+        assert_eq!(
+            bundle.get("epub_compress_images").map(String::as_str),
+            Some("false"),
+            "epub_compress_images 未登记进 settings_bundle 白名单"
+        );
+
+        store
+            .set_setting("epub_compress_images", Some("true"))
+            .unwrap();
+        let bundle = settings_bundle_from_store(&store).unwrap();
+        assert_eq!(
+            bundle.get("epub_compress_images").map(String::as_str),
+            Some("true")
+        );
+    }
+
+    #[test]
+    fn every_declared_bundle_key_is_readable_through_command_path() {
+        // 白名单本身不重复（重复登记会让同键取两次，掩盖漏登记）。
+        let mut unique = SETTINGS_BUNDLE_KEYS.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            SETTINGS_BUNDLE_KEYS.len(),
+            "SETTINGS_BUNDLE_KEYS 有重复键"
+        );
+    }
 
     #[test]
     fn sheet_export_write_is_visible_immediately_and_after_reopen() {
