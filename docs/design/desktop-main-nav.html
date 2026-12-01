@@ -1,0 +1,1050 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>桌面端主导航四分区 · 方案对比</title>
+<style>
+/* ---------- tokens（取自 desktop/src/styles/tokens.css，未改动） ---------- */
+:root, html[data-theme="dark"] {
+  --font-ui: "Inter", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --fs-display: 24px; --fs-title: 16px; --fs-body: 14px; --fs-help: 12px;
+  --page: #121714; --panel: #181e1a; --raised: #1f2722; --hover: #27312b; --input-bg: #151b17;
+  --line: rgba(232,240,234,.11); --soft-line: rgba(232,240,234,.065); --strong-line: rgba(232,240,234,.2);
+  --text: #edf2ee; --muted: #a6b4aa; --faint: #75857a;
+  --accent: #52b788; --accent-hover: #74c69d; --accent-soft: rgba(82,183,136,.14);
+  --accent-border: rgba(82,183,136,.38); --accent-ink: #0c1711;
+  --danger: #c47a72; --ok: #7fae93;
+  /* 真实应用里顶栏 / 侧栏用的是暖色中性面（base.css 硬编码），mock 忠实还原 */
+  --surface-topbar: #211b17; --surface-sidebar: #2a2420; --surface-card: #26201b;
+  --surface-row-hover: #3b3228; --surface-row-sel: #3b2b20; --row-sel-line: #6d5340;
+  --chip-text: #f3e7d6;
+  color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body);
+}
+html[data-theme="light"] {
+  --page: #faf7f0; --panel: #f2ede2; --raised: #ffffff; --hover: #ebe5d8; --input-bg: #f6f2e8;
+  --line: rgba(36,32,26,.11); --soft-line: rgba(36,32,26,.065); --strong-line: rgba(36,32,26,.2);
+  --text: #24201a; --muted: #5c5347; --faint: #8a8072;
+  --accent: #2d6a4f; --accent-hover: #1b4332; --accent-soft: rgba(45,106,79,.11);
+  --accent-border: rgba(45,106,79,.34); --accent-ink: #ffffff;
+  --danger: #b5483f; --ok: #3f8a66;
+  --surface-topbar: #faf7f0; --surface-sidebar: #ffffff; --surface-card: #f6f2e8;
+  --surface-row-hover: #f0eadd; --surface-row-sel: #e8efe9; --row-sel-line: #b6d6c5;
+  --chip-text: #24201a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #0d0f0e; color: var(--text); }
+html[data-theme="light"] body { background: #e7e1d5; }
+
+/* ---------- 页面外壳（对比页自身，不属于产品 UI） ---------- */
+.wrap { display: flex; flex-direction: column; min-height: 100vh; }
+.ctl { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px;
+  padding: 12px 20px; background: var(--surface-topbar); border-bottom: 1px solid var(--line); }
+.ctl-brand { display: flex; align-items: baseline; gap: 9px; margin-right: 6px; }
+.ctl-brand strong { font-size: var(--fs-title); font-weight: 550; }
+.ctl-brand small { color: var(--faint); font-size: var(--fs-help); }
+.ctl-group { display: flex; align-items: center; gap: 8px; }
+.ctl-label { color: var(--faint); font-size: var(--fs-help); }
+.seg { display: inline-flex; padding: 2px; background: var(--surface-card); border: 1px solid var(--line); border-radius: 8px; }
+.seg button { min-height: 28px; padding: 0 10px; color: var(--muted); background: transparent; border: 0; border-radius: 6px;
+  font-size: var(--fs-help); font-weight: 600; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); }
+html[data-theme="light"] .seg button[aria-pressed="true"] { color: #fff; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 0; align-items: start; }
+@media (max-width: 1180px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.stage { min-width: 0; padding: 18px 20px 40px; }
+.stage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.stage-head h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.stage-head .meta { color: var(--faint); font-size: var(--fs-help); font-family: var(--font-mono); }
+.sizer { position: relative; width: 100%; }
+.frame { position: relative; overflow: hidden; background: var(--page); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 14px 40px rgba(0,0,0,.35); transform-origin: top left; }
+html[data-theme="light"] .frame { box-shadow: 0 14px 40px rgba(36,32,26,.14); }
+.frame-tag { position: absolute; right: 8px; bottom: 8px; z-index: 5; padding: 3px 7px; color: var(--muted);
+  background: var(--surface-card); border: 1px solid var(--line); border-radius: 6px; font-size: 11px;
+  font-family: var(--font-mono); pointer-events: none; }
+.caption { margin: 10px 2px 0; color: var(--faint); font-size: var(--fs-help); line-height: 1.7; }
+
+/* ---------- 右侧方案说明 ---------- */
+.notes { position: sticky; top: 62px; max-height: calc(100vh - 62px); overflow: auto; padding: 18px 20px 40px;
+  background: var(--surface-sidebar); border-left: 1px solid var(--line); }
+.notes h2 { margin: 0 0 4px; font-size: var(--fs-title); font-weight: 600; }
+.notes h3 { margin: 18px 0 6px; color: var(--faint); font-size: var(--fs-help); font-weight: 600; letter-spacing: .1em; }
+.notes p { margin: 0 0 8px; color: var(--muted); font-size: var(--fs-help); line-height: 1.8; }
+.notes ul { margin: 0 0 8px; padding-left: 16px; color: var(--muted); font-size: var(--fs-help); line-height: 1.8; }
+.notes li { margin-bottom: 4px; }
+.notes li b { color: var(--text); font-weight: 600; }
+.notes .kv { display: grid; grid-template-columns: 74px minmax(0,1fr); gap: 4px 10px; font-size: var(--fs-help); line-height: 1.7; }
+.notes .kv dt { color: var(--faint); }
+.notes .kv dd { margin: 0; color: var(--muted); }
+.pick { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 3px 8px; color: var(--accent);
+  background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 999px; font-size: var(--fs-help); font-weight: 600; }
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin: 0; padding: 0; list-style: none;
+  font-size: 11px; color: var(--muted); }
+.tools li::before { content: "·"; margin-right: 6px; color: var(--faint); }
+
+/* =====================================================================
+   以下为「应用 mock」样式：忠实还原 base.css / mobile.css 的顶栏、侧栏、
+   卡片行、图标的度量与颜色，只新增主导航本身。
+   ===================================================================== */
+.app { display: flex; flex-direction: column; height: 100%; background: var(--page); color: var(--text); }
+.app button { font: inherit; color: inherit; cursor: pointer; }
+.app svg { flex: 0 0 auto; }
+
+/* 顶栏 */
+.tb { height: 52px; flex: 0 0 auto; display: grid; grid-template-columns: 282px minmax(0,1fr) max-content;
+  align-items: center; padding: 0 14px 0 20px; background: var(--surface-topbar); border-bottom: 1px solid var(--soft-line); }
+.tb-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line);
+  border-radius: 8px; font-family: var(--font-mono); font-size: 13px; }
+.tb-brand > .brand-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tb-brand strong { font-size: var(--fs-title); font-weight: 550; }
+.tb-brand small { color: var(--faint); font-size: var(--fs-help); white-space: nowrap; }
+.tb-context { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 0 18px; border-left: 1px solid var(--soft-line); }
+.tb-context strong { font-size: var(--fs-body); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-context span { color: var(--faint); font-size: var(--fs-help); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-actions { display: flex; align-items: center; gap: 3px; min-width: max-content; }
+.tb-model { display: flex; align-items: center; justify-content: space-between; gap: 9px; width: 155px; height: 30px;
+  padding: 0 9px 0 10px; color: var(--muted); background: var(--surface-card); border: 1px solid var(--soft-line);
+  border-radius: 6px; font-size: var(--fs-help); }
+.tb-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib { width: 34px; height: 34px; display: inline-grid; place-items: center; color: var(--muted);
+  background: transparent; border: 1px solid transparent; border-radius: 7px; }
+.ib:hover { color: var(--text); background: var(--hover); border-color: var(--line); }
+.ib.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.tb-win { display: flex; align-items: center; gap: 2px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--soft-line); }
+.tb-win span { width: 28px; height: 28px; display: grid; place-items: center; color: var(--muted); border-radius: 5px; }
+
+/* 主体网格 */
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 282px minmax(0,1fr) 324px; }
+.body.no-inspector { grid-template-columns: 282px minmax(0,1fr); }
+.body.rail { grid-template-columns: 56px 226px minmax(0,1fr) 324px; }
+.body.rail.no-inspector { grid-template-columns: 56px 226px minmax(0,1fr); }
+
+/* 侧栏 */
+.sb { min-width: 0; display: flex; flex-direction: column; background: var(--surface-sidebar); border-right: 1px solid var(--line); }
+.sb-actions { display: flex; gap: 8px; padding: 14px 14px 10px; }
+.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent; font-size: var(--fs-body); font-weight: 600; }
+.btn-primary { color: var(--accent-ink); background: var(--accent); }
+html[data-theme="light"] .btn-primary { color: #fff; }
+.btn-secondary { color: var(--text); background: var(--surface-card); border-color: var(--line); }
+.btn-primary.grow { flex: 1; white-space: nowrap; }
+.sb-entry { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 0 10px; height: 32px;
+  color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 7px; font-size: var(--fs-help); }
+.sb-search { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 0 10px; height: 32px;
+  color: var(--faint); background: var(--surface-card); border: 1px solid var(--soft-line); border-radius: 7px; font-size: var(--fs-help); }
+.sb-scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 9px 14px; }
+.section-label { display: flex; justify-content: space-between; padding: 9px 7px 7px; color: var(--faint);
+  font-size: 11px; font-weight: 600; letter-spacing: .1em; }
+.row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 7px; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 8px; }
+.row:hover { background: var(--surface-row-hover); }
+.row.sel { background: var(--surface-row-sel); border-color: var(--row-sel-line); }
+.avatar { width: 32px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; overflow: hidden;
+  border-radius: 6px; color: var(--chip-text); background: var(--surface-card); border: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: var(--fs-body); }
+.row-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.row-copy strong { font-size: var(--fs-body); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-copy small { color: var(--faint); font-size: var(--fs-help); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-count { color: var(--faint); font-size: var(--fs-help); font-family: var(--font-mono); }
+.pill { flex: 0 0 auto; padding: 2px 7px; color: var(--muted); background: var(--surface-card);
+  border: 1px solid var(--line); border-radius: 999px; font-size: 11px; }
+.pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.sb-empty { display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 34px 14px;
+  color: var(--faint); font-size: var(--fs-help); line-height: 1.7; text-align: center; }
+.sb-footer { display: flex; align-items: center; gap: 7px; padding: 12px 18px; color: var(--faint);
+  border-top: 1px solid var(--soft-line); font-size: var(--fs-help); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+/* 方案 A：侧栏顶部四分区 */
+.a-nav { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 2px; margin: 0 12px 6px; padding: 3px;
+  background: var(--surface-card); border: 1px solid var(--line); border-radius: 9px; }
+.a-nav button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px;
+  color: var(--muted); background: transparent; border: 0; border-radius: 6px; font-size: 11px; font-weight: 600; }
+.a-nav button.on { color: var(--accent); background: var(--accent-soft); }
+.a-nav button:hover { color: var(--text); }
+.a-nav button.on:hover { color: var(--accent); }
+
+/* 方案 B：顶栏下方一条水平导航 */
+.b-nav { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 16px;
+  background: var(--surface-topbar); border-bottom: 1px solid var(--soft-line); }
+.b-nav button { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 12px;
+  color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 7px;
+  font-size: var(--fs-help); font-weight: 600; }
+.b-nav button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.b-nav .b-sep { margin: 0 4px 0 auto; color: var(--faint); font-size: 11px; }
+
+/* 方案 C：最左窄图标轨道 */
+.navrail { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0;
+  background: var(--surface-sidebar); border-right: 1px solid var(--line); }
+.navrail button { position: relative; width: 44px; height: 44px; display: grid; place-items: center; color: var(--muted);
+  background: transparent; border: 0; border-radius: 9px; }
+.navrail button:hover { color: var(--text); background: var(--surface-row-hover); }
+.navrail button.on { color: var(--accent); background: var(--accent-soft); }
+.navrail button.on::before { content: ""; position: absolute; left: -6px; top: 12px; bottom: 12px; width: 2px;
+  border-radius: 2px; background: var(--accent); }
+.navrail .foot-settings { margin-top: auto; }
+
+/* 方案 D：顶栏品牌位换成四分区 */
+.d-nav { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.d-nav button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+  color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 7px;
+  font-size: var(--fs-help); font-weight: 600; white-space: nowrap; }
+.d-nav button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.d-nav .d-brand { width: 26px; height: 26px; display: grid; place-items: center; margin-right: 4px;
+  border: 1px solid var(--line); border-radius: 7px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+/* 正文区 */
+.main { min-width: 0; display: flex; flex-direction: column; background: var(--page); }
+.chat-top { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 22px; border-bottom: 1px solid var(--soft-line); }
+.chat-top strong { font-size: var(--fs-title); font-weight: 550; }
+.chat-top small { color: var(--faint); font-size: var(--fs-help); }
+.msgs { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding: 16px 22px; }
+.msg { max-width: 92%; padding: 10px 13px; background: var(--panel); border: 1px solid var(--soft-line); border-radius: 10px;
+  font-size: var(--fs-body); line-height: 1.85; color: var(--text); }
+.msg.me { align-self: flex-end; background: var(--surface-row-sel); border-color: var(--row-sel-line); }
+.msg .who { display: block; margin-bottom: 4px; color: var(--faint); font-size: var(--fs-help); }
+.msg .floor { float: right; margin-left: 12px; color: var(--faint); font-size: 11px; font-family: var(--font-mono); }
+.composer { flex: 0 0 auto; margin: 0 22px 16px; padding: 10px 12px; background: var(--surface-card);
+  border: 1px solid var(--line); border-radius: 10px; }
+.composer p { margin: 0 0 10px; color: var(--faint); font-size: var(--fs-help); }
+.composer .send { display: flex; justify-content: flex-end; }
+.composer .send span { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px;
+  color: var(--accent-ink); background: var(--accent); border-radius: 7px; font-size: var(--fs-help); font-weight: 600; }
+
+/* 分区页 */
+.page { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 26px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.page-head h2 { margin: 0; font-size: var(--fs-display); font-weight: 600; letter-spacing: -.01em; }
+.page-head .sub { color: var(--faint); font-size: var(--fs-help); }
+.page-tools { display: flex; gap: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--panel);
+  border: 1px solid var(--soft-line); border-radius: 10px; }
+.tile .cover { height: 96px; display: grid; place-items: center; border-radius: 7px; color: var(--chip-text);
+  background: var(--surface-card); border: 1px solid var(--line); font-family: var(--font-mono); font-size: var(--fs-display); }
+.tile strong { font-size: var(--fs-body); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile small { color: var(--faint); font-size: var(--fs-help); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list { display: flex; flex-direction: column; gap: 4px; }
+.li { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; text-align: left;
+  background: var(--panel); border: 1px solid var(--soft-line); border-radius: 9px; }
+.li:hover { background: var(--hover); }
+.li .li-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.li .li-copy strong { font-size: var(--fs-body); font-weight: 550; }
+.li .li-copy small { color: var(--faint); font-size: var(--fs-help); }
+.li .mono { color: var(--faint); font-size: var(--fs-help); font-family: var(--font-mono); }
+.empty { height: 100%; min-height: 260px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; color: var(--faint); font-size: var(--fs-help); text-align: center; }
+.empty strong { color: var(--text); font-size: var(--fs-title); font-weight: 550; }
+.empty .acts { display: flex; gap: 8px; margin-top: 6px; }
+.banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 9px 11px;
+  color: var(--muted); background: var(--accent-soft); border: 1px solid var(--accent-border);
+  border-radius: 8px; font-size: var(--fs-help); }
+
+/* 右栏 Inspector */
+.insp { min-width: 0; display: flex; flex-direction: column; background: var(--surface-sidebar); border-left: 1px solid var(--line); }
+.insp-tabs { display: flex; gap: 2px; padding: 10px 10px 0; border-bottom: 1px solid var(--soft-line); }
+.insp-tabs span { padding: 6px 10px; color: var(--faint); font-size: var(--fs-help); border-bottom: 2px solid transparent; }
+.insp-tabs span.on { color: var(--text); border-bottom-color: var(--accent); }
+.insp-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.field { padding: 9px 10px; background: var(--panel); border: 1px solid var(--soft-line); border-radius: 8px; }
+.field label { display: block; margin-bottom: 5px; color: var(--faint); font-size: 11px; }
+.field .val { font-family: var(--font-mono); font-size: var(--fs-help); }
+.insp-empty { color: var(--faint); font-size: var(--fs-help); text-align: center; padding: 26px 10px; }
+
+/* 窄窗：顶栏让位（对齐 base.css 既有断点行为） */
+.frame[data-w="1024"] .tb { grid-template-columns: 236px minmax(0,1fr) max-content; }
+.frame[data-w="739"] .tb { grid-template-columns: 200px minmax(0,1fr) max-content; }
+.frame[data-w="1024"] .tb-context, .frame[data-w="739"] .tb-context { display: none; }
+.frame[data-w="1024"] .tb-model { width: 132px; }
+.frame[data-w="739"] .tb-model { width: 96px; }
+.frame[data-w="1024"] .body { grid-template-columns: 236px minmax(0,1fr); }
+.frame[data-w="1024"] .body.rail { grid-template-columns: 52px 196px minmax(0,1fr); }
+.frame[data-w="739"] .body { grid-template-columns: 200px minmax(0,1fr); }
+.frame[data-w="739"] .body.rail { grid-template-columns: 48px 168px minmax(0,1fr); }
+.frame[data-w="1024"] .insp, .frame[data-w="739"] .insp { display: none; }
+.frame[data-w="1024"] .a-nav, .frame[data-w="739"] .a-nav { margin: 0 8px 6px; }
+.frame[data-w="1024"] .sb-actions, .frame[data-w="739"] .sb-actions { padding: 12px 10px 8px; gap: 6px; }
+.frame[data-w="1024"] .sb .btn-primary, .frame[data-w="1024"] .sb .btn-secondary,
+.frame[data-w="739"] .sb .btn-primary, .frame[data-w="739"] .sb .btn-secondary { padding: 0 8px; font-size: var(--fs-help); gap: 5px; }
+.frame[data-w="1024"] .sb-search, .frame[data-w="739"] .sb-search { margin: 0 10px 8px; }
+.frame[data-w="739"] .d-nav .d-brand { display: none; }
+.frame[data-w="739"] .d-nav button { padding: 0 6px; }
+.frame[data-w="1024"] .d-nav button { padding: 0 8px; }
+.frame[data-w="1024"] .tb-brand, .frame[data-w="739"] .tb-brand { overflow: hidden; }
+.frame[data-w="739"] .b-nav { padding: 0 10px; gap: 2px; }
+.frame[data-w="739"] .b-nav button { padding: 0 8px; font-size: 11px; gap: 5px; }
+.frame[data-w="1024"] .a-nav button span.t, .frame[data-w="739"] .a-nav button span.t { font-size: 10px; }
+.frame[data-w="739"] .d-nav button span.t { display: none; }
+.frame[data-w="739"] .tb-brand small { display: none; }
+.frame[data-w="739"] .page, .frame[data-w="739"] .msgs { padding: 14px 16px; }
+/* ---------- 视图切换 ---------- */
+.hidden { display: none !important; }
+.ctl-group.hidden { display: none !important; }
+
+/* ---------- 动线对等表 ---------- */
+.flows { padding: 18px 20px 64px; max-width: 1360px; }
+.flows-head h1 { margin: 0 0 6px; font-size: var(--fs-title); letter-spacing: -.01em; }
+.flows-head p { margin: 0; color: var(--faint); font-size: var(--fs-help); line-height: 1.85; }
+.flows-legend { display: flex; align-items: center; gap: 8px; margin: 12px 0 18px; flex-wrap: wrap; }
+.fsec { margin-bottom: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-sidebar); overflow: hidden; }
+.fsec > header { display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--soft-line); }
+.fsec > header h2 { margin: 0; font-size: var(--fs-body); font-weight: 600; }
+.fsec > header small { color: var(--faint); font-size: var(--fs-help); }
+table.ft { width: 100%; border-collapse: collapse; font-size: var(--fs-help); }
+.ft th { padding: 8px 14px; text-align: left; font-weight: 600; color: var(--faint); background: var(--surface-card); white-space: nowrap; }
+.ft td { padding: 10px 14px; vertical-align: top; color: var(--muted); line-height: 1.8; }
+.ft tr + tr td { border-top: 1px solid var(--soft-line); }
+.ft td.flow { width: 148px; color: var(--text); font-weight: 600; }
+.ft td.st { width: 104px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; border: 1px solid; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.badge.keep { color: var(--muted); border-color: var(--line); background: var(--surface-card); }
+.badge.new { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.badge.gap { color: #e08878; border-color: rgba(224, 136, 120, .5); background: rgba(224, 136, 120, .12); }
+html[data-theme="light"] .badge.gap { color: #a63d2d; border-color: rgba(166, 61, 45, .4); background: rgba(166, 61, 45, .08); }
+.flows-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 20px; }
+.sum-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+.sum-card strong { display: block; font-family: var(--font-mono); font-size: var(--fs-body); }
+.sum-card small { color: var(--faint); font-size: var(--fs-help); }
+
+/* ---------- 移动端 390 基线 ---------- */
+.m-app { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--page); }
+.m-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px; border-bottom: 1px solid var(--soft-line); background: var(--surface-topbar); }
+.m-bar .t { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.m-bar .t strong { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.m-bar .t em { font-style: normal; color: var(--faint); font-family: var(--font-mono); font-size: 12px; }
+.m-app .icon-btn { display: grid; place-items: center; width: 38px; height: 38px; margin: -2px; border: 0; border-radius: 8px; background: none; color: var(--muted); }
+.m-bar .right { margin-left: auto; display: flex; gap: 2px; }
+.m-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: 12px; scrollbar-width: none; }
+.m-body::-webkit-scrollbar { width: 0; height: 0; }
+.m-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); color: var(--faint); font-size: var(--fs-help); }
+.m-resume { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); }
+.m-resume .c { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.m-resume small { color: var(--faint); font-size: 11px; }
+.m-resume strong { font-size: var(--fs-body); font-weight: 550; }
+.m-list { display: flex; flex-direction: column; gap: 8px; }
+.m-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px; text-align: left; border: 1px solid var(--soft-line); border-radius: 10px; background: var(--panel); }
+.m-row .c { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.m-row strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; }
+.m-row small { color: var(--faint); font-size: var(--fs-help); }
+.m-row .pill { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+.m-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+.m-tile { display: flex; flex-direction: column; gap: 6px; }
+.m-cover { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); color: var(--chip-text); font-family: var(--font-mono); font-size: 22px; }
+.m-tile.on .m-cover { border-color: var(--accent); }
+.m-cover .acts { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+.m-cover .acts span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: rgba(0, 0, 0, .45); color: #fff; }
+html[data-theme="light"] .m-cover .acts span { background: rgba(255, 255, 255, .88); color: var(--text); }
+.m-tile strong { font-size: var(--fs-body); font-weight: 550; }
+.m-tile small { color: var(--faint); font-size: 11px; }
+.m-create { display: flex; gap: 8px; }
+.m-create .fake-input { flex: 1; display: flex; align-items: center; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-card); color: var(--faint); font-size: var(--fs-help); }
+.m-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 48px 20px; text-align: center; }
+.m-empty strong { font-size: var(--fs-title); font-weight: 550; }
+.m-empty small { color: var(--faint); font-size: var(--fs-help); }
+.m-nav { flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 6px 16px; border-top: 1px solid var(--soft-line); background: var(--panel); }
+.m-nav button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 11px; }
+.m-nav .pillwrap { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 28px; border-radius: 999px; }
+.m-nav button.on { color: var(--accent); font-weight: 600; }
+.m-nav button.on .pillwrap { background: var(--accent-soft); }
+.m-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .5); }
+.m-drawer { position: absolute; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; width: min(286px, 80%); border-right: 1px solid var(--line); background: var(--surface-sidebar); }
+.m-drawer > header { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 12px 16px; border-bottom: 1px solid var(--soft-line); }
+.m-drawer > header .brand { display: flex; align-items: center; gap: 8px; }
+.m-drawer > header strong { font-size: var(--fs-body); font-weight: 600; }
+.m-drawer > header small { display: block; color: var(--faint); font-family: var(--font-mono); font-size: 11px; }
+.m-drawer .items { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.m-drawer .items button { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; font-size: var(--fs-body); }
+.m-drawer .items button:active { background: var(--accent-soft); }
+.m-drawer .items hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--soft-line); }
+.m-drawer > footer { display: flex; align-items: center; gap: 7px; margin-top: auto; padding: 12px 16px; color: var(--faint); font-size: 11px; }
+
+/* `.app button { color: inherit }` 会把空态里的按钮文字一起染成 faint，这里单独恢复语义色 */
+.app button.btn-primary { color: var(--accent-ink); }
+html[data-theme="light"] .app button.btn-primary { color: #fff; }
+.app button.btn-secondary { color: var(--text); }
+
+/* ---------- 方案内「承载动线」补充块 ---------- */
+.note-block.flows-note li b { color: var(--text); font-weight: 600; }
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="ctl">
+    <div class="ctl-brand"><strong>桌面端主导航四分区</strong><small>方案对比 · 静态 mock</small></div>
+    <div class="ctl-group"><div class="seg" id="seg-view"></div></div>
+    <div class="ctl-group" id="grp-proposal"><span class="ctl-label">方案</span>
+      <div class="seg" id="seg-proposal"></div></div>
+    <div class="ctl-group" id="grp-section"><span class="ctl-label">分区</span>
+      <div class="seg" id="seg-section"></div></div>
+    <div class="ctl-group"><span class="ctl-label">主题</span>
+      <div class="seg" id="seg-theme"></div></div>
+    <div class="ctl-group" id="grp-cards"><span class="ctl-label">卡片</span>
+      <div class="seg" id="seg-cards"></div></div>
+    <div class="ctl-group" id="grp-width"><span class="ctl-label">窗宽</span>
+      <div class="seg" id="seg-width"></div></div>
+    <div class="ctl-group hidden" id="grp-drawer"><span class="ctl-label">抽屉</span>
+      <div class="seg" id="seg-drawer"></div></div>
+  </header>
+  <div class="layout" id="view-compare">
+    <main class="stage">
+      <div class="stage-head">
+        <h1 id="frame-title">方案 A</h1>
+        <span class="meta" id="frame-meta"></span>
+      </div>
+      <div class="sizer" id="sizer"><div class="frame" id="frame"></div></div>
+      <p class="caption" id="caption"></p>
+    </main>
+    <aside class="notes" id="notes"></aside>
+  </div>
+
+  <main class="flows hidden" id="view-flows"></main>
+
+  <div class="layout hidden" id="view-mobile390">
+    <main class="stage">
+      <div class="stage-head">
+        <h1>390px 移动端基线 · 本次不改动</h1>
+        <span class="meta" id="m-meta"></span>
+      </div>
+      <div class="sizer" id="m-sizer"><div class="frame" id="m-frame"></div></div>
+      <p class="caption" id="m-caption"></p>
+    </main>
+    <aside class="notes" id="m-notes"></aside>
+  </div>
+</div>
+<script>
+/* ================= 图标（1.7px stroke，与 app 图标风格一致） ================= */
+const I = (d, extra = '') => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
+const ICON = {
+  chat: I('<path d="M4 5.5h16v10H9.5L4.5 20V5.5Z"/>'),
+  layers: I('<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m4.5 12.5 7.5 4 7.5-4"/><path d="m4.5 16.5 7.5 4 7.5-4"/>'),
+  wand: I('<path d="M5 19 16 8"/><path d="M14 3v3M19.5 8.5h-3M18.4 4.6 16.6 6.4M18.4 12.4 16.6 10.6"/>'),
+  book: I('<path d="M4 5.5A2 2 0 0 1 6 3.5h5v17H6a2 2 0 0 1-2-2v-13Z"/><path d="M20 5.5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 0 2-2v-13Z"/>'),
+  search: I('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>'),
+  gear: I('<circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.2M12 18.3v2.2M20.5 12h-2.2M5.7 12H3.5M18 6l-1.6 1.6M7.6 16.4 6 18M18 18l-1.6-1.6M7.6 7.6 6 6"/>'),
+  import: I('<path d="M12 15V4"/><path d="m8 8 4-4 4 4"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>'),
+  plus: I('<path d="M12 5v14M5 12h14"/>'),
+  trash: I('<path d="M4.5 7h15"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l1 12.2h9L17.5 7"/>'),
+  pencil: I('<path d="M5 19h3l9.5-9.5-3-3L5 16v3Z"/><path d="m14.5 6 3 3"/>'),
+  down: I('<path d="m7 10 5 5 5-5"/>'),
+  type: I('<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>'),
+  sliders: I('<path d="M5 8h14M5 16h14"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/>'),
+  images: I('<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.5-4.5 3 3L16 12l4 4"/>'),
+  film: I('<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 5v14M16 5v14M3.5 12h17"/>'),
+  dice: I('<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1"/><circle cx="15" cy="15" r="1"/><circle cx="12" cy="12" r="1"/>'),
+  plug: I('<path d="M9 4v4M15 4v4"/><path d="M7 8h10v4a5 5 0 0 1-10 0V8Z"/><path d="M12 17v3"/>'),
+  file: I('<path d="M6 3.5h7l5 5V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20V3.5Z"/><path d="M13 3.5V9h5"/>'),
+  activity: I('<path d="M3.5 12h4l2.5-6 3.5 12 2.5-6h4.5"/>'),
+  branch: I('<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="9" r="2"/><path d="M7 8v8M17 11c0 4-4 4-4 5"/>'),
+  download: I('<path d="M12 4v11"/><path d="m8 11 4 4 4-4"/><path d="M5 19h14"/>'),
+  x: I('<path d="m6 6 12 12M18 6 6 18"/>'),
+  minus: I('<path d="M5 12h14"/>'),
+  square: I('<rect x="6" y="6" width="12" height="12" rx="1.5"/>'),
+  chev: I('<path d="m9 6 6 6-6 6"/>'),
+  check: I('<path d="m5 12.5 4.5 4.5L19 7"/>'),
+  upload: I('<path d="M12 20V9"/><path d="m8 12 4-4 4 4"/><path d="M5 5h14"/>'),
+  key: I('<circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H20M17 12v3M14.5 12v2.5"/>'),
+  terminal: I('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m7.5 10 2.5 2.5-2.5 2.5M12.5 15h4"/>'),
+  info: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>'),
+  menu: I('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  resume: I('<path d="M4 6.5h16v11H4z"/><path d="M7 10h6M7 13h4"/>'),
+};
+
+/* ================= 数据（取自真实应用截图里的形态） ================= */
+const SECTIONS = [
+  { id: 'chats', label: '对话', icon: 'chat' },
+  { id: 'cards', label: '角色卡', icon: 'layers' },
+  { id: 'bench', label: '工作台', icon: 'wand' },
+  { id: 'books', label: '世界书', icon: 'book' },
+];
+const CLEARED = new Set(['chats', 'cards', 'bench', 'books']);
+const CARDS = [
+  { name: '灰塔来信', creator: 'verdigris', meta: '悬疑 / slowburn' },
+  { name: '夜行电车', creator: 'oran', meta: '都市 / 群像' },
+  { name: '星港遗迹', creator: 'mint', meta: '科幻 / 解谜' },
+  { name: '雨天的店', creator: 'kite', meta: '日常 / 治愈' },
+  { name: '铁砧与玫瑰', creator: 'sable', meta: '奇幻 / 政斗' },
+  { name: '第七班', creator: 'jun', meta: '校园 / 悬疑' },
+];
+const CHATS = [
+  { title: '雨夜列车', card: '夜行电车', floors: 12, preview: '她把传单翻了个面，纸背面用铅笔画着草稿。' },
+  { title: '塔底的第一封信', card: '灰塔来信', floors: 34, preview: '信纸上只有一行字，墨迹还没有干透。' },
+  { title: '开局的房间', card: '灰塔来信', floors: 3, preview: '窗外的风把窗帘吹得鼓起来。' },
+  { title: '第四个乘客', card: '夜行电车', floors: 8, preview: '车厢里只剩下四个人的呼吸声。' },
+];
+const BOOKS = [
+  { name: '灰塔城市手册', entries: 42 },
+  { name: '夜行电车 · 线路表', entries: 12 },
+  { name: '世界观通用词条', entries: 86 },
+];
+const TOOLS = ['搜索楼层', '插图库', '剧情工具', '骰盘', '插件面板', '卡片设置', '最终提示词', '运行与用量', '阅读模式', '创建分支', '导出 JSONL', '导出小说 EPUB', '阅读排版', '生成模型', '设置', '窗口控制'];
+
+const NOTES = {
+  A: {
+    name: '方案 A · 侧栏顶部四分区 Tab',
+    pick: true,
+    struct: ['结构', 'Sidebar 顶部一条 4 等分 Tab，选中分区决定 Sidebar 列表内容'],
+    why: [
+      '和移动端完全同构：同一组四个分区、同一个选中语义，只是从底栏移到侧栏顶部，不需要为桌面另发明一层概念。',
+      '不占任何额外高度与宽度：正文、Inspector、顶栏工具全部按兵不动，当前对话常驻不切页。',
+      '工作台分区直接把卡列表铺在 Sidebar 里——没选卡也能点进某张卡的工作台，不再被顶栏菜单项 disabled 卡住。',
+    ],
+    cost: [
+      '侧栏 236–282px 宽度下四个标签较满，图标 + 11px 小字堆叠是下限；再缩只能退化成纯图标。',
+      '“分区”与“列表”合成一个控件，Sidebar 不再能同时看到角色卡和对话（由分区切换代替）。',
+    ],
+    narrow: '1024：侧栏 236px，Tab 内部收窄边距后仍能放下四标签；正文 786px 够用。739：实属移动端外壳范围（≤768px）。',
+    bench: '工作台 = 分区 → 侧栏列出全部卡 → 点某张卡直接打开该卡工作台（覆盖在对话之上，对话不丢）；无卡时侧栏即空态 + “导入角色卡”。',
+  },
+  B: {
+    name: '方案 B · 顶栏下二行水平导航条',
+    struct: ['结构', '顶栏下方新增一条 38px 水平 Tab，Sidebar 保持现状（角色卡 + 对话混排）'],
+    why: [
+      '四分区横排最直观，文字不怕窄；分区页占满正文区，工作台/世界书这类高速工作的页面能有更宽的工作区。',
+      '侧栏保持现状，改动面最小（Sidebar 几乎不动，只在 App 里加一行导航 + 分区页）。',
+    ],
+    cost: [
+      '多占 38px 垂直空间，且导航与侧栏语义重叠：角色卡分区与侧栏角色卡列表同时在屏幕上。',
+      '“当前对话”与“分区页”互斥：切到工作台/世界书就看不了正文，从工作台返回需额外恢复对话上下文。',
+    ],
+    narrow: '1024：一行 4 标签仍宽裕，但总高度减 38px；739：标签可放下，但正文区宽 700px 已开始拥挤。',
+    bench: '工作台 = 导航条 → 分区页（卡列表 / 空态）→ 点卡进入工作台全覆盖层。',
+  },
+  C: {
+    name: '方案 C · 最左窄图标轨道（rail + 分区列表）',
+    struct: ['结构', '最左 56px 图标轨道，右侧分区列表，再右侧正文'],
+    why: [
+      '导航与列表彻底分层，标签永不拥挤；重度用户可用图标肌肉记忆切换，像编辑器类桌面工具。',
+      '分区展开后左侧仍是一张列表，工作台、世界书都能沿用“列表 + 点进”的交互，不靠弹层。',
+    ],
+    cost: [
+      '多一层结构，且移动端没有对应形态（需另设计图标顺序，两端口径不一）。',
+      '56 + 226 = 282px 与当前侧栏同宽，但 Icon 轨道单独占 56px 就只能把列表高度压给导航条，图标需重新补一套单调图标。',
+    ],
+    narrow: '1024：56 + 196 + 正文 772px，可行；739：48 + 168 + 正文 523px，正文偏窄。',
+    bench: '工作台 = Icon 轨道 → 卡列表 → 点卡打开工作台覆盖层（对话不丢）；无卡时空态在列表区。',
+  },
+  D: {
+    name: '方案 D · 顶栏品牌位换成四分区',
+    struct: ['结构', '顶栏左侧品牌块换成四分区 Tab，零新增高度与宽度'],
+    why: [
+      '完全不占额外空间，四分区一直在视线内，侧栏与正文保持当前形态。',
+      '顶栏本来就是“全局”区，把全局导航放这里语义也顺。',
+    ],
+    cost: [
+      '丢掉品牌位（P + Parink），与移动端抽屉里的品牌是两套位置；四分区与模型/设置同排，1024 下顶栏开始抢空间。',
+      '与 B 同样存在“分区页 vs 当前对话”互斥，从工作台返回需要额外恢复对话。',
+    ],
+    narrow: '1024：顶栏右侧动作约 470px，四分区只剩 ~318px，可放下但模型名必缩；739：文字被迫隐藏只剩图标。',
+    bench: '工作台 = 顶栏分区 → 分区页 → 点卡进入工作台。',
+  },
+};
+
+/* ================= 视图片段 ================= */
+const navItems = (state, cls) => SECTIONS.map((s) =>
+  `<button class="${state.section === s.id ? 'on' : ''}" data-sec="${s.id}">${ICON[s.icon]}<span class="t">${s.label}</span></button>`).join('');
+
+function topbar(state) {
+  const brand = state.proposal === 'D'
+    ? `<div class="tb-brand"><div class="d-nav"><span class="d-brand">P</span>${navItems(state)}</div></div>`
+    : `<div class="tb-brand"><span class="brand-mark">P</span><div class="brand-copy"><strong>Parink</strong><small>桌面写作台</small></div></div>`;
+  const ctx = state.section === 'chats'
+    ? `<div class="tb-context"><strong>雨夜列车</strong><span>夜行电车 · 12 楼</span></div>`
+    : `<div class="tb-context"><strong>${SECTIONS.find((s) => s.id === state.section).label}</strong><span>${state.cards ? '共 6 张角色卡' : '空'}</span></div>`;
+  return `<header class="tb">${brand}${ctx}
+    <div class="tb-actions">
+      <button class="tb-model"><span>写作模型 · Claude Sonnet</span>${ICON.down}</button>
+      <button class="ib" title="阅读排版">${ICON.type}</button>
+      <button class="ib" title="更多工具">${ICON.sliders}</button>
+      <button class="ib" title="设置与 API Key">${ICON.gear}</button>
+      <div class="tb-win"><span>${ICON.minus}</span><span>${ICON.square}</span><span>${ICON.x}</span></div>
+    </div>
+  </header>`;
+}
+
+function cardRow(card, opts = {}) {
+  return `<button class="row${opts.sel ? ' sel' : ''}">
+    <span class="avatar">${card.name.slice(0, 1)}</span>
+    <span class="row-copy"><strong>${card.name}</strong><small>${card.creator} · ${card.meta}</small></span>
+    ${opts.pill ?? ''}
+  </button>`;
+}
+
+function sidebarNavList(state) {
+  const s = state.section;
+  let actions = '';
+  let list = '';
+  if (s === 'chats') {
+    actions = `<div class="sb-actions"><button class="btn-primary grow">${ICON.plus}新建对话</button><button class="ib" style="border-color:var(--line)" title="导入 JSONL 对话">${ICON.import}</button></div>`;
+    list = state.cards
+      ? `<div class="section-label"><span>对话</span><span>${CHATS.length}</span></div><div>${CHATS.map((c, i) => `<button class="row${i === 0 ? ' sel' : ''}">
+          <span class="row-copy"><strong>${c.title}</strong><small>${c.card}</small></span><span class="row-count">${c.floors}</span></button>`).join('')}</div>`
+      : `<div class="sb-empty">${ICON.chat}<span>暂无对话</span></div>`;
+  } else if (s === 'cards') {
+    actions = `<div class="sb-actions"><button class="btn-primary grow">${ICON.import}导入角色卡</button></div>
+      <div class="sb-search">${ICON.search}<span>搜索角色与标签</span></div>`;
+    list = state.cards
+      ? `<div class="section-label"><span>角色卡</span><span>${CARDS.length}</span></div>${CARDS.map((c, i) => cardRow(c, { sel: i === 0 })).join('')}`
+      : `<div class="sb-empty">${ICON.book}<span>导入一张 SillyTavern 角色卡开始</span></div>`;
+  } else if (s === 'bench') {
+    actions = `<div class="sb-actions"><button class="btn-primary grow">${ICON.wand}选卡进工作台</button></div>`;
+    list = state.cards
+      ? `<div class="section-label"><span>可改造角色卡</span><span>${CARDS.length}</span></div>${CARDS.map((c) => cardRow(c, { pill: '<span class="pill accent">工作台</span>' })).join('')}`
+      : `<div class="sb-empty">${ICON.wand}<span>暂无可改造角色卡</span><button class="btn-primary" style="margin-top:4px">${ICON.import}导入角色卡</button></div>`;
+  } else {
+    actions = `<div class="sb-actions"><button class="btn-primary grow">${ICON.plus}新建世界书</button><button class="ib" style="border-color:var(--line)" title="导入世界书 JSON">${ICON.upload}</button></div>`;
+    list = BOOKS.length
+      ? `<div class="section-label"><span>世界书</span><span>${BOOKS.length}</span></div>${BOOKS.map((b) => `<button class="row"><span class="row-copy"><strong>${b.name}</strong><small class="mono">${b.entries} 条</small></span>${ICON.chev}</button>`).join('')}`
+      : `<div class="sb-empty">${ICON.book}<span>暂无世界书</span></div>`;
+  }
+  return { actions, list };
+}
+
+function sidebarClassic(state) {
+  const cards = state.cards
+    ? CARDS.map((c, i) => cardRow(c, { sel: i === 0 })).join('')
+    : `<div class="sb-empty">${ICON.book}<span>导入一张 SillyTavern 角色卡开始</span></div>`;
+  const chats = state.cards
+    ? `<div class="section-label" style="border-top:1px solid var(--soft-line);margin-top:10px;padding-top:14px"><span>对话</span><span>${CHATS.length}</span></div>`
+      + CHATS.map((c, i) => `<button class="row${i === 0 ? ' sel' : ''}"><span class="row-copy"><strong>${c.title}</strong><small>${c.preview.slice(0, 18)}…</small></span><span class="row-count">${c.floors}</span></button>`).join('')
+    : '';
+  return `<aside class="sb">
+    <div class="sb-actions"><button class="btn-primary grow"${state.cards ? '' : ' disabled style="opacity:.45"'}>${ICON.plus}新建对话</button><button class="ib" style="border-color:var(--line)" title="导入角色卡">${ICON.import}</button></div>
+    <div class="sb-search">${ICON.search}<span>搜索角色与标签</span></div>
+    <div class="sb-scroll">
+      <div class="section-label"><span>角色卡</span><span>${state.cards ? CARDS.length : 0}</span></div>
+      ${cards}${chats}
+    </div>
+    <div class="sb-footer"><span class="dot"></span>Windows · Rust Core</div>
+  </aside>`;
+}
+
+/* ================= 正文：对话 ================= */
+function mainChat(state) {
+  return `<section class="main">
+    <div class="chat-top"><strong>雨夜列车</strong><small>第 3 楼 · 12 楼共 34 楼 · 夜行电车</small></div>
+    <div class="msgs">
+      <div class="msg"><span class="who">裁决者</span><span class="floor">#3</span>她把传单翻了个面，纸背面用铅笔画着草稿：一张桌子，四把椅子，桌上摆着笔和纸。字迹很小，像是怕被人看见。</div>
+      <div class="msg me"><span class="who">你</span><span class="floor">#4</span>我把那张纸接过来，问了句：“四个人里，缺的是谁？”</div>
+      <div class="msg"><span class="who">裁决者</span><span class="floor">#5</span>她没抬头，只是伸手把椅子往身后推了推，金属摩擦地面的声音在空车厢里拉得很长。</div>
+    </div>
+    <div class="composer"><p>输入正文，或按住 Ctrl+Enter 发送</p><div class="send"><span>发送</span></div></div>
+  </section>`;
+}
+
+/* ================= 正文：分区页 ================= */
+function mainSection(state) {
+  const s = state.section;
+  if (s === 'cards') {
+    return `<section class="main"><div class="page">
+      <div class="page-head"><div><h2>角色卡</h2><div class="sub">${state.cards ? '共 6 张 · 点卡进入对话' : '还没有角色卡'}</div></div>
+        <div class="page-tools"><button class="btn-primary">${ICON.import}导入角色卡</button></div></div>
+      ${state.cards ? `<div class="tiles">${CARDS.map((c) => `<article class="tile"><div class="cover">${c.name.slice(0, 1)}</div><strong>${c.name}</strong><small>${c.creator} · ${c.meta}</small></article>`).join('')}</div>`
+      : `<div class="empty">${ICON.book}<strong>暂无角色卡</strong><span>导入 SillyTavern JSON / PNG 角色卡开始</span><div class="acts"><button class="btn-primary">${ICON.import}导入角色卡</button><button class="btn-secondary">${ICON.gear}配置模型与服务</button></div></div>`}
+    </div></section>`;
+  }
+  if (s === 'bench') {
+    return `<section class="main"><div class="page">
+      <div class="page-head"><div><h2>工作台</h2><div class="sub">选一张卡，进入初始化与验收</div></div></div>
+      ${state.cards
+        ? `<div class="list">${CARDS.map((c) => `<button class="li"><span class="avatar">${c.name.slice(0, 1)}</span>
+            <span class="li-copy"><strong>${c.name}</strong><small>${c.creator} · 上次改造 3 天前</small></span><span class="pill accent">进入工作台</span>${ICON.chev}</button>`).join('')}</div>`
+        : `<div class="empty">${ICON.wand}<strong>暂无可改造角色卡</strong><span>工作台需要一张角色卡才能开工</span><div class="acts"><button class="btn-primary">${ICON.import}导入角色卡</button><button class="btn-secondary">去角色卡</button></div></div>`}
+    </div></section>`;
+  }
+  if (s === 'books') {
+    return `<section class="main"><div class="page">
+      <div class="page-head"><div><h2>世界书</h2><div class="sub">${BOOKS.length} 本 · 条目按关键词注入</div></div>
+        <div class="page-tools"><button class="btn-secondary">${ICON.upload}导入 JSON</button><button class="btn-primary">${ICON.plus}新建</button></div></div>
+      <div class="list">${BOOKS.map((b) => `<button class="li"><span class="li-copy"><strong>${b.name}</strong><small>关键词 4 组</small></span><span class="mono">${b.entries} 条</span>${ICON.trash}${ICON.chev}</button>`).join('')}</div>
+    </div></section>`;
+  }
+  return mainChat(state);
+}
+
+function inspector(state) {
+  return `<aside class="insp">
+    <div class="insp-tabs"><span class="on">变量</span><span>状态</span><span>本局</span></div>
+    <div class="insp-body">
+      <div class="field"><label>时间</label><div class="val">23:41</div></div>
+      <div class="field"><label>地点</label><div class="val">末班车厢</div></div>
+      <div class="field"><label>在场</label><div class="val">她 / 你 / 第四人</div></div>
+      <div class="field"><label>好感</label><div class="val">28</div></div>
+    </div>
+  </aside>`;
+}
+
+/* ================= 组装 ================= */
+function app(state) {
+  const isChat = state.section === 'chats';
+  if (state.proposal === 'A') {
+    const { actions, list } = sidebarNavList(state);
+    return `<div class="app" data-sec="${state.section}">${topbar(state)}
+      <div class="body">
+        <aside class="sb">
+          <div class="a-nav">${navItems(state)}</div>
+          ${actions}
+          <div class="sb-scroll">${list}</div>
+          <div class="sb-footer"><span class="dot"></span>Windows · Rust Core</div>
+        </aside>
+        ${mainChat(state)}${inspector(state)}
+      </div></div>`;
+  }
+  if (state.proposal === 'C') {
+    const { actions, list } = sidebarNavList(state);
+    return `<div class="app" data-sec="${state.section}">${topbar(state)}
+      <div class="body rail">
+        <nav class="navrail">${SECTIONS.map((s) => `<button class="${state.section === s.id ? 'on' : ''}" data-sec="${s.id}" title="${s.label}">${ICON[s.icon]}</button>`).join('')}
+          <button class="foot-settings" title="设置与 API Key">${ICON.gear}</button></nav>
+        <aside class="sb">${actions}<div class="sb-scroll">${list}</div></aside>
+        ${mainChat(state)}${inspector(state)}
+      </div></div>`;
+  }
+  const nav = state.proposal === 'B' ? `<nav class="b-nav">${navItems(state)}<span class="b-sep">分区即整页</span></nav>` : '';
+  return `<div class="app" data-sec="${state.section}">${topbar(state)}${nav}
+    <div class="body${isChat ? '' : ' no-inspector'}">
+      ${sidebarClassic(state)}
+      ${isChat ? mainChat(state) + inspector(state) : mainSection(state)}
+    </div></div>`;
+}
+
+/* ================= 动线对等表（移动端 MobileLibrary.tsx 四分区逐条） ================= */
+const FLOWS = [
+  {
+    id: 'chats',
+    title: '分区 · 对话',
+    note: "移动端 homeTab='chats'",
+    rows: [
+      { flow: '进入分区', mobile: '底栏「对话」→ 顶栏标题「对话」+ 最近对话条数；正文列出<b>全部卡</b>的最近对话（标题 / 所属卡 / 日期）。', before: '左栏「对话」区只列<b>当前选中卡</b>的对话，跨卡对话看不到。', after: '分区内列 recentChats（跨卡，<code>api.recentChats</code> 已有）。', st: 'new' },
+      { flow: '打开一条对话', mobile: '点行 → 进入对话页（底栏消失，左上角出现返回）。', before: '点左栏对话行 → 正文切到该对话。', after: '不变。', st: 'keep' },
+      { flow: '返回列表', mobile: '左上返回 / Android 返回键 → 回库。', before: '四分区常驻，切分区即回列表，当前对话不丢。', after: '不变（桌面无需返回栈，这比移动端更顺）。', st: 'keep' },
+      { flow: '空态', mobile: '「暂无对话」+「去角色卡开局」按钮。', before: '未选卡时左栏只有一句「导入一张 SillyTavern 角色卡开始」，<b>没有任何按钮</b>。', after: '空态补「去角色卡」按钮。', st: 'new' },
+      { flow: '新建对话', mobile: '没有独立新建，靠角色卡分区选卡开局。', before: '左栏「新建对话」（需先选卡）。', after: '不变。', st: 'keep' },
+      { flow: '对话页顶栏工具', mobile: '卡名 / 对话详情 / 更多菜单（变量表、卡级设置、搜索正文、插图库、阅读模式、插件面板、创建分支、导出对话、全局设置）。', before: '顶栏工具 + Inspector 变量（「变量 / 状态 / 本局」）。', after: '全部保留，四方案均不删任何一项。', st: 'keep' },
+    ],
+  },
+  {
+    id: 'cards',
+    title: '分区 · 角色卡',
+    note: "移动端 homeTab='cards'",
+    rows: [
+      { flow: '进入分区', mobile: '标题「角色卡」+ 卡总数。', before: '左栏角色卡列表，无标题与计数。', after: '分区标题 + 计数。', st: 'new' },
+      { flow: '继续上次', mobile: '有最近对话时顶部「继续上次」横条，点它直接回到上次对话。', before: '<b>没有</b>「继续上次」横条。', after: '分区内加「继续上次」横条（recentChats[0]）。', st: 'new' },
+      { flow: '搜索', mobile: '按名称 / 作者 / 标签实时过滤。', before: '左栏搜索框（同款交互）。', after: '不变。', st: 'keep' },
+      { flow: '选中态', mobile: '当前卡封面描边高亮。', before: '行 selected 高亮。', after: '不变。', st: 'keep' },
+      { flow: '编辑', mobile: '卡片右上角铅笔<b>常显</b> → CardStudio。', before: '行 hover 才出现铅笔，键盘 focus 时不可达。', after: '行内操作补 <code>:focus-within</code>，键盘同样可见可点。', st: 'keep' },
+      { flow: '删除', mobile: '卡片右上角垃圾桶 + 二次确认。', before: '行 hover 垃圾桶 + 确认。', after: '同上，补 focus-within。', st: 'keep' },
+      { flow: '进入对话', mobile: '点卡 → 直接打开该卡首个对话。', before: '点卡 = 选中（不自动开局），还要再点对话行或「新建对话」。', after: '保留语义（桌面允许选卡不立即开局），但选中后左栏即出该卡对话，一步可达；另有「继续上次」一键进。', st: 'keep' },
+      { flow: '空态', mobile: '「暂无角色卡」+ 导入角色卡 + 配置模型与服务。', before: '纯文案，导入只能去点左栏图标。', after: '空态补「导入角色卡」「配置模型与服务」两个按钮。', st: 'new' },
+    ],
+  },
+  {
+    id: 'bench',
+    title: '分区 · 工作台（重点）',
+    note: "移动端 homeTab='bench'",
+    rows: [
+      { flow: '进入分区', mobile: '底栏「工作台」，<b>任何状态都能进</b>；有卡时列出全部可改造卡（名称 / 作者 / 「工作台」标示）。', before: '<b>唯一入口是顶栏「更多工具 → 角色卡工作台」，且 disabled={!card}</b>：没选卡根本点不开，也没有任何列表。', after: '工作台成为四分区之一，列全部卡。', st: 'gap' },
+      { flow: '空态', mobile: '「暂无可改造角色卡」+「导入角色卡」按钮。', before: '<b>无空态</b>——入口直接不可点，用户看不到任何解释。', after: '分区内空态 + 导入角色卡 + 去角色卡。', st: 'gap' },
+      { flow: '点卡进入工作台', mobile: '<code>onOpenWorkbench(card)</code> → <code>setWorkbenchId(card.id)</code>。', before: '只能对<b>当前选中的卡</b>打开：必须先选卡，再点顶栏菜单。', after: '点任意一行 <code>setWorkbenchId(card.id)</code>，不必先选卡、不改当前对话。', st: 'gap' },
+      { flow: '工作台 7 步', mobile: '盘点 / 读卡分析 / 记录表+阶段 / 世界书 / 正则+开场白 / 验收修正 / 保存。', before: '同一个 Workbench 组件，功能完全一致。', after: '不改（组件共用）。', st: 'keep' },
+      { flow: '目标切换', mobile: 'Segmented：卡片 / 预设 / 世界书 / 表格；新建卡 / 新建书 / 生成预览。', before: '同组件同逻辑。', after: '不改。', st: 'keep' },
+      { flow: '流水线操作', mobile: '一键初始化（盘点+5 步）、续跑（已成功跳过）、单步重跑、试跑 runTrial、保存工作台结果。', before: '同组件同逻辑。', after: '不改。', st: 'keep' },
+      { flow: '从工作台返回', mobile: '关闭 → 回到库的 <b>bench 分区</b>（homeTab 不变）。', before: '关闭 → 回到对话（覆盖层长在对话之上）。', after: '关闭回「进入前所在的分区」：从工作台分区进来就回工作台列表，当前对话不丢。', st: 'new' },
+    ],
+  },
+  {
+    id: 'books',
+    title: '分区 · 世界书',
+    note: "移动端 homeTab='books'",
+    rows: [
+      { flow: '进入分区', mobile: '底栏「世界书」→ 列表（名称 + 条目数 + 右侧箭头）。', before: '左栏「世界书库」按钮 → 直接打开 WorldbookLibrary 全覆盖层，<b>没有分区列表</b>。', after: '世界书分区列表。', st: 'gap' },
+      { flow: '新建', mobile: '输入名字 + 新建；重名提示已存在并直接打开，空名报错。', before: '只能在 WorldbookLibrary 内部新建。', after: '分区内新建（复用同名逻辑）。', st: 'new' },
+      { flow: '导入 JSON', mobile: '顶栏上传按钮 → 解析导入并打开。', before: '只能在库内导入。', after: '分区内导入。', st: 'new' },
+      { flow: '打开某本', mobile: '点行 → <code>openWorldbooks(name)</code> 定位到该本。', before: '<code>openWorldbooks()</code> 不传书名 → 打开上一本 / 首本，<b>点了不一定是点的那本</b>。', after: '点行传书名，精确打开。', st: 'gap' },
+      { flow: '删除', mobile: '行尾垃圾桶 + 确认。', before: '在 WorldbookLibrary 内删。', after: '不变（库内可删）。', st: 'keep' },
+      { flow: '空态', mobile: '「暂无世界书」+ 导入世界书 JSON。', before: '库内空态。', after: '不变。', st: 'keep' },
+    ],
+  },
+  {
+    id: 'shell',
+    title: '移动端外壳（抽屉 / 返回栈 / 390 底栏）',
+    note: '跨分区',
+    rows: [
+      { flow: '抽屉', mobile: '左上菜单 → 设置中心 / 模型与 API Key / 导入角色卡 / 运行日志 / 关于与更新。', before: '顶栏齿轮 + 左栏「设置与 API Key」+ 导入图标；运行日志、关于与更新在设置中心内 tab。', after: '入口不同但功能齐，桌面保留顶栏（四方案均不合并这些入口）。', st: 'keep' },
+      { flow: '返回栈', mobile: '对话页 / 工作台 / 世界书库逐层返回，Android 返回键生效。', before: '桌面无返回栈，浮层靠关闭按钮；<b>Esc 不生效</b>。', after: '浮层补 Esc 关闭（键盘可达）。', st: 'new' },
+      { flow: '390 底栏四分区', mobile: '底栏四分区 + 抽屉，本次不改。', before: '不受影响。', after: '不改，作为回归基线（见「390 基线」页）。', st: 'keep' },
+      { flow: '品牌与版本', mobile: '抽屉顶部 P Parink + 版本号 v0.3.5。', before: '顶栏品牌块 P + Parink + 桌面写作台。', after: 'A / B / C 保留顶栏品牌；<b>仅 D 方案挤掉品牌位</b>（D 的代价）。', st: 'keep' },
+    ],
+  },
+];
+
+const FLOW_STATUS = {
+  keep: ['keep', '现有'],
+  new: ['new', '新增'],
+  gap: ['gap', '缺口 → 补'],
+};
+
+const PROPOSAL_FLOWS = {
+  A: [
+    '<b>工作台</b>：侧栏 Tab 第四格 → 卡列表（名称 / 作者 / 「工作台」pill）→ 点行 <code>setWorkbenchId</code> 直接打开；顶栏菜单项不再 disabled，未选卡也能进。',
+    '<b>世界书</b>：侧栏 Tab 第三格 → 列表（条目数 / 新建 / 导入 JSON / 点行精确打开某本）。',
+    '<b>返回落点</b>：工作台、世界书库关闭后回到进入前的分区；正文常驻当前对话，全程不丢。',
+    '<b>对话 / 角色卡</b>：跨卡最近对话 + 「继续上次」横条 + 两个空态按钮。',
+  ],
+  B: [
+    '<b>工作台</b>：导航条 → 工作台分区页（整页列卡 / 空态 + 导入）→ 点卡打开工作台全覆盖层。',
+    '<b>世界书</b>：导航条 → 世界书分区页（新建 / 导入 / 条目数 / 点行定位）。',
+    '<b>返回落点</b>：关闭浮层回到分区页；回对话需再点一次「对话」分区（分区页与对话互斥）。',
+    '<b>对话 / 角色卡</b>：分区页整页列跨卡最近对话 + 空态按钮 + 「继续上次」横条。',
+  ],
+  C: [
+    '<b>工作台</b>：Icon 轨道第四格 → 卡列表 → 点卡打开工作台覆盖层；正文常驻对话（同 A）。',
+    '<b>世界书</b>：Icon 轨道第三格 → 列表（新建 / 导入 / 点行定位）。',
+    '<b>返回落点</b>：关闭浮层回轨道对应分区列表，对话不丢。',
+    '<b>额外代价</b>：多一层 56px 轨道，导航图标要另配一套（移动端没有对应形态）。',
+  ],
+  D: [
+    '<b>工作台</b>：顶栏分区 → 工作台分区页（整页列卡 / 空态 + 导入）→ 点卡进工作台。',
+    '<b>世界书</b>：顶栏分区 → 世界书分区页。',
+    '<b>返回落点</b>：同 B，分区页与对话互斥，关闭后要再点回对话。',
+    '<b>额外风险</b>：1024 下顶栏只剩约 318px 给四分区，且品牌位被挤掉（与移动端抽屉的品牌位置两套口径）。',
+  ],
+};
+
+/* ================= 390 移动端基线 ================= */
+const MOBILE = {
+  chats: () => `<div class="m-search">${ICON.search}<span>搜索对话</span></div>
+    <div class="m-list">${CHATS.map((c) => `<button class="m-row"><span class="c"><strong>${c.title}</strong><small>${c.card} · 第 ${c.floors} 楼</small></span>${ICON.chev}</button>`).join('')}</div>`,
+  cards: () => `<div class="m-resume"><span class="c"><small>继续上次</small><strong>雨夜列车 · 第 12 楼</strong></span>${ICON.chev}</div>
+    <div class="m-search">${ICON.search}<span>搜索角色与标签</span></div>
+    <div class="m-grid">${CARDS.map((c, i) => `<div class="m-tile${i === 0 ? ' on' : ''}"><div class="m-cover">${c.name.slice(0, 1)}<span class="acts"><span>${ICON.pencil}</span><span>${ICON.trash}</span></span></div><strong>${c.name}</strong><small>${c.creator} · ${c.meta}</small></div>`).join('')}</div>`,
+  bench: () => `<div class="m-list">${CARDS.map((c) => `<button class="m-row"><span class="c"><strong>${c.name}</strong><small>${c.creator} · ${c.meta}</small></span><span class="pill">工作台</span>${ICON.chev}</button>`).join('')}</div>`,
+  books: () => `<div class="m-create"><span class="fake-input">新建世界书…</span></div>
+    <div class="m-list">${BOOKS.map((b) => `<button class="m-row"><span class="c"><strong>${b.name}</strong><small>${b.entries} 条 · 关键词 4 组</small></span>${ICON.trash}${ICON.chev}</button>`).join('')}</div>`,
+};
+
+const MOBILE_EMPTY = {
+  chats: ['暂无对话', '去角色卡分区选一张卡开局', `${ICON.plus}去角色卡`],
+  cards: ['暂无角色卡', '导入 SillyTavern JSON / PNG 角色卡开始', `${ICON.import}导入角色卡`],
+  bench: ['暂无可改造角色卡', '工作台需要一张角色卡才能开工', `${ICON.import}导入角色卡`],
+  books: ['暂无世界书', '导入世界书 JSON 或新建一本', `${ICON.upload}导入 JSON`],
+};
+
+const DRAWER_ITEMS = [
+  ['gear', '设置中心'], ['key', '模型与 API Key'], ['import', '导入角色卡'], ['activity', '运行日志'], ['info', '关于与更新'],
+];
+
+function mobileApp(state) {
+  const s = state.section;
+  const meta = SECTIONS.find((x) => x.id === s);
+  const count = state.cards ? (s === 'books' ? BOOKS.length : s === 'chats' ? CHATS.length : CARDS.length) : 0;
+  const body = state.cards
+    ? MOBILE[s]()
+    : `<div class="m-empty">${ICON[meta.icon]}<strong>${MOBILE_EMPTY[s][0]}</strong><small>${MOBILE_EMPTY[s][1]}</small><button class="btn-primary">${MOBILE_EMPTY[s][2]}</button></div>`;
+  const right = s === 'books' ? `<button class="icon-btn">${ICON.upload}</button>`
+    : s === 'cards' ? `<button class="icon-btn">${ICON.import}</button>`
+      : s === 'bench' ? `<button class="icon-btn">${ICON.import}</button>` : `<button class="icon-btn">${ICON.plus}</button>`;
+  return `<div class="m-app">
+    <header class="m-bar"><button class="icon-btn">${ICON.menu}</button>
+      <div class="t"><strong>${meta.label}</strong><em>${count}</em></div>
+      <div class="right">${right}</div></header>
+    <div class="m-body">${body}</div>
+    <nav class="m-nav">${SECTIONS.map((x) => `<button class="${s === x.id ? 'on' : ''}"><span class="pillwrap">${ICON[x.icon]}</span>${x.label}</button>`).join('')}</nav>
+    ${state.drawer ? `<div class="m-scrim"></div><div class="m-drawer">
+      <header><div class="brand"><span class="brand-mark" style="width:26px;height:26px;font-size:12px">P</span><div><strong>Parink</strong><small>v0.3.5</small></div></div><button class="icon-btn">${ICON.x}</button></header>
+      <div class="items">${DRAWER_ITEMS.map(([icon, label], i) => `${i === DRAWER_ITEMS.length - 1 ? '<hr>' : ''}<button>${ICON[icon]}${label}</button>`).join('')}</div>
+      <footer><span class="dot"></span>Windows · Rust Core</footer>
+    </div>` : ''}
+  </div>`;
+}
+
+/* ================= 控制器 ================= */
+const state = { view: 'compare', proposal: 'A', section: 'chats', theme: 'dark', cards: true, width: 1280, drawer: false };
+const FRAME_H = 800;
+const MOBILE_W = 390;
+const MOBILE_H = 844;
+const el = (id) => document.getElementById(id);
+
+const SEGS = {
+  view: [['compare', '方案对比'], ['flows', '动线对等表'], ['mobile390', '390 基线']],
+  proposal: [['A', 'A · 侧栏 Tab'], ['B', 'B · 顶栏下条'], ['C', 'C · 图标轨道'], ['D', 'D · 顶栏品牌位']],
+  section: SECTIONS.map((s) => [s.id, s.label]),
+  theme: [['dark', '暗'], ['light', '明']],
+  cards: [['1', '有卡'], ['0', '无卡']],
+  width: [['1280', '1280'], ['1024', '1024'], ['739', '739']],
+  drawer: [['0', '关'], ['1', '开']],
+};
+
+function segValue(key) {
+  if (key === 'width') return String(state.width);
+  if (key === 'cards') return state.cards ? '1' : '0';
+  if (key === 'drawer') return state.drawer ? '1' : '0';
+  return state[key];
+}
+
+function buildSegs() {
+  Object.entries(SEGS).forEach(([key, options]) => {
+    const current = segValue(key);
+    el(`seg-${key}`).innerHTML = options.map(([value, label]) =>
+      `<button data-key="${key}" data-value="${value}" aria-pressed="${current === value}">${label}</button>`).join('');
+  });
+}
+
+document.addEventListener('click', (event) => {
+  const btn = event.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.key) {
+    const { key, value } = btn.dataset;
+    if (key === 'width') state.width = Number(value);
+    else if (key === 'cards') state.cards = value === '1';
+    else if (key === 'drawer') state.drawer = value === '1';
+    else state[key] = value;
+    if (key === 'theme') document.documentElement.dataset.theme = state.theme;
+    render();
+    return;
+  }
+  const inside = el('frame')?.contains(btn) || el('m-frame')?.contains(btn);
+  const host = inside ? (el('frame').contains(btn) ? el('frame') : el('m-frame')) : null;
+  if (host) {
+    const sec = btn.closest('[data-sec]')?.dataset.sec;
+    const msec = [...host.querySelectorAll('.m-nav button')].indexOf(btn);
+    if (sec) state.section = sec;
+    else if (msec >= 0) state.section = SECTIONS[msec].id;
+    render();
+  }
+});
+
+function fit() {
+  const sizer = el('sizer');
+  const scale = Math.min(1, sizer.clientWidth / state.width);
+  const frame = el('frame');
+  frame.dataset.w = String(state.width);
+  frame.style.width = `${state.width}px`;
+  frame.style.height = `${FRAME_H}px`;
+  frame.style.transform = `scale(${scale})`;
+  sizer.style.height = `${Math.round(FRAME_H * scale)}px`;
+  el('frame-meta').textContent = `${state.width} × ${FRAME_H} · 缩放 ${scale.toFixed(2)}`;
+}
+
+function fitMobile() {
+  const sizer = el('m-sizer');
+  const scale = Math.min(1, sizer.clientWidth / MOBILE_W);
+  const frame = el('m-frame');
+  frame.dataset.w = '390';
+  frame.style.width = `${MOBILE_W}px`;
+  frame.style.height = `${MOBILE_H}px`;
+  frame.style.transform = `scale(${scale})`;
+  sizer.style.height = `${Math.round(MOBILE_H * scale)}px`;
+  el('m-meta').textContent = `${MOBILE_W} × ${MOBILE_H} · 缩放 ${scale.toFixed(2)}`;
+}
+
+function renderCompare() {
+  fit();
+  const frame = el('frame');
+  frame.innerHTML = `<span class="frame-tag">${state.proposal} · ${state.width}px</span>` + app(state);
+  const note = NOTES[state.proposal];
+  el('frame-title').textContent = note.name;
+  el('caption').textContent = state.width === 739
+    ? '739px 提示：真实应用 tauri.conf.json minWidth = 1024，且 ≤768px 已切换到移动端外壳（MobileLibrary）；这一档只用来观察“极窄宽下的退化”。'
+    : `窄窗表现：${note.narrow}`;
+  el('notes').innerHTML = `
+    ${note.pick ? '<span class="pick">主人候选</span>' : ''}
+    <h2>${note.name}</h2>
+    <p>${note.struct[1]}</p>
+    <h3>为什么这么排</h3>
+    <ul>${note.why.map((w) => `<li>${w}</li>`).join('')}</ul>
+    <h3>代价</h3>
+    <ul>${note.cost.map((w) => `<li>${w}</li>`).join('')}</ul>
+    <h3>工作台入口</h3>
+    <p>${note.bench}</p>
+    <h3>本方案承载的缺口动线</h3>
+    <ul class="flows-note">${PROPOSAL_FLOWS[state.proposal].map((w) => `<li>${w}</li>`).join('')}</ul>
+    <h3>窄窗</h3>
+    <p>${note.narrow}</p>
+    <h3>顶栏工具（四方案均全部保留）</h3>
+    <ul class="tools">${TOOLS.map((t) => `<li>${t}</li>`).join('')}</ul>`;
+}
+
+function renderFlows() {
+  const all = FLOWS.flatMap((sec) => sec.rows);
+  const count = (st) => all.filter((r) => r.st === st).length;
+  el('view-flows').innerHTML = `
+    <div class="flows-head">
+      <h1>动线对等表 · 移动端能做到的，桌面端一条都不能少</h1>
+      <p>基准文件 <code>desktop/src/components/MobileLibrary.tsx</code>（底栏四分区在 ~425 行）+ <code>App.tsx</code> 的移动分支 + <code>Workbench.tsx</code> 共用组件。
+      逐条走完移动端每一个分区、每一个下一级与返回，右侧是桌面端现状与改动后的等价落点。缺口全部在四个方案里补齐，差别只在「列表落在哪块屏幕区域」。</p>
+      <div class="flows-sum">
+        <div class="sum-card"><strong>${count('gap')}</strong><small>缺口（现在做不到，必须补）</small></div>
+        <div class="sum-card"><strong>${count('new')}</strong><small>体验缺口（能用，但少一步/少个入口）</small></div>
+        <div class="sum-card"><strong>${count('keep')}</strong><small>已有等价入口（不动）</small></div>
+      </div>
+      <div class="flows-legend">
+        <span class="badge gap">缺口 → 补</span><span class="badge new">新增</span><span class="badge keep">现有</span>
+        <span style="color:var(--faint);font-size:var(--fs-help)">「改动后」= 四方案共同的落点；每方案的具体承载位置见「方案对比」页右下「本方案承载的缺口动线」。</span>
+      </div>
+    </div>
+    ${FLOWS.map((sec) => `<section class="fsec">
+      <header><h2>${sec.title}</h2><small>${sec.note} · ${sec.rows.filter((r) => r.st === 'gap').length} 缺口 / ${sec.rows.length} 条</small></header>
+      <table class="ft"><thead><tr><th>动线</th><th>移动端现况</th><th>桌面端现状</th><th>桌面端改动后</th><th>状态</th></tr></thead>
+      <tbody>${sec.rows.map((r) => `<tr>
+        <td class="flow">${r.flow}</td><td>${r.mobile}</td><td>${r.before}</td><td>${r.after}</td>
+        <td class="st"><span class="badge ${FLOW_STATUS[r.st][0]}">${FLOW_STATUS[r.st][1]}</span></td></tr>`).join('')}</tbody></table>
+    </section>`).join('')}
+    <section class="fsec"><header><h2>可达性证据</h2><small>阶段一 = 静态演示；阶段二 = 实机截图</small></header>
+      <table class="ft"><tbody>
+        <tr><td class="flow">阶段一（本页）</td><td colspan="4">四个方案都已能在 1280 / 1024 / 739 下点到每个分区、每个空态、每张卡的工作台入口与每个返回落点；<code>docs/design/desktop-main-nav.html</code> 逐态可交互。</td></tr>
+        <tr><td class="flow">390 回归</td><td colspan="4">见「390 基线」页：移动端外壳（底栏四分区 + 抽屉）本次零改动，作为回归对照。</td></tr>
+        <tr><td class="flow">阶段二（待选方案）</td><td colspan="4">实机按动线逐张截图：入口 → 列表 → 筛选/展开 → 浮层 → 编辑/切页/保存，含每一条「缺口 → 补」的前后对照，另加 <code>npx tsc --noEmit</code> / <code>npm run check</code> / <code>npm run lint</code> / <code>cargo test --workspace</code> 全绿。</td></tr>
+      </tbody></table>
+    </section>`;
+}
+
+function renderMobile() {
+  fitMobile();
+  el('m-frame').innerHTML = mobileApp(state);
+  el('m-caption').textContent = '移动端外壳（≤768px）本次不做任何改动：底栏四分区、抽屉、对话页返回栈全部保持现状，仅作为 390 回归基线。';
+  el('m-notes').innerHTML = `
+    <span class="pick">回归基线</span>
+    <h2>390 × 844 · MobileLibrary.tsx</h2>
+    <p>桌面端四分区落地后，移动端一行代码都不改；这条基线用来卡住「桌面改动把移动端带坏」的回归。</p>
+    <h3>本次必测的移动端动线</h3>
+    <ul>
+      <li>底栏四个 Tab 逐个点：对话 / 角色卡 / 工作台 / 世界书，标题与计数正确。</li>
+      <li>左上菜单 → 抽屉：设置中心、模型与 API Key、导入角色卡、运行日志、关于与更新。</li>
+      <li>对话页进入 → 左上返回 / Android 返回键逐层回退，禁止一侧滑直接退出。</li>
+      <li>工作台：无卡空态 → 导入；有卡 → 点卡进工作台 → 关闭回 bench 分区。</li>
+      <li>世界书：新建 / 导入 JSON / 点行定位 / 删除确认。</li>
+      <li>0 横向溢出、非内容页 0 纵向滚动、触控热区 ≥44px。</li>
+    </ul>
+    <h3>与桌面端的关系</h3>
+    <p>「动线对等表」里标 <span class="badge gap">缺口 → 补</span> 的 5 条，就是移动端能做到、桌面端现在做不到的；四方案都要补齐，不许用「工作台本来就是卡片级入口」当理由少一条。</p>`;
+}
+
+function render() {
+  buildSegs();
+  const view = state.view;
+  el('view-compare').classList.toggle('hidden', view !== 'compare');
+  el('view-flows').classList.toggle('hidden', view !== 'flows');
+  el('view-mobile390').classList.toggle('hidden', view !== 'mobile390');
+  el('grp-proposal').classList.toggle('hidden', view !== 'compare');
+  el('grp-section').classList.toggle('hidden', view === 'flows');
+  el('grp-cards').classList.toggle('hidden', view === 'flows');
+  el('grp-width').classList.toggle('hidden', view !== 'compare');
+  el('grp-drawer').classList.toggle('hidden', view !== 'mobile390');
+  if (view === 'compare') renderCompare();
+  else if (view === 'flows') renderFlows();
+  else renderMobile();
+}
+
+window.addEventListener('resize', () => { render(); });
+window.__nav = state;
+window.__render = () => render();
+render();
+</script>
+</body>
+</html>
