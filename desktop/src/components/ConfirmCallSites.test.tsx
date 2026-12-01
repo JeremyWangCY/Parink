@@ -829,4 +829,35 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     expect(onExport).toHaveBeenCalledTimes(1);
     act(() => { dialogRoot.unmount(); });
   });
+
+  it('14. 小说导出面板：开关回读设置真值（含 trim 与缺键默认开）', async () => {
+    const { doc } = installMiniDom();
+    const mountAndRead = async (bundle: Record<string, string>) => {
+      apiMocks.settingsBundle.mockResolvedValue(bundle);
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const root = createRoot(host);
+      act(() => {
+        root.render(
+          <NovelExportDialog open chatTitle="夜雨酒馆" busy={false} onClose={() => undefined} onExport={() => undefined} />,
+        );
+      });
+      await flush();
+      const dialog = doc.querySelector('.novel-export-dialog');
+      const toggle = (Array.from(dialog.querySelectorAll('[role="switch"]') as any[]) as any[])
+        .find((node: any) => node.getAttribute('aria-label') === 'EPUB 导出压缩图片');
+      const checked = toggle.getAttribute('aria-checked');
+      act(() => { root.unmount(); });
+      host.remove();
+      return checked;
+    };
+
+    // 设置真的是「关」时不能显示成「开」：白名单漏登记会让这里恒为 true。
+    expect(await mountAndRead({ epub_compress_images: 'false' })).toBe('false');
+    expect(await mountAndRead({ epub_compress_images: 'true' })).toBe('true');
+    // 前后带空白的脏值按后端同一判据 trim 后再判。
+    expect(await mountAndRead({ epub_compress_images: ' false ' })).toBe('false');
+    // 旧库 / 从没改过：与后端 unwrap_or(true) 对齐，显示「开」。
+    expect(await mountAndRead({})).toBe('true');
+  });
 });

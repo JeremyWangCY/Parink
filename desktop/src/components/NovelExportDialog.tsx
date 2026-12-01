@@ -8,8 +8,10 @@ import { Switch } from './Switch';
  * 对话内「导出小说 EPUB」面板：把属于某次导出的参数（章节划分、封面与插图、图片压缩）
  * 收在一次导出的入口里，用户在导出动作处就能改完，不用回设置中心找。
  *
- * `epub_compress_images` 目前由导出命令在导出时读取（全局键），因此这里的改动即时落库，
- * 并成为下一次导出的默认值；导出产物按点击导出时的取值生成。
+ * 压缩开关读写设置键 `epub_compress_images`（导出命令在导出时读取它）：
+ * - 切换即时落库，点「取消」不回滚，所以面板每次打开显示的就是当前生效值；
+ * - 读不到该键（旧库 / 从没改过）时按后端 `unwrap_or(true)` 的默认值显示为「开」。
+ * 因此面板里显示的取值 = 下一次导出实际用的取值，不存在看不见的隐性默认。
  */
 export function NovelExportDialog({
   open,
@@ -34,7 +36,10 @@ export function NovelExportDialog({
     if (!open) return;
     let live = true;
     void api.settingsBundle()
-      .then((bundle) => { if (live) setCompress(bundle.epub_compress_images !== 'false'); })
+      .then((bundle) => {
+        // 与后端 `setting("epub_compress_images").map(|v| v.trim() != "false").unwrap_or(true)` 同一判据：缺键＝开。
+        if (live) setCompress((bundle.epub_compress_images ?? '').trim() !== 'false');
+      })
       .catch(() => undefined);
     cancelRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -68,7 +73,7 @@ export function NovelExportDialog({
         <div className="novel-export-rows">
           <div className="novel-export-row"><span>章节划分</span><b>按纪要表分章，无纪要约 4500 字/章</b></div>
           <div className="novel-export-row"><span>封面与插图</span><b>角色卡封面与本对话插图内嵌</b></div>
-          <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并重压缩，默认开启</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
+          <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并压缩体积</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
         </div>
         <footer className="confirm-actions">
           <button ref={cancelRef} type="button" className="secondary" onClick={onClose}>取消</button>
