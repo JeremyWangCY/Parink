@@ -559,6 +559,69 @@ html, body, #root { width: 100%; height: 100%; max-width: 100%; overflow: hidden
   background: #9f453b;
 }
 
+/* 对话内小说导出面板：一次导出的参数集中在这里，不落到全局设置页 */
+.novel-export-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 18px 20px 16px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}
+.novel-export-dialog .confirm-header {
+  margin-bottom: 4px;
+}
+.novel-export-source {
+  margin: 0 0 14px;
+  color: var(--faint);
+  font-size: var(--fs-help);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.novel-export-rows {
+  margin-bottom: 16px;
+}
+.novel-export-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--soft-line);
+}
+.novel-export-row > span {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.novel-export-row > b {
+  color: var(--muted);
+  font-size: var(--fs-help);
+  font-weight: 500;
+  text-align: right;
+}
+.novel-export-dialog .switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  border-bottom: 0;
+}
+/* 触控热区 ≥44px：仅外扩点击区域，轨道视觉不变 */
+.novel-export-dialog .parink-switch {
+  padding: 12px 8px;
+  margin-right: -8px;
+}
+.novel-export-dialog .confirm-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 /* ---- 统一应用内多选控件：MultiSelect ---- */
 .parink-multiselect {
   display: flex;

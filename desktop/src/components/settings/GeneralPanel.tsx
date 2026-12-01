@@ -77,7 +77,6 @@ export function GeneralPanel({
           ...profiles.map((item) => ({ value: item.id, label: `${item.serviceName ? `${item.serviceName} · ` : ''}${item.model || item.name}` })),
         ]} /></label>
         {ttsServices.length > 0 && <label>默认语音服务<Select value={settings.tts_service_id ?? ttsServices[0]?.id ?? ''} ariaLabel="默认语音服务" onChange={(next) => void saveSetting('tts_service_id', next || null)} options={ttsServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` }))} /></label>}
-        <label className="switch-row"><span><strong>导出 EPUB 压缩图片</strong><small>默认开启：去除 PNG 元数据并压缩体积</small></span><Switch label="导出 EPUB 压缩图片" checked={settings.epub_compress_images !== 'false'} onChange={(checked) => void saveSetting('epub_compress_images', checked ? 'true' : 'false')} /></label>
         <label>主题<Segmented value={settings.theme ?? 'light'} ariaLabel="主题" onChange={(val) => { const mode = val as 'dark' | 'light' | 'system'; watchTheme(mode); void saveSetting('theme', mode); }} options={[
           { value: 'light', label: '纸韵浅色' },
           { value: 'dark', label: '松墨深色' },

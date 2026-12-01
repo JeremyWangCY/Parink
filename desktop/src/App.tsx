@@ -15,6 +15,7 @@ import { WorldbookLibrary } from './components/WorldbookLibrary';
 import { StoryPanel } from './components/StoryPanel';
 import { DicePanel } from './components/DicePanel';
 import { DebugDialog } from './components/DebugDialog';
+import { NovelExportDialog } from './components/NovelExportDialog';
 import { ReviewDialog } from './components/ReviewDialog';
 import { PluginSheet } from './components/PluginSheet';
 import { MobilePluginBridge } from './components/MobilePluginBridge';
@@ -98,6 +99,8 @@ function AppContent() {
     toggleGallery,
     setSearchOpen,
     toggleSearch,
+    novelExportOpen,
+    setNovelExportOpen,
   } = overlays;
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
@@ -137,6 +140,7 @@ function AppContent() {
   const [externalDiceOutcome, setExternalDiceOutcome] = useState<{ id: number; text: string } | null>(null);
   const [pluginSend, setPluginSend] = useState<{ id: number; text: string } | null>(null);
   const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
+  const [novelExportBusy, setNovelExportBusy] = useState(false);
 
   // Android / 移动端系统返回栈：按层级顺序注册，最晚打开的浮层最先响应返回
   useBackHandler(isMobile && mobileRoute === 'chat', () => {
@@ -153,6 +157,7 @@ function AppContent() {
   useBackHandler(pluginSheetOpen, () => setPluginSheetOpen(false));
   useBackHandler(stageOpen, closeStage);
   useBackHandler(debugMessageId !== null, () => setDebugMessageId(null));
+  useBackHandler(novelExportOpen, () => setNovelExportOpen(false));
   useBackHandler(Boolean(reviewRecord), () => setReviewRecord(null));
   useBackHandler(openingPicker, () => {
     if (previewOpeningIndex !== null) {
@@ -590,12 +595,21 @@ function AppContent() {
     const path = await save({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.jsonl`, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
     if (path) { await api.exportChat(chat.id, path); setNotice('对话已导出'); }
   };
+  const openNovelExport = () => setNovelExportOpen(true);
   const exportNovel = async () => {
-    if (!chat) return;
-    const path = await save({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.epub`, filters: [{ name: 'EPUB 小说', extensions: ['epub'] }] });
-    if (!path) return;
-    try { const floors = await api.exportNovel(chat.id, path, chat.title); setNotice(`小说已导出（${floors} 个章节）`); }
-    catch (error) { setNotice(`小说导出失败：${String(error)}`); }
+    if (!chat || novelExportBusy) return;
+    setNovelExportBusy(true);
+    try {
+      const path = await save({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.epub`, filters: [{ name: 'EPUB 小说', extensions: ['epub'] }] });
+      if (!path) return;
+      const floors = await api.exportNovel(chat.id, path, chat.title);
+      setNotice(`小说已导出（${floors} 个章节）`);
+      setNovelExportOpen(false);
+    } catch (error) {
+      setNotice(`小说导出失败：${String(error)}`);
+    } finally {
+      setNovelExportBusy(false);
+    }
   };
   const saveVariables = async (messageId: number, variables: string | null) => {
     await api.updateVariables(messageId, variables);
@@ -705,7 +719,7 @@ function AppContent() {
       onLoadOlder={loadOlder}
       onFork={fork}
       onExport={exportChat}
-      onExportNovel={exportNovel}
+      onExportNovel={openNovelExport}
       settingsOpen={settingsOpen}
       onSearch={(query) => (chat ? api.searchMessages(chat.id, query) : Promise.resolve([]))}
       onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)}
@@ -898,7 +912,7 @@ function AppContent() {
         onOpenWorkbench={() => selectedCard && setWorkbenchId(selectedCard.id)} onOpenStory={() => setStoryOpen(true)} onOpenDice={() => setDiceOpen(true)}
         hasUiPlugins={uiPlugins.length > 0} onOpenPlugins={() => setPluginSheetOpen(true)}
         onOpenCardSettings={() => setInspectorDialog('card')} onOpenPromptView={() => setInspectorDialog('prompt')} onOpenRunView={() => setInspectorDialog('run')}
-        onFork={() => void fork()} onExport={exportChat} onExportNovel={exportNovel} />
+        onFork={() => void fork()} onExport={exportChat} onExportNovel={openNovelExport} />
       <div className="app-body">
       <Sidebar cards={cards} covers={covers} chats={chats} selectedCardId={selectedCard?.id ?? null} currentChatId={chat?.id ?? null}
         onSelectCard={(next) => void selectCard(next)} onSelectChat={(next) => void openChat(next)} onImport={importCard}
@@ -939,7 +953,7 @@ function AppContent() {
       onOpenSettings={() => openSettings()}
       onFork={() => void fork()}
       onExportChat={() => void exportChat()}
-      onExportNovel={() => void exportNovel()}
+      onExportNovel={openNovelExport}
       onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }}
       onDiceOutcome={(text) => setExternalDiceOutcome({ id: Date.now(), text })}
       onFillDraft={(text) => setPluginDraft({ id: Date.now(), text })}
@@ -966,6 +980,13 @@ function AppContent() {
       }}
     />
     <DebugDialog open={debugMessageId !== null} chatId={chat?.id ?? null} messageId={debugMessageId} profileId={profileId} onClose={() => setDebugMessageId(null)} onApplied={reloadMessages} notify={setNotice} />
+    <NovelExportDialog
+      open={novelExportOpen && Boolean(chat)}
+      chatTitle={chat?.title ?? ''}
+      busy={novelExportBusy}
+      onClose={() => setNovelExportOpen(false)}
+      onExport={() => void exportNovel()}
+    />
     <Suspense fallback={null}>
       {settingsOpen && (
         <SettingsCenter open={true} initialTab={settingsInitialTab} profiles={profiles} chatId={chat?.id ?? null} profileId={profileId} onProfileChange={chooseProfile} onClose={() => { closeSettings(); void loadReading(); void refreshUiPlugins(); }} notify={setNotice} onChatRestored={() => {

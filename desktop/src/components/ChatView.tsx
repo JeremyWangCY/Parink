@@ -40,7 +40,7 @@ interface Props {
   onLoadOlder: () => Promise<void>;
   onFork: () => Promise<void>;
   onExport: () => Promise<void>;
-  onExportNovel: () => Promise<void>;
+  onExportNovel: () => void;
   settingsOpen: boolean;
   onSearch: (query: string) => Promise<Message[]>;
   onOpenWorkbench: () => void;
