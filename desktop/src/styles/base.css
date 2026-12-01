@@ -900,6 +900,13 @@ input:focus, textarea:focus, select:focus {
   min-width: 0;
   overflow: hidden;
 }
+/* 三栏都是弹性轨道：子项不写 min-width: 0 时，其 min-content 会把所在轨道撑宽，
+   再把兄弟栏压到一行一字；纵向同理，侧栏内容变高时不写 min-height: 0 会把整行顶出窗口。 */
+.app-body > * { min-width: 0; min-height: 0; }
+
+/* 角色卡字段、开场白正文与模型输出都可能夹带 base64 / JWT 这类无空格长串。
+   overflow-wrap: anywhere 让它们可以在任意字符处断行，并且不再撑大父容器的 min-content。 */
+.chat-workspace, .inspector, .card-studio-main, .opening-dialog { overflow-wrap: anywhere; }
 
 .model-trigger {
   background: var(--raised);
@@ -1000,13 +1007,16 @@ input:focus, textarea:focus, select:focus {
   background-clip: padding-box;
 }
 
+/* 窄窗口继续保留三栏：左右两栏按视口收缩，正文列 minmax(0, 1fr) 吃剩余宽度。
+   旧规则在 ≤920px 直接砍成两列，第三栏（楼层 / 变量快照 / 单项编辑）被网格挤到第二行，
+   变成 220×186 的小块并自带滚动条；这里改成三列一起收缩，宽度不设下限阈值。 */
 @media (max-width: 1120px) {
-  .app-body { grid-template-columns: 224px minmax(0, 1fr) 264px; }
-  .app-topbar { grid-template-columns: 224px minmax(0, 1fr) max-content; }
+  .app-body { grid-template-columns: clamp(184px, 21vw, 224px) minmax(0, 1fr) clamp(216px, 25vw, 264px); }
+  .app-topbar { grid-template-columns: clamp(184px, 21vw, 224px) minmax(0, 1fr) max-content; }
 }
 @media (max-width: 920px) {
-  .app-body { grid-template-columns: 220px minmax(0, 1fr); }
-  .inspector { display: none; }
+  .app-body { grid-template-columns: clamp(164px, 22vw, 200px) minmax(0, 1fr) clamp(196px, 28vw, 240px); }
+  .app-topbar { grid-template-columns: clamp(164px, 22vw, 200px) minmax(0, 1fr) max-content; }
 }
 
 /* ---- Choice chips（有限枚举：对齐 Kotlin FilterChip 的选型）---- */
