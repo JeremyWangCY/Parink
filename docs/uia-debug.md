@@ -11,7 +11,7 @@ Parink 桌面端在 Windows 上通过 WebView2 原生暴露 Windows UI Automatio
 | 区域 | 根 AutomationId | 关键子控件示例 |
 |---|---|---|
 | 顶栏 | `parink-topbar` | `parink-topbar-model-trigger`、`parink-topbar-reading-trigger`、`parink-topbar-more-trigger`、`parink-topbar-settings`、`parink-topbar-win-{min,max,close}` |
-| 侧栏 | `parink-sidebar` | `parink-sidebar-new-chat`、`parink-sidebar-import-card`、`parink-sidebar-settings`、`parink-sidebar-worldbooks`、`parink-sidebar-search`、`parink-sidebar-cards`、`parink-sidebar-chats` |
+| 侧栏 | `parink-sidebar` | `parink-sidebar-nav` + `parink-sidebar-nav-{chats,cards,bench,books}`、`parink-sidebar-new-chat`、`parink-sidebar-import-card`、`parink-sidebar-settings`、`parink-sidebar-search`、`parink-sidebar-cards`、`parink-sidebar-chats`、`parink-sidebar-bench`、`parink-sidebar-books` |
 | 对话 | `parink-chat` / `parink-chat-empty` | `parink-chat-messages`、`parink-chat-load-older`、`parink-chat-search`、`parink-chat-composer`、`parink-chat-send`、`parink-chat-stop`、`parink-chat-gallery-drawer` |
 | Inspector | `parink-inspector` | `parink-inspector-tabs`、`parink-inspector-tab-{state,table}`、`parink-inspector-content`、`parink-inspector-variables`、`parink-inspector-settle-mvu` |
 | 设置中心 | `parink-settings` | `parink-settings-nav`、`parink-settings-tab-{models,presets,sheets,illustration,writing,plugins,user,general,backup,usage,about,logs}`、`parink-settings-main`、`parink-settings-close` |

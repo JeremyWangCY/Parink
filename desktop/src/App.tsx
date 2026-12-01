@@ -207,6 +207,8 @@ function AppContent() {
     activeChatId.current = next.id;
     setChat(next); setGeneration(null); setRegeneratingId(null); setIllustrations([]);
     setMessages([]);
+    // 跨卡打开对话时同步选中卡：「新建对话」、卡片设置与工作台入口必须指向这条对话所属的卡。
+    setSelectedCard((current) => (current?.id === next.cardId ? current : cards.find((item) => item.id === next.cardId) ?? current));
     try {
       const [nextCard, nextMessages, nextIllustrations] = await Promise.all([api.readCard(next.cardId), api.listMessages(next.id, undefined, 30), api.listIllustrations(next.id)]);
       if (selectionSeq.current !== seq || activeChatId.current !== next.id) return;
@@ -216,7 +218,7 @@ function AppContent() {
         setNotice(`无法加载对话：${String(error)}`);
       }
     }
-  }, []);
+  }, [cards]);
   const selectCard = useCallback(async (next: CardSummary) => {
     const seq = ++selectionSeq.current;
     activeChatId.current = null;
@@ -918,7 +920,9 @@ function AppContent() {
         onSelectCard={(next) => void selectCard(next)} onSelectChat={(next) => void openChat(next)} onImport={importCard}
         onImportChat={importChat} onNewChat={() => void newChat()} onDeleteCard={(target) => void deleteCard(target)}
         onOpenSettings={() => openSettings()}
-        onOpenWorldbooks={() => openWorldbooks()}
+        onOpenWorkbench={(target) => setWorkbenchId(target.id)}
+        onOpenWorldbook={(bookName) => openWorldbooks(bookName)}
+        worldbooksRevision={worldbooksRevision}
         onEditCard={(target) => { setSelectedCard(target); setCardStudioId(target.id); void selectCard(target); }}
         onChatsChanged={() => { if (selectedCard) void refreshChats(selectedCard.id); }}
         onCurrentChatDeleted={() => { activeChatId.current = null; setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); }}
@@ -963,7 +967,14 @@ function AppContent() {
     <PluginSheet open={pluginSheetOpen} chatId={chat?.id ?? null} profileId={profileId} plugins={uiPlugins} onClose={() => setPluginSheetOpen(false)} />
     <Suspense fallback={null}>
       {workbenchId && (
-        <Workbench open={true} cardId={workbenchId} cards={cards} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => { if (workbenchId) setCard(await api.readCard(workbenchId)); await refreshFrameContext(); }} />
+        <Workbench open={true} cardId={workbenchId} cards={cards} profiles={profiles} onClose={() => setWorkbenchId(null)} notify={setNotice} onSaved={async () => {
+          const id = workbenchId;
+          setCards(await api.listCards());
+          if (!id) return;
+          // 工作台只改这张卡的数据：只有它正是当前打开对话的卡时才同步正文侧的状态。
+          if (selectedCard?.id === id) setCard(await api.readCard(id));
+          if (chat?.cardId === id) await refreshFrameContext();
+        }} />
       )}
     </Suspense>
     <StoryPanel open={storyOpen} chatId={chat?.id ?? null} onClose={() => setStoryOpen(false)} notify={setNotice} />

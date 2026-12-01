@@ -143,6 +143,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     apiMocks.deleteCard.mockResolvedValue(undefined);
     apiMocks.cardCover.mockResolvedValue(null);
     apiMocks.listChats.mockResolvedValue([seedChat]);
+    apiMocks.recentChats.mockResolvedValue([seedChat]);
     apiMocks.deleteChat.mockResolvedValue(undefined);
     apiMocks.listMessages.mockResolvedValue(seedMessages);
     apiMocks.listIllustrations.mockResolvedValue([]);
@@ -210,6 +211,9 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     act(() => { root.render(<App />); });
     await flush();
     act(() => { container.querySelector('.card-main').click(); });
+    await flush();
+    // 桌面端四分区：对话列表在「对话」分区，选卡后切到该分区再挑对话。
+    act(() => { (container.querySelector('[data-testid="parink-sidebar-nav-chats"]') as HTMLElement).click(); });
     await flush();
     const selectChat = async (index: number) => {
       act(() => { container.querySelectorAll('.chat-list .card-main')[index].click(); });
@@ -297,6 +301,8 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     const cardBtn = container.querySelector('.card-main');
     act(() => { cardBtn.click(); });
     await flush();
+    act(() => { (container.querySelector('[data-testid="parink-sidebar-nav-chats"]') as HTMLElement).click(); });
+    await flush();
     const chatBtn = container.querySelector('.chat-list .card-main');
     act(() => { chatBtn.click(); });
     await flush();
@@ -335,7 +341,9 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
     expect(apiMocks.forkChat).toHaveBeenCalledWith('chat-1', 1);
 
-    // Path 1: App.deleteCard
+    // Path 1: App.deleteCard（回到「角色卡」分区）
+    act(() => { (container.querySelector('[data-testid="parink-sidebar-nav-cards"]') as HTMLElement).click(); });
+    await flush();
     const deleteCardBtn = container.querySelector('[title="删除角色卡及其对话"]');
     act(() => { deleteCardBtn.click(); });
     assertConfirmCancelDefault(doc, '删除角色卡');
@@ -375,13 +383,16 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
             onDeleteCard={() => undefined}
             onEditCard={() => undefined}
             onOpenSettings={() => undefined}
-            onOpenWorldbooks={() => undefined}
+            onOpenWorkbench={() => undefined}
+            onOpenWorldbook={() => undefined}
             onCurrentChatDeleted={onCurrentChatDeleted}
           />
         </ConfirmProvider>,
       );
     });
 
+    // 对话列表在「对话」分区，先切分区再删。
+    act(() => { (container.querySelector('[data-testid="parink-sidebar-nav-chats"]') as HTMLElement).click(); });
     act(() => { container.querySelector('[title="删除对话及其全部消息"]').click(); });
     assertConfirmCancelDefault(doc, '删除对话');
     act(() => { doc.querySelector('.confirm-cancel').click(); });
