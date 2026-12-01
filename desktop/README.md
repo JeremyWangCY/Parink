@@ -34,6 +34,15 @@ npm run tauri dev
 
 全量 Rust 检查与 Windows NSIS 安装包构建见 [`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml) 与 [`docs/ci.md`](../docs/ci.md)。
 
+## 图标
+
+图标只由 `app-icon.svg` 经 `scripts/apply-icons.mjs` 生成，`src-tauri/icons/**` 与 Android `res/mipmap-*` 都是产物，不要手改；重跑不产生 diff：
+
+```bash
+npm run icons               # 桌面全档 + Android 三件套
+npx tauri android init      # Android 部分需要先有原生工程
+```
+
 ## 核心能力
 
 - **卡库与角色卡**：JSON / PNG 导入、封面、档案 / 世界书 / 正则 / 扩展 JSON 编辑、卡导出；独立工作台支持角色卡、世界书、预设与记录表的分步改造、审校与试跑。
