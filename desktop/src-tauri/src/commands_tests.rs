@@ -191,6 +191,41 @@ fn legacy_empty_filled_snapshots_do_not_advance_unchanged_periodic_sheet() {
 }
 
 #[test]
+fn import_keeps_long_unbreakable_scenario_in_scenario_field() {
+    // 场景里出现 base64 / JWT 这类无空格长串时，先确认是不是导入映射串位了：
+    // 导入链把原始 JSON 原样落盘（cards/<id>/card.json），parse_card 按同名键逐一映射，
+    // 这里用真实 Store 走一遍导入与读回，验证 raw 与存后值的字段归属一致。
+    let store = temp_store("import-long-scenario");
+    let jwt = "[((/316:933aba4ee58:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwInQiOjE1MTYyMzkwMjJ9.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U))]";
+    let raw = serde_json::json!({
+        "spec": "chara_card_v2",
+        "data": {
+            "name": "灯塔守夜人",
+            "description": "描述正文",
+            "personality": "性格正文",
+            "scenario": jwt,
+            "first_mes": "开场白正文",
+            "mes_example": "",
+            "system_prompt": "",
+            "post_history_instructions": "",
+            "tags": []
+        }
+    });
+    let summary = store.import_card(raw.clone()).expect("导入失败");
+    let card = store.read_card(&summary.id).expect("读取失败");
+    assert_eq!(card.scenario, jwt);
+    assert_eq!(card.description, "描述正文");
+    assert_eq!(card.personality, "性格正文");
+    assert_eq!(card.first_mes, "开场白正文");
+    // 存储侧仍是原值：场景长串是卡数据本身带来的，不是导入搬错了字段。
+    assert_eq!(card.raw["data"]["scenario"], serde_json::json!(jwt));
+    assert_eq!(
+        card.raw["data"]["description"],
+        serde_json::json!("描述正文")
+    );
+}
+
+#[test]
 fn finish_turn_inline_table_edit_only_marks_changed_sheets_and_preserves_summaries() {
     let store = temp_store("finish-turn-inline");
     let card = store
