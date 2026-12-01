@@ -78,6 +78,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .card-copy, .chat-row-copy { min-width: 0; flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 3px; }
 .chat-row .card-main { overflow: hidden; padding: 2px 0; }
 .chat-row .card-main > svg { flex: 0 0 auto; }
+.card-main > svg { flex: 0 0 auto; }
+.card-row > .pill { margin-right: 8px; }
 .chat-row-actions { flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: 2px; }
 .chat-row-actions .row-action { width: 24px; height: 24px; margin-right: 0; }
 .chat-row-count { flex: 0 0 auto; min-width: 14px; text-align: right; }
@@ -930,7 +932,97 @@ input:focus, textarea:focus, select:focus {
   border-right: 1px solid var(--soft-line);
 }
 
+/* 四分区 Tab：与移动端底栏同义，只切换侧栏列表内容 */
+.sidebar-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  margin: 10px 12px 4px;
+  padding: 3px;
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.sidebar-nav button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 0 5px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.sidebar-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-nav button:hover { color: var(--text); background: var(--hover); }
+.sidebar-nav button.on { color: var(--accent); background: var(--accent-soft); }
+.sidebar-nav button.on:hover { color: var(--accent); }
+.sidebar-nav button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+
 .sidebar-actions { padding: 12px 12px 8px; gap: 6px; }
+
+/* 世界书新建行 */
+.sidebar-book-create { display: flex; gap: 6px; padding: 10px 12px 6px; }
+.sidebar-book-create input {
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  padding: 0 9px;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.sidebar-book-create .primary { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+
+/* 卡片分区顶部「继续上次」 */
+.sidebar-resume {
+  display: flex;
+  align-items: center;
+  width: calc(100% - 24px);
+  margin: 2px 12px 6px;
+  padding: 7px 10px;
+  text-align: left;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sidebar-resume:hover { background: var(--hover); border-color: var(--strong-line); }
+.sidebar-resume-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sidebar-resume-copy small { color: var(--faint); font-size: 11px; }
+.sidebar-resume-copy strong { overflow: hidden; font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 空态动作区 */
+.sidebar-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 2px; }
+.sidebar-empty-actions .primary, .sidebar-empty-actions .secondary { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+
+/* 底部设置入口 + 运行环境 */
+.sidebar-foot { flex: 0 0 auto; padding: 8px 10px 2px; border-top: 1px solid var(--soft-line); }
+.sidebar-settings {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.sidebar-settings:hover { color: var(--text); background: var(--hover); }
+.sidebar-foot .sidebar-footer { border-top: 0; padding: 8px 10px 8px; }
+
 .settings-entry {
   width: calc(100% - 24px);
   margin: 0 12px 6px;

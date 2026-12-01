@@ -73,12 +73,16 @@ describe('Wave 1 parity UI surfaces', () => {
             onDeleteCard={() => undefined}
             onEditCard={() => undefined}
             onOpenSettings={() => undefined}
-            onOpenWorldbooks={() => undefined}
+            onOpenWorkbench={() => undefined}
+            onOpenWorldbook={() => undefined}
             onCurrentChatDeleted={() => undefined}
           />
         </ConfirmProvider>,
       );
     });
+
+    // 四分区侧栏：JSONL 导入属于「对话」分区的卡片级操作。
+    act(() => { (container.querySelector('[data-testid="parink-sidebar-nav-chats"]') as HTMLElement).click(); });
 
     const btn = container
       .querySelectorAll('button')

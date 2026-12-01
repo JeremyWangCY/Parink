@@ -38,13 +38,16 @@ export const UIA_IDS = {
   },
   sidebar: {
     root: 'parink-sidebar',
+    nav: 'parink-sidebar-nav',
+    navPrefix: 'parink-sidebar-nav-',
     newChat: 'parink-sidebar-new-chat',
     importCard: 'parink-sidebar-import-card',
     settings: 'parink-sidebar-settings',
-    worldbooks: 'parink-sidebar-worldbooks',
     search: 'parink-sidebar-search',
     cards: 'parink-sidebar-cards',
     chats: 'parink-sidebar-chats',
+    bench: 'parink-sidebar-bench',
+    books: 'parink-sidebar-books',
   },
   chat: {
     root: 'parink-chat',
