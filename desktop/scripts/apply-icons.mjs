@@ -5,7 +5,7 @@
  * 唯一来源：`desktop/app-icon.svg`（主标 A：满幅实底 P·句点）。
  * 生成物：
  *   - `src-tauri/icons/**`：桌面全档（多尺寸 PNG + `icon.ico` + `icon.icns` + Windows Store 图）
- *   - `src-tauri/gen/android/.../res`：Android 三件套（66% 安全区前景 + 深底背景 + monochrome 层）
+ *   - `src-tauri/gen/android/.../res`：Android 三件套（66dp 安全圆内的前景 + 深底背景 + monochrome 层）
  *
  * 用法：`npm run icons`
  * Android 部分需要先生成原生工程（`npx tauri android init`），未生成时只更新桌面图标并给出提示。
@@ -25,11 +25,13 @@ const PALETTE = { bg: '#171A14', mark: '#B5CDA5', dot: '#D6B47A' };
 const MONO = '#FFFFFF';
 const CANVAS = 1024;
 /**
- * Android 自适应图标前景：108dp 画布里只有中间 66% 是安全区（圆形/圆角遮罩不会裁到的部分）。
- * 主标满幅用 `scale(4.0)`，作者定稿的前景缩放为 `3.404`（= 4.0 × 0.851），字形最大外接尺寸因此落在 66% 内。
+ * Android 自适应图标前景：108dp 画布里只有中间 66dp 直径的圆是安全区，系统遮罩（圆形/圆角）
+ * 会把外侧裁掉，且各启动器会按 108/72 放大显示。判断依据必须是字形的**外接圆**，不是外接矩形：
+ * 只要外接圆直径 ≤ 66/108 画布，任何遮罩都切不到笔画。
  */
-const SAFE_ZONE_SCALE = 3.404;
-const SAFE_ZONE_RATIO = 0.66;
+const SAFE_ZONE_RATIO = 66 / 108;
+/** 主标满幅比例（`app-icon.svg` 里字形组的 `scale(4.0)`），量出外接圆后按安全圆等比回缩。 */
+const MASTER_GLYPH_SCALE = 4;
 
 /** 桌面全档：文件名 → 边长。与 Tauri 默认输出集合一致，另加 1024 的 `icon.png`。 */
 const DESKTOP_ICONS = [
@@ -240,8 +242,20 @@ const main = () => {
     if (alphaAt(full, x, y) !== 255) note(`主标 1024 渲染结果四角不透明失败（${x},${y}）`);
   }
 
-  const foreground = svgDoc(wrapGlyph(SAFE_ZONE_SCALE, glyph));
-  const monochrome = svgDoc(wrapGlyph(SAFE_ZONE_SCALE, glyph.replace(/fill="#[0-9A-Fa-f]{6}"/g, `fill="${MONO}"`)));
+  // 前景缩放由实测外接圆直径反推，安全圆直径变化时自动跟随，不留手调常数。
+  const safeLimit = Math.floor(CANVAS * SAFE_ZONE_RATIO);
+  const glyphSvg = (scale) => svgDoc(wrapGlyph(scale, glyph));
+  const glyphDiagonal = (scale) => {
+    const box = alphaBox(render(glyphSvg(scale), CANVAS));
+    return { box, diagonal: Math.hypot(box.width, box.height) };
+  };
+  const probe = glyphDiagonal(MASTER_GLYPH_SCALE);
+  let foregroundScale = MASTER_GLYPH_SCALE * safeLimit / probe.diagonal;
+  // 栅格化后 bbox 会按像素量化，等比回缩可能差零点几个像素，按实测值小幅收敛到安全圆内。
+  while (glyphDiagonal(foregroundScale).diagonal > safeLimit) foregroundScale *= 0.995;
+  foregroundScale = Math.round(foregroundScale * 10000) / 10000;
+  const foreground = glyphSvg(foregroundScale);
+  const monochrome = svgDoc(wrapGlyph(foregroundScale, glyph.replace(/fill="#[0-9A-Fa-f]{6}"/g, `fill="${MONO}"`)));
   const roundSource = svgDoc(
     `<defs><clipPath id="round"><circle cx="512" cy="512" r="512"/></clipPath></defs><g clip-path="url(#round)">${master.replace(
       /^[\s\S]*?<svg[^>]*>|<\/svg>\s*$/g,
@@ -269,11 +283,11 @@ const main = () => {
   // Android 三件套
   const androidReady = existsSync(androidResDir);
   if (androidReady) {
-    const probe = render(foreground, 432);
+    const probe = render(foreground, CANVAS);
     const box = alphaBox(probe);
-    const limit = Math.floor(probe.width * SAFE_ZONE_RATIO);
-    if (box.width > limit || box.height > limit) {
-      note(`Android 前景超出 66% 安全区：${box.width}x${box.height} > ${limit}`);
+    const diagonal = Math.hypot(box.width, box.height);
+    if (diagonal > safeLimit) {
+      note(`Android 前景外接圆超出 66dp 安全圆：${box.width}x${box.height}（外接圆 ${diagonal.toFixed(1)}px）> ${safeLimit}px`);
     }
     for (const [x, y] of [[0, 0], [probe.width - 1, 0], [0, probe.height - 1], [probe.width - 1, probe.height - 1]]) {
       if (alphaAt(probe, x, y) !== 0) note(`Android 前景四角不透明（${x},${y}）：遮罩下会露出底图`);
@@ -298,7 +312,7 @@ const main = () => {
     );
     writeIfChanged(
       join(androidResDir, 'mipmap-anydpi-v26', 'ic_launcher.xml'),
-      `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n  <background android:drawable="@color/ic_launcher_background"/>\n  <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n</adaptive-icon>\n`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <background android:drawable="@color/ic_launcher_background"/>\n  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n  <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>\n</adaptive-icon>\n`,
     );
     // 模板残留的绿色 Android 矢量（#3DDC84）不在调色板内，也已被上面的 xml 取代。
     removeIfExists(join(androidResDir, 'drawable', 'ic_launcher_background.xml'));
@@ -307,8 +321,9 @@ const main = () => {
 
   console.log(`[apply-icons] 桌面 icon.png ${CANVAS}px，ico ${icoSizes.join('/')}，icns ${readIcnsTypes(join(iconsDir, 'icon.icns')).join(' ')}`);
   if (androidReady) {
+    const final = glyphDiagonal(foregroundScale);
     console.log(
-      `[apply-icons] Android 前景 ${Math.round(432 * SAFE_ZONE_RATIO)}px 安全区内实测 ${alphaBox(render(foreground, 432)).width}px，monochrome 已写入，背景 ${PALETTE.bg}`,
+      `[apply-icons] Android 前景缩放 ${foregroundScale}（外接 ${final.box.width}x${final.box.height}，外接圆 ${final.diagonal.toFixed(1)}px ≤ 安全圆 ${safeLimit}px），monochrome 已写入，背景 ${PALETTE.bg}`,
     );
   } else {
     console.log(`[apply-icons] 未找到 Android 原生工程（${androidResDir}），跳过三件套；需要时先跑 npx tauri android init`);
