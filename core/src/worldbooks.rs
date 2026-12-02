@@ -1,3 +1,6 @@
+//! 世界书**文件读写与目录管理**：导入导出、条目编辑、按卡/全局存放；不含触发匹配规则。
+//! 匹配规则在 `worldbook.rs`。
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

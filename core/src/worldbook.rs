@@ -1,3 +1,6 @@
+//! 世界书**触发匹配**：关键词/正则、优先级与深度，按当前上下文挑出该注入的条目；不碰磁盘。
+//! 文件导入导出与目录管理在 `worldbooks.rs`。
+
 use std::collections::HashSet;
 use std::sync::OnceLock;
 

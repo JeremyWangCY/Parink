@@ -1,3 +1,6 @@
+//! 通用掷骰与单次检定：`1d100` 之类的表达式、属性值 + 难度换成功等级，供候选行动与 `<check>` 内联用。
+//! 对齐 Android 原版 Kotlin 的完整骰子规则（表、日志、命令解析）在 `acu_dice.rs`。
+
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
