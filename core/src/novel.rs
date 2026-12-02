@@ -358,16 +358,17 @@ fn user_choice_text(raw: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// 导出的「路线选择」小块：`〔路线选择〕1. a ／ 2. b` + `→ 本轮选择：…`
-fn choices_line(choices: &FloorChoices) -> String {
-    let joined = choices
+/// 「路线选择」抬头。选项**逐条单独成行**：四条挤在一个段落里时，
+/// 阅读器会把超长段截断（实测只显示到第 2 条），单独成行才能保证四条都看得见。
+const CHOICES_HEADING: &str = "〔路线选择〕";
+
+fn numbered_options(choices: &FloorChoices) -> Vec<String> {
+    choices
         .options
         .iter()
         .enumerate()
         .map(|(index, option)| format!("{}. {}", index + 1, option))
-        .collect::<Vec<_>>()
-        .join(" ／ ");
-    format!("〔路线选择〕{joined}")
+        .collect()
 }
 
 fn chinese_chapter_number(n: usize) -> String {
@@ -706,9 +707,12 @@ fn chapter_xhtml(
                 ));
             }
             if let Some(choices) = &floor.choices {
+                body.push_str(&format!("<p class=\"choices\">{CHOICES_HEADING}</p>\n"));
+                for line in numbered_options(choices) {
+                    body.push_str(&format!("<p class=\"choice\">{}</p>\n", escape(&line)));
+                }
                 body.push_str(&format!(
-                    "<p class=\"choices\">{}</p>\n<p class=\"picked\">→ 本轮选择：{}</p>\n",
-                    escape(&choices_line(choices)),
+                    "<p class=\"picked\">→ 本轮选择：{}</p>\n",
                     escape(&choices.chosen)
                 ));
             }
@@ -762,8 +766,12 @@ pub fn write_txt_with_options(
                     }
                 }
                 if let Some(choices) = &floor.choices {
-                    out.push_str(&choices_line(choices));
+                    out.push_str(CHOICES_HEADING);
                     out.push('\n');
+                    for line in numbered_options(choices) {
+                        out.push_str(&line);
+                        out.push('\n');
+                    }
                     out.push_str(&format!("→ 本轮选择：{}\n\n", choices.chosen));
                 }
             }
@@ -996,7 +1004,7 @@ pub fn write_epub_with_options(
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
 
-    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.choices,.picked{text-indent:0;color:#777;font-size:.92em;margin:.35em 0}.picked{margin-bottom:1.5em}.illus{text-align:center;margin:1.5em 0}.illus img{max-width:100%;height:auto;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.choices,.picked,.scene-break,.cover .author{color:#999}}";
+    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.choices,.choice,.picked{text-indent:0;color:#777;font-size:.92em;margin:.25em 0;text-align:left}.choices{margin-top:.8em}.choice{margin-left:1.5em}.picked{margin-bottom:1.5em}.illus{text-align:center;margin:1.5em 0}.illus img{max-width:100%;height:auto;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.choices,.choice,.picked,.scene-break,.cover .author{color:#999}}";
     zip.start_file("OEBPS/style.css", deflated)?;
     zip.write_all(css.as_bytes())?;
 
@@ -1233,7 +1241,7 @@ mod tests {
         let options = ExportOptions::default();
         let txt = export_txt(&messages, &options);
         assert!(
-            txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开 ／ 3. 大声呼喊"),
+            txt.contains("〔路线选择〕\n1. 推门进屋\n2. 转身离开\n3. 大声呼喊\n"),
             "txt missing options block:\n{txt}"
         );
         assert!(
@@ -1363,7 +1371,7 @@ mod tests {
         };
         let txt = export_txt(&messages, &options);
         assert!(
-            txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开 ／ 3. 大声呼喊"),
+            txt.contains("〔路线选择〕\n1. 推门进屋\n2. 转身离开\n3. 大声呼喊\n"),
             "table candidates missing:\n{txt}"
         );
         assert!(txt.contains("→ 本轮选择：我摸向窗边的灯"));
@@ -1387,7 +1395,7 @@ mod tests {
             ..Default::default()
         };
         let txt = export_txt(&messages, &options);
-        assert!(txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开"));
+        assert!(txt.contains("〔路线选择〕\n1. 推门进屋\n2. 转身离开\n"));
         assert!(!txt.contains("无关的一层"));
     }
 
@@ -1409,7 +1417,7 @@ mod tests {
             message(3, "user", "我爬上屋顶"),
         ];
         let txt = export_txt(&messages, &ExportOptions::default());
-        assert!(txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 爬上屋顶 ／ 3. 查看木箱"));
+        assert!(txt.contains("〔路线选择〕\n1. 推门进屋\n2. 爬上屋顶\n3. 查看木箱\n"));
         assert!(!txt.contains("tips"), "tips 说明不应进导出文本");
     }
 
