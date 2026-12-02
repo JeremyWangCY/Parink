@@ -11,7 +11,6 @@
 
 use super::*;
 
-use parink_core::llm::stream_model;
 use parink_core::preset::{build_prompt, BuildOptions, Preset};
 use tokio_util::sync::CancellationToken;
 
@@ -60,9 +59,108 @@ fn repo_exports_dir(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// 落一行 `usage_log`（与产品 `record_stage_usage` 同口径：无用量时标 `{stage}:nousage`）。
+#[allow(clippy::too_many_arguments)]
+fn record_stage_usage(
+    store: &Store,
+    chat_id: &str,
+    _card_id: &str,
+    stage: &str,
+    profile_id: &str,
+    usage: &parink_core::usage::Usage,
+    millis: f64,
+    message_id: Option<i64>,
+) {
+    let _ = message_id;
+    let stage = if usage.is_zero() {
+        format!("{stage}:nousage")
+    } else {
+        stage.to_owned()
+    };
+    let record = parink_core::usage::UsageRecord {
+        at: parink_core::now_millis(),
+        chat_id: chat_id.to_owned(),
+        stage,
+        model: profile_id.to_owned(),
+        input_tokens: usage.input,
+        cached_tokens: usage.cached,
+        output_tokens: usage.output,
+        millis: millis.round().max(0.0) as u64,
+        first_token_millis: 0,
+        tool_calls: 0,
+        cost_usd: None,
+    };
+    let _ = store.record_usage(&record);
+}
+
+/// 落一行 `runtime_logs`，让模拟实战在界面的运行日志里也能查到。
+#[allow(clippy::too_many_arguments)]
+fn record_runtime_log(
+    store: &Store,
+    chat_id: &str,
+    card_id: &str,
+    category: &str,
+    action: &str,
+    summary: &str,
+    model: Option<String>,
+    millis: f64,
+    usage: &parink_core::usage::Usage,
+    input: Option<&str>,
+    output: Option<&str>,
+) {
+    let entry = parink_core::runtime_log::NewRuntimeLog {
+        trace_id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
+        parent_id: None,
+        category: category.to_owned(),
+        level: "info".to_owned(),
+        action: action.to_owned(),
+        status: "ok".to_owned(),
+        summary: summary.to_owned(),
+        chat_id: Some(chat_id.to_owned()),
+        card_id: Some(card_id.to_owned()),
+        message_id: None,
+        model,
+        duration_ms: millis.round().max(0.0) as i64,
+        ttft_ms: None,
+        tokens_in: Some(usage.input as i64),
+        tokens_out: Some(usage.output as i64),
+        http_status: None,
+        input_text: input.map(|text| text.chars().take(2000).collect()),
+        output_text: output.map(|text| text.chars().take(4000).collect()),
+        error_code: None,
+        error_message: None,
+        error_analysis: None,
+        meta_json: None,
+        created_at: None,
+    };
+    let _ = store.insert_runtime_log(&entry, 5000);
+}
+
+/// 掷骰并按界面 `roll_dice` 命令的字段写回 `dice` 文档，运行日志与骰子记录都留痕。
+fn persist_dice_roll(
+    store: &Store,
+    chat_id: &str,
+    expression: &str,
+    roll: &parink_core::dice::DiceRoll,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let data = serde_json::json!({
+        "chatId": chat_id,
+        "expression": roll.expression,
+        "total": roll.total,
+        "rolls": roll.rolls,
+        "kept": roll.kept,
+        "modifier": roll.modifier,
+        "at": parink_core::now_millis(),
+    });
+    let _ = store.doc_put("dice", &id, expression, &data.to_string());
+}
+
 /// 选中的候选行动若带检定命令，就按 COC 1d100 真掷一次，把结果像界面那样拼进玩家输入。
 /// 属性值取记录表「主角信息」的 base_attributes（没有则按 50）。
 fn roll_candidate_action(
+    store: &Store,
+    chat_id: &str,
     display: &str,
     dice_command: &str,
     tables: &parink_core::sheets::TableData,
@@ -102,6 +200,7 @@ fn roll_candidate_action(
         Ok(roll) => roll,
         Err(error) => return (display.to_owned(), Some(format!("掷骰失败：{error}"))),
     };
+    persist_dice_roll(store, chat_id, "1d100", &roll);
     match parink_core::dice::check_outcome(&attribute, roll.total, 0, target, &difficulty) {
         Ok(outcome) => (
             format!("【检定结果】{} {}", outcome.text, display),
@@ -232,8 +331,13 @@ async fn live_pjsk_ten_floors_and_export() {
             let (display, dice_command) =
                 last_candidates[(floor - 1) % last_candidates.len()].clone();
             let memory_now = crate::features::load_memory(&store, &chat.id).expect("memory");
-            let (pick, dice_text) =
-                roll_candidate_action(&display, &dice_command, &memory_now.latest_tables());
+            let (pick, dice_text) = roll_candidate_action(
+                &store,
+                &chat.id,
+                &display,
+                &dice_command,
+                &memory_now.latest_tables(),
+            );
             if let Some(text) = dice_text.as_deref() {
                 println!("TENFLOOR F{floor:02} dice: {text} (cmd={dice_command})");
             }
@@ -330,35 +434,72 @@ async fn live_pjsk_ten_floors_and_export() {
 
         let started = Instant::now();
         let config = crate::commands::config_for_profile(&active);
-        let reply =
-            match stream_model(&config, &built.messages, CancellationToken::new(), |_| {}).await {
-                Ok(text) => text,
-                Err(error) => {
-                    let message = error.to_string();
-                    let blocked = message.contains("400")
-                        || message.contains("100041")
-                        || message.contains("Inappropriate");
-                    let Some(fallback_profile) = fallback
-                        .as_ref()
-                        .filter(|_| blocked && active.id == primary_id)
-                    else {
-                        panic!("write failed at floor {floor}: {message}");
-                    };
-                    switch_note = format!(
-                        "第 {floor} 层主端点 400（{message}），切到 {} · {}",
-                        fallback_profile.name, fallback_profile.model
-                    );
-                    println!("TENFLOOR fallback {switch_note}");
-                    active = fallback_profile.clone();
-                    let config = crate::commands::config_for_profile(&active);
-                    stream_model(&config, &built.messages, CancellationToken::new(), |_| {})
-                        .await
-                        .unwrap_or_else(|error| {
-                            panic!("fallback write failed at floor {floor}: {error}")
-                        })
-                }
-            };
+        let mut outcome = match parink_core::llm::stream_with_tools(
+            &config,
+            &built.messages,
+            &[],
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let message = error.to_string();
+                let blocked = message.contains("400")
+                    || message.contains("100041")
+                    || message.contains("Inappropriate");
+                let Some(fallback_profile) = fallback
+                    .as_ref()
+                    .filter(|_| blocked && active.id == primary_id)
+                else {
+                    panic!("write failed at floor {floor}: {message}");
+                };
+                switch_note = format!(
+                    "第 {floor} 层主端点 400（{message}），切到 {} · {}",
+                    fallback_profile.name, fallback_profile.model
+                );
+                println!("TENFLOOR fallback {switch_note}");
+                active = fallback_profile.clone();
+                let config = crate::commands::config_for_profile(&active);
+                parink_core::llm::stream_with_tools(
+                    &config,
+                    &built.messages,
+                    &[],
+                    CancellationToken::new(),
+                    |_| {},
+                )
+                .await
+                .unwrap_or_else(|error| panic!("fallback write failed at floor {floor}: {error}"))
+            }
+        };
         let elapsed = started.elapsed().as_secs_f64();
+        let reply = std::mem::take(&mut outcome.text);
+
+        // 与产品同口径落 usage_log 与 runtime_logs，模拟实战才算有「日志」可查。
+        record_stage_usage(
+            &store,
+            &chat.id,
+            &card_id,
+            "write",
+            &active.id,
+            &outcome.usage,
+            elapsed * 1000.0,
+            None,
+        );
+        record_runtime_log(
+            &store,
+            &chat.id,
+            &card_id,
+            "llm",
+            "generate.write",
+            &format!("第 {floor} 层正文生成完成（{} 字）", reply.chars().count()),
+            Some(active.id.clone()),
+            elapsed * 1000.0,
+            &outcome.usage,
+            Some(&user_input),
+            Some(&reply),
+        );
 
         let assistant = store
             .commit_assistant(&chat.id, &reply, None)
@@ -378,6 +519,11 @@ async fn live_pjsk_ten_floors_and_export() {
             &all_messages,
         )
         .expect("due sheets");
+        let fill_profile_id = fill_profile
+            .as_ref()
+            .map(|item| item.id.clone())
+            .unwrap_or_else(|| active.id.clone());
+        let fill_started = Instant::now();
         let fill = if due.is_empty() {
             None
         } else {
@@ -394,6 +540,7 @@ async fn live_pjsk_ten_floors_and_export() {
                 .await,
             )
         };
+        let fill_elapsed_ms = fill_started.elapsed().as_secs_f64() * 1000.0;
         let fill_ok = match &fill {
             None => true,
             Some(Ok(_)) => true,
@@ -428,6 +575,36 @@ async fn live_pjsk_ten_floors_and_export() {
             let _ = std::fs::write(
                 out_dir.join(format!("floor-{:02}-fill-raw.sql", floor)),
                 &fill_sql,
+            );
+        }
+        // 填表也落 usage 与运行日志；填表返回的 usage 现在是真的 token 数。
+        if let Some(Ok((_, fill_usage))) = &fill {
+            record_stage_usage(
+                &store,
+                &chat.id,
+                &card_id,
+                "update",
+                &fill_profile_id,
+                fill_usage,
+                fill_elapsed_ms,
+                Some(assistant.id),
+            );
+            record_runtime_log(
+                &store,
+                &chat.id,
+                &card_id,
+                "table",
+                "table.auto_fill",
+                &format!(
+                    "第 {floor} 层自动填表（{} 张表，{}）",
+                    due.len(),
+                    if fill_ok { "成功" } else { "部分失败" }
+                ),
+                Some(fill_profile_id.clone()),
+                fill_elapsed_ms,
+                fill_usage,
+                None,
+                Some(&fill_sql),
             );
         }
 
