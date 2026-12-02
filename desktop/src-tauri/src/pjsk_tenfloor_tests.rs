@@ -223,10 +223,11 @@ async fn live_pjsk_ten_floors_and_export() {
         .unwrap_or_else(|_| "8107224c-b7f1-442e-95a0-fa4c93d2172f".to_owned());
     let preset_name = std::env::var("PARINK_TEST_PRESET")
         .unwrap_or_else(|_| "Ny-Gemini-1.4.5_SogonSigon_1".to_owned());
+    // 正文默认走 Ody（文笔更好）；只有它报错（额度用完/审核拦截/限流）才在本轮内换后备端点。
     let primary_id = std::env::var("PARINK_TEST_PROFILE")
+        .unwrap_or_else(|_| "9f1c2a44-0d5e-4d21-9c3b-7f5b2c1d".to_owned());
+    let fallback_id = std::env::var("PARINK_TEST_FALLBACK_PROFILE")
         .unwrap_or_else(|_| "997a34f2-f820-4f63-86dd-c2090cc7ee2d".to_owned());
-    // 主端点被上游内容审核 400 拦下时的后备（Ody，一次运行内有效，不动设置）。
-    let fallback_id = "9f1c2a44-0d5e-4d21-9c3b-7f5b2c1d".to_owned();
     let out_dir = std::env::var("PARINK_TENFLOOR_OUT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| repo_exports_dir("pjsk-十楼"));
@@ -450,17 +451,13 @@ async fn live_pjsk_ten_floors_and_export() {
             Ok(outcome) => outcome,
             Err(error) => {
                 let message = error.to_string();
-                let blocked = message.contains("400")
-                    || message.contains("100041")
-                    || message.contains("Inappropriate");
-                let Some(fallback_profile) = fallback
-                    .as_ref()
-                    .filter(|_| blocked && active.id == primary_id)
+                // 主端点额度用完、被审核拦、限流或直接不可用，都在本轮内换成后备端点继续跑。
+                let Some(fallback_profile) = fallback.as_ref().filter(|_| active.id == primary_id)
                 else {
                     panic!("write failed at floor {floor}: {message}");
                 };
                 switch_note = format!(
-                    "第 {floor} 层主端点 400（{message}），切到 {} · {}",
+                    "第 {floor} 层主端点报错（{message}），切到 {} · {}",
                     fallback_profile.name, fallback_profile.model
                 );
                 println!("TENFLOOR fallback {switch_note}");
@@ -806,6 +803,8 @@ async fn live_pjsk_ten_floors_and_export() {
         serde_json::to_string_pretty(&latest_tables).expect("serialize tables"),
     )
     .expect("write tables");
+    std::fs::write(out_dir.join("tables.md"), tables_markdown(&latest_tables))
+        .expect("write tables md");
 
     let model_label = format!("{} · {}", active.name, active.model);
     // 表格调度：说明哪张表是每层填、哪张是按层数周期填，免得报告看起来像「丢行」。
@@ -837,9 +836,9 @@ async fn live_pjsk_ten_floors_and_export() {
         messages.iter().filter(|m| m.role == "assistant").count(),
         model_label,
         switch_note,
-        epub_path.display(),
+        report_path(&epub_path),
         chapters,
-        txt_path.display(),
+        report_path(&txt_path),
         schedule_rows,
         reports
             .iter()
@@ -884,4 +883,60 @@ async fn live_pjsk_ten_floors_and_export() {
         messages.len(),
         out_dir.display()
     );
+}
+
+/// 报告里不留本机绝对路径：落在仓库内就写相对仓库根的路径，其余只留文件名。
+fn report_path(path: &std::path::Path) -> String {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf);
+    if let Some(root) = repo_root {
+        if let Ok(rest) = path.strip_prefix(&root) {
+            return rest.to_string_lossy().replace('\\', "/");
+        }
+    }
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// 记录表的 Markdown 快照，与 `tables.json` 同源，方便直接翻看。
+fn tables_markdown(tables: &parink_core::sheets::TableData) -> String {
+    let mut out = String::from("# 记录表\n");
+    for (name, rows) in tables {
+        out.push_str(&format!("\n## {name}（{} 行）\n\n", rows.len()));
+        let mut columns: Vec<&String> = Vec::new();
+        for row in rows {
+            for key in row.keys() {
+                if !columns.contains(&key) {
+                    columns.push(key);
+                }
+            }
+        }
+        if columns.is_empty() {
+            out.push_str("（空表）\n");
+            continue;
+        }
+        let header = columns
+            .iter()
+            .map(|column| column.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        out.push_str(&format!("| {header} |\n"));
+        out.push_str(&format!("|{}|\n", vec!["---"; columns.len()].join("|")));
+        for row in rows {
+            let cells = columns
+                .iter()
+                .map(|column| {
+                    row.get(*column)
+                        .map(|value| value.replace('|', "\\|").replace('\n', " "))
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            out.push_str(&format!("| {cells} |\n"));
+        }
+    }
+    out
 }
