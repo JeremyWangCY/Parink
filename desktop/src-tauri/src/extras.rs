@@ -962,6 +962,8 @@ pub(crate) async fn fill_sheet_sql_with_config(
     )
     .await
     .map_err(text)?;
+    // 截断重试的用量一起累计，别把第一次的费用丢掉。
+    let mut usage = outcome.usage;
     if outcome.finish_reason.eq_ignore_ascii_case("length") {
         attempt.max_tokens = attempt.max_tokens.saturating_mul(2).min(65_536);
         outcome = parink_core::llm::stream_with_tools(
@@ -973,6 +975,9 @@ pub(crate) async fn fill_sheet_sql_with_config(
         )
         .await
         .map_err(text)?;
+        usage.input += outcome.usage.input;
+        usage.output += outcome.usage.output;
+        usage.cached += outcome.usage.cached;
         if outcome.finish_reason.eq_ignore_ascii_case("length") {
             return Err(format!(
                 "填表响应被截断（finish_reason=length，max_tokens={}），放大输出上限重试一次仍不完整；请调大该模型的输出上限或减少本轮到期的表",
@@ -983,7 +988,7 @@ pub(crate) async fn fill_sheet_sql_with_config(
     let reply = outcome.text;
     let sql = parink_core::sheets::extract_sql(&reply).unwrap_or_default();
     let applied = parink_core::sheets::apply_sql(sheets, data, &sql);
-    Ok((sql, applied, Usage::default()))
+    Ok((sql, applied, usage))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1057,7 +1062,7 @@ pub(crate) async fn update_tables_with_config(
         .ok_or_else(|| "还没有可填表的正文".to_owned())?;
     let memory = features::load_memory(store, chat_id)?;
     let data = memory.latest_tables();
-    let (mut sql, mut applied, usage) = fill_sheet_sql_with_config(
+    let (mut sql, mut applied, mut usage) = fill_sheet_sql_with_config(
         store, card_id, config, sheets, &data, target, &messages, settings, None,
     )
     .await?;
@@ -1066,7 +1071,7 @@ pub(crate) async fn update_tables_with_config(
             "上一次填表 SQL 执行失败，请修正后重新输出完整合法 SQL（只输出 SQL）。\n失败详情：\n{}\n修正要点：若报 UNIQUE constraint failed，把重复 INSERT 改为 UPDATE 既有行；若报 CHECK constraint failed，严格对齐字段字数与时间格式约束。",
             applied.failures.join("\n")
         );
-        if let Ok((retry_sql, retry_applied, _)) = fill_sheet_sql_with_config(
+        if let Ok((retry_sql, retry_applied, retry_usage)) = fill_sheet_sql_with_config(
             store,
             card_id,
             config,
@@ -1081,6 +1086,9 @@ pub(crate) async fn update_tables_with_config(
         {
             sql = retry_sql;
             applied = retry_applied;
+            usage.input += retry_usage.input;
+            usage.cached += retry_usage.cached;
+            usage.output += retry_usage.output;
         }
     }
     if !applied.failures.is_empty() {
