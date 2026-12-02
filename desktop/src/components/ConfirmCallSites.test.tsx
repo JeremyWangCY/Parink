@@ -559,6 +559,32 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     act(() => { root.unmount(); });
   });
 
+  it('SettingsCenter closes on Escape and does not leak the key to the app listener', async () => {
+    const { doc, win, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    apiMocks.listPresets.mockResolvedValue([]);
+    const onClose = vi.fn();
+    const appBubble = vi.fn();
+    win.addEventListener('keydown', appBubble);
+
+    act(() => {
+      root.render(<ConfirmProvider><SettingsCenter open profiles={[]} chatId={null} profileId=""
+        onProfileChange={() => undefined} onClose={onClose}
+        onSavedProfile={() => undefined} onProfilesChanged={() => undefined} notify={() => undefined}
+      /></ConfirmProvider>);
+    });
+    await flush();
+
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(appBubble).not.toHaveBeenCalled();
+
+    win.removeEventListener('keydown', appBubble);
+    act(() => { root.unmount(); });
+  });
+
   it('SettingsCenter saves rapid edits to each of two presets sharing a prompt identifier', async () => {
     vi.useFakeTimers();
     const { doc, win, body } = installMiniDom();
