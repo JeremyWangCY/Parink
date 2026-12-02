@@ -477,6 +477,27 @@ async fn live_pjsk_ten_floors_and_export() {
                 .unwrap_or_else(|error| panic!("fallback write failed at floor {floor}: {error}"))
             }
         };
+        // 端点偶尔回空正文（限流/空流），重试两次再判失败，别让整轮实测断在一层。
+        let mut retries = 0;
+        while outcome.text.trim().is_empty() && retries < 2 {
+            retries += 1;
+            println!("TENFLOOR F{floor:02} 空正文，重试第 {retries} 次");
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let retry_config = crate::commands::config_for_profile(&active);
+            outcome = parink_core::llm::stream_with_tools(
+                &retry_config,
+                &built.messages,
+                &[],
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap_or_else(|error| panic!("retry write failed at floor {floor}: {error}"));
+        }
+        assert!(
+            !outcome.text.trim().is_empty(),
+            "第 {floor} 层连续 {retries} 次拿到空正文"
+        );
         let elapsed = started.elapsed().as_secs_f64();
         let reply = std::mem::take(&mut outcome.text);
 
