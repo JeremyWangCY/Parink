@@ -4424,3 +4424,34 @@ async fn live_preset_workbench_against_real_store() {
         Err(error) => panic!("PRESET_WB_FAILED {error}"),
     }
 }
+
+/// 把环境变量里的密钥写进系统凭据库，供 live harness 用真实端点跑；不打印、不落盘。
+/// 需要 `PARINK_TEST_PROFILE_ID`，密钥默认取 `DSH_SECRET_ODY_API_KEY`（可用
+/// `PARINK_TEST_PROFILE_KEY_ENV` 换变量名）。
+#[test]
+#[ignore = "needs PARINK_TEST_PROFILE_ID and the key in an environment variable; writes the OS keychain"]
+fn live_seed_profile_secret_from_env() {
+    let Ok(profile_id) = std::env::var("PARINK_TEST_PROFILE_ID") else {
+        println!("SKIP: PARINK_TEST_PROFILE_ID not set");
+        return;
+    };
+    let key_env = std::env::var("PARINK_TEST_PROFILE_KEY_ENV")
+        .unwrap_or_else(|_| "DSH_SECRET_ODY_API_KEY".into());
+    let Ok(secret) = std::env::var(&key_env) else {
+        println!("SKIP: {key_env} not set");
+        return;
+    };
+    let secret = secret.trim();
+    assert!(!secret.is_empty(), "{key_env} is empty");
+    let account = format!("profile:{profile_id}");
+    crate::secrets::write_service_secret(crate::secrets::SERVICE, &account, secret)
+        .expect("write profile secret");
+    let readback = crate::secrets::read_service_secret(crate::secrets::SERVICE, &account)
+        .expect("read profile secret")
+        .unwrap_or_default();
+    println!(
+        "PROFILE_SECRET_OK account={account} nonempty={} matches={}",
+        !readback.is_empty(),
+        readback == secret
+    );
+}
