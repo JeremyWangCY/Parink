@@ -4319,3 +4319,108 @@ fn export_15floor_novel_v2() {
         std::fs::metadata(&txt_path).unwrap().len(),
     );
 }
+
+/// 用真实数据目录跑一次预设工作台（与界面「一键改造预设」同一条 `run_preset_workbench_inner` 流程）。
+/// 需要 `PARINK_TEST_STORE`（真实数据目录）、`PARINK_TEST_PRESET`、`PARINK_TEST_PROFILE`；
+/// 结果会写回该 store 的 `preset_profile` 文档，`PARINK_PLAYTEST_OUT` 指定导出目录。
+#[tokio::test]
+#[ignore = "needs PARINK_TEST_STORE / PARINK_TEST_PRESET / PARINK_TEST_PROFILE; writes the real store and calls the paid model"]
+async fn live_preset_workbench_against_real_store() {
+    let Some(root) = require_env_path("PARINK_TEST_STORE") else {
+        return;
+    };
+    let Ok(preset) = std::env::var("PARINK_TEST_PRESET") else {
+        println!("SKIP: PARINK_TEST_PRESET not set");
+        return;
+    };
+    let Ok(profile_id) = std::env::var("PARINK_TEST_PROFILE") else {
+        println!("SKIP: PARINK_TEST_PROFILE not set");
+        return;
+    };
+    let out_dir = std::env::var("PARINK_PLAYTEST_OUT")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty());
+    println!(
+        "PRESET_WB_STORE root={} db_exists={}",
+        root.display(),
+        root.join("gorp.db").exists()
+    );
+    let store = Store::open(&root).expect("open real store");
+    if std::env::var("PARINK_TEST_VERIFY_ONLY").is_ok_and(|v| !v.trim().is_empty()) {
+        let profile = load_preset_profile(&store, &preset).expect("load profile");
+        let raw: Value = serde_json::from_str(
+            &store
+                .doc_get(PRESET_KIND, &preset)
+                .expect("read preset")
+                .expect("preset exists"),
+        )
+        .expect("parse preset");
+        let effective = apply_preset_profile(&store, &preset, raw);
+        let (prompts_count, regex_count, old_tags) = inspect_preset_raw(&effective);
+        let review = evaluate_preset_profile(&effective, &profile);
+        println!(
+            "PRESET_WB_VERIFY enabled={} analysis_len={} prompt_edits={} regex_edits={} prompts={prompts_count} regex={regex_count} old_tags={old_tags:?}",
+            profile.enabled,
+            profile.analysis.chars().count(),
+            profile.prompt_edits.as_array().map_or(0, Vec::len),
+            profile.regex_edits.as_array().map_or(0, Vec::len),
+        );
+        for item in &review {
+            println!(
+                "PRESET_WB_VERIFY_REVIEW [{}] {} pass={} note={}",
+                item.id, item.item, item.pass, item.note
+            );
+        }
+        return;
+    }
+    let raw_before = store
+        .doc_get(PRESET_KIND, &preset)
+        .expect("read preset")
+        .unwrap_or_else(|| panic!("preset {preset} missing from store"));
+    let started = std::time::Instant::now();
+    let result = run_preset_workbench_inner(&store, &preset, &profile_id, None).await;
+    let elapsed = started.elapsed();
+    match result {
+        Ok(state) => {
+            println!(
+                "PRESET_WB_OK preset={preset} elapsed={:.1}s prompts={} regex={} old_tags={:?}",
+                elapsed.as_secs_f64(),
+                state.prompts_count,
+                state.regex_count,
+                state.old_tags
+            );
+            println!("PRESET_WB_ANALYSIS {}", state.profile.analysis);
+            for item in &state.profile.review {
+                println!(
+                    "PRESET_WB_REVIEW [{}] {} pass={} note={}",
+                    item.id, item.item, item.pass, item.note
+                );
+            }
+            println!(
+                "PRESET_WB_EDITS prompt_edits={} regex_edits={}",
+                state.profile.prompt_edits.as_array().map_or(0, Vec::len),
+                state.profile.regex_edits.as_array().map_or(0, Vec::len)
+            );
+            if let Some(dir) = out_dir {
+                std::fs::create_dir_all(&dir).expect("create output dir");
+                std::fs::write(
+                    dir.join("ny-preset-profile.json"),
+                    serde_json::to_string_pretty(&state.profile).expect("serialize profile"),
+                )
+                .expect("write profile");
+                std::fs::write(dir.join("ny-preset-raw-before.json"), &raw_before)
+                    .expect("write raw before");
+                let raw_value: Value = serde_json::from_str(&raw_before).expect("parse preset");
+                let effective = apply_preset_profile(&store, &preset, raw_value);
+                std::fs::write(
+                    dir.join("ny-preset-effective.json"),
+                    serde_json::to_string_pretty(&effective).expect("serialize effective"),
+                )
+                .expect("write effective");
+                println!("PRESET_WB_OUT {}", dir.display());
+            }
+        }
+        Err(error) => panic!("PRESET_WB_FAILED {error}"),
+    }
+}
