@@ -973,3 +973,31 @@
     max-width: none;
   }
 }
+
+/* 触控热区 ≥44px（走查 P1-1，2026-12-02）
+   卡片行「编辑/删除」保持 28px 视觉，命中区外扩到 44×44；两个命中区之间留 16px 间隙，避免相邻误触。
+   ⋮ 菜单项、导出面板页脚、正文抽屉操作网格直接抬到 44px 高。 */
+@media (max-width: 768px) {
+  .mobile-card-tile-actions {
+    top: 0;
+    right: 0;
+    gap: 16px;
+    padding: 8px 8px 0 0;
+  }
+  .mobile-card-tile-actions .icon-button {
+    position: relative;
+  }
+  .mobile-card-tile-actions .icon-button::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 10px;
+  }
+  .mobile-chat-menu button {
+    min-height: 44px;
+  }
+  .novel-export-dialog .confirm-actions button,
+  .stage-action-grid button {
+    min-height: 44px;
+  }
+}
