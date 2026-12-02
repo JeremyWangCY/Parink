@@ -101,7 +101,7 @@ export function DebugDialog({ open, chatId, messageId, profileId, onClose, onApp
               <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{report.diagnosis}</p>
               {report.fix && <p style={{ margin: 0, fontWeight: 500, whiteSpace: 'pre-wrap' }}>{report.fix}</p>}
               {report.regex && report.regex.length > 0 && (
-                <pre style={{ margin: 0, maxHeight: 160, overflow: 'auto', fontSize: 12 }}>
+                <pre style={{ margin: 0, maxHeight: 160, overflow: 'auto', fontSize: 'var(--fs-help)' }}>
                   {JSON.stringify(report.regex, null, 2)}
                 </pre>
               )}

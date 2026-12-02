@@ -203,8 +203,8 @@ export function MobileLibrary(props: Props) {
             <Menu size={20} />
           </button>
           <span className="mobile-brand">
-            <strong style={{ fontSize: 19, letterSpacing: '-0.01em' }}>{title}</strong>
-            {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{countBadge}</small>}
+            <strong style={{ fontSize: 'var(--fs-display)', letterSpacing: '-0.01em' }}>{title}</strong>
+            {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-help)' }}>{countBadge}</small>}
           </span>
         </div>
         <div className="mobile-appbar-actions">

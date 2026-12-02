@@ -11,8 +11,9 @@
     "lint": "biome lint src",
     "test": "vitest run",
     "check:version": "node scripts/check-version.mjs",
+    "check:font": "node scripts/check-font-scale.mjs",
     "icons": "node scripts/apply-icons.mjs",
-    "check": "npm run check:version && npm run lint && tsc --noEmit && vitest run",
+    "check": "npm run check:version && npm run check:font && npm run lint && tsc --noEmit && vitest run",
     "tauri": "tauri"
   },
   "dependencies": {

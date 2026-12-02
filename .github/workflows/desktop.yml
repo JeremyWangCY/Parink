@@ -54,6 +54,10 @@ jobs:
         working-directory: desktop
         run: npm run check:version
 
+      - name: Font scale (4 levels, tokens only)
+        working-directory: desktop
+        run: npm run check:font
+
       - name: Frontend type check
         working-directory: desktop
         run: npx tsc --noEmit

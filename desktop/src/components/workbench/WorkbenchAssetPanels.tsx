@@ -65,7 +65,7 @@ export function WorkbenchSharedControls({
           </button>
         )}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-help)' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Globe size={14} />
           联网检索
@@ -413,7 +413,7 @@ export function SheetWorkbenchBody({
         </div>
       )}
       <aside className="workbench-rail">
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--fs-help)' }}>
           <span>基础表格模板</span>
           <Select
             value={sheetName}
@@ -428,7 +428,7 @@ export function SheetWorkbenchBody({
             ]}
           />
         </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--fs-help)' }}>
           <span>参考角色卡（可选）</span>
           <Select
             value={sheetRefCardId}
@@ -437,7 +437,7 @@ export function SheetWorkbenchBody({
             options={[{ value: '', label: '不引用角色卡' }, ...cards.map((c) => ({ value: c.id, label: c.name }))]}
           />
         </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--fs-help)' }}>
           <span>参考世界书（可选）</span>
           <Select
             value={sheetRefBookName}
@@ -462,7 +462,7 @@ export function SheetWorkbenchBody({
             <header>
               <div>
                 <h3>定制结果 · {sheetDraft.sheets.length} 张表</h3>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 13 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 'var(--fs-help)' }}>
                   <span>保存为模板名</span>
                   <input value={sheetSaveName} onChange={(e) => onSheetSaveNameChange(e.target.value)} placeholder="模板名称" />
                 </label>
@@ -479,8 +479,8 @@ export function SheetWorkbenchBody({
                       {s.keyed ? ' · 按行触发' : ''}
                     </small>
                   </div>
-                  <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: '6px 0' }}>{s.ddl}</pre>
-                  {s.note && <p style={{ fontSize: 12 }}>{s.note}</p>}
+                  <pre style={{ fontSize: 'var(--fs-help)', whiteSpace: 'pre-wrap', margin: '6px 0' }}>{s.ddl}</pre>
+                  {s.note && <p style={{ fontSize: 'var(--fs-help)' }}>{s.note}</p>}
                 </article>
               ))}
             </div>

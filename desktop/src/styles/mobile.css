@@ -60,7 +60,7 @@
   }
   .workbench-dialog > header h2 {
     white-space: nowrap;
-    font-size: 16px;
+    font-size: var(--fs-title);
   }
   .workbench-head-actions {
     width: 100%;
@@ -880,7 +880,7 @@
     border-radius: 6px;
     background: var(--panel);
     color: var(--text);
-    font-size: 15px;
+    font-size: var(--fs-title);
     display: grid;
     place-items: center;
   }

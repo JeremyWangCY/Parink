@@ -104,7 +104,7 @@ export function GeneralPanel({
                 {snapshots.map((snap) => (
                   <div key={snap.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 8px', borderRadius: 8, background: 'var(--bg-subtle, rgba(0,0,0,0.03))' }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>
+                      <div style={{ fontSize: 'var(--fs-help)', fontWeight: 600 }}>
                         回溯至 #{snap.keepThroughSeq}（原 {snap.beforeMessageCount} → {snap.afterMessageCount} 条）
                       </div>
                       <div className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

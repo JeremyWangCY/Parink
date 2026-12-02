@@ -243,7 +243,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-help);
   color: var(--muted);
 }
 
@@ -262,7 +262,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--raised);
-  font-size: 12px;
+  font-size: var(--fs-help);
   color: var(--muted);
 }
 
@@ -314,13 +314,13 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
 .message-meta {
   height: auto;
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: var(--fs-help);
   color: var(--faint);
 }
 
 .message-meta strong {
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-help);
   font-weight: 600;
 }
 
@@ -383,7 +383,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
   background: var(--input-bg);
   border: 1px solid var(--line);
   overflow-x: auto;
-  font-size: 12.5px;
+  font-size: var(--fs-help);
   line-height: 1.6;
 }
 .rich-prose .prose-hr {
@@ -415,7 +415,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
 .composer textarea {
   min-height: 68px;
   padding: 14px 16px 6px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1.65;
   border: 0;
   box-shadow: none !important;
@@ -429,7 +429,7 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 4px 11px;
-  font-size: 12px;
+  font-size: var(--fs-help);
   color: var(--muted);
 }
 .option-chip:hover {
@@ -496,7 +496,7 @@ html[data-theme="light"] .chat-item.active .chat-actions {
 }
 .plugin-turn-note {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--fs-help);
   color: var(--muted);
 }
 
