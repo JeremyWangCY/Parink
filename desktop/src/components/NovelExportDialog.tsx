@@ -81,7 +81,7 @@ export function NovelExportDialog({
           <div className="novel-export-row"><span>章节划分</span><b>按纪要表分章，无纪要约 4500 字/章</b></div>
           <div className="novel-export-row"><span>封面与插图</span><b>角色卡封面与本对话插图内嵌</b></div>
           <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并压缩体积</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
-          <label className="switch-row"><span><strong>保留路线选择</strong><small>每层正文后附候选行动与本轮所选</small></span><Switch label="EPUB 导出保留路线选择" checked={keepChoices} onChange={toggleKeepChoices} /></label>
+          <label className="switch-row"><span><strong>保留选项与判定</strong><small>每层正文后附候选行动、本轮所选与检定结果</small></span><Switch label="EPUB 导出保留选项与判定" checked={keepChoices} onChange={toggleKeepChoices} /></label>
         </div>
         <footer className="confirm-actions">
           <button ref={cancelRef} type="button" className="secondary" onClick={onClose}>取消</button>

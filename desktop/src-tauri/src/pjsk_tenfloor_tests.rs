@@ -60,6 +60,57 @@ fn repo_exports_dir(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// 选中的候选行动若带检定命令，就按 COC 1d100 真掷一次，把结果像界面那样拼进玩家输入。
+/// 属性值取记录表「主角信息」的 base_attributes（没有则按 50）。
+fn roll_candidate_action(
+    display: &str,
+    dice_command: &str,
+    tables: &parink_core::sheets::TableData,
+) -> (String, Option<String>) {
+    let command = dice_command.trim();
+    let Some(rest) = command.strip_prefix("检定") else {
+        return (display.to_owned(), None);
+    };
+    let mut parts = rest.split_whitespace();
+    let attribute = parts.next().unwrap_or_default().trim().to_owned();
+    let mut difficulty = "普通".to_owned();
+    for part in parts {
+        if let Some(level) = part.strip_prefix("难度=") {
+            difficulty = level.to_owned();
+        }
+    }
+    if attribute.is_empty() {
+        return (display.to_owned(), None);
+    }
+    let target = tables
+        .get("protagonist_info")
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("base_attributes"))
+        .and_then(|text| {
+            text.split([',', ';', '，', '；']).find_map(|item| {
+                let mut pair = item.split([':', '：']);
+                let key = pair.next()?.trim();
+                if key == attribute {
+                    pair.next()?.trim().parse::<i64>().ok()
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or(50);
+    let roll = match parink_core::dice::roll("1d100") {
+        Ok(roll) => roll,
+        Err(error) => return (display.to_owned(), Some(format!("掷骰失败：{error}"))),
+    };
+    match parink_core::dice::check_outcome(&attribute, roll.total, 0, target, &difficulty) {
+        Ok(outcome) => (
+            format!("【检定结果】{} {}", outcome.text, display),
+            Some(outcome.text),
+        ),
+        Err(error) => (display.to_owned(), Some(format!("检定计算失败：{error}"))),
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PARINK_TEST_STORE; plays 10 live floors with the pjsk card and the Ny preset, then exports EPUB/TXT"]
 async fn live_pjsk_ten_floors_and_export() {
@@ -163,7 +214,7 @@ async fn live_pjsk_ten_floors_and_export() {
     };
 
     let mut reports: Vec<Value> = Vec::new();
-    let mut last_chips: Vec<String> = Vec::new();
+    let mut last_candidates: Vec<(String, String)> = Vec::new();
     let mut routes: Vec<(usize, String)> = Vec::new();
 
     let floor_range = if skip_floors { 1..1 } else { 1..floors + 1 };
@@ -175,10 +226,17 @@ async fn live_pjsk_ten_floors_and_export() {
                     .to_owned(),
                 false,
             )
-        } else if last_chips.is_empty() {
+        } else if last_candidates.is_empty() {
             ("我顺着她刚才的话往下接，等她继续说下去。".to_owned(), false)
         } else {
-            let pick = last_chips[(floor - 1) % last_chips.len()].clone();
+            let (display, dice_command) =
+                last_candidates[(floor - 1) % last_candidates.len()].clone();
+            let memory_now = crate::features::load_memory(&store, &chat.id).expect("memory");
+            let (pick, dice_text) =
+                roll_candidate_action(&display, &dice_command, &memory_now.latest_tables());
+            if let Some(text) = dice_text.as_deref() {
+                println!("TENFLOOR F{floor:02} dice: {text} (cmd={dice_command})");
+            }
             (pick, true)
         };
         routes.push((floor, user_input.clone()));
@@ -380,6 +438,19 @@ async fn live_pjsk_ten_floors_and_export() {
             .map(|(name, rows)| (name.clone(), rows.len()))
             .collect();
         let chips = parink_core::acu_dice::table_chips(&sheets, &latest_tables, 4);
+        // 下一层可选的行动要带检定命令，才能像界面那样先掷骰再发。
+        let candidates_for_next: Vec<(String, String)> = latest_tables
+            .get("check_suggestions")
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        let display = row.get("display_text")?.clone();
+                        let dice = row.get("dice_command").cloned().unwrap_or_default();
+                        Some((display, dice))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let prose = reply
             .replace("<contents>", "")
@@ -427,7 +498,14 @@ async fn live_pjsk_ten_floors_and_export() {
             chips.len(),
             fill_ok
         );
-        last_chips = chips;
+        last_candidates = if candidates_for_next.is_empty() {
+            chips
+                .into_iter()
+                .map(|chip| (chip, String::new()))
+                .collect()
+        } else {
+            candidates_for_next
+        };
         let _ = user_msg;
     }
 

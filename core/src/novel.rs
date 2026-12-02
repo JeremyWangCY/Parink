@@ -1278,6 +1278,38 @@ mod tests {
         assert!(!ch1.contains("我转身离开"));
     }
 
+    /// 「选项与判定」共用一个开关：判定结果写在玩家输入里（`【检定结果】…`），
+    /// 开关打开时随「本轮选择」一起进书，关掉就整块消失。
+    #[test]
+    fn export_carries_check_outcome_with_picked_route_under_one_switch() {
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(
+                2,
+                "assistant",
+                "<contents>屋里很暗。</contents><options>1. 推门进屋\n2. 转身离开</options>",
+            ),
+            message(
+                3,
+                "user",
+                "【检定结果】（检定：感知 d100=24 / 普通 ≤50 → 成功）我推门进屋",
+            ),
+        ];
+        let on = export_txt(&messages, &ExportOptions::default());
+        assert!(on.contains(
+            "→ 本轮选择：【检定结果】（检定：感知 d100=24 / 普通 ≤50 → 成功）我推门进屋"
+        ));
+
+        let off = export_txt(
+            &messages,
+            &ExportOptions {
+                keep_choices: false,
+                ..Default::default()
+            },
+        );
+        assert!(!off.contains("检定"));
+    }
+
     #[test]
     fn export_omits_choice_block_without_following_user_message() {
         let messages = vec![
