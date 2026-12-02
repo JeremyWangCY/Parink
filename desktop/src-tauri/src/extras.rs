@@ -1280,6 +1280,45 @@ pub async fn refill_sheet(
     )
 }
 
+/// 纪要行 → 章节（按「这一行第一次出现在哪一层」绑定 assistant 消息 id）。
+///
+/// 纪要表是周期表，行数通常少于楼层数；导出切章必须按楼层绑定，
+/// 不能按数量平均铺，否则第二章起标题会整体错位一层。
+pub(crate) fn chronicle_chapters_of(
+    memory: &ChatMemory,
+) -> Vec<parink_core::novel::ChronicleChapter> {
+    let mut chapters: Vec<parink_core::novel::ChronicleChapter> = Vec::new();
+    let mut seen = 0usize;
+    for snapshot in &memory.tables {
+        let rows = snapshot
+            .data
+            .get("chronicle")
+            .or_else(|| snapshot.data.get("session_chronicle"))
+            .or_else(|| snapshot.data.get("纪要表"));
+        let Some(rows) = rows else {
+            continue;
+        };
+        if rows.len() <= seen {
+            continue;
+        }
+        for row in rows.iter().skip(seen) {
+            let title = row
+                .get("summary")
+                .or_else(|| row.get("概览"))
+                .map(|text| text.trim())
+                .filter(|text| !text.is_empty());
+            if let Some(title) = title {
+                chapters.push(parink_core::novel::ChronicleChapter {
+                    title: title.to_owned(),
+                    at: Some(snapshot.at),
+                });
+            }
+        }
+        seen = rows.len();
+    }
+    chapters
+}
+
 #[tauri::command]
 pub fn export_novel(
     chat_id: String,
@@ -1304,22 +1343,8 @@ pub fn export_novel(
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(chat.title);
     let cover_png = state.store.card_cover(&chat.card_id).ok().flatten();
-    let chronicle_titles: Vec<String> = crate::features::load_memory(&state.store, &chat_id)
-        .ok()
-        .map(|mem| {
-            let tables = mem.latest_tables();
-            tables
-                .get("chronicle")
-                .or_else(|| tables.get("session_chronicle"))
-                .or_else(|| tables.get("纪要表"))
-                .map(|rows| {
-                    rows.iter()
-                        .filter_map(|row| row.get("summary").or_else(|| row.get("概览")).cloned())
-                        .filter(|s| !s.trim().is_empty())
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
+    let chronicle_chapters = crate::features::load_memory(&state.store, &chat_id)
+        .map(|mem| chronicle_chapters_of(&mem))
         .unwrap_or_default();
     let illustrations =
         crate::illustrations::load_chat_illustrations_for_export(state.store.root(), &chat_id);
@@ -1358,7 +1383,7 @@ pub fn export_novel(
     let options = parink_core::novel::ExportOptions {
         mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
-        chronicle_titles,
+        chronicle_chapters,
         cover_png: cover_png.as_deref(),
         author: Some(&user_name),
         illustrations,

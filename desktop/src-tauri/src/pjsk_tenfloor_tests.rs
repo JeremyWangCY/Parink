@@ -243,6 +243,10 @@ async fn live_pjsk_ten_floors_and_export() {
     copy_dir(&root, &scratch);
     println!("TENFLOOR scratch={}", scratch.display());
     let store = Store::open(&scratch).expect("open store copy");
+    // 与桌面端启动一致：老库的默认模板可能缺周期字段（纪要表会被当成每层都填）。
+    if let Err(error) = store.refresh_default_sheet_schedule() {
+        eprintln!("TENFLOOR sheet schedule refresh failed: {error}");
+    }
 
     let settings = store.card_settings(&card_id).unwrap_or_default();
     let profile = crate::workbench::load_profile(&store, &card_id).expect("load card profile");
@@ -744,22 +748,12 @@ async fn live_pjsk_ten_floors_and_export() {
         }
     }
 
-    let chronicle_titles: Vec<String> = latest_tables
-        .get("chronicle")
-        .or_else(|| latest_tables.get("session_chronicle"))
-        .or_else(|| latest_tables.get("纪要表"))
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row.get("summary").or_else(|| row.get("概览")).cloned())
-                .filter(|summary| !summary.trim().is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let chronicle_chapters = crate::extras::chronicle_chapters_of(&memory);
 
     let export_options = parink_core::novel::ExportOptions {
         mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
-        chronicle_titles,
+        chronicle_chapters,
         cover_png: None,
         author: Some(&user_name),
         illustrations: HashMap::new(),
@@ -793,8 +787,27 @@ async fn live_pjsk_ten_floors_and_export() {
     .expect("write tables");
 
     let model_label = format!("{} · {}", active.name, active.model);
+    // 表格调度：说明哪张表是每层填、哪张是按层数周期填，免得报告看起来像「丢行」。
+    let schedule_rows = sheets
+        .iter()
+        .map(|sheet| {
+            let frequency = parink_core::sheets::resolved_frequency(
+                sheet,
+                None,
+                settings.summary_every(),
+                crate::commands::fill_every(&store),
+            );
+            format!(
+                "| {} | {} | {} |",
+                sheet.name,
+                if sheet.periodic { "定期" } else { "每层" },
+                frequency
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let report = format!(
-        "# pjsk 十楼实测报告\n\n- 卡：{}（`{}`）\n- 预设：`{}`（已应用改造叠加）\n- 对话：`{}`\n- 层数：{} 条消息 / {} 层\n- 模型：{}\n- 主端点回退：{}\n- 导出：`{}`（{} 章）、`{}`\n\n## 逐层\n\n| 层 | 耗时(s) | 提示词字符 | 正文字数 | 候选行动 | 来自表格的路线 | 填表 |\n|---|---|---|---|---|---|---|\n{}\n",
+        "# pjsk 十楼实测报告\n\n- 卡：{}（`{}`）\n- 预设：`{}`（已应用改造叠加）\n- 对话：`{}`\n- 层数：{} 条消息 / {} 层\n- 模型：{}\n- 主端点回退：{}\n- 导出：`{}`（{} 章）、`{}`\n\n## 表格调度\n\n| 表 | 节奏 | 频率（层） |\n|---|---|---|\n{}\n\n## 逐层\n\n| 层 | 耗时(s) | 提示词字符 | 正文字数 | 候选行动 | 来自表格的路线 | 填表 |\n|---|---|---|---|---|---|---|\n{}\n",
         card.name,
         card_id,
         preset_name,
@@ -806,6 +819,7 @@ async fn live_pjsk_ten_floors_and_export() {
         epub_path.display(),
         chapters,
         txt_path.display(),
+        schedule_rows,
         reports
             .iter()
             .map(|item| format!(

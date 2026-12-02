@@ -33,8 +33,8 @@ pub struct ExportOptions<'a> {
     pub mode: NovelMode,
     /// 目标单章字数（无纪要表时按该字数合并多楼；默认约 4500 字）。
     pub target_chapter_chars: usize,
-    /// 来自纪要表的阶段章名；非空时优先按阶段数合章并复用这些章名。
-    pub chronicle_titles: Vec<String>,
+    /// 来自纪要表的阶段章名，按楼层绑定；非空时优先按这些边界切章。
+    pub chronicle_chapters: Vec<ChronicleChapter>,
     /// 角色卡封面 PNG 字节；非空时写入 EPUB cover-image 与封面页。
     pub cover_png: Option<&'a [u8]>,
     /// 作者/署名（留空则退回 `user_name`）。
@@ -57,7 +57,7 @@ impl Default for ExportOptions<'_> {
         Self {
             mode: NovelMode::PureNovel,
             target_chapter_chars: 4500,
-            chronicle_titles: Vec::new(),
+            chronicle_chapters: Vec::new(),
             cover_png: None,
             author: None,
             illustrations: HashMap::new(),
@@ -66,6 +66,17 @@ impl Default for ExportOptions<'_> {
             table_choices: HashMap::new(),
         }
     }
+}
+
+/// 纪要表的一章：标题 + 它开始的楼层（assistant 消息 id）。
+///
+/// 按楼层绑定切章，不再按数量平均铺：纪要行数常比楼层少（周期表不是每层都写），
+/// 平均铺会让第二章起标题整体错位一层。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChronicleChapter {
+    pub title: String,
+    /// 该章起点所在楼层的 assistant 消息 id；`None` 表示没有可绑定的楼层。
+    pub at: Option<i64>,
 }
 
 /// 一层的候选行动与玩家实际选择；两者缺一就不生成（导出时不写空壳）。
@@ -371,6 +382,25 @@ fn numbered_options(choices: &FloorChoices) -> Vec<String> {
         .collect()
 }
 
+/// 拆开「本轮选择」里的检定前缀：玩家选的是行动，检定只是它的结果，
+/// 挤在一行会读成「选了一个检定结果」。
+fn split_picked(text: &str) -> (String, Option<String>) {
+    let trimmed = text.trim();
+    let Some(rest) = trimmed.strip_prefix("【检定结果】") else {
+        return (trimmed.to_owned(), None);
+    };
+    let rest = rest.trim();
+    // 检定结果是「（检定：…）」这种括号段，后面才是行动文本。
+    let dice_end = rest.find('）').map(|index| index + '）'.len_utf8());
+    match dice_end {
+        Some(end) if rest.starts_with('（') => (
+            rest[end..].trim().to_owned(),
+            Some(rest[..end].trim().to_owned()),
+        ),
+        _ => (rest.to_owned(), None),
+    }
+}
+
 fn chinese_chapter_number(n: usize) -> String {
     let digits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
     if n == 0 {
@@ -559,26 +589,52 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
         });
     }
 
-    if !options.chronicle_titles.is_empty() && !turns.is_empty() {
-        let count = options.chronicle_titles.len().min(turns.len());
-        let base = turns.len() / count;
-        let rem = turns.len() % count;
-        let mut cursor = 0;
-        for (idx, raw_title) in options.chronicle_titles.iter().take(count).enumerate() {
-            let size = base + usize::from(idx < rem);
-            let mut floors = Vec::new();
-            for turn in &turns[cursor..cursor + size] {
-                floors.extend(turn.iter().cloned());
-            }
-            cursor += size;
-            let num = chinese_chapter_number(idx + 1);
-            let title = if raw_title.trim().is_empty() {
-                format!("第{num}章")
+    if !options.chronicle_chapters.is_empty() && !turns.is_empty() {
+        // 按纪要行绑定的楼层切章；一个标记都没对上时宁可退回「每层一章」，
+        // 也绝不按数量平均铺（那会把标题整体错位一层）。
+        let mut buckets: Vec<(Option<String>, Vec<Floor>)> = Vec::new();
+        let mut marker = 0usize;
+        let mut matched = 0usize;
+        for turn in &turns {
+            let starts = options
+                .chronicle_chapters
+                .get(marker)
+                .and_then(|chapter| chapter.at)
+                .is_some_and(|at| turn.iter().any(|floor| floor.message_id == Some(at)));
+            if starts {
+                let chapter = &options.chronicle_chapters[marker];
+                marker += 1;
+                matched += 1;
+                buckets.push((Some(chapter.title.clone()), turn.clone()));
+            } else if let Some(last) = buckets.last_mut() {
+                last.1.extend(turn.iter().cloned());
             } else {
-                format!("第{num}章 {}", raw_title.trim())
-            };
-            if !floors.is_empty() {
-                out.push(Chapter { title, floors });
+                // 还没走到第一个纪要边界：先攒成无标题的起始章。
+                buckets.push((None, turn.clone()));
+            }
+        }
+        if matched == 0 {
+            // 纪要楼层对不上（老数据没有消息 id）：退化成每层一章，标题按序编号。
+            buckets = turns.iter().map(|turn| (None, turn.clone())).collect();
+            out.extend(
+                buckets
+                    .drain(..)
+                    .enumerate()
+                    .map(|(idx, (_, floors))| Chapter {
+                        title: format!("第{}章", chinese_chapter_number(idx + 1)),
+                        floors,
+                    }),
+            );
+        } else {
+            for (idx, (raw_title, floors)) in buckets.into_iter().enumerate() {
+                let num = chinese_chapter_number(idx + 1);
+                let title = match raw_title {
+                    Some(text) if !text.trim().is_empty() => format!("第{num}章 {}", text.trim()),
+                    _ => format!("第{num}章"),
+                };
+                if !floors.is_empty() {
+                    out.push(Chapter { title, floors });
+                }
             }
         }
     } else if !turns.is_empty() {
@@ -711,10 +767,17 @@ fn chapter_xhtml(
                 for line in numbered_options(choices) {
                     body.push_str(&format!("<p class=\"choice\">{}</p>\n", escape(&line)));
                 }
+                let (picked, dice) = split_picked(&choices.chosen);
                 body.push_str(&format!(
                     "<p class=\"picked\">→ 本轮选择：{}</p>\n",
-                    escape(&choices.chosen)
+                    escape(&picked)
                 ));
+                if let Some(dice) = dice {
+                    body.push_str(&format!(
+                        "<p class=\"picked\">检定：{}</p>\n",
+                        escape(&dice)
+                    ));
+                }
             }
         }
     }
@@ -772,7 +835,12 @@ pub fn write_txt_with_options(
                         out.push_str(&line);
                         out.push('\n');
                     }
-                    out.push_str(&format!("→ 本轮选择：{}\n\n", choices.chosen));
+                    let (picked, dice) = split_picked(&choices.chosen);
+                    out.push_str(&format!("→ 本轮选择：{picked}\n"));
+                    if let Some(dice) = dice {
+                        out.push_str(&format!("检定：{dice}\n"));
+                    }
+                    out.push('\n');
                 }
             }
         }
@@ -1096,7 +1164,16 @@ mod tests {
         ];
         let opts = ExportOptions {
             mode: NovelMode::PureNovel,
-            chronicle_titles: vec!["旧馆探查".into(), "四〇四室".into()],
+            chronicle_chapters: vec![
+                ChronicleChapter {
+                    title: "旧馆探查".into(),
+                    at: Some(2),
+                },
+                ChronicleChapter {
+                    title: "四〇四室".into(),
+                    at: Some(4),
+                },
+            ],
             ..Default::default()
         };
         let book = chapters_with_options(&messages, &opts);
@@ -1104,6 +1181,72 @@ mod tests {
         assert_eq!(book[0].title, "第一章 旧馆探查");
         assert_eq!(book[1].title, "第二章 四〇四室");
         assert!(book[0].floors.iter().all(|f| !f.user));
+    }
+
+    /// 纪要行数少于楼层数时，必须按楼层绑定切章；以前按数量平均铺，
+    /// 结果从第二章起标题整体错位一层（守关走查抓到）。
+    #[test]
+    fn chronicle_boundaries_do_not_shift_when_rows_fewer_than_turns() {
+        let mut messages = Vec::new();
+        for turn in 0..5 {
+            messages.push(message(turn * 2 + 1, "user", "推进"));
+            messages.push(message(
+                turn * 2 + 2,
+                "assistant",
+                &format!("<contents>第{}层正文。</contents>", turn + 1),
+            ));
+        }
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_chapters: vec![
+                ChronicleChapter {
+                    title: "第一段".into(),
+                    at: Some(2),
+                },
+                ChronicleChapter {
+                    title: "第三层起".into(),
+                    at: Some(6),
+                },
+            ],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2, "应为两章");
+        assert_eq!(book[0].title, "第一章 第一段");
+        assert_eq!(book[1].title, "第二章 第三层起");
+        // 第二章必须从第 3 层（第三层正文）开始，而不是把第 2 层也吞进去。
+        let second: Vec<String> = book[1]
+            .floors
+            .iter()
+            .map(|floor| floor.text.clone())
+            .collect();
+        assert!(
+            second[0].contains("第3层正文"),
+            "第二章起点错位：{second:?}"
+        );
+    }
+
+    /// 纪要楼层对不上（老数据没有消息 id）时退回每层一章，而不是平均铺。
+    #[test]
+    fn unmatched_chronicle_falls_back_to_one_chapter_per_turn() {
+        let messages = vec![
+            message(1, "user", "推进"),
+            message(2, "assistant", "<contents>甲。</contents>"),
+            message(3, "user", "推进"),
+            message(4, "assistant", "<contents>乙。</contents>"),
+        ];
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_chapters: vec![ChronicleChapter {
+                title: "对不上的纪要".into(),
+                at: Some(999),
+            }],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2);
+        assert_eq!(book[0].title, "第一章");
+        assert_eq!(book[1].title, "第二章");
     }
 
     #[test]
@@ -1304,9 +1447,9 @@ mod tests {
             ),
         ];
         let on = export_txt(&messages, &ExportOptions::default());
-        assert!(on.contains(
-            "→ 本轮选择：【检定结果】（检定：感知 d100=24 / 普通 ≤50 → 成功）我推门进屋"
-        ));
+        assert!(
+            on.contains("→ 本轮选择：我推门进屋\n检定：（检定：感知 d100=24 / 普通 ≤50 → 成功）\n")
+        );
 
         let off = export_txt(
             &messages,

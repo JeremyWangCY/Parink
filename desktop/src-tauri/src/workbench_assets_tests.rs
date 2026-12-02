@@ -4273,16 +4273,11 @@ fn export_15floor_novel_v2() {
     let messages = store.all_messages(&chat.id).unwrap();
     let cover_png = store.card_cover(&card.id).ok().flatten();
     let mem = crate::features::load_memory(&store, &chat.id).unwrap();
-    let tables = mem.latest_tables();
-    let chronicle_titles: Vec<String> = tables
-        .get("chronicle")
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r.get("summary").cloned())
-                .filter(|s| !s.trim().is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let chronicle_chapters = crate::extras::chronicle_chapters_of(&mem);
+    let chronicle_titles: Vec<String> = chronicle_chapters
+        .iter()
+        .map(|chapter| chapter.title.clone())
+        .collect();
     let out_dir = base_scratch.join("exports");
     let _ = std::fs::create_dir_all(&out_dir);
     let epub_path = out_dir.join("怪谈社_十五楼实测旅程.epub");
@@ -4290,7 +4285,7 @@ fn export_15floor_novel_v2() {
     let opts = parink_core::novel::ExportOptions {
         mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
-        chronicle_titles: chronicle_titles.clone(),
+        chronicle_chapters: chronicle_chapters.clone(),
         cover_png: cover_png.as_deref(),
         author: Some("林砚 × DeepSeek（Parink）"),
         ..Default::default()
