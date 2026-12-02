@@ -5,6 +5,7 @@ import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
 import { api } from '../lib/api';
 import { checkDetail, checkHeadline, COC_DIFFICULTIES, difficultyLabel } from '../lib/dice';
+import { isSubmitEnter } from '../lib/ime';
 import type { AcuDiceState, DiceCheck, DiceOpposed, DiceStat } from '../types';
 
 interface Props {
@@ -341,7 +342,7 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
             <div className="dice-controls">
               <label>
                 骰子表达式（如 2d6+1d4+3、4d6kh3、d%、4dF）
-                <input value={formula} onChange={(event) => setFormula(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runFormula(); }} />
+                <input value={formula} onChange={(event) => setFormula(event.target.value)} onKeyDown={(event) => { if (isSubmitEnter(event)) void runFormula(); }} />
               </label>
               <button className="primary" disabled={busy || !formula.trim()} onClick={() => void runFormula()}>
                 {busy ? <LoaderCircle size={15} className="spin" /> : <Dices size={15} />}掷骰

@@ -5,6 +5,7 @@ import {
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import { clearChatDraft } from '../lib/chatDraft';
+import { isSubmitEnter } from '../lib/ime';
 import { parseImportedWorldbookJson } from '../lib/worldbook';
 import type { CardSummary, ChatSummary, WorldbookSummary } from '../types';
 import { uia, UIA_IDS } from '../lib/uia';
@@ -271,7 +272,7 @@ export function Sidebar(props: Props) {
         <input
           value={newBookName}
           onChange={(event) => setNewBookName(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }}
+          onKeyDown={(event) => { if (isSubmitEnter(event)) void createBook(); }}
           placeholder="新世界书名字"
           aria-label="新世界书名字"
         />
@@ -319,7 +320,7 @@ export function Sidebar(props: Props) {
                   value={renameDraft}
                   onChange={(event) => setRenameDraft(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') void commitRename(chat);
+                    if (isSubmitEnter(event)) void commitRename(chat);
                     if (event.key === 'Escape') cancelRename();
                   }}
                   style={{ minWidth: 0, flex: 1, height: 28, padding: '0 8px', background: 'var(--input-bg)', border: '1px solid var(--line)', borderRadius: 6, color: 'var(--text)', fontSize: 'var(--fs-body)' }}

@@ -3,6 +3,7 @@ import { Dices, LoaderCircle, RotateCcw, Send, Square, X } from '../icons';
 import type { UiaAttrs } from '../../lib/uia';
 import type { AcuDiceSuggestion, CharacterCard, GenerationEvent, Message, PluginContributionBundle, PluginSlotAction } from '../../types';
 import type { ScriptButtonItem } from '../ScriptOverlay';
+import { isSubmitEnter } from '../../lib/ime';
 
 interface ChatComposerProps {
   card: CharacterCard;
@@ -215,7 +216,7 @@ export function ChatComposer({
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            if (isSubmitEnter(event) && (event.ctrlKey || event.metaKey)) {
               event.preventDefault();
               onSubmit();
             }

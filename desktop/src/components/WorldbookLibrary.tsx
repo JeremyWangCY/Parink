@@ -14,6 +14,7 @@ import {
   summarizeWorldbook, toggleAdditional, updateWorldEntry, type WorldEntryFilter,
 } from '../lib/worldbook';
 import type { WorldEntry, WorldbookBinding, WorldbookDetail, WorldbookSummary, WorldbookUsage } from '../types';
+import { isSubmitEnter } from '../lib/ime';
 
 interface Props {
   open: boolean;
@@ -269,7 +270,7 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
             {isMobile && <button className="icon-button" aria-label="关闭" onClick={onClose}><X size={19} /></button>}
           </header>
           <div className="worldbook-create">
-            <input value={newName} onChange={(event) => setNewName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }} placeholder="新世界书名字" />
+            <input value={newName} onChange={(event) => setNewName(event.target.value)} onKeyDown={(event) => { if (isSubmitEnter(event)) void createBook(); }} placeholder="新世界书名字" />
             <button className="primary" disabled={busy} onClick={() => void createBook()}><Plus size={14} />新建</button>
           </div>
           <div style={{ padding: '0 12px 8px' }}>

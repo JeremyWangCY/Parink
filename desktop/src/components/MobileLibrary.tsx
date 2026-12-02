@@ -6,6 +6,7 @@ import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import { useBackHandler } from '../lib/backStack';
 import { APP_VERSION } from '../lib/version';
+import { isSubmitEnter } from '../lib/ime';
 import { parseImportedWorldbookJson } from '../lib/worldbook';
 import type { CardSummary, ChatSummary, WorldbookSummary } from '../types';
 
@@ -368,7 +369,7 @@ export function MobileLibrary(props: Props) {
               <input
                 value={newBookName}
                 onChange={(event) => setNewBookName(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter') void createBook(); }}
+                onKeyDown={(event) => { if (isSubmitEnter(event)) void createBook(); }}
                 placeholder="新世界书名字"
               />
               <button type="button" className="primary" disabled={booksBusy} onClick={() => void createBook()}>

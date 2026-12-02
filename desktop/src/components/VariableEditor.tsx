@@ -5,6 +5,7 @@ import { Segmented } from './Segmented';
 import { Stepper } from './Stepper';
 import { Switch } from './Switch';
 import { uia, UIA_IDS } from '../lib/uia';
+import { isSubmitEnter } from '../lib/ime';
 
 interface Props {
   value: string;
@@ -209,7 +210,7 @@ function VarValueControl({ leaf, onChange }: { leaf: VarLeaf; onChange: (next: u
             placeholder="新增条目…"
             onChange={(event) => setNewTag(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && newTag.trim()) {
+              if (isSubmitEnter(event) && newTag.trim()) {
                 event.preventDefault();
                 onChange([...val, newTag.trim()]);
                 setNewTag('');
