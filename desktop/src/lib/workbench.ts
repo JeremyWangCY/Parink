@@ -1,6 +1,6 @@
 /**
  * 工作台纯逻辑：步骤顺序、固定验收清单元数据、追加项校验与验收分组。
- * 规则与桌面后端 `src-tauri/src/workbench.rs` 保持一致；本文件不依赖 Tauri，可直接单测。
+ * 规则与桌面后端 `src-tauri/src/workbench/profile.rs` 保持一致；本文件不依赖 Tauri，可直接单测。
  */
 import type { ReviewItem, StepStatus } from '../types';
 
@@ -15,13 +15,13 @@ export interface WorkbenchStep {
   hint: string;
 }
 
-/** 步骤顺序（对齐验收：盘点 → 读卡分析 → 记录表+阶段 → 世界书 → 正则+预设+开场白 → 验收修正 → 保存）。 */
+/** 步骤顺序（对齐验收：盘点 → 读卡分析 → 阶段要求 → 世界书 → 正则+开场白 → 验收修正 → 保存）。 */
 export const WORKBENCH_STEPS: WorkbenchStep[] = [
   { id: 'inventory', label: '盘点', hint: '程序统计部件与协议' },
   { id: 'read_analyze', label: '读卡分析', hint: '精读 + 结构分析 + 契约' },
-  { id: 'sheets_guide', label: '记录表+阶段', hint: '数据表与阶段要求' },
+  { id: 'sheets_guide', label: '阶段要求', hint: '四阶段要求（不含记录表）' },
   { id: 'book', label: '世界书', hint: '条目改写/关闭/新增' },
-  { id: 'regex_opening', label: '正则+开场白', hint: '正则适配与开场白标签' },
+  { id: 'regex_opening', label: '正则+开场白', hint: '正则适配（开场白原样保留）' },
   { id: 'review_fix', label: '验收修正', hint: '固定清单 + 追加项评审回修' },
   { id: 'save', label: '保存', hint: '落盘工作台结果' },
 ];
@@ -59,14 +59,12 @@ export function failureSummary(statuses: StepStatus[], ids: string[]): string {
     .join('；');
 }
 
-/** 程序内置固定验收项标题（后端给出，模型不可增删）。 */
+/** 程序内置固定验收项标题（与后端 `fixed_accept_titles` 一致，模型不可增删）。 */
 export const FIXED_ACCEPT_TITLES: string[] = [
   '阶段要求齐全',
-  '每张表有填表规则',
-  '索引列都在表里',
-  '正文要求写明 <content>',
+  '正文要求写明 <contents>',
   '阶段要求和世界书用统一标签',
-  '开场白没有旧标签',
+  '开场白原样保留',
 ];
 
 export interface RejectedAccept {
@@ -91,6 +89,13 @@ const CONCRETE_TARGETS = [
   '阶段要求', '构思', '正文', '填表', '总结', '记录表', '表', '世界书', '条目', '关键词',
   '正则', '标签', 'content', 'options', 'status', '开场白', '选项', '状态栏', '变量', '列',
 ];
+
+/** 追加项是否要求正文标签「content 与 contents 双兼容」（旧标签兼容只允许作为正则兜底规则存在）。 */
+export function requiresDualContentTags(text: string): boolean {
+  const legacy = text.includes('<content>') || text.includes('</content>');
+  const modern = text.includes('<contents>') || text.includes('</contents>');
+  return legacy && modern;
+}
 
 function outOfScopeReason(item: string): string | null {
   for (const rule of OUT_OF_SCOPE) {
@@ -128,6 +133,13 @@ export function classifyAcceptItems(proposed: string[], fixedTitles: string[] = 
     }
     if (item.length < 8) {
       rejected.push({ item, reason: '过于简短模糊，无法对照产出判断' });
+      continue;
+    }
+    if (requiresDualContentTags(item)) {
+      rejected.push({
+        item,
+        reason: '标签协议唯一 <contents>：不接受 content／contents 双兼容的验收要求，旧标签兼容只允许放在正则兜底层',
+      });
       continue;
     }
     const scopeReason = outOfScopeReason(item);

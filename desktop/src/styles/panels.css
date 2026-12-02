@@ -318,9 +318,10 @@
 .workbench-dialog > header, .story-dialog > header, .dice-dialog > header, .review-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 22px 16px; border-bottom: 1px solid var(--soft-line); }
 .workbench-dialog h2, .story-dialog h2, .dice-dialog h2, .review-dialog h2 { margin: 4px 0 0; font-size: var(--fs-title); font-weight: 550; }
 .workbench-dialog header p, .story-dialog header p, .review-dialog header p { margin: 5px 0 0; color: var(--muted); font-size: var(--fs-help); }
-.workbench-head-actions { display: flex; align-items: center; gap: 8px; }
+.workbench-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 8px; }
 .workbench-head-actions .parink-select-trigger { height: 34px; min-width: 170px; max-width: 240px; padding: 0 9px; font-size: var(--fs-help); }
-.workbench-init, .workbench-head-actions > button.primary { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 13px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 8px; font-size: var(--fs-body); font-weight: 600; }
+/* 一键初始化：必须整词不换行，窄屏时由容器换行承接，不能把“一键初始化”挤成竖排。 */
+.workbench-init, .workbench-head-actions > button.primary { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; min-height: 34px; padding: 0 13px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: 8px; font-size: var(--fs-body); font-weight: 600; white-space: nowrap; }
 /* 续跑 / 重跑：次要按钮，跟在一键初始化后面；续跑强调“接着上次”，重跑走弱化描边。 */
 .workbench-resume, .workbench-restart { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; color: var(--text); background: #3b3228; border: 1px solid var(--line); border-radius: 8px; font-size: var(--fs-help); font-weight: 550; white-space: nowrap; }
 .workbench-restart { color: var(--muted); background: transparent; }

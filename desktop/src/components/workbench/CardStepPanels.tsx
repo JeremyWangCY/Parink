@@ -175,8 +175,8 @@ function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (nex
     <section className="workbench-panel">
       <header>
         <div>
-          <h3>记录表方案</h3>
-          <p className="muted">当前角色卡数据表方案（不替换全局模板）</p>
+          <h3>记录表（只读）</h3>
+          <p className="muted">角色卡工作台不生成也不修改记录表；表格定制请到「表格」标签的「一键定制表格」</p>
         </div>
       </header>
       {profile?.sheets?.length ? (
@@ -191,8 +191,8 @@ function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (nex
         </div>
       ) : (
         <div className="empty-state">
-          <h3>暂无记录表方案</h3>
-          <p>运行当前步骤由模型为当前角色卡设计记录表；保存后可用于填表。</p>
+          <h3>本卡无专属记录表</h3>
+          <p>当前沿用全局表格模板。要定制记录表，请到「表格」标签运行「一键定制表格」。</p>
         </div>
       )}
       {profile?.sheets?.length ? (
@@ -224,7 +224,7 @@ export function SheetsGuidePanel({
       <div className="section-actions">
         <button className="secondary" disabled={busy} onClick={onRun}>
           {busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}
-          重新生成记录表与阶段要求
+          重新生成阶段要求
         </button>
       </div>
     </>
@@ -292,7 +292,7 @@ export function RegexOpeningPanel({
           </div>
           <button className="secondary" disabled={busy} onClick={onRun}>
             {busy ? <LoaderCircle size={14} className="spin" /> : <FileJson size={14} />}
-            重新生成正则与开场白
+            重新生成正则适配
           </button>
         </header>
         {regexEntries.length ? (
@@ -308,8 +308,8 @@ export function RegexOpeningPanel({
         )}
       </section>
       <section className="workbench-panel">
-        <h3>开场白统一</h3>
-        <p className="muted">保留原有剧情事实，将变量、状态栏与选项收拢至统一标签；保存后新建对话将使用改写结果。</p>
+        <h3>开场白（原样保留）</h3>
+        <p className="muted">开场白文本与标签一律保持原卡原样，旧标签兼容由上方正则兜底。</p>
         <div className="opening-preview">
           {openings.map(([id, text]) => (
             <article key={id}>
@@ -317,7 +317,7 @@ export function RegexOpeningPanel({
               <p>{text.slice(0, 300)}</p>
             </article>
           ))}
-          {openings.length === 0 && <p className="muted">暂无改写内容</p>}
+          {openings.length === 0 && <p className="muted">暂无开场白</p>}
         </div>
       </section>
     </>
@@ -400,7 +400,7 @@ export function VerifyList({
       ) : (
         <div className="empty-state">
           <h3>暂无验收结果</h3>
-          <p>先完成读卡分析、记录表与阶段要求，再运行验收修正。</p>
+          <p>先完成读卡分析与阶段要求，再运行验收修正。</p>
         </div>
       )}
     </section>
