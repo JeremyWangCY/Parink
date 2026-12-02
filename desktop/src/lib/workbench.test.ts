@@ -15,7 +15,7 @@ import {
 } from './workbench';
 
 describe('WORKBENCH_STEPS', () => {
-  it('follows the canonical order: 盘点 → 读卡分析 → 记录表+阶段 → 世界书 → 正则+预设+开场白 → 验收修正 → 保存', () => {
+  it('follows the canonical order: 盘点 → 读卡分析 → 阶段要求 → 世界书 → 正则+开场白 → 验收修正 → 保存', () => {
     expect(WORKBENCH_STEPS.map((step) => step.id)).toEqual([
       'inventory',
       'read_analyze',
@@ -25,10 +25,24 @@ describe('WORKBENCH_STEPS', () => {
       'review_fix',
       'save',
     ]);
+    expect(WORKBENCH_STEPS.map((step) => step.label)).toEqual([
+      '盘点',
+      '读卡分析',
+      '阶段要求',
+      '世界书',
+      '正则+开场白',
+      '验收修正',
+      '保存',
+    ]);
   });
 
-  it('ships a non-empty fixed checklist that model items cannot remove', () => {
-    expect(FIXED_ACCEPT_TITLES.length).toBeGreaterThanOrEqual(4);
+  it('ships the four card-track fixed items aligned with backend', () => {
+    expect(FIXED_ACCEPT_TITLES).toEqual([
+      '阶段要求齐全',
+      '正文要求写明 <contents>',
+      '阶段要求和世界书用统一标签',
+      '开场白原样保留',
+    ]);
     const verdict = classifyAcceptItems(['随便写点什么']);
     expect(verdict.accepted.some((item) => FIXED_ACCEPT_TITLES.includes(item))).toBe(false);
   });
@@ -93,6 +107,16 @@ describe('classifyAcceptItems', () => {
     expect(verdict.accepted).toHaveLength(1);
     expect(verdict.rejected).toHaveLength(1);
     expect(verdict.rejected[0].reason).toContain('重复');
+  });
+
+  it('rejects dual <content>/<contents> compatibility demands outside regex', () => {
+    const verdict = classifyAcceptItems([
+      '正则必须同时兼容旧 <content> 与新 <contents> 标签',
+      '阶段要求禁止出现旧 <content> 标签残留',
+    ]);
+    expect(verdict.accepted).toEqual(['阶段要求禁止出现旧 <content> 标签残留']);
+    expect(verdict.rejected).toHaveLength(1);
+    expect(verdict.rejected[0].reason).toContain('双兼容');
   });
 });
 
@@ -161,7 +185,7 @@ describe('pendingSteps（断点续跑）', () => {
     const statuses: StepStatus[] = [
       { id: 'inventory', label: '盘点', state: 'success', reason: null, attempts: 0 },
       { id: 'read_analyze', label: '读卡分析', state: 'success', reason: null, attempts: 2 },
-      { id: 'sheets_guide', label: '记录表+阶段', state: 'degraded', reason: '阶段要求缺：填表', attempts: 2 },
+      { id: 'sheets_guide', label: '阶段要求', state: 'degraded', reason: '阶段要求缺：填表', attempts: 2 },
     ];
     const pending = pendingSteps(statuses);
     expect(pending).toEqual(['sheets_guide', 'book', 'regex_opening', 'review_fix']);
@@ -185,11 +209,11 @@ describe('failureSummary', () => {
   it('names the step and surfaces the persisted reason', () => {
     const statuses: StepStatus[] = [
       { id: 'book', label: '世界书', state: 'degraded', reason: '世界书 edit 条目缺正文', attempts: 2 },
-      { id: 'regex_opening', label: '正则+预设+开场白', state: 'failed', reason: '开场白 primary 没把正文包进 <content>', attempts: 2 },
+      { id: 'regex_opening', label: '正则+开场白', state: 'failed', reason: '正则改动不是数组', attempts: 2 },
     ];
     const summary = failureSummary(statuses, ['book', 'regex_opening']);
     expect(summary).toContain('世界书：世界书 edit 条目缺正文');
-    expect(summary).toContain('正则+开场白：开场白 primary 没把正文包进 <content>');
+    expect(summary).toContain('正则+开场白：正则改动不是数组');
   });
 
   it('falls back to a readable placeholder when the reason is missing', () => {

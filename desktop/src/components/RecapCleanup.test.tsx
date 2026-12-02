@@ -387,7 +387,7 @@ describe('#18 前端清理与填表周期入口回归', () => {
     });
     await flush();
 
-    const sheetsGuideStep = container.querySelectorAll('.workbench-steps button').find((b: any) => b.textContent.includes('记录表+阶段'));
+    const sheetsGuideStep = container.querySelectorAll('.workbench-steps button').find((b: any) => b.textContent.includes('阶段要求'));
     act(() => { sheetsGuideStep.click(); });
     await flush();
 

@@ -298,7 +298,17 @@ fn evaluate_fixed_passes_filled_guidance() {
     profile.guidance.plan = "关注主线伏笔".into();
     profile.guidance.write = "正文包在 <contents>…</contents> 里，视角第三人称".into();
     profile.guidance.update = "记录好感度变化".into();
+    // 即使开场白保留原卡 <content> 旧标签，固定项也不应判败（兼容由正则兜底）。
+    profile.openings.insert(
+        "alternate:0".into(),
+        "<content>原卡开场正文</content>".into(),
+    );
     let review = evaluate_fixed(&profile);
+    assert_eq!(review.len(), 4);
+    assert!(review.iter().all(|item| item.pass));
+    assert!(!review
+        .iter()
+        .any(|item| item.id == "f_sheet_rules" || item.id == "f_sheet_index"));
     let stage = review
         .iter()
         .find(|item| item.id == "f_stage_complete")
@@ -309,6 +319,17 @@ fn evaluate_fixed_passes_filled_guidance() {
         .find(|item| item.id == "f_content_tag")
         .unwrap();
     assert!(content.pass);
+}
+
+#[test]
+fn classify_accept_items_rejects_dual_content_tags_demand() {
+    let verdict = classify_accept_items(&[
+        "阶段要求与正则都要兼容 <content> 与 <contents> 双标签".to_owned(),
+        "阶段要求不得残留旧 <content> 标签".to_owned(),
+    ]);
+    assert_eq!(verdict.accepted, vec!["阶段要求不得残留旧 <content> 标签"]);
+    assert_eq!(verdict.rejected.len(), 1);
+    assert!(verdict.rejected[0].reason.contains("双兼容"));
 }
 
 // ---- 每步校验器 ----
@@ -410,17 +431,25 @@ fn book_validator_rejects_unknown_action_and_empty_content() {
 }
 
 #[test]
-fn regex_opening_validator_requires_content_tag_in_openings() {
+fn regex_opening_validator_keeps_openings_as_is() {
     let mut profile = CardProfile::default();
+    // 开场白必须有产出。
     assert!(validate_step(STEP_REGEX_OPENING, &profile).is_err());
+    // 开场白一律原样保留：无标签、旧 <content>、已包 <contents> 都算通过——
+    // 卡内旧标签的兼容由正则兜底承担，工作台不再改写开场白。
     profile
         .openings
-        .insert("primary".into(), "<contents>正文</contents>".into());
+        .insert("primary".into(), "【可选功能：开场白】".into());
     assert!(validate_step(STEP_REGEX_OPENING, &profile).is_ok());
     profile
         .openings
-        .insert("alternate:0".into(), "旧标签正文".into());
-    assert!(validate_step(STEP_REGEX_OPENING, &profile).is_err());
+        .insert("alternate:0".into(), "<content>旧标签正文</content>".into());
+    assert!(validate_step(STEP_REGEX_OPENING, &profile).is_ok());
+    profile.openings.insert(
+        "alternate:1".into(),
+        "<contents>新标签正文</contents>".into(),
+    );
+    assert!(validate_step(STEP_REGEX_OPENING, &profile).is_ok());
 }
 
 #[test]
@@ -471,7 +500,7 @@ fn resume_skips_successful_steps_but_keeps_degraded_ones() {
     set_status(
         &mut profile,
         STEP_SHEETS_GUIDE,
-        "记录表+阶段",
+        "阶段要求",
         "degraded",
         Some("阶段要求缺：填表".into()),
         2,
