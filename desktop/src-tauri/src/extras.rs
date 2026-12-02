@@ -1280,10 +1280,11 @@ pub async fn refill_sheet(
     )
 }
 
-/// 纪要行 → 章节（按「这一行第一次出现在哪一层」绑定 assistant 消息 id）。
+/// 纪要行 → 章节（`at` = 这一行总结到的**最后一层**的 assistant 消息 id）。
 ///
-/// 纪要表是周期表，行数通常少于楼层数；导出切章必须按楼层绑定，
-/// 不能按数量平均铺，否则第二章起标题会整体错位一层。
+/// 纪要表是周期表，行数通常少于楼层数；导出切章按区间切（第 i 章 = 上一行 `at`
+/// 的下一层 … 本行 `at`），既不能按数量平均铺，也不能把 `at` 当成下一章的起点
+/// —— 后者会让第一章没有标题、第二章起整体错位一个回合。
 pub(crate) fn chronicle_chapters_of(
     memory: &ChatMemory,
 ) -> Vec<parink_core::novel::ChronicleChapter> {

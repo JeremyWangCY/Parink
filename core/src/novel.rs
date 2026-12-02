@@ -395,10 +395,25 @@ fn split_picked(text: &str) -> (String, Option<String>) {
     match dice_end {
         Some(end) if rest.starts_with('（') => (
             rest[end..].trim().to_owned(),
-            Some(rest[..end].trim().to_owned()),
+            Some(unwrap_dice(&rest[..end])),
         ),
         _ => (rest.to_owned(), None),
     }
+}
+
+/// 骰子文本自带「（检定：…）」外壳，渲染时还会再加一次「检定：」前缀。
+/// 这里先脱掉外壳与内层前缀，避免出现「检定：（检定：力量 …）」的双前缀。
+fn unwrap_dice(raw: &str) -> String {
+    let mut text = raw.trim();
+    if let Some(inner) = text.strip_prefix('（').and_then(|it| it.strip_suffix('）')) {
+        text = inner.trim();
+    }
+    for prefix in ["检定结果：", "检定：", "检定:", "判定：", "判定:"] {
+        if let Some(inner) = text.strip_prefix(prefix) {
+            return inner.trim().to_owned();
+        }
+    }
+    text.to_owned()
 }
 
 fn chinese_chapter_number(n: usize) -> String {
@@ -590,28 +605,37 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
     }
 
     if !options.chronicle_chapters.is_empty() && !turns.is_empty() {
-        // 按纪要行绑定的楼层切章；一个标记都没对上时宁可退回「每层一章」，
-        // 也绝不按数量平均铺（那会把标题整体错位一层）。
+        // 纪要行的 `at` 是这一行**总结到的最后一层**（区间右端），不是下一章的起点。
+        // 所以第 i 章 = 上一行 `at` 的下一层 … 本行 `at`；把 `at` 当起点会把整章
+        // 错位一个回合，第一章还会变成没有标题的空壳（守关走查抓到）。
         let mut buckets: Vec<(Option<String>, Vec<Floor>)> = Vec::new();
+        let mut pending: Vec<Floor> = Vec::new();
         let mut marker = 0usize;
         let mut matched = 0usize;
         for turn in &turns {
-            let starts = options
-                .chronicle_chapters
-                .get(marker)
-                .and_then(|chapter| chapter.at)
-                .is_some_and(|at| turn.iter().any(|floor| floor.message_id == Some(at)));
-            if starts {
-                let chapter = &options.chronicle_chapters[marker];
-                marker += 1;
-                matched += 1;
-                buckets.push((Some(chapter.title.clone()), turn.clone()));
-            } else if let Some(last) = buckets.last_mut() {
-                last.1.extend(turn.iter().cloned());
-            } else {
-                // 还没走到第一个纪要边界：先攒成无标题的起始章。
-                buckets.push((None, turn.clone()));
+            let mut closing: Option<String> = None;
+            while let Some(chapter) = options.chronicle_chapters.get(marker) {
+                match chapter.at {
+                    Some(at) if turn.iter().any(|floor| floor.message_id == Some(at)) => {
+                        closing = Some(chapter.title.clone());
+                        marker += 1;
+                        matched += 1;
+                        break;
+                    }
+                    // 这一行的 `at` 在后面的回合里，先攒着。
+                    Some(_) => break,
+                    // 老数据没有消息 id，这一行无法定位，跳过。
+                    None => marker += 1,
+                }
             }
+            pending.extend(turn.iter().cloned());
+            if let Some(title) = closing {
+                buckets.push((Some(title), std::mem::take(&mut pending)));
+            }
+        }
+        // 最后一个纪要行之后还有楼层：单独收成一章，不硬塞进上一章的区间。
+        if !pending.is_empty() {
+            buckets.push((None, pending));
         }
         if matched == 0 {
             // 纪要楼层对不上（老数据没有消息 id）：退化成每层一章，标题按序编号。
@@ -1201,11 +1225,11 @@ mod tests {
             chronicle_chapters: vec![
                 ChronicleChapter {
                     title: "第一段".into(),
-                    at: Some(2),
+                    at: Some(4),
                 },
                 ChronicleChapter {
-                    title: "第三层起".into(),
-                    at: Some(6),
+                    title: "第二段".into(),
+                    at: Some(10),
                 },
             ],
             ..Default::default()
@@ -1213,17 +1237,53 @@ mod tests {
         let book = chapters_with_options(&messages, &opts);
         assert_eq!(book.len(), 2, "应为两章");
         assert_eq!(book[0].title, "第一章 第一段");
-        assert_eq!(book[1].title, "第二章 第三层起");
-        // 第二章必须从第 3 层（第三层正文）开始，而不是把第 2 层也吞进去。
-        let second: Vec<String> = book[1]
-            .floors
-            .iter()
-            .map(|floor| floor.text.clone())
-            .collect();
+        assert_eq!(book[1].title, "第二章 第二段");
+        // `at` 是区间右端：第一章吃到第 2 层，第二章从第 3 层开始。
+        let first: Vec<&str> = book[0].floors.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(first.len(), 2, "第一章层数不对：{first:?}");
+        assert!(first[1].contains("第2层正文"), "第一章结尾错位：{first:?}");
+        let second: Vec<&str> = book[1].floors.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(second.len(), 3, "第二章层数不对：{second:?}");
         assert!(
             second[0].contains("第3层正文"),
             "第二章起点错位：{second:?}"
         );
+    }
+
+    /// 10 层 + 2 条纪要（区间 1–5、6–10）时必须切成两章各 5 层，且都有标题。
+    #[test]
+    fn chronicle_ranges_cover_every_floor_without_blank_title() {
+        let mut messages = Vec::new();
+        for turn in 0..10 {
+            messages.push(message(turn * 2 + 1, "user", "推进"));
+            messages.push(message(
+                turn * 2 + 2,
+                "assistant",
+                &format!("<contents>第{}层正文。</contents>", turn + 1),
+            ));
+        }
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_chapters: vec![
+                ChronicleChapter {
+                    title: "深夜公园".into(),
+                    at: Some(10),
+                },
+                ChronicleChapter {
+                    title: "便携电源".into(),
+                    at: Some(20),
+                },
+            ],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2, "应为两章");
+        assert_eq!(book[0].floors.len(), 5, "第一章应覆盖 1–5 层");
+        assert_eq!(book[1].floors.len(), 5, "第二章应覆盖 6–10 层");
+        assert_eq!(book[0].title, "第一章 深夜公园");
+        assert_eq!(book[1].title, "第二章 便携电源");
+        assert!(book[0].floors[0].text.contains("第1层正文"));
+        assert!(book[1].floors[0].text.contains("第6层正文"));
     }
 
     /// 纪要楼层对不上（老数据没有消息 id）时退回每层一章，而不是平均铺。
@@ -1447,9 +1507,12 @@ mod tests {
             ),
         ];
         let on = export_txt(&messages, &ExportOptions::default());
+        // 骰子文本自带「（检定：…）」外壳，渲染只加一次「检定：」前缀。
         assert!(
-            on.contains("→ 本轮选择：我推门进屋\n检定：（检定：感知 d100=24 / 普通 ≤50 → 成功）\n")
+            on.contains("→ 本轮选择：我推门进屋\n检定：感知 d100=24 / 普通 ≤50 → 成功\n"),
+            "检定行格式不对：{on}"
         );
+        assert!(!on.contains("检定：（检定"), "出现了双前缀");
 
         let off = export_txt(
             &messages,
