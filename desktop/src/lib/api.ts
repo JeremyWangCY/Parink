@@ -2,6 +2,62 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isBrowserPreview, previewInvoke } from './previewMock';
 
+/** 本机 web 桥模式：桌面端进程在跑，页面由它提供服务，命令走 HTTP、事件走 SSE。 */
+export function isWebBridge(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean((window as unknown as { __PARINK_WEB__?: boolean }).__PARINK_WEB__);
+}
+
+function webToken(): string {
+  const fromQuery = new URLSearchParams(window.location.search).get('token');
+  if (fromQuery) return fromQuery;
+  // 页面由 web 桥注入的令牌：直接打开 http://127.0.0.1:port/ 也能用。
+  return (window as unknown as { __PARINK_TOKEN__?: string }).__PARINK_TOKEN__ ?? '';
+}
+
+let bridgeEvents: EventSource | null = null;
+const bridgeSubscribers = new Map<string, Set<(payload: unknown) => void>>();
+
+function ensureBridgeEvents() {
+  if (bridgeEvents || typeof EventSource === 'undefined') return;
+  const token = webToken();
+  bridgeEvents = new EventSource(`/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
+  bridgeEvents.onmessage = (message) => {
+    try {
+      const frame = JSON.parse(message.data) as { event: string; payload: unknown };
+      bridgeSubscribers.get(frame.event)?.forEach((callback) => {
+        callback(frame.payload);
+      });
+    } catch {
+      /* 忽略无法解析的心跳/坏帧 */
+    }
+  };
+}
+
+function subscribe(event: string, callback: (payload: unknown) => void): Promise<() => void> {
+  ensureBridgeEvents();
+  const existing = bridgeSubscribers.get(event) ?? new Set<(payload: unknown) => void>();
+  existing.add(callback);
+  bridgeSubscribers.set(event, existing);
+  return Promise.resolve(() => existing.delete(callback));
+}
+
+async function webInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const token = webToken();
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  const response = await fetch(`/api/invoke${query}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ cmd, args: args ?? null }),
+  });
+  const payload = (await response.json()) as { ok?: boolean; data?: T; error?: string };
+  if (!payload.ok) throw new Error(payload.error ?? `命令 ${cmd} 失败`);
+  return payload.data as T;
+}
+
 const LOG_SELF_COMMANDS = new Set([
   'get_log_config',
   'save_log_config',
@@ -15,6 +71,8 @@ const LOG_SELF_COMMANDS = new Set([
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (isBrowserPreview()) return previewInvoke<T>(cmd, args);
+  // 本机 web 桥：浏览器拿不到 Tauri 内核，但桌面端进程在跑，命令走 HTTP 转发。
+  if (isWebBridge()) return webInvoke<T>(cmd, args);
   const started = performance.now();
   try {
     return await (args === undefined ? tauriInvoke<T>(cmd) : tauriInvoke<T>(cmd, args));
@@ -311,10 +369,24 @@ export const api = {
 
 export function onGeneration(callback: (event: GenerationEvent) => void) {
   if (isBrowserPreview()) return Promise.resolve(() => {});
+  if (isWebBridge()) return subscribe('generation', (payload) => callback(payload as GenerationEvent));
   return listen<GenerationEvent>('generation', ({ payload }) => callback(payload));
 }
 
 export function onRuntimeLog(callback: (entry: RuntimeLogSummary) => void) {
   if (isBrowserPreview()) return Promise.resolve(() => {});
+  if (isWebBridge()) return subscribe('parink:log', (payload) => callback(payload as RuntimeLogSummary));
   return listen<RuntimeLogSummary>('parink:log', ({ payload }) => callback(payload));
+}
+
+/** 插件提示事件（`plugin-notice`）；web 桥下同样走 SSE。 */
+export function onPluginNotice(
+  callback: (payload: { plugin: string; chatId?: string | null; effect: { type: string; text: string } }) => void,
+) {
+  if (isBrowserPreview()) return Promise.resolve(() => {});
+  if (isWebBridge()) return subscribe('plugin-notice', (payload) => callback(payload as never));
+  return listen<{ plugin: string; chatId?: string | null; effect: { type: string; text: string } }>(
+    'plugin-notice',
+    ({ payload }) => callback(payload),
+  );
 }

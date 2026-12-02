@@ -15,6 +15,9 @@ mod plugin;
 mod plugin_api;
 mod sandbox;
 mod secrets;
+mod tray;
+mod webserve;
+mod webserve_dispatch;
 mod webtools;
 mod workbench;
 mod workbench_assets;
@@ -119,6 +122,19 @@ pub fn run() {
             });
             if let Err(error) = sandbox::create(app.handle()) {
                 eprintln!("template sandbox unavailable: {error}");
+            }
+            // 本机 web 桥：设了 PARINK_WEB_ADDR 才启动，浏览器里的前端因此能跑真后端。
+            #[cfg(desktop)]
+            webserve::start(app.handle().clone());
+            #[cfg(desktop)]
+            {
+                // 关窗缩到托盘：网页版要一直能用，就不能跟着窗口一起退出。
+                if let Some(window) = app.get_webview_window("main") {
+                    tray::hide_on_close(&window);
+                }
+                if let Err(error) = tray::setup(app.handle()) {
+                    eprintln!("tray unavailable: {error}");
+                }
             }
             #[cfg(desktop)]
             {

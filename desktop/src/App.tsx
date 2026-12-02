@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { ChevronLeft, Database, MoreVertical, X } from './components/icons';
 import { TopBar } from './components/TopBar';
@@ -23,7 +22,7 @@ import { StageDrawer } from './components/StageDrawer';
 import { pickAndSmartImport } from './lib/smartImport';
 import { MessageContent } from './components/MessageContent';
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
-import { api, onGeneration } from './lib/api';
+import { api, onGeneration, onPluginNotice } from './lib/api';
 import { parseReplyTags } from './lib/tags';
 import { isBrowserPreview } from './lib/previewMock';
 import { APP_VERSION, checkGithubUpdate } from './lib/version';
@@ -494,9 +493,9 @@ function AppContent() {
     if (isBrowserPreview()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ plugin: string; chatId?: string | null; effect: { type: string; text: string } }>('plugin-notice', (event) => {
+    void onPluginNotice((payload) => {
       if (disposed) return;
-      const { plugin, chatId: target, effect } = event.payload;
+      const { plugin, chatId: target, effect } = payload;
       if (target && chat?.id && target !== chat.id) return;
       if (effect.type === 'toast') setNotice(`${plugin}：${effect.text}`);
       const chatVisible = Boolean(chat) && !settingsOpen && !cardStudioId && !workbenchId && !storyOpen && !diceOpen && !reviewRecord;
@@ -1083,3 +1082,4 @@ function AppContent() {
     {notice && <div className="toast"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15} /></button></div>}
   </>;
 }
+

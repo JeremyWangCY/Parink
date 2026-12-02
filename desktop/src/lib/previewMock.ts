@@ -419,6 +419,8 @@ const DEMO_TABLE_DATA: TableData = {
 
 export function isBrowserPreview(): boolean {
   if (typeof window === 'undefined') return false;
+  // 本机 web 桥（真实后端）优先：它同样没有 Tauri 内核，但不能走假数据。
+  if ((window as unknown as { __PARINK_WEB__?: boolean }).__PARINK_WEB__) return false;
   const hasTauri = Boolean(window.__TAURI_INTERNALS__);
   if (hasTauri) return false;
   return Boolean(import.meta.env?.DEV) || new URLSearchParams(window.location.search).get('preview') === '1';
