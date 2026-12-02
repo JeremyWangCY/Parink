@@ -3,6 +3,7 @@ import { CheckCircle2, Layers3, LoaderCircle, RotateCcw, RefreshCw, Save, Sparkl
 import { Segmented } from './Segmented';
 import { Select } from './Select';
 import { api } from '../lib/api';
+import { useEscapeKey } from '../lib/backStack';
 import type {
   CardProfile, CardSummary, Inventory, ModelProfile, PresetListEntry, PresetWorkbenchState,
   SheetListEntry, SheetWorkbenchDraft, StepStatus, WorkbenchExternalDraft, WorkbenchResult, WorkbenchTrialResult, WorldbookSummary, WorldbookWorkbenchState,
@@ -84,6 +85,8 @@ function statusText(status: StepStatus | undefined): string {
 }
 
 export function Workbench({ open, cardId, cards = [], profiles, onClose, notify, onSaved }: Props) {
+  // 覆盖层要能被 Esc 关掉；弹层叠在聊天之上时，Esc 只关最上层。
+  useEscapeKey(open, onClose);
   const [targetKind, setTargetKind] = useState<TargetKind>('card');
   const [activeCardId, setActiveCardId] = useState<string>(cardId ?? cards[0]?.id ?? '');
   const [profile, setProfile] = useState<CardProfile | null>(null);

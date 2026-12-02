@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LoaderCircle } from './icons';
 import { MessageContent } from './MessageContent';
 import { api } from '../lib/api';
-import { useBackHandler } from '../lib/backStack';
+import { useBackHandler, useEscapeKey } from '../lib/backStack';
 import type { CharacterCard, Illustration, Message } from '../types';
 
 const PAGE_SIZE = 30;
@@ -29,24 +29,12 @@ export function HistoryReader({ target, card, latestSeq, displayRegexScripts, il
   const [rendered, setRendered] = useState<Record<string, string>>({});
   const list = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const pageRef = useRef<PageState | null>(null);
   pageRef.current = page;
   const current = page?.cursor === cursor ? page : null;
   useBackHandler(true, onClose);
+  useEscapeKey(true, onClose);
   useEffect(() => { close.current?.focus(); }, []);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
   useEffect(() => {
     let alive = true;
     const load: Promise<{ messages: Message[]; hasPrev: boolean; hasNext: boolean }> = cursor.kind === 'target'

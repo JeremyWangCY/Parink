@@ -102,9 +102,64 @@ export function useBackHandler(active: boolean, onBack: () => void): void {
   }, [active]);
 }
 
+interface EscapeEntry {
+  id: number;
+  run: () => void;
+}
+
+const escapeStack: EscapeEntry[] = [];
+let escapeBound = false;
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return;
+  const top = escapeStack[escapeStack.length - 1];
+  if (!top) return;
+  // 只让最上层面板关闭，避免一次 Esc 连关两层；同时压住全局监听。
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+  top.run();
+}
+
+function bindEscapeListener() {
+  if (escapeBound || !hasHistoryApi()) return;
+  window.addEventListener('keydown', handleEscapeKey, true);
+  escapeBound = true;
+}
+
+/**
+ * 注册一个 Esc 处理器（LIFO 栈）：Esc 只触发最上层。
+ * 模态面板要同时用 `useBackHandler` 与 `useEscapeKey`，系统返回键与 Esc 才能各自生效。
+ */
+export function pushEscapeHandler(onEscape: () => void): () => void {
+  bindEscapeListener();
+  const id = nextId++;
+  escapeStack.push({ id, run: onEscape });
+  return () => {
+    const index = escapeStack.findIndex((item) => item.id === id);
+    if (index >= 0) escapeStack.splice(index, 1);
+  };
+}
+
+/** React Hook：在 active 为 true 时让 Esc 触发回调（只在最上层生效）。 */
+export function useEscapeKey(active: boolean, onEscape: () => void): void {
+  const cbRef = useRef(onEscape);
+  cbRef.current = onEscape;
+
+  useEffect(() => {
+    if (!active) return;
+    return pushEscapeHandler(() => cbRef.current());
+  }, [active]);
+}
+
 /** 仅用于单测重置内部状态。 */
 export function __resetBackStackForTest(): void {
   stack.length = 0;
+  escapeStack.length = 0;
+  if (escapeBound && typeof window !== 'undefined') {
+    window.removeEventListener?.('keydown', handleEscapeKey, true);
+  }
+  escapeBound = false;
   sentinelActive = false;
   ignoringPop = false;
   initialized = false;

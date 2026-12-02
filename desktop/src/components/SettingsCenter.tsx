@@ -5,7 +5,7 @@ import {
   Save, ScrollText, Settings2, Terminal, UserRound, Wand2, X,
 } from './icons';
 import { useMobile } from '../lib/useMobile';
-import { useBackHandler } from '../lib/backStack';
+import { useBackHandler, useEscapeKey } from '../lib/backStack';
 import { api } from '../lib/api';
 import type {
   DocumentSummary, ImagePreset, ModelProfile, Preset, PresetListEntry,
@@ -73,13 +73,15 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
       setMobilePage(null);
     }
   }, [open, initialTab, isMobile]);
-  useBackHandler(open, () => {
+  const closeOrPopPage = useCallback(() => {
     if (isMobile && mobilePage !== null) {
       setMobilePage(null);
     } else {
       onClose();
     }
-  });
+  }, [isMobile, mobilePage, onClose]);
+  useBackHandler(open, closeOrPopPage);
+  useEscapeKey(open, closeOrPopPage);
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [presets, setPresets] = useState<PresetListEntry[]>([]);

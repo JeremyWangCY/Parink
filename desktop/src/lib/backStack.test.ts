@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetBackStackForTest, pushBackHandler } from './backStack';
+import { __resetBackStackForTest, pushBackHandler, pushEscapeHandler } from './backStack';
 
 describe('backStack (Android/Mobile LIFO system back)', () => {
   const listeners = new Map<string, Set<() => void>>();
@@ -76,5 +76,35 @@ describe('backStack (Android/Mobile LIFO system back)', () => {
     await Promise.resolve();
     expect(calls).toEqual(['subpage', 'settings', 'chat']);
     expect(pushStateMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('Esc closes only the topmost panel and stops the event from reaching others', () => {
+    const calls: string[] = [];
+    const event = {
+      key: 'Escape',
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+    const pressEsc = () => {
+      for (const fn of listeners.get('keydown') ?? []) {
+        (fn as unknown as (evt: typeof event) => void)(event);
+      }
+    };
+
+    const offChat = pushEscapeHandler(() => calls.push('chat'));
+    const offSettings = pushEscapeHandler(() => calls.push('settings'));
+    pressEsc();
+    expect(calls).toEqual(['settings']);
+    expect(event.stopImmediatePropagation).toHaveBeenCalled();
+
+    offSettings();
+    pressEsc();
+    expect(calls).toEqual(['settings', 'chat']);
+
+    // 栈空了以后 Esc 不再有副作用
+    offChat();
+    pressEsc();
+    expect(calls).toEqual(['settings', 'chat']);
   });
 });
