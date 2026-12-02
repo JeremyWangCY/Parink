@@ -346,13 +346,14 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
 }
 
 .messages {
-  padding: 24px clamp(18px, 4vw, 48px) 32px;
+  padding: 24px clamp(18px, 4vw, 48px) 16px;
 }
 
-/* 最后一条消息不再留一根悬空的分隔线（走查 P1-6） */
+/* 最后一条消息不再留一根悬空的分隔线，也不再留一屏空尾巴（走查 P1-6） */
 .messages > .message:last-of-type {
   border-bottom-color: transparent;
   padding-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .messages > .history-actions,
