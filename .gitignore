@@ -90,3 +90,8 @@ icons-before-*/
 
 # 本地竞品与社区调研资料（不进公开仓库）
 docs/research/
+
+# 本地实测临时目录（十楼 live 用例的库副本与 TEMP 落点）
+.tmp-test/
+.tmp-t3/
+.ny-eval-store*/
