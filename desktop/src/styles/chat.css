@@ -70,10 +70,11 @@
 .stream-caret { width: 6px; height: 16px; display: inline-block; margin-left: 3px; vertical-align: -2px; background: var(--text); animation: blink 1s steps(2) infinite; }
 .thinking { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--muted); font-size: var(--fs-help); }
 .spin { animation: spin 1s linear infinite; }
-.composer-wrap { flex: 0 0 auto; padding: 10px max(22px, calc((100% - 800px) / 2)) 18px; background: linear-gradient(transparent, var(--page) 16%); }
+/* 输入区唯一来源：不透明底 + 1px 顶边，正文不会被渐变透上来（走查 P1-6） */
+.composer-wrap { flex: 0 0 auto; padding: 8px clamp(18px, 4vw, 48px) 8px; background: var(--page); border-top: 1px solid var(--soft-line); }
 .composer { overflow: hidden; background: #2a2420; border: 1px solid #453a2e; border-radius: 10px; box-shadow: 0 2px 10px #00000030; }
 .composer:focus-within { border-color: var(--line); }
-.composer textarea { width: 100%; min-height: 74px; max-height: 190px; resize: vertical; padding: 14px 15px 8px; background: transparent; border: 0; border-radius: 0; font-size: var(--fs-body); line-height: 1.65; }
+.composer textarea { width: 100%; min-height: 68px; max-height: 180px; resize: vertical; padding: 14px 15px 8px; background: transparent; border: 0; border-radius: 0; font-size: var(--fs-body); line-height: 1.65; }
 .composer textarea:focus-visible { outline: none; }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px 9px 14px; }
 .composer-bottom > span { color: var(--faint); font-size: var(--fs-help); }
@@ -133,8 +134,39 @@
 /* ---- Candidate action chips ---- */
 .option-chips { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 0 8px; }
 .option-chips.script-buttons { flex-direction: row; flex-wrap: wrap; align-items: center; }
-.option-chips-label { color: var(--faint); font-size: var(--fs-help); letter-spacing: .12em; }
-.option-chips:not(.script-buttons) .option-chip { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 9px; padding: 7px 12px; text-align: left; }
+.option-chips-label { flex: 0 0 auto; color: var(--faint); font-size: var(--fs-help); letter-spacing: .12em; }
+/* 候选行动是「建议」不是输入框：单行横向可滑的 chip，不占正文的行数、也不跟输入框同款 */
+.option-chips:not(.script-buttons):not(.plugin-composer-actions) {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.option-chips:not(.script-buttons):not(.plugin-composer-actions)::-webkit-scrollbar { display: none; }
+.option-chips:not(.script-buttons):not(.plugin-composer-actions) .option-chip {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  width: auto;
+  max-width: min(300px, 68vw);
+  overflow: hidden;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--panel);
+  text-align: left;
+  white-space: nowrap;
+}
+.option-chips:not(.script-buttons):not(.plugin-composer-actions) .option-chip:hover {
+  background: var(--hover);
+}
+.option-chip-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-check-badge { flex: 0 0 auto; }
 .option-chip { padding: 7px 11px; color: var(--text); background: transparent; border: 1px solid var(--soft-line); border-radius: 8px; font-size: var(--fs-help); line-height: 1.5; text-align: left; }
 .option-chip:hover { border-color: var(--line); color: var(--text); background: var(--soft-line); }
 
@@ -281,6 +313,12 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
   padding: 24px clamp(18px, 4vw, 48px) 32px;
 }
 
+/* 最后一条消息不再留一根悬空的分隔线（走查 P1-6） */
+.messages > .message:last-of-type {
+  border-bottom-color: transparent;
+  padding-bottom: 4px;
+}
+
 .messages > .history-actions,
 .messages > .message,
 .messages > .thinking {
@@ -393,10 +431,6 @@ mark { background: var(--warn); color: #2a1a12; border-radius: 3px; padding: 0 1
 }
 
 /* ---- Modern Elevated Composer ---- */
-.composer-wrap {
-  padding: 8px clamp(18px, 4vw, 48px) 18px;
-  background: linear-gradient(transparent, var(--page) 22%);
-}
 .composer-wrap > * {
   max-width: 760px;
   margin-left: auto;
@@ -499,4 +533,3 @@ html[data-theme="light"] .chat-item.active .chat-actions {
   font-size: var(--fs-help);
   color: var(--muted);
 }
-

@@ -223,7 +223,7 @@ export function ChatComposer({
           }}
           placeholder={profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'}
           disabled={busy}
-          rows={isMobile ? 2 : 3}
+          rows={2}
         />
         {pendingDiceOutcome && showDiceOutcome && !busy && (
           <div className="composer-dice-note" role="status" aria-live="polite">

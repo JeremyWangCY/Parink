@@ -608,8 +608,8 @@
     height: 100%;
     min-height: 0;
   }
-  .composer-wrap,
-  .composer {
+  /* 只给外壳留安全区；.composer 自己再留一遍会把输入区顶高 30px（走查 P1-9） */
+  .composer-wrap {
     padding-left: 10px;
     padding-right: 10px;
     padding-bottom: calc(10px + var(--mobile-safe-bottom));
@@ -1021,5 +1021,17 @@
   }
   .history-actions button {
     min-height: 44px;
+  }
+  /* 阅读页纵向比例（走查 P1-9）：输入区目标 ≤220，正文区拿回空间 */
+  .composer-wrap {
+    padding-top: 6px;
+    padding-bottom: 10px;
+  }
+  .composer textarea {
+    min-height: 68px;
+    max-height: 132px;
+  }
+  .messages {
+    padding-bottom: 16px;
   }
 }
