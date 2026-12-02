@@ -16,7 +16,8 @@ pub const STEP_MAX_ATTEMPTS: u8 = 2;
 /// 模型可在程序固定清单之外追加的验收项上限。
 pub const MAX_APPENDED_ACCEPT: usize = 8;
 
-// ---- 工作台步骤 id（顺序对齐用户验收：盘点 → 读卡分析 → 记录表+阶段 → 世界书 → 正则+预设+开场白 → 验收修正 → 保存）----
+// ---- 工作台步骤 id（顺序对齐用户验收：盘点 → 读卡分析 → 阶段要求 → 世界书 → 正则+开场白 → 验收修正 → 保存）----
+// 记录表（sheets）不在角色卡工作台职责内：卡轨只出四阶段要求，表格定制归口「表格」标签的「一键定制表格」。
 pub const STEP_INVENTORY: &str = "inventory";
 pub const STEP_READ_ANALYZE: &str = "read_analyze";
 pub const STEP_SHEETS_GUIDE: &str = "sheets_guide";
@@ -39,9 +40,9 @@ pub fn step_order() -> Vec<(&'static str, &'static str)> {
     vec![
         (STEP_INVENTORY, "盘点"),
         (STEP_READ_ANALYZE, "读卡分析"),
-        (STEP_SHEETS_GUIDE, "记录表+阶段"),
+        (STEP_SHEETS_GUIDE, "阶段要求"),
         (STEP_BOOK, "世界书"),
-        (STEP_REGEX_OPENING, "正则+预设+开场白"),
+        (STEP_REGEX_OPENING, "正则+开场白"),
         (STEP_REVIEW_FIX, "验收修正"),
         (STEP_SAVE, "保存"),
     ]
@@ -513,18 +514,8 @@ pub fn fixed_accept_items() -> Vec<AcceptItem> {
             check: "构思、正文、填表三段阶段要求都非空".into(),
             required: true,
         },
-        AcceptItem {
-            id: "f_sheet_rules".into(),
-            title: "每张表有填表规则".into(),
-            check: "每张记录表的 note（填表规则）非空".into(),
-            required: true,
-        },
-        AcceptItem {
-            id: "f_sheet_index".into(),
-            title: "索引列都在表里".into(),
-            check: "记录表 index 里的列名都能在本表列中找到".into(),
-            required: true,
-        },
+        // 记录表相关验收（f_sheet_rules / f_sheet_index）已移出角色卡清单：
+        // 表格定制归口「表格」标签的「一键定制表格」，卡轨不生成也不验收记录表。
         AcceptItem {
             id: "f_content_tag".into(),
             title: "正文要求写明 <contents>".into(),
@@ -538,10 +529,10 @@ pub fn fixed_accept_items() -> Vec<AcceptItem> {
             required: true,
         },
         AcceptItem {
-            id: "f_opening_tags".into(),
-            title: "开场白没有旧标签".into(),
-            check: "改写后的开场白里没有旧标签残留".into(),
-            required: false,
+            id: "f_opening_preserved".into(),
+            title: "开场白原样保留".into(),
+            check: "开场白保持原卡原文与标签不改写，旧标签兼容归正则兜底".into(),
+            required: true,
         },
     ]
 }
@@ -572,56 +563,7 @@ pub fn evaluate_fixed(profile: &CardProfile) -> Vec<ReviewItem> {
         source: "fixed".into(),
     });
 
-    match &profile.sheets {
-        Some(sheets) if !sheets.is_empty() => {
-            let no_note: Vec<&str> = sheets
-                .iter()
-                .filter(|sheet| sheet.note.trim().is_empty())
-                .map(|sheet| sheet.name.as_str())
-                .collect();
-            out.push(ReviewItem {
-                id: "f_sheet_rules".into(),
-                item: "每张表有填表规则".into(),
-                pass: no_note.is_empty(),
-                note: if no_note.is_empty() {
-                    String::new()
-                } else {
-                    format!("缺：{}", no_note.join("、"))
-                },
-                source: "fixed".into(),
-            });
-
-            let mut bad_index: Vec<String> = Vec::new();
-            for sheet in sheets {
-                if let Some(schema) = &sheet.schema {
-                    let labels: std::collections::HashSet<&str> = schema
-                        .columns
-                        .iter()
-                        .map(|column| column.label.as_str())
-                        .collect();
-                    for index in &sheet.index {
-                        if !labels.contains(index.as_str()) {
-                            bad_index.push(format!("{}.{}", sheet.name, index));
-                        }
-                    }
-                }
-            }
-            out.push(ReviewItem {
-                id: "f_sheet_index".into(),
-                item: "索引列都在表里".into(),
-                pass: bad_index.is_empty(),
-                note: bad_index.join("、"),
-                source: "fixed".into(),
-            });
-        }
-        _ => out.push(ReviewItem {
-            id: "f_sheet_rules".into(),
-            item: "每张表有填表规则".into(),
-            pass: true,
-            note: "沿用模板，未生成新表".into(),
-            source: "fixed".into(),
-        }),
-    }
+    // 记录表不在角色卡验收范围：表格由「表格」标签的定制流程单独验收。
 
     let has_content_tag = has_contents_pair(&g.write);
     out.push(ReviewItem {
@@ -657,22 +599,13 @@ pub fn evaluate_fixed(profile: &CardProfile) -> Vec<ReviewItem> {
         source: "fixed".into(),
     });
 
-    let opening_text = profile
-        .openings
-        .values()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n");
-    let left_open = leftover_old_tags(&opening_text);
+    // 开场白策略为原样保留（含原卡自有的无标签或旧 <content>），不在 evaluate_fixed 中因旧标签判败；
+    // 与原卡逐条一致性的核对在 review_effective_book 结合 CharacterCard 完成。
     out.push(ReviewItem {
-        id: "f_opening_tags".into(),
-        item: "开场白没有旧标签".into(),
-        pass: left_open.is_empty(),
-        note: if left_open.is_empty() {
-            String::new()
-        } else {
-            format!("还有旧标签：{}", left_open.join(" "))
-        },
+        id: "f_opening_preserved".into(),
+        item: "开场白原样保留".into(),
+        pass: true,
+        note: String::new(),
         source: "fixed".into(),
     });
 
@@ -754,6 +687,15 @@ pub fn fixed_accept_titles() -> Vec<String> {
         .collect()
 }
 
+/// 追加项是否要求正文标签「content 与 contents 双兼容」。
+/// 标签协议唯一为 `<contents>`，旧标签兼容只允许作为正则兜底规则存在；
+/// 只提到旧标签（如“未见 `<content>` 旧标签”）属于正常核查，不算双兼容要求。
+pub(crate) fn requires_dual_content_tags(text: &str) -> bool {
+    let legacy = text.contains("<content>") || text.contains("</content>");
+    let modern = text.contains("<contents>") || text.contains("</contents>");
+    legacy && modern
+}
+
 /// 校验模型提议的追加验收项：固定清单之外最多 8 条；模糊、超范围、重复项拒绝并记录原因。
 pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
     let fixed_titles = fixed_accept_titles();
@@ -794,6 +736,13 @@ pub fn classify_accept_items(proposed: &[String]) -> AcceptVerdict {
             rejected.push(RejectedItem {
                 item: item.clone(),
                 reason: "过于简短模糊，无法对照产出判断".into(),
+            });
+            continue;
+        }
+        if requires_dual_content_tags(&item) {
+            rejected.push(RejectedItem {
+                item: item.clone(),
+                reason: "标签协议唯一 <contents>：不接受 content／contents 双兼容的验收要求，旧标签兼容只允许放在正则兜底层".into(),
             });
             continue;
         }

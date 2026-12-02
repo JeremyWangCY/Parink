@@ -1290,7 +1290,7 @@ pub(super) fn guidance_from_value(value: &Value, existing: &Guidance) -> Guidanc
     }
 }
 
-pub(crate) const BENCH: &str = "你是 Parink 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。Parink 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。";
+pub(crate) const BENCH: &str = "你是 Parink 的桌面工作台助手，负责把角色卡改造成适合多阶段生成的结构。只依据给定的卡材料，不编造没写的设定。输出要能直接拿来当提示词，不要谈你自己的过程。Parink 核心统一标签规范：正文用 <contents>…</contents>、思维链用 <thinkings>…</thinkings>、构思用 <plans>…</plans>、总结/提要用 <summarys>…</summarys>、状态栏用 <status>…</status>、选项用 <options>…</options>；小众自定义标签（如吐槽）保持原样，不强行统一。这套标签规范只约束**新生成的正文输出**：开场白一律保持原卡原样（文本与标签都不改），卡内旧正文标签（如 <content>）的兼容由正则兜底承担，不回溯改写开场白，也不要求卡内文本与示例改成新标签。";
 
 // ---- 固定验收清单（程序内置，模型不可增删）----
 
@@ -1385,7 +1385,7 @@ async fn step_read_analyze(
     let config = resolve_model_config(store, profile_id, 32768)?;
 
     let prompt = format!(
-        "{catalog}{extra}\n\n请按 Agent 工作流完成全卡分型与结构分析（预设与独立世界书在各自独立工作台改造，此处只聚焦本角色卡）：\n1. 先浏览上面的 100% 全景目录（含卡内世界书与卡正则），区分「重点精读的机制/协议层」与「无需大改的纯剧情/人物层」；\n2. 调用 `read_entries`（建议每批传 5-12 个编号）精读所有机制/协议/状态栏/格式/变量/HTML 相关条目，必要时调用 `read_regex`、`read_opening` 或 `search_book` 核实；纯剧情/人物条目只需抽检 1-2 条确认格式即可；\n3. 读完后直接输出最终 JSON（不要再调工具）：\n{{\"analysis\":\"2000 字以内结构分析：1.卡内条目分型（哪些是核心机制层已精读，哪些是固定格式剧情/人物层不需大改）；2.卡的类型与玩法；3.世界观与人物要点；4.输出格式约定（旧通用标签到 Parink 统一标签 <contents>/<thinkings>/<plans>/<summarys>/<status>/<options> 的就地替换表，原卡没有的类别不硬加）；5.变量/表格系统要点；6.正则与显示要点；7.适合跟踪的状态与改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、变量路径、原卡专属内部路由标记（如幕标题/开场触发标记）、原开场文字与显示效果，写出具体名字；严禁把旧通用输出标签（<content>/<think>/<plan>/<recap>）列为原文保留或并列输出红线\"],\"accept\":[\"仅补充阶段要求、世界书、正则的可核对验收项，最多 6 条。开场白由固定项检查，原开场文字和触发链保留，不设追加验收项；禁止设置‘旧格式条目正文保持原样/并列输出新旧标签’类验收项。聊天预设、记录表、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
+        "{catalog}{extra}\n\n请按 Agent 工作流完成全卡分型与结构分析（预设与独立世界书在各自独立工作台改造，此处只聚焦本角色卡）：\n1. 先浏览上面的 100% 全景目录（含卡内世界书与卡正则），区分「重点精读的机制/协议层」与「无需大改的纯剧情/人物层」；\n2. 调用 `read_entries`（建议每批传 5-12 个编号）精读所有机制/协议/状态栏/格式/变量/HTML 相关条目，必要时调用 `read_regex`、`read_opening` 或 `search_book` 核实；纯剧情/人物条目只需抽检 1-2 条确认格式即可；\n3. 读完后直接输出最终 JSON（不要再调工具）：\n{{\"analysis\":\"2000 字以内结构分析：1.卡内条目分型（哪些是核心机制层已精读，哪些是固定格式剧情/人物层不需大改）；2.卡的类型与玩法；3.世界观与人物要点；4.输出格式约定（旧通用标签到 Parink 统一标签 <contents>/<thinkings>/<plans>/<summarys>/<status>/<options> 的就地替换表，原卡没有的类别不硬加）；5.变量/表格系统要点；6.正则与显示要点；7.适合跟踪的状态与改造建议\",\"goal\":\"一句话说明这次改造要达成什么、明确不做什么\",\"keep\":[\"红线 3-8 条：核心设定、人设锚点、变量路径、原卡专属内部路由标记（如幕标题/开场触发标记）、原开场文字与显示效果，写出具体名字；严禁把旧通用输出标签（<content>/<think>/<plan>/<recap>）列为原文保留或并列输出红线\"],\"accept\":[\"仅补充阶段要求、世界书、正则的可核对验收项，最多 6 条。开场白一律原样保留（文本与标签都不改，旧标签兼容由正则兜底），不设开场白改写类验收项；禁止设置‘旧格式条目正文保持原样/并列输出新旧标签’类验收项。聊天预设、记录表、变量结构、出图不在范围\"]}}\n验收项由程序固定清单兜底，accept 留空也可以。"
     );
 
     let mut read_indices = HashSet::new();
@@ -1447,7 +1447,7 @@ async fn step_read_analyze(
     let mut deep_read_indices: Vec<usize> = read_indices.into_iter().collect();
     deep_read_indices.sort_unstable();
     let read_entries = deep_read_indices.len();
-    // 模型只提供候选追加项；固定清单与条数上限由程序锁定，模型改不了。
+    // 模型只提供候选追加项；固定清单、条数上限与双兼容标签禁令统一由 lock_accept_checklist 校验锁定。
     draft.accept_added = proposed;
     draft.accept_rejected = Vec::new();
     draft.contract = json!({ "goal": goal, "keep": keep });
@@ -1588,7 +1588,9 @@ async fn step_regex_opening(
     let regex_items = parse_json_array(&regex_reply)?;
     draft.regex = Value::Array(regex_items);
 
-    // 2) 开场白处理：纯组件封面或已规范的开场白原样保留；其余按字符预算分批（每批 ≤ 3500 字、≤ 2 条）送模型包标签，避免多开场卡（10+ 条）撑爆单次输出。
+    // 2) 开场白：一律原样收录，不改文本也不改标签。
+    //    主开场常常没有任何正文标签，硬包 <contents> 会破坏卡内锚点（如正则 ^【可选功能：开场白】）；
+    //    备选开场多为卡自有 <content>，同理由正则兜底兼容即可。工作台不重写开场白。
     let mut all_openings: Vec<(String, String)> = Vec::new();
     if !card.first_mes.trim().is_empty() {
         all_openings.push(("primary".to_owned(), card.first_mes.trim().to_owned()));
@@ -1599,99 +1601,12 @@ async fn step_regex_opening(
         }
     }
 
-    let mut need_llm: Vec<(String, String)> = Vec::new();
     for (key, text) in all_openings {
-        if !opening_needs_content_tag(&text)
-            || (has_contents_pair(&text) && leftover_old_tags(&text).is_empty())
-        {
-            draft.openings.insert(key, text);
-        } else {
-            need_llm.push((key, text));
-        }
-    }
-
-    // 分批调用模型改写标签（不带世界书冗余上下文）
-    let mut batches: Vec<Vec<(String, String)>> = Vec::new();
-    let mut current: Vec<(String, String)> = Vec::new();
-    let mut current_chars = 0usize;
-    for (key, text) in need_llm {
-        let len = text.chars().count();
-        if !current.is_empty() && (current.len() >= 2 || current_chars + len > 3_500) {
-            batches.push(std::mem::take(&mut current));
-            current_chars = 0;
-        }
-        current_chars += len;
-        current.push((key, text));
-    }
-    if !current.is_empty() {
-        batches.push(current);
-    }
-
-    for batch in batches {
-        let mut hint = String::new();
-        for (key, text) in &batch {
-            hint.push_str(&format!("\n【{key}】\n{text}\n"));
-        }
-        let keys_example = batch
-            .iter()
-            .map(|(k, _)| format!("\"{k}\":\"全文\""))
-            .collect::<Vec<_>>()
-            .join(",");
-        let open_prompt = format!(
-            "请为以下开场白加统一标签：剧情事实一字不改、不增删、不换顺序，只把正文包进 <contents>…</contents>，选项包进 <options>…</options>；变量块、状态栏、BGM、HTML 和出图块放在 <contents> 外面原样保留。{extra}\n只输出 JSON：{{\"openings\":{{{keys_example}}}}}\n{hint}"
-        );
-        match call_model(store, profile_id, BENCH, &open_prompt, 32768).await {
-            Ok(reply) => {
-                let value = parse_json_reply(&reply);
-                let map = value
-                    .get("openings")
-                    .and_then(Value::as_object)
-                    .or_else(|| value.as_object());
-                for (key, orig) in &batch {
-                    let rewritten = map
-                        .and_then(|m| m.get(key))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    match rewritten {
-                        Some(text)
-                            if has_contents_pair(text) && leftover_old_tags(text).is_empty() =>
-                        {
-                            draft.openings.insert(key.clone(), text.to_owned());
-                        }
-                        _ => {
-                            // Keep the original opening text when the model omits it.
-                            draft
-                                .openings
-                                .insert(key.clone(), opening_contents_fallback(orig));
-                        }
-                    }
-                }
-            }
-            Err(_) => {
-                // 单批模型失败时兜底包裹，确保其余已成功批次与整体步骤不因超大单条开场白崩掉
-                for (key, orig) in &batch {
-                    draft
-                        .openings
-                        .insert(key.clone(), opening_contents_fallback(orig));
-                }
-            }
-        }
+        draft.openings.insert(key, text);
     }
 
     *profile = draft;
     Ok(regex_reply)
-}
-
-fn opening_contents_fallback(original: &str) -> String {
-    let normalized = original
-        .replace("<content>", "<contents>")
-        .replace("</content>", "</contents>");
-    if has_contents_pair(&normalized) {
-        normalized
-    } else {
-        format!("<contents>\n{normalized}\n</contents>")
-    }
 }
 
 pub(super) fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -> Vec<ReviewItem> {
@@ -1788,6 +1703,35 @@ pub(super) fn merge_model_review(profile: &CardProfile, model_items: &[Value]) -
 }
 
 fn review_effective_book(card: &CharacterCard, profile: &CardProfile, review: &mut [ReviewItem]) {
+    let mut expected_openings: Vec<(String, String)> = Vec::new();
+    if !card.first_mes.trim().is_empty() {
+        expected_openings.push(("primary".to_owned(), card.first_mes.trim().to_owned()));
+    }
+    for (idx, greeting) in card.alternate_greetings.iter().enumerate() {
+        if !greeting.trim().is_empty() {
+            expected_openings.push((format!("alternate:{idx}"), greeting.trim().to_owned()));
+        }
+    }
+    if !expected_openings.is_empty() {
+        let mut drifted = Vec::new();
+        for (key, orig) in &expected_openings {
+            match profile.openings.get(key) {
+                Some(cur) if cur.trim() == orig => {}
+                Some(_) => drifted.push(format!("{key} 已改动")),
+                None => drifted.push(format!("{key} 缺失")),
+            }
+        }
+        if !drifted.is_empty() {
+            if let Some(item) = review
+                .iter_mut()
+                .find(|item| item.id == "f_opening_preserved")
+            {
+                item.pass = false;
+                item.note = format!("开场白与原卡不一致：{}", drifted.join("、"));
+            }
+        }
+    }
+
     let Some(book) = card.book.as_ref() else {
         return;
     };
@@ -1859,7 +1803,7 @@ async fn step_review_fix(
 
     let review_prompt = |draft: &CardProfile| {
         format!(
-        "【原卡背景参考】\n{context}{extra}\n\n你是独立的验收人，请根据改造产出逐条判断下面 {} 条【验收项】是否通过，并以 {} 条【红线】作为判定依据。没把握就判不通过，note 写一句话依据或问题。聊天预设、开场白剧情、变量结构、出图不在范围。\n重要：JSON 数组**只**输出下面【验收项】的 {} 条，每条 item 必须原样复制【验收项】原文，不要把【红线】另起条目放进数组。\n只输出 JSON 数组：[{{\"item\":\"验收项原文\",\"pass\":true,\"note\":\"…\"}}]\n\n【验收项】\n{}\n\n【红线（仅作判定依据，不要放进输出数组）】\n{}\n\n【已生成的阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【已生成的记录表】\n{}\n\n【世界书改动】\n{}\n\n【正则改动】\n{}\n\n【已生成的开场白】\n{}",
+        "【原卡背景参考】\n{context}{extra}\n\n你是独立的验收人，请根据改造产出逐条判断下面 {} 条【验收项】是否通过，并以 {} 条【红线】作为判定依据。没把握就判不通过，note 写一句话依据或问题。聊天预设、记录表、开场白改写、变量结构、出图不在范围（开场白按规范一律原样保留，旧标签由正则兜底）。\n重要：JSON 数组**只**输出下面【验收项】的 {} 条，每条 item 必须原样复制【验收项】原文，不要把【红线】另起条目放进数组。\n只输出 JSON 数组：[{{\"item\":\"验收项原文\",\"pass\":true,\"note\":\"…\"}}]\n\n【验收项】\n{}\n\n【红线（仅作判定依据，不要放进输出数组）】\n{}\n\n【已生成的阶段要求】\n构思：{}\n正文：{}\n填表：{}\n总结：{}\n\n【世界书改动】\n{}\n\n【正则改动】\n{}\n\n【原样保留的开场白】\n{}",
         contract_accept.len(),
         contract_keep.len(),
         contract_accept.len(),
@@ -1869,7 +1813,6 @@ async fn step_review_fix(
         draft.guidance.write,
         draft.guidance.update,
         draft.guidance.summary,
-        draft.sheets.as_ref().map(|sheets| sheets.iter().map(|sheet| format!("{}：{}", sheet.name, sheet.note)).collect::<Vec<_>>().join("\n")).unwrap_or_else(|| "沿用模板".into()),
         draft.book,
         draft.regex,
         draft
@@ -1877,13 +1820,12 @@ async fn step_review_fix(
             .iter()
             .map(|(k, v)| {
                 let len = v.chars().count();
-                let has_tag = has_contents_pair(v);
                 if len <= 260 {
-                    format!("{k}（共{len}字，含<contents>={has_tag}）：{v}")
+                    format!("{k}（共{len}字）：{v}")
                 } else {
                     let head: String = v.chars().take(120).collect();
                     let tail: String = v.chars().skip(len.saturating_sub(120)).collect();
-                    format!("{k}（共{len}字，含<contents>={has_tag}，仅首尾预览）：{head} … {tail}")
+                    format!("{k}（共{len}字，仅首尾预览）：{head} … {tail}")
                 }
             })
             .collect::<Vec<_>>()
@@ -1900,7 +1842,7 @@ async fn step_review_fix(
     review_effective_book(card, &draft, &mut review);
     draft.review = review;
 
-    // 一轮内部回修：未过项交给模型改文本类产出（阶段要求、开场白），改完重新程序检查；
+    // 一轮内部回修：未过项交给模型改阶段要求、世界书与正则补丁（开场白一律原样保留，不允许回修篡改），改完重新程序检查；
     // 绝不允许破坏已通过的程序固定项（例如正文要求中的 <contents>）。
     let failed: Vec<ReviewItem> = draft
         .review
@@ -1911,10 +1853,10 @@ async fn step_review_fix(
     if !failed.is_empty() {
         let snapshot = draft.clone();
         let fix_prompt = format!(
-            "改造结果验收没过。根据当前产出和原卡工具，针对未过项做最小改动。保留已经通过的规则、剧情事实、变量结构与红线。可修阶段要求、开场白标签、世界书和正则补丁；不要直接改原卡。修改世界书或正则之前，先用 read_entries/read_regex 查原文。只输出一个 JSON 对象，没改的字段省略；book 和 regex 如果给出，必须是保留既有有效决定的完整补丁数组，沿用原有 index/action 结构。\n格式：{{\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}},\"openings\":{{\"primary\":\"全文\"}},\"book\":[],\"regex\":[]}}\n\n【红线】\n{}\n\n【未过项】\n{}\n\n【当前产出】\n{}",
+            "改造结果验收没过。根据当前产出和原卡工具，针对未过项做最小改动。保留已经通过的规则、剧情事实、变量结构与红线。可修阶段要求、世界书和正则补丁；开场白一律原样保留不得修改，也不要直接改原卡。修改世界书或正则之前，先用 read_entries/read_regex 查原文。只输出一个 JSON 对象，没改的字段省略；book 和 regex 如果给出，必须是保留既有有效决定的完整补丁数组，沿用原有 index/action 结构。\n格式：{{\"guidance\":{{\"plan\":\"…\",\"write\":\"…\",\"update\":\"…\",\"summary\":\"…\"}},\"book\":[],\"regex\":[]}}\n\n【红线】\n{}\n\n【未过项】\n{}\n\n【当前产出】\n{}",
             contract_keep.join("\n"),
             failed.iter().map(|item| format!("- {}：{}", item.item, item.note)).collect::<Vec<_>>().join("\n"),
-            json!({"guidance":snapshot.guidance,"openings":snapshot.openings,"book":snapshot.book,"regex":snapshot.regex})
+            json!({"guidance":snapshot.guidance,"book":snapshot.book,"regex":snapshot.regex})
         );
         let fix_prompt = format!(
             "{fix_prompt}\n新输出的统一标签优先于红线或原分析中对旧通用标签字面量的要求。迁移格式条目时重写冲突指令及示例，不得停用或删除条目来通过验收；依赖的正则要兼容历史标签且保留捕获组编号。原剧情、变量、自定义路由标签均须保留。正文阶段要求必须明确写出 <contents>…</contents> 两端；仅世界书需要修正时不要重写阶段要求。"
@@ -1934,15 +1876,6 @@ async fn step_review_fix(
             let patch = parse_json_reply(&reply);
             if let Some(guidance) = patch.get("guidance") {
                 draft.guidance = guidance_from_value(guidance, &draft.guidance);
-            }
-            if let Some(openings) = patch.get("openings").and_then(Value::as_object) {
-                for (key, item) in openings {
-                    if let Some(text) = item.as_str() {
-                        if draft.openings.contains_key(key) && !text.trim().is_empty() {
-                            draft.openings.insert(key.clone(), text.trim().to_owned());
-                        }
-                    }
-                }
             }
             if let Some(book) = patch.get("book").filter(|value| value.is_array()) {
                 let entries = card
@@ -2143,6 +2076,9 @@ async fn run_pipeline_step(
 
 /// 判断开场白是否包含需要包进 `<content>` 的叙事正文。
 /// 纯封面组件/纯 HTML 标记（例如 `<KaidanCoverImpl/>` 或仅含 `<style>`/`<script>`/标签）没有正文，不强制要求 `<content>`。
+/// 判断一段开场白是否“需要正文标签包裹”（纯组件封面不需要）。
+/// 注意：开场白策略已改为**一律原样保留**，本函数不再参与改写决策，只保留为分类工具与单测对象。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn opening_needs_content_tag(text: &str) -> bool {
     let mut s = text.to_owned();
     for tag in ["script", "style"] {
@@ -2265,11 +2201,8 @@ pub(super) fn validate_step(step: &str, profile: &CardProfile) -> Result<(), Str
             if profile.openings.is_empty() {
                 return Err("开场白没有产出".into());
             }
-            for (key, text) in &profile.openings {
-                if opening_needs_content_tag(text) && !has_contents_pair(text) {
-                    return Err(format!("开场白 {key} 没把正文包进 <contents>"));
-                }
-            }
+            // 开场白按新策略原样保留（不改文本、不改标签），因此这里只要求有产出，
+            // 不再要求包 <contents>：卡内旧标签由正则兜底兼容。
             Ok(())
         }
         STEP_REVIEW_FIX => {
