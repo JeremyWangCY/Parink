@@ -43,6 +43,13 @@ pub struct ExportOptions<'a> {
     pub illustrations: HashMap<i64, Vec<NovelIllustration>>,
     /// 导出 EPUB 时是否压缩图片并去除 PNG 元数据（`tEXt`/`iTXt`/`zTXt`/`eXIf` 等）；默认开启。
     pub compress_images: bool,
+    /// 导出时在每层正文后附「本轮候选行动 + 所选路线」；默认开启。
+    /// 候选行动优先取该层记录表快照（检定建议表／选项表，对齐界面「候选行动」），
+    /// 没有再回退该层 assistant 原文的 `<options>`；所选路线取紧跟其后的 user 消息。
+    pub keep_choices: bool,
+    /// 按楼层（assistant 消息 **id**，与 `TableSnapshot::at` 同口径）索引的候选行动，
+    /// 来自该层记录表快照；空表表示该层无表格候选。
+    pub table_choices: HashMap<i64, Vec<String>>,
 }
 
 impl Default for ExportOptions<'_> {
@@ -55,8 +62,17 @@ impl Default for ExportOptions<'_> {
             author: None,
             illustrations: HashMap::new(),
             compress_images: true,
+            keep_choices: true,
+            table_choices: HashMap::new(),
         }
     }
+}
+
+/// 一层的候选行动与玩家实际选择；两者缺一就不生成（导出时不写空壳）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloorChoices {
+    pub options: Vec<String>,
+    pub chosen: String,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +80,8 @@ pub struct Floor {
     pub user: bool,
     pub text: String,
     pub message_id: Option<i64>,
+    /// 本层导出的「路线选择」小块（仅 `ExportOptions::keep_choices` 打开且能配齐时才有）。
+    pub choices: Option<FloorChoices>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +117,11 @@ struct StoryTextRegexes {
     outer_meta: Vec<Regex>,
     contents_block: Regex,
     hidden_blocks: Vec<Regex>,
+    options_block: Regex,
+    option_tag: Regex,
+    option_close: Regex,
+    option_prefix: Regex,
+    option_tips: Regex,
     content_tags: Regex,
     image_block: Regex,
     now_plot: Regex,
@@ -184,6 +207,22 @@ fn story_text_regexes() -> &'static StoryTextRegexes {
             )
             .expect("valid contents regex"),
             hidden_blocks,
+            options_block: Regex::new(
+                r"(?is)<(?:options|choice|choices|act_options|actions)(?:\s[^<>]*)?>([\s\S]*?)</(?:options|choice|choices|act_options|actions)\s*>",
+            )
+            .expect("valid options_block regex"),
+            option_tag: Regex::new(r"(?is)</?(?:option|choice)(?:\s[^<>]*)?>")
+                .expect("valid option_tag regex"),
+            option_close: Regex::new(r"(?is)</(?:option|choice)\s*>")
+                .expect("valid option_close regex"),
+            // 选项行前缀：编号、项目符号、字母序号、「选项一：」（与前端 `tags.ts` 的 OPTION_PREFIX 对齐）。
+            option_prefix: Regex::new(
+                r"^(?:[-*+•>]\s*|\d{1,2}[.、)）:：]\s*|[A-Da-d][.、)）:：]\s*|选项\s*[一二三四五六七八九十\d]+\s*[:：.、]?\s*)+",
+            )
+            .expect("valid option_prefix regex"),
+            // `tips:` 一类说明只做提示，导出时截掉，避免选项块膨胀。
+            option_tips: Regex::new(r"(?i)\s*[（(]?\s*tips?\s*[:：]")
+                .expect("valid option_tips regex"),
             content_tags: Regex::new(r"(?is)</?(?:contents|content|game_content)(?:\s[^<>]*)?>")
                 .expect("valid content_tags regex"),
             image_block: Regex::new(r"(?is)image###[\s\S]*?###").expect("valid image regex"),
@@ -263,6 +302,74 @@ pub fn story_text(raw: &str) -> String {
     normalize_chinese_quotes(compact.trim())
 }
 
+/// 截掉选项里的 `tips:` 一类说明，保留可读的主干，避免导出时选项块膨胀。
+fn cut_option_tips(text: &str) -> String {
+    let re = story_text_regexes();
+    let head = match re.option_tips.find(text) {
+        Some(found) => text[..found.start()].trim(),
+        None => text.trim(),
+    };
+    head.trim_end_matches([' ', '　', '—', '–', '-', '（', '(', '【', '·'])
+        .trim()
+        .to_owned()
+}
+
+/// 解析 assistant 原文里的候选行动（`<options>`，复用 `story_text` 的同一组标签别名）。
+///
+/// 取首个闭合块，支持 `<option>`/`<choice>` 子标签、行内并列、编号与项目符号前缀；
+/// `tips:` 说明截掉。与前端 `parseReplyTags` 的选项清洗保持一致：去重、丢弃超过 120 字的碎块、最多 6 条。
+pub fn reply_options(raw: &str) -> Vec<String> {
+    let re = story_text_regexes();
+    let Some(inner) = re
+        .options_block
+        .captures(raw)
+        .and_then(|capture| capture.get(1))
+    else {
+        return Vec::new();
+    };
+    let mut options: Vec<String> = Vec::new();
+    for segment in re.option_close.split(inner.as_str()) {
+        for line in segment.split(['\n', '\r']) {
+            let without_tags = re.option_tag.replace_all(line, "");
+            let stripped = re
+                .option_prefix
+                .replace_all(without_tags.trim(), "")
+                .into_owned();
+            let text = cut_option_tips(&stripped);
+            if text.is_empty()
+                || text.chars().count() > 120
+                || options.iter().any(|item| item == &text)
+            {
+                continue;
+            }
+            options.push(text);
+            if options.len() >= 6 {
+                return options;
+            }
+        }
+    }
+    options
+}
+
+/// 用户消息压成一行（导出「本轮选择」时用）。
+fn user_choice_text(raw: &str) -> Option<String> {
+    let text = raw.replace(['\n', '\r'], " ");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// 导出的「路线选择」小块：`〔路线选择〕1. a ／ 2. b` + `→ 本轮选择：…`
+fn choices_line(choices: &FloorChoices) -> String {
+    let joined = choices
+        .options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| format!("{}. {}", index + 1, option))
+        .collect::<Vec<_>>()
+        .join(" ／ ");
+    format!("〔路线选择〕{joined}")
+}
+
 fn chinese_chapter_number(n: usize) -> String {
     let digits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
     if n == 0 {
@@ -319,6 +426,7 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
                     user: true,
                     text: text.clone(),
                     message_id: Some(message.id),
+                    choices: None,
                 }],
             });
             if current
@@ -334,6 +442,7 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
                 user: false,
                 text,
                 message_id: Some(message.id),
+                choices: None,
             });
         } else {
             current = Some(Chapter {
@@ -342,6 +451,7 @@ pub fn chapters(messages: &[Message], max_chars: usize) -> Vec<Chapter> {
                     user: false,
                     text,
                     message_id: Some(message.id),
+                    choices: None,
                 }],
             });
         }
@@ -367,7 +477,7 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
     let mut current_turn: Vec<Floor> = Vec::new();
 
     let html_tag_re = Regex::new(r"<[^>]+>").unwrap();
-    for message in messages {
+    for (index, message) in messages.iter().enumerate() {
         if message.role == "opening" {
             let text = story_text(&message.content);
             // 跳过纯 HTML 封面/无正文开场白
@@ -377,6 +487,7 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
                     user: false,
                     text: plain,
                     message_id: Some(message.id),
+                    choices: None,
                 });
             }
             continue;
@@ -392,6 +503,7 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
                         user: true,
                         text: raw_user,
                         message_id: Some(message.id),
+                        choices: None,
                     });
                 }
             }
@@ -399,10 +511,38 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
         }
         let text = story_text(&message.content);
         if !text.is_empty() {
+            // 候选行动优先取本层记录表快照（实战默认走表格候选），没有再回退原始回复里的 `<options>`
+            //（`story_text` 会把该块剥掉）；所选路线取紧跟其后的 user 消息。两者缺一就整块跳过，不留空壳。
+            let choices = if options.keep_choices {
+                let from_tables = options
+                    .table_choices
+                    .get(&message.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let options_list = if from_tables.is_empty() {
+                    reply_options(&message.content)
+                } else {
+                    from_tables
+                };
+                let chosen = messages[index + 1..]
+                    .iter()
+                    .find(|next| next.role == "user")
+                    .and_then(|next| user_choice_text(&next.content));
+                match chosen {
+                    Some(chosen) if !options_list.is_empty() => Some(FloorChoices {
+                        options: options_list,
+                        chosen,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             current_turn.push(Floor {
                 user: false,
                 text,
                 message_id: Some(message.id),
+                choices,
             });
         }
     }
@@ -565,6 +705,13 @@ fn chapter_xhtml(
                     escape(&ill.filename)
                 ));
             }
+            if let Some(choices) = &floor.choices {
+                body.push_str(&format!(
+                    "<p class=\"choices\">{}</p>\n<p class=\"picked\">→ 本轮选择：{}</p>\n",
+                    escape(&choices_line(choices)),
+                    escape(&choices.chosen)
+                ));
+            }
         }
     }
     body.push_str("</body></html>");
@@ -613,6 +760,11 @@ pub fn write_txt_with_options(
                         out.push_str(p);
                         out.push_str("\n\n");
                     }
+                }
+                if let Some(choices) = &floor.choices {
+                    out.push_str(&choices_line(choices));
+                    out.push('\n');
+                    out.push_str(&format!("→ 本轮选择：{}\n\n", choices.chosen));
                 }
             }
         }
@@ -844,7 +996,7 @@ pub fn write_epub_with_options(
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
 
-    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.illus{text-align:center;margin:1.5em 0}.illus img{max-width:100%;height:auto;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.scene-break,.cover .author{color:#999}}";
+    let css = "body{max-width:40em;margin:0 auto;padding:2em 1.2em;font:18px/1.9 serif;color:#222;background:#fbf8f1}h1{text-align:center;font-weight:normal;margin:0 0 2em;font-size:1.35em;letter-spacing:.04em}p{text-indent:2em;margin:.55em 0;text-align:justify}.you{text-indent:0;color:#666;font-style:italic;margin:1.2em 0}.scene-break{text-align:center;color:#999;margin:1.4em 0;letter-spacing:.35em}.choices,.picked{text-indent:0;color:#777;font-size:.92em;margin:.35em 0}.picked{margin-bottom:1.5em}.illus{text-align:center;margin:1.5em 0}.illus img{max-width:100%;height:auto;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.12)}.cover{text-align:center;padding:2em 0}.cover img{max-width:75%;max-height:70vh;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.15)}.cover h1{margin:1.2em 0 .4em}.cover .author{text-indent:0;text-align:center;color:#777;font-size:.95em}@media(prefers-color-scheme:dark){body{background:#1b1a17;color:#ddd}.you,.choices,.picked,.scene-break,.cover .author{color:#999}}";
     zip.start_file("OEBPS/style.css", deflated)?;
     zip.write_all(css.as_bytes())?;
 
@@ -1038,5 +1190,212 @@ mod tests {
     fn story_text_preserves_contents_when_thinkings_mentions_options_tag() {
         let raw = "<thinkings>格式规范：使用 `<thinkings>`、`<contents>` 及 `<options>`。</thinkings>\n<contents><now_plot>三峡水下五十米，头灯光柱刺入漆黑江水。</now_plot></contents>\n<options><option>抓紧岩石</option></options>";
         assert_eq!(story_text(raw), "三峡水下五十米，头灯光柱刺入漆黑江水。");
+    }
+
+    fn export_txt(messages: &[Message], options: &ExportOptions<'_>) -> String {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("book.txt");
+        write_txt_with_options(&path, "测试书", "旅人", messages, options).unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    }
+
+    fn export_epub_chapter(messages: &[Message], options: &ExportOptions<'_>) -> String {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("book.epub");
+        write_epub_with_options(&path, "测试书", "旅人", messages, options).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut chapter = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name("OEBPS/text/ch1.xhtml").unwrap(),
+            &mut chapter,
+        )
+        .unwrap();
+        chapter
+    }
+
+    fn choice_messages() -> Vec<Message> {
+        vec![
+            message(1, "user", "我推开门"),
+            message(
+                2,
+                "assistant",
+                "<contents>屋里很暗，只有窗边一盏灯。</contents><options>1. 推门进屋\n2. 转身离开\n- 大声呼喊</options>",
+            ),
+            message(3, "user", "我转身离开"),
+            message(4, "assistant", "<contents>走廊里传来脚步声。</contents>"),
+        ]
+    }
+
+    #[test]
+    fn export_keeps_choices_and_picked_route_in_txt_and_epub() {
+        let messages = choice_messages();
+        let options = ExportOptions::default();
+        let txt = export_txt(&messages, &options);
+        assert!(
+            txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开 ／ 3. 大声呼喊"),
+            "txt missing options block:\n{txt}"
+        );
+        assert!(
+            txt.contains("→ 本轮选择：我转身离开"),
+            "txt missing picked route:\n{txt}"
+        );
+        // 纯小说模式仍不把玩家楼层当正文，选择只在路线块里出现一次。
+        assert!(!txt.contains("【旅人】我转身离开"));
+        assert_eq!(txt.matches("→ 本轮选择").count(), 1);
+
+        let ch1 = export_epub_chapter(&messages, &options);
+        assert!(
+            ch1.contains("class=\"choices\""),
+            "epub missing choices row"
+        );
+        assert!(ch1.contains("1. 推门进屋"), "epub missing option text");
+        assert!(
+            ch1.contains("本轮选择：我转身离开"),
+            "epub missing picked route"
+        );
+        assert!(!ch1.contains("<options>"), "epub must not leak raw tags");
+    }
+
+    #[test]
+    fn export_omits_choice_block_when_switch_is_off() {
+        let messages = choice_messages();
+        let options = ExportOptions {
+            keep_choices: false,
+            ..Default::default()
+        };
+        let txt = export_txt(&messages, &options);
+        assert!(
+            !txt.contains("路线选择"),
+            "switch off still exported choices"
+        );
+        assert!(
+            !txt.contains("我转身离开"),
+            "switch off still exported route"
+        );
+        let ch1 = export_epub_chapter(&messages, &options);
+        assert!(!ch1.contains("路线选择"));
+        assert!(!ch1.contains("我转身离开"));
+    }
+
+    #[test]
+    fn export_omits_choice_block_without_following_user_message() {
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(
+                2,
+                "assistant",
+                "<contents>屋里很暗。</contents><options>1. 推门进屋\n2. 转身离开</options>",
+            ),
+        ];
+        let txt = export_txt(&messages, &ExportOptions::default());
+        assert!(txt.contains("屋里很暗。"));
+        assert!(
+            !txt.contains("路线选择"),
+            "no trailing user turn must skip the block"
+        );
+    }
+
+    #[test]
+    fn export_omits_choice_block_without_options_tag() {
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(2, "assistant", "<contents>屋里很暗。</contents>"),
+            message(3, "user", "我走进屋"),
+        ];
+        let txt = export_txt(&messages, &ExportOptions::default());
+        assert!(txt.contains("屋里很暗。"));
+        assert!(!txt.contains("路线选择"));
+    }
+
+    #[test]
+    fn export_prefers_table_candidates_over_reply_tags() {
+        // 实战默认关掉卡/预设 `<options>`，候选行动只活在记录表快照里：导出必须从表格取。
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(2, "assistant", "<contents>屋里很暗。</contents>"),
+            message(3, "user", "我摸向窗边的灯"),
+        ];
+        let mut table_choices = HashMap::new();
+        table_choices.insert(
+            2,
+            vec![
+                "推门进屋".to_owned(),
+                "转身离开".to_owned(),
+                "大声呼喊".to_owned(),
+            ],
+        );
+        let options = ExportOptions {
+            table_choices,
+            ..Default::default()
+        };
+        let txt = export_txt(&messages, &options);
+        assert!(
+            txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开 ／ 3. 大声呼喊"),
+            "table candidates missing:\n{txt}"
+        );
+        assert!(txt.contains("→ 本轮选择：我摸向窗边的灯"));
+    }
+
+    #[test]
+    fn export_falls_back_to_reply_options_when_that_floor_has_no_table_candidates() {
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(
+                2,
+                "assistant",
+                "<contents>屋里很暗。</contents><options>1. 推门进屋\n2. 转身离开</options>",
+            ),
+            message(3, "user", "我推门进屋"),
+        ];
+        let mut table_choices = HashMap::new();
+        table_choices.insert(1, vec!["无关的一层".to_owned()]);
+        let options = ExportOptions {
+            table_choices,
+            ..Default::default()
+        };
+        let txt = export_txt(&messages, &options);
+        assert!(txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 转身离开"));
+        assert!(!txt.contains("无关的一层"));
+    }
+
+    #[test]
+    fn parses_multiline_options_with_subtags_and_trims_tips() {
+        let raw = "<contents>灯灭了。</contents><options>\n1. 推门进屋 tips：触发隐藏剧情\n2. <option>爬上屋顶</option>\n3. 查看木箱（tips：获得线索）\n</options>";
+        assert_eq!(
+            reply_options(raw),
+            vec![
+                "推门进屋".to_owned(),
+                "爬上屋顶".to_owned(),
+                "查看木箱".to_owned()
+            ]
+        );
+
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(2, "assistant", raw),
+            message(3, "user", "我爬上屋顶"),
+        ];
+        let txt = export_txt(&messages, &ExportOptions::default());
+        assert!(txt.contains("〔路线选择〕1. 推门进屋 ／ 2. 爬上屋顶 ／ 3. 查看木箱"));
+        assert!(!txt.contains("tips"), "tips 说明不应进导出文本");
+    }
+
+    #[test]
+    fn choice_export_keeps_easter_eggs_and_variable_blocks_stripped() {
+        let messages = vec![
+            message(1, "user", "我推开门"),
+            message(
+                2,
+                "assistant",
+                "<contents>灯灭了。</contents><details><summary>彩蛋</summary>喵</details><UpdateVariable>{\"hp\":90}</UpdateVariable><options>1. 推门进屋\n2. 转身离开</options>",
+            ),
+            message(3, "user", "我推门进屋"),
+        ];
+        let txt = export_txt(&messages, &ExportOptions::default());
+        assert!(txt.contains("灯灭了。"));
+        assert!(!txt.contains("彩蛋"), "details 彩蛋应继续被剥掉");
+        assert!(!txt.contains("UpdateVariable"), "变量块应继续被剥掉");
+        assert!(txt.contains("→ 本轮选择：我推门进屋"));
     }
 }

@@ -32,7 +32,7 @@ fn now_ms() -> i64 {
 ///
 /// 新增「前端可读的设置项」时必须同时加进本表，否则写入正常落库、读回恒为 `None`，
 /// 界面就会一直显示默认值（`epub_compress_images` 曾因此漏登记）。
-pub const SETTINGS_BUNDLE_KEYS: [&str; 40] = [
+pub const SETTINGS_BUNDLE_KEYS: [&str; 41] = [
     "active_preset",
     "active_sheet",
     "active_style",
@@ -73,6 +73,7 @@ pub const SETTINGS_BUNDLE_KEYS: [&str; 40] = [
     "plugin_search",
     "general",
     "epub_compress_images",
+    "epub_keep_choices",
 ];
 
 #[tauri::command]
@@ -1166,6 +1167,22 @@ mod tests {
         assert_eq!(
             bundle.get("epub_compress_images").map(String::as_str),
             Some("true")
+        );
+    }
+
+    #[test]
+    fn settings_bundle_reads_back_epub_keep_choices() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store
+            .set_setting("epub_keep_choices", Some("false"))
+            .unwrap();
+        let bundle = settings_bundle_from_store(&store).unwrap();
+        // 键必须登记进 SETTINGS_BUNDLE_KEYS，否则导出面板回读不到真值、永远显示默认「开」。
+        assert_eq!(
+            bundle.get("epub_keep_choices").map(String::as_str),
+            Some("false"),
+            "epub_keep_choices 未登记进 settings_bundle 白名单"
         );
     }
 

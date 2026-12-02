@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -1271,6 +1272,29 @@ pub fn export_novel(
         .flatten()
         .map(|v| v.trim() != "false")
         .unwrap_or(true);
+    let keep_choices = state
+        .store
+        .setting("epub_keep_choices")
+        .ok()
+        .flatten()
+        .map(|v| v.trim() != "false")
+        .unwrap_or(true);
+    // 每层候选行动取该层填表快照（检定建议表／选项表），与界面「候选行动」同一口径；
+    // 实战默认关掉卡/预设 `<options>`，选项只活在记录表里，所以导出必须从快照回溯。
+    let table_choices: HashMap<i64, Vec<String>> =
+        crate::features::load_memory(&state.store, &chat_id)
+            .ok()
+            .map(|mem| {
+                let sheets = crate::features::active_sheets(&state.store).unwrap_or_default();
+                mem.tables
+                    .iter()
+                    .filter_map(|snapshot| {
+                        let chips = parink_core::acu_dice::table_chips(&sheets, &snapshot.data, 4);
+                        (!chips.is_empty()).then_some((snapshot.at, chips))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     let options = parink_core::novel::ExportOptions {
         mode: parink_core::novel::NovelMode::PureNovel,
         target_chapter_chars: 4500,
@@ -1279,6 +1303,8 @@ pub fn export_novel(
         author: Some(&user_name),
         illustrations,
         compress_images,
+        keep_choices,
+        table_choices,
     };
     parink_core::novel::write_epub_with_options(
         Path::new(&path),

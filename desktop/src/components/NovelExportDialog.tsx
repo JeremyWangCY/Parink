@@ -9,6 +9,7 @@ import { Switch } from './Switch';
  * 收在一次导出的入口里，用户在导出动作处就能改完，不用回设置中心找。
  *
  * 压缩开关读写设置键 `epub_compress_images`（导出命令在导出时读取它）：
+ * 「保留路线选择」读写 `epub_keep_choices`，同一套回读判据。
  * - 切换即时落库，点「取消」不回滚，所以面板每次打开显示的就是当前生效值；
  * - 读不到该键（旧库 / 从没改过）时按后端 `unwrap_or(true)` 的默认值显示为「开」。
  * 因此面板里显示的取值 = 下一次导出实际用的取值，不存在看不见的隐性默认。
@@ -28,6 +29,7 @@ export function NovelExportDialog({
 }) {
   const titleId = useId();
   const [compress, setCompress] = useState(true);
+  const [keepChoices, setKeepChoices] = useState(true);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -39,6 +41,7 @@ export function NovelExportDialog({
       .then((bundle) => {
         // 与后端 `setting("epub_compress_images").map(|v| v.trim() != "false").unwrap_or(true)` 同一判据：缺键＝开。
         if (live) setCompress((bundle.epub_compress_images ?? '').trim() !== 'false');
+        if (live) setKeepChoices((bundle.epub_keep_choices ?? '').trim() !== 'false');
       })
       .catch(() => undefined);
     cancelRef.current?.focus();
@@ -60,6 +63,10 @@ export function NovelExportDialog({
     setCompress(next);
     void api.settingSet('epub_compress_images', next ? 'true' : 'false').catch(() => undefined);
   };
+  const toggleKeepChoices = (next: boolean) => {
+    setKeepChoices(next);
+    void api.settingSet('epub_keep_choices', next ? 'true' : 'false').catch(() => undefined);
+  };
 
   if (!open) return null;
 
@@ -74,6 +81,7 @@ export function NovelExportDialog({
           <div className="novel-export-row"><span>章节划分</span><b>按纪要表分章，无纪要约 4500 字/章</b></div>
           <div className="novel-export-row"><span>封面与插图</span><b>角色卡封面与本对话插图内嵌</b></div>
           <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并压缩体积</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
+          <label className="switch-row"><span><strong>保留路线选择</strong><small>每层正文后附候选行动与本轮所选</small></span><Switch label="EPUB 导出保留路线选择" checked={keepChoices} onChange={toggleKeepChoices} /></label>
         </div>
         <footer className="confirm-actions">
           <button ref={cancelRef} type="button" className="secondary" onClick={onClose}>取消</button>
