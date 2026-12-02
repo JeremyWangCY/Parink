@@ -335,6 +335,38 @@ impl Store {
         Ok(true)
     }
 
+    /// 补齐老库默认模板的调度字段。
+    ///
+    /// 早期版本导入模板时没读 `updateFrequency`，存下来的每张表都是
+    /// `periodic=false, frequency=-1`，于是纪要表被当成「每层都填」。
+    /// 这里只修**DDL 与内置模板一致**（用户没改过）的表，改过的一律不碰。
+    pub fn refresh_default_sheet_schedule(&self) -> Result<bool> {
+        let Some(text) = self.doc_get(SHEET_KIND, DEFAULT_SHEET_NAME)? else {
+            return Ok(false);
+        };
+        let mut sheets: Vec<crate::sheets::Sheet> = serde_json::from_str(&text)?;
+        let bundled = crate::sheets::bundled_default_sheets()?;
+        let mut changed = false;
+        for sheet in &mut sheets {
+            let Some(default) = bundled.iter().find(|item| item.name == sheet.name) else {
+                continue;
+            };
+            if sheet.ddl.trim() != default.ddl.trim() {
+                continue; // 用户改过这张表，保持原样
+            }
+            if sheet.periodic != default.periodic || sheet.frequency != default.frequency {
+                sheet.periodic = default.periodic;
+                sheet.frequency = default.frequency;
+                changed = true;
+            }
+        }
+        if changed {
+            let data = serde_json::to_string(&sheets)?;
+            self.doc_put(SHEET_KIND, DEFAULT_SHEET_NAME, DEFAULT_SHEET_NAME, &data)?;
+        }
+        Ok(changed)
+    }
+
     /// 当前选中表格模板的文档内容；未选择或所选模板已被删除时返回 [`None`]。
     ///
     /// 不回退内置默认表——调用方拿到 [`None`] 即视为"没有表"，默认表可被删除且不复活。
@@ -2303,6 +2335,74 @@ mod tests {
         let loaded = store.card_settings(&card_id).unwrap();
         assert_eq!(loaded, updated);
         assert!(store.card_settings("missing-card").is_err());
+    }
+
+    #[test]
+    fn refresh_default_sheet_schedule_repairs_legacy_periodic_flags() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store.ensure_default_sheets().unwrap();
+
+        // 模拟老库：所有表都掉成 periodic=false / frequency=-1（早期导入没读 updateFrequency）。
+        let text = store.doc_get("sheet", "默认表格").unwrap().unwrap();
+        let mut sheets: Vec<Sheet> = serde_json::from_str(&text).unwrap();
+        for sheet in &mut sheets {
+            sheet.periodic = false;
+            sheet.frequency = -1;
+        }
+        store
+            .doc_put(
+                "sheet",
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&sheets).unwrap(),
+            )
+            .unwrap();
+
+        assert!(store.refresh_default_sheet_schedule().unwrap());
+        let repaired: Vec<Sheet> =
+            serde_json::from_str(&store.doc_get("sheet", "默认表格").unwrap().unwrap()).unwrap();
+        let chronicle = repaired
+            .iter()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .expect("纪要表");
+        assert!(chronicle.periodic, "纪要表应恢复成定期表");
+        assert_eq!(chronicle.frequency, 5);
+        // 幂等：再跑一次不再改动。
+        assert!(!store.refresh_default_sheet_schedule().unwrap());
+    }
+
+    #[test]
+    fn refresh_default_sheet_schedule_keeps_user_edited_tables() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store.ensure_default_sheets().unwrap();
+        let text = store.doc_get("sheet", "默认表格").unwrap().unwrap();
+        let mut sheets: Vec<Sheet> = serde_json::from_str(&text).unwrap();
+        let chronicle = sheets
+            .iter_mut()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .expect("纪要表");
+        chronicle.ddl = "CREATE TABLE chronicle (row_id INTEGER PRIMARY KEY, custom TEXT);".into();
+        chronicle.periodic = false;
+        chronicle.frequency = -1;
+        store
+            .doc_put(
+                "sheet",
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&sheets).unwrap(),
+            )
+            .unwrap();
+
+        store.refresh_default_sheet_schedule().unwrap();
+        let after: Vec<Sheet> =
+            serde_json::from_str(&store.doc_get("sheet", "默认表格").unwrap().unwrap()).unwrap();
+        let chronicle = after
+            .iter()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .unwrap();
+        assert!(!chronicle.periodic, "用户改过 DDL 的表不能被覆盖");
     }
 
     #[test]

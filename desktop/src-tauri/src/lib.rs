@@ -79,6 +79,11 @@ pub fn run() {
             if let Err(error) = store.ensure_default_sheets() {
                 eprintln!("default sheets seed failed: {error}");
             }
+            match store.refresh_default_sheet_schedule() {
+                Ok(true) => eprintln!("[sheets] 已按内置模板补齐默认表格的更新频率"),
+                Ok(false) => {}
+                Err(error) => eprintln!("default sheet schedule refresh failed: {error}"),
+            }
             if let Err(error) = crate::plugin::seed_builtin_plugin(&store) {
                 eprintln!("builtin illustration plugin seed failed: {error}");
             }

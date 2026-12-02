@@ -1415,6 +1415,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn bundled_default_marks_chronicle_as_periodic_five_floors() {
+        // 纪要表不带 periodic/频率时会被当成「每层都填」，实测十层长出 8 条纪要。
+        let sheets = bundled_default_sheets().unwrap();
+        let chronicle = sheets
+            .iter()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .expect("默认模板缺少纪要表");
+        assert!(chronicle.periodic, "纪要表必须是定期表");
+        assert_eq!(chronicle.frequency, 5, "纪要表默认每 5 层更新一次");
+    }
+
+    #[test]
     fn parses_taverndb_schema_and_runs_sql() {
         let text = json!({"sheet_1":{"name":"角色","sourceData":{"ddl":"CREATE TABLE actors -- 角色\n(row_id INTEGER PRIMARY KEY, 姓名 TEXT UNIQUE NOT NULL)","note":"n"},"exportConfig":{"enabled":"false"}}}).to_string();
         let sheets = import_template(&text).unwrap();

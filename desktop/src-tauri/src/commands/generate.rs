@@ -749,6 +749,13 @@ pub(super) fn last_filled_floor(memory: &ChatMemory, messages: &[Message], sheet
 /// 到期判定（对齐 Kotlin `TableSchedule.due`）：优先级为 卡级覆盖 > 表自带频率 > 周期默认
 /// `periodic_default`（卡设置 `summary_every`，默认 5 层）> 非周期表 1；`floor_every` 是全局
 /// 最小填表间隔（Kotlin `fillEvery`，设置键 `fill_every`，默认 1）。
+///
+/// 「层」按**回合**计（一次玩家行动 + 一次角色回复）。消息 `seq` 每回合 +2，
+/// 直接拿 seq 相减会让「每 5 层」变成「每 2.5 回合」，所以统一先换算成回合数。
+fn turn_of(seq: i32) -> i32 {
+    (seq.max(0) + 1) / 2
+}
+
 pub(super) fn due_sheet(
     sheet: &Sheet,
     memory: &ChatMemory,
@@ -758,7 +765,7 @@ pub(super) fn due_sheet(
     floor_every: u32,
 ) -> bool {
     let last_filled = last_filled_floor(memory, messages, sheet);
-    let since = (floor - last_filled).max(0) as u32;
+    let since = (turn_of(floor) - turn_of(last_filled)).max(0) as u32;
     let override_frequency = settings.frequency_override(&sheet.name);
     sheets::due(
         sheet,

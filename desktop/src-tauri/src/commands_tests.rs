@@ -99,11 +99,33 @@ fn fill_every_floor_raises_non_periodic_sheet() {
     assert!(sheets::due(&free, 2, None, 5, 2));
 }
 
+/// 「层」按回合算：消息 seq 每回合 +2，所以第 5 回合（seq 10）才对上「每 5 层」。
+/// 直接拿 seq 相减会把 5 层缩成 2.5 回合，纪要表就会每 3 回合写一次。
+#[test]
+fn periodic_due_counts_turns_not_message_seq() {
+    let mut recap = empty_sheet("chronicle", "纪要表");
+    recap.periodic = true;
+    recap.frequency = 5;
+    let settings = parink_core::CardSettings::default();
+    let memory = ChatMemory::default();
+    let messages = (1..=6)
+        .map(|turn| test_message(turn as i64 * 10, turn * 2))
+        .collect::<Vec<_>>();
+    // 第 4 回合（seq 8）距上次填表只过了 4 层：不到期。
+    assert!(!super::due_sheet(
+        &recap, &memory, &messages, 8, &settings, 1
+    ));
+    // 第 5 回合（seq 10）正好满 5 层：到期。
+    assert!(super::due_sheet(
+        &recap, &memory, &messages, 10, &settings, 1
+    ));
+}
+
 /// `filled` 清单优先：命中清单即取该快照楼层；清单为空（旧数据）退回相邻快照对比，
 /// 未变化而沿用的旧表不会把 `last_filled_floor` 误推进到后面楼层。
 #[test]
 fn last_filled_floor_prefers_filled_list_then_data_fallback() {
-    let messages = vec![test_message(100, 7), test_message(200, 9)];
+    let messages = vec![test_message(100, 14), test_message(200, 18)];
     let recap = empty_sheet("chronicle", "纪要");
     let actor = empty_sheet("actors", "角色");
     let mut recap_row = std::collections::BTreeMap::new();
@@ -120,7 +142,7 @@ fn last_filled_floor_prefers_filled_list_then_data_fallback() {
     memory.put_tables_with_filled(100, first_data, vec![recap.name.clone()]);
 
     // 清单命中：取到第 7 层。
-    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 7);
+    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 14);
 
     // 第二轮：旧形态空清单，沿用第 7 层的纪要表行、新增了角色表行。
     let mut second_data = TableData::new();
@@ -129,19 +151,19 @@ fn last_filled_floor_prefers_filled_list_then_data_fallback() {
     memory.put_tables_with_filled(200, second_data, Vec::new());
 
     // 纪要表：第二轮清单空且内容与第一轮一致，不得误判成第 9 层，回扫到第一轮清单命中 → 7。
-    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 7);
+    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 14);
     // 角色表：第二轮兜底对比相邻快照发现新增行 → 9。
-    assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 9);
+    assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 18);
 }
 
 #[test]
 fn legacy_empty_filled_snapshots_do_not_advance_unchanged_periodic_sheet() {
     let messages = vec![
-        test_message(50, 5),
-        test_message(60, 6),
-        test_message(70, 7),
-        test_message(80, 8),
-        test_message(100, 10),
+        test_message(50, 10),
+        test_message(60, 12),
+        test_message(70, 14),
+        test_message(80, 16),
+        test_message(100, 20),
     ];
     let mut recap = empty_sheet("chronicle", "纪要表");
     recap.periodic = true;
@@ -173,20 +195,20 @@ fn legacy_empty_filled_snapshots_do_not_advance_unchanged_periodic_sheet() {
     assert_eq!(memory.summaries[0].code, "S0001");
     assert!(memory.tables.iter().all(|s| s.filled.is_empty()));
 
-    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 5);
-    assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 8);
+    assert_eq!(super::last_filled_floor(&memory, &messages, &recap), 10);
+    assert_eq!(super::last_filled_floor(&memory, &messages, &actor), 16);
 
     let settings = parink_core::CardSettings::default();
     // 第 8 层：距第 5 层只过 3 层，纪要表未到期；角色表（每层）到期。
     assert!(!super::due_sheet(
-        &recap, &memory, &messages, 8, &settings, 1
+        &recap, &memory, &messages, 16, &settings, 1
     ));
     assert!(super::due_sheet(
-        &actor, &memory, &messages, 8, &settings, 1
+        &actor, &memory, &messages, 16, &settings, 1
     ));
-    // 第 10 层：距第 5 层已过 5 层，纪要表必须到期！
+    // 第 10 回合：距第 5 回合已过 5 层，纪要表必须到期！
     assert!(super::due_sheet(
-        &recap, &memory, &messages, 10, &settings, 1
+        &recap, &memory, &messages, 20, &settings, 1
     ));
 }
 
@@ -329,14 +351,14 @@ fn regenerate_clears_replaced_floor_snapshot_so_due_fill_runs_again() {
         .unwrap();
     store.set_setting("active_sheet", Some("测试表")).unwrap();
 
-    for idx in 1..=3 {
+    for idx in 1..=5 {
         store.append_user(&chat.id, &format!("u{idx}")).unwrap();
         store
             .commit_assistant(&chat.id, &format!("a{idx}"), None)
             .unwrap();
     }
     let messages = store.all_messages(&chat.id).unwrap();
-    let target = messages.last().unwrap().clone(); // seq = 6
+    let target = messages.last().unwrap().clone(); // seq = 10（第 5 回合）
     let mut row = std::collections::BTreeMap::new();
     row.insert("row_id".to_owned(), "1".to_owned());
     row.insert("内容".to_owned(), "旧swipe纪要".to_owned());
@@ -524,8 +546,8 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
     };
     let mut settings = parink_core::CardSettings::default();
 
-    // 第 1 轮 (seq=2) & 第 2 轮 (seq=4)：纪要表(5层)未到期，每次仅发 1 个填表请求（仅角色表）。
-    for turn_idx in 1..=2 {
+    // 第 1–4 回合：纪要表(5 层)未到期，每次仅发 1 个填表请求（仅角色表）。
+    for turn_idx in 1..=4 {
         store
             .append_user(&chat.id, &format!("玩家{turn_idx}"))
             .unwrap();
@@ -548,7 +570,7 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
     }
     {
         let reqs = requests.lock().unwrap();
-        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs.len(), 4);
         for prompt in reqs.iter() {
             assert!(prompt.contains("角色表"));
             assert!(!prompt.contains("【定期更新的表】"));
@@ -556,9 +578,9 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
         }
     }
 
-    // 第 3 轮 (seq=6)：距 0 已过 6 >= 5，纪要表与角色表在「同一次」请求里一起填！
-    store.append_user(&chat.id, "玩家3").unwrap();
-    let msg3 = store.commit_assistant(&chat.id, "正文3", None).unwrap();
+    // 第 5 回合 (seq=10)：距 0 已过 5 层（回合计），纪要表与角色表在「同一次」请求里一起填！
+    store.append_user(&chat.id, "玩家5").unwrap();
+    let msg3 = store.commit_assistant(&chat.id, "正文5", None).unwrap();
     super::run_due_fill_with_config(&store, &chat, &msg3, &settings, &config)
         .await
         .unwrap()
@@ -567,10 +589,10 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
         let reqs = requests.lock().unwrap();
         assert_eq!(
             reqs.len(),
-            3,
-            "只应发 1 次请求（总共第 3 次），不能另发总结请求"
+            5,
+            "只应发 1 次请求（总共第 5 次），不能另发总结请求"
         );
-        let prompt3 = &reqs[2];
+        let prompt3 = &reqs[4];
         assert!(prompt3.contains("角色表"));
         assert!(prompt3.contains("纪要表"));
         assert!(prompt3.contains("【定期更新的表】纪要表"));
@@ -582,20 +604,20 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
     assert_eq!(mem3.tables.last().unwrap().filled, vec!["角色表", "纪要表"]);
     assert_eq!(super::last_filled_floor(&mem3, &all3, &recap), msg3.seq);
     assert_eq!(mem3.latest_tables()["chronicle"].len(), 1);
-    assert_eq!(mem3.latest_tables()["chronicle"][0]["内容"], "纪要第3轮");
+    assert_eq!(mem3.latest_tables()["chronicle"][0]["内容"], "纪要第5轮");
     assert_eq!(mem3.summaries.len(), 1);
     assert_eq!(mem3.summaries[0].text, "手动长期摘要不能丢");
 
-    // 第 4 轮 (seq=8)：默认频率 5 下，距 seq=6 仅 2 层 → 纪要表不到期，只填角色表，且既有纪要不丢失！
-    store.append_user(&chat.id, "玩家4").unwrap();
-    let msg4 = store.commit_assistant(&chat.id, "正文4", None).unwrap();
+    // 第 6 回合 (seq=12)：距第 5 回合仅 1 层 → 纪要表不到期，只填角色表，且既有纪要不丢失！
+    store.append_user(&chat.id, "玩家6").unwrap();
+    let msg4 = store.commit_assistant(&chat.id, "正文6", None).unwrap();
     super::run_due_fill_with_config(&store, &chat, &msg4, &settings, &config)
         .await
         .unwrap();
     {
         let reqs = requests.lock().unwrap();
-        assert_eq!(reqs.len(), 4);
-        assert!(!reqs[3].contains("【定期更新的表】"));
+        assert_eq!(reqs.len(), 6);
+        assert!(!reqs[5].contains("【定期更新的表】"));
     }
     let mem4 = crate::features::load_memory(&store, &chat.id).unwrap();
     let all4 = store.all_messages(&chat.id).unwrap();
@@ -607,7 +629,7 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
     );
     assert_eq!(
         mem4.latest_tables()["chronicle"][0]["内容"],
-        "纪要第3轮",
+        "纪要第5轮",
         "后续非周期填表不能丢掉已有纪要"
     );
 
@@ -617,8 +639,8 @@ async fn run_due_fill_produces_recap_in_same_request_and_honors_frequencies_and_
     // 先测失败不推进状态：把覆盖改为 2 并模拟一次不可重试的 400 错误（5xx 会按 Kotlin Retry 语义自动退避重发），验证 last_filled 仍停在 msg3。
     settings.frequencies.insert("纪要表".into(), 2);
     fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
-    store.append_user(&chat.id, "玩家5").unwrap();
-    let msg5 = store.commit_assistant(&chat.id, "正文5", None).unwrap();
+    store.append_user(&chat.id, "玩家7").unwrap();
+    let msg5 = store.commit_assistant(&chat.id, "正文7", None).unwrap();
     let err = super::run_due_fill_with_config(&store, &chat, &msg5, &settings, &config)
         .await
         .unwrap_err();
