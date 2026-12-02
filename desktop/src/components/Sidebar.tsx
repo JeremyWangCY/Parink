@@ -5,8 +5,8 @@ import {
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
 import { clearChatDraft } from '../lib/chatDraft';
-import { isSubmitEnter } from '../lib/ime';
 import { parseImportedWorldbookJson } from '../lib/worldbook';
+import { isSubmitEnter } from '../lib/ime';
 import type { CardSummary, ChatSummary, WorldbookSummary } from '../types';
 import { uia, UIA_IDS } from '../lib/uia';
 
@@ -374,7 +374,7 @@ export function Sidebar(props: Props) {
               <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
               <span className="card-copy"><strong>{card.name}</strong><small>{card.creator || '未知作者'}</small></span>
             </button>
-            <span className="pill">工作台</span>
+            <button type="button" className="pill" aria-label={`打开 ${card.name} 工作台`} onClick={() => props.onOpenWorkbench(card)}>工作台</button>
           </div>)}
         </div>
       </>}
