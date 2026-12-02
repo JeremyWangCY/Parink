@@ -243,6 +243,11 @@ async fn live_pjsk_ten_floors_and_export() {
             note.push_str(profile.guidance.write.trim());
             note.push_str("\n\n");
         }
+        // 与界面生成链一致：开启检定时把检定规范一并注入正文提示词。
+        if settings.checks() {
+            note.push_str(&crate::commands::check_note(&sheets));
+            note.push_str("\n\n");
+        }
 
         let built = build_prompt(
             &card,
@@ -438,6 +443,52 @@ async fn live_pjsk_ten_floors_and_export() {
             (!chips.is_empty()).then_some((snapshot.at, chips))
         })
         .collect();
+    // 诊断用：只针对「主角信息」一张表发一次填表请求，确认空表建档是模型不肯写还是我们写不进去。
+    if std::env::var("PARINK_TENFLOOR_HERO_ONLY").is_ok_and(|value| !value.trim().is_empty()) {
+        let hero: Vec<parink_core::sheets::Sheet> = sheets
+            .iter()
+            .filter(|sheet| sheet.name.contains("主角"))
+            .cloned()
+            .collect();
+        let last_assistant = messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "assistant")
+            .expect("no assistant message");
+        let result = crate::extras::update_tables_with_config(
+            &store,
+            &chat.id,
+            &card_id,
+            &crate::commands::config_for_profile(&active),
+            Some(last_assistant.id),
+            &hero,
+            &settings,
+        )
+        .await;
+        match result {
+            Ok((payload, _)) => {
+                let sql = payload["sql"].as_str().unwrap_or_default().to_owned();
+                let _ = std::fs::write(out_dir.join("hero-only-fill-raw.sql"), &sql);
+                let rows = crate::features::load_memory(&store, &chat.id)
+                    .expect("memory")
+                    .latest_tables()
+                    .get("protagonist_info")
+                    .cloned()
+                    .unwrap_or_default();
+                println!(
+                    "HERO_ONLY sql_bytes={} failures={:?} rows={}",
+                    sql.len(),
+                    payload["failures"],
+                    rows.len()
+                );
+                for row in &rows {
+                    println!("HERO_ONLY row: {row:?}");
+                }
+            }
+            Err(error) => println!("HERO_ONLY error: {error}"),
+        }
+    }
+
     let chronicle_titles: Vec<String> = latest_tables
         .get("chronicle")
         .or_else(|| latest_tables.get("session_chronicle"))
