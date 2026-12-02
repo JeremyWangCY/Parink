@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { pickFile, saveDialog } from '../../lib/fileDialog';
 import { RefreshCw, Save } from '../icons';
 import { api } from '../../lib/api';
 import { ExportPanel } from '../ExportPanel';

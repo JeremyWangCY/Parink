@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { saveDialog } from '../lib/fileDialog';
 import { Download, LoaderCircle } from './icons';
 import { useConfirm } from './ConfirmDialog';
 import { MultiSelect } from './MultiSelect';

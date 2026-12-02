@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { saveDialog } from '../lib/fileDialog';
 import { AlertTriangle, Copy, Download, RefreshCw, SlidersHorizontal, Trash2 } from './icons';
 import { api, onRuntimeLog } from '../lib/api';
 import { Segmented } from './Segmented';

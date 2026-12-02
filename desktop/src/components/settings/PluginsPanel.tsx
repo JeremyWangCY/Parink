@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { open as pickFile } from '@tauri-apps/plugin-dialog';
+import { pickFile } from '../../lib/fileDialog';
 import { Activity, ChevronDown, ChevronRight, Plug, Plus, Save, Trash2 } from '../icons';
 import { api } from '../../lib/api';
 import type { DocumentSummary, PluginConfigBundle, PluginContributionBundle, PluginSourcePreview } from '../../types';

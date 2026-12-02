@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { open as pickFile } from '@tauri-apps/plugin-dialog';
+import { pickFile } from '../lib/fileDialog';
 import {
   Activity, ChevronLeft, ChevronRight, Database, Info, KeyRound, Palette, Plug,
   Save, ScrollText, Settings2, Terminal, UserRound, Wand2, X,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Braces, Code2, SlidersHorizontal, UserRound, X } from './icons';
-import { open as pickFile, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { pickFile, saveDialog } from '../lib/fileDialog';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
 import { useBackHandler } from '../lib/backStack';

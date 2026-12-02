@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { pickFile, saveDialog } from './lib/fileDialog';
 import { ChevronLeft, Database, MoreVertical, X } from './components/icons';
 import { TopBar } from './components/TopBar';
 import { WindowGrips } from './components/WindowGrips';
@@ -384,7 +384,7 @@ function AppContent() {
   const importChat = async () => {
     if (!selectedCard) return;
     try {
-      const path = await open({ multiple: false, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
+      const path = await pickFile({ multiple: false, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
       if (!path) return;
       const imported = await api.importChat(selectedCard.id, path);
       await refreshChats(selectedCard.id);
@@ -597,7 +597,7 @@ function AppContent() {
   };
   const exportChat = async () => {
     if (!chat) return;
-    const path = await save({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.jsonl`, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
+    const path = await saveDialog({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.jsonl`, filters: [{ name: 'SillyTavern JSONL', extensions: ['jsonl'] }] });
     if (path) { await api.exportChat(chat.id, path); setNotice('对话已导出'); }
   };
   const openNovelExport = () => setNovelExportOpen(true);
@@ -605,7 +605,7 @@ function AppContent() {
     if (!chat || novelExportBusy) return;
     setNovelExportBusy(true);
     try {
-      const path = await save({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.epub`, filters: [{ name: 'EPUB 小说', extensions: ['epub'] }] });
+      const path = await saveDialog({ defaultPath: `${chat.title.replace(/[\\/:*?"<>|]/g, '_')}.epub`, filters: [{ name: 'EPUB 小说', extensions: ['epub'] }] });
       if (!path) return;
       const floors = await api.exportNovel(chat.id, path, chat.title);
       setNotice(`小说已导出（${floors} 个章节）`);

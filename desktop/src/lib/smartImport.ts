@@ -1,4 +1,4 @@
-import { open as pickFile } from '@tauri-apps/plugin-dialog';
+import { pickFile } from './fileDialog';
 import { api } from './api';
 import { parseImportedWorldbookJson } from './worldbook';
 
