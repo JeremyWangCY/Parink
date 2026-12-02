@@ -517,7 +517,7 @@ async fn live_pjsk_ten_floors_and_export() {
         .tables
         .iter()
         .filter_map(|snapshot| {
-            let chips = parink_core::acu_dice::table_chips(&sheets, &snapshot.data, 4);
+            let chips = parink_core::acu_dice::choice_labels(&sheets, &snapshot.data, 4);
             (!chips.is_empty()).then_some((snapshot.at, chips))
         })
         .collect();

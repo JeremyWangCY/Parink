@@ -1339,7 +1339,9 @@ pub fn export_novel(
                 mem.tables
                     .iter()
                     .filter_map(|snapshot| {
-                        let chips = parink_core::acu_dice::table_chips(&sheets, &snapshot.data, 4);
+                        // 带检定的选项要标出「判什么属性、什么难度」，导出后一眼能看出。
+                        let chips =
+                            parink_core::acu_dice::choice_labels(&sheets, &snapshot.data, 4);
                         (!chips.is_empty()).then_some((snapshot.at, chips))
                     })
                     .collect()

@@ -1422,6 +1422,27 @@ pub fn merge_options(body: &[String], from_tables: &[String], limit: usize) -> V
     out.into_iter().collect()
 }
 
+/// 候选行动的展示标签：带检定时把「判什么属性 + 难度」并进同一行，
+/// 让玩家和导出的书都能一眼看出这条要判什么。没有检定的行动原样返回。
+pub fn option_label(display: &str, dice_command: &str) -> String {
+    let text = display.trim();
+    let Some(rest) = dice_command.trim().strip_prefix("检定") else {
+        return text.to_owned();
+    };
+    let mut parts = rest.split_whitespace();
+    let attribute = parts.next().unwrap_or_default().trim();
+    if attribute.is_empty() {
+        return text.to_owned();
+    }
+    let mut difficulty = "普通";
+    for part in parts {
+        if let Some(level) = part.strip_prefix("难度=") {
+            difficulty = level;
+        }
+    }
+    format!("{text}（检定 {attribute}·{difficulty}）")
+}
+
 pub fn table_chips(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<String> {
     let mut items: Vec<String> = suggestions(sheets, data, 12)
         .into_iter()
@@ -1432,6 +1453,29 @@ pub fn table_chips(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<Stri
         .collect();
     items.extend(options(sheets, data, 16));
     merge_options(&[], &items, limit)
+}
+
+/// 导出用候选行动：检定建议表优先（带「检定 属性·难度」标注），没有就退回通用 chips。
+pub fn choice_labels(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<String> {
+    let mut out: Vec<String> = data
+        .get("check_suggestions")
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let display = row.get("display_text")?;
+                    let dice = row.get("dice_command").map(String::as_str).unwrap_or("");
+                    let label = option_label(display, dice);
+                    (!label.trim().is_empty()).then_some(label)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.truncate(limit);
+    if out.is_empty() {
+        table_chips(sheets, data, limit)
+    } else {
+        out
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2699,6 +2743,22 @@ mod tests {
         );
 
         (vec![npc_sheet, hero_sheet, check_sheet, option_sheet], data)
+    }
+
+    #[test]
+    fn option_label_appends_check_attribute_and_difficulty() {
+        // 导出书里的选项要能看出「判什么属性、什么难度」。
+        assert_eq!(option_label("推开木门", "无"), "推开木门");
+        assert_eq!(option_label("推开木门", ""), "推开木门");
+        assert_eq!(
+            option_label("侧耳细听", "检定 感知"),
+            "侧耳细听（检定 感知·普通）"
+        );
+        assert_eq!(
+            option_label("攀上屋顶", "检定 敏捷 难度=困难"),
+            "攀上屋顶（检定 敏捷·困难）"
+        );
+        assert_eq!(option_label("  打量四周  ", "无"), "打量四周");
     }
 
     #[test]
