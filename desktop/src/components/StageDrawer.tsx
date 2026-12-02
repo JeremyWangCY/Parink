@@ -3,6 +3,7 @@ import { BookOpen, Database, Dices, Download, GitBranch, Images, Search, Setting
 import { Inspector } from './Inspector';
 import { Select } from './Select';
 import { api } from '../lib/api';
+import { useEscapeKey } from '../lib/backStack';
 import type { CharacterCard, ChatSummary, GenerationEvent, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 
 export type StageTab = 'session' | 'state' | 'turn';
@@ -56,6 +57,10 @@ export function StageDrawer(props: Props) {
       .catch(() => { if (alive) setContribs([]); });
     return () => { alive = false; };
   }, [props.open, props.chat?.id]);
+
+  // Esc 与系统返回键成对挂（App.tsx 里的 useBackHandler）：只挂返回键时，桌面端按 Esc
+  // 关不掉对话详情抽屉（守关 0.4 走查）。Esc 只触发最上层，不会穿透到全局监听。
+  useEscapeKey(props.open, props.onClose);
 
   if (!props.open || !props.chat) return null;
 

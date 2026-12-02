@@ -4,7 +4,7 @@ import {
 } from './icons';
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
-import { useBackHandler } from '../lib/backStack';
+import { useBackHandler, useEscapeKey } from '../lib/backStack';
 import { APP_VERSION } from '../lib/version';
 import { isSubmitEnter } from '../lib/ime';
 import { parseImportedWorldbookJson } from '../lib/worldbook';
@@ -63,6 +63,8 @@ export function MobileLibrary(props: Props) {
   // Android 返回键：先关左侧抽屉，再从非首页 tab 退回角色卡首页
   useBackHandler(homeTab !== 'cards', () => setHomeTab('cards'));
   useBackHandler(drawerOpen, () => setDrawerOpen(false));
+  // Esc 与系统返回键成对挂：只挂 useBackHandler 时，浏览器/桌面端按 Esc 关不掉抽屉（守关 0.4 走查）。
+  useEscapeKey(drawerOpen, () => setDrawerOpen(false));
 
   const cardById = useMemo(
     () => new Map(props.cards.map((item) => [item.id, item])),

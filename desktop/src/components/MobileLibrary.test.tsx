@@ -162,4 +162,40 @@ describe('MobileLibrary 移动端主界面', () => {
 
     act(() => { root.unmount(); });
   });
+
+  it('左侧抽屉按 Esc 能关掉（与系统返回键成对，0.4 走查阻断项）', async () => {
+    const { body } = installMiniDom({ matchesMobile: true });
+    const win = body.ownerDocument.defaultView;
+    const container = body.ownerDocument.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    const noop = vi.fn();
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <MobileLibrary
+            cards={sampleCards} covers={{}} recentChats={sampleChats} selectedCardId="card-1"
+            onOpenCard={noop} onSelectChat={noop} onNewChat={noop} onOpenWorkbench={noop}
+            onImport={noop} onEditCard={noop} onDeleteCard={noop} onOpenWorldbook={noop}
+            onOpenSettings={noop}
+          />
+        </ConfirmProvider>,
+      );
+    });
+    await flushPromises();
+
+    const menuBtn = container.querySelector('[aria-label="打开菜单与设置"]');
+    act(() => { menuBtn.click(); });
+    expect(container.querySelector('.mobile-drawer')).not.toBeNull();
+
+    // 只按 Esc（不碰 popstate）：抽屉必须关掉，否则桌面端/浏览器里没有退出路径
+    act(() => {
+      win.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    });
+    await flushPromises();
+    expect(container.querySelector('.mobile-drawer')).toBeNull();
+
+    act(() => { root.unmount(); });
+  });
 });
