@@ -372,7 +372,9 @@
     align-items: center;
     gap: 8px;
     padding: 0 12px;
-    height: 40px;
+    /* 44 高触控热区（输入框自己撑到 44）；0 0 auto 防止卡片列表把搜索框压扁（曾缩到 21px） */
+    flex: 0 0 auto;
+    min-height: 44px;
     border-radius: var(--radius-md);
     background: var(--panel);
     border: 1px solid var(--line);
@@ -381,6 +383,7 @@
   .mobile-search-box input {
     flex: 1;
     min-width: 0;
+    height: 44px;
     border: 0;
     background: transparent;
     color: var(--text);
@@ -464,8 +467,18 @@
     gap: 4px;
   }
   .mobile-card-tile-actions .icon-button {
-    width: 28px;
-    height: 28px;
+    /* 热区就是按钮本身 44×44，视觉小片交给 ::before，量 rect 能直接量到 44 */
+    position: relative;
+    width: 44px;
+    height: 44px;
+    background: transparent;
+    border-color: transparent;
+  }
+  .mobile-card-tile-actions .icon-button::before {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border-radius: 7px;
     background: color-mix(in srgb, var(--panel) 88%, transparent);
     border: 1px solid var(--soft-line);
   }
@@ -975,29 +988,38 @@
 }
 
 /* 触控热区 ≥44px（走查 P1-1，2026-12-02）
-   卡片行「编辑/删除」保持 28px 视觉，命中区外扩到 44×44；两个命中区之间留 16px 间隙，避免相邻误触。
-   ⋮ 菜单项、导出面板页脚、正文抽屉操作网格直接抬到 44px 高。 */
+   卡片行「编辑/删除」按钮本身 44×44（视觉小片 28×28 见上一条 ::before），相邻按钮留 8px 间距，
+   避免点间隙落到「删除」上。抽屉菜单项、⋮ 菜单项、导出面板页脚、正文抽屉操作网格、世界书新建行直接抬到 44px 高。 */
 @media (max-width: 768px) {
   .mobile-card-tile-actions {
     top: 0;
     right: 0;
-    gap: 16px;
-    padding: 8px 8px 0 0;
-  }
-  .mobile-card-tile-actions .icon-button {
-    position: relative;
-  }
-  .mobile-card-tile-actions .icon-button::after {
-    content: "";
-    position: absolute;
-    inset: -8px;
-    border-radius: 10px;
+    gap: 8px;
+    padding: 0;
   }
   .mobile-chat-menu button {
     min-height: 44px;
   }
+  .mobile-drawer-item {
+    min-height: 44px;
+  }
+  .mobile-book-create input,
+  .mobile-book-create .primary {
+    min-height: 44px;
+  }
   .novel-export-dialog .confirm-actions button,
   .stage-action-grid button {
+    min-height: 44px;
+  }
+  /* 阅读页的主操作：发送、候选行动整行 */
+  .composer button.send-button,
+  .composer button.stop-button {
+    min-height: 44px;
+  }
+  .option-chips:not(.script-buttons) .option-chip {
+    min-height: 44px;
+  }
+  .history-actions button {
     min-height: 44px;
   }
 }
