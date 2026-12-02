@@ -1966,3 +1966,7 @@ pub async fn trial_run_inner(
 #[cfg(test)]
 #[path = "workbench_assets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pjsk_tenfloor_tests.rs"]
+mod tenfloor_tests;
