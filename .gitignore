@@ -95,3 +95,8 @@ docs/research/
 .tmp-test/
 .tmp-t3/
 .ny-eval-store*/
+
+# 本地 web 桥调试产物
+.wv2/
+scripts/__pycache__/
+.web-eval3/
