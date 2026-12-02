@@ -32,7 +32,16 @@ pub fn start(app: tauri::AppHandle) {
     if addr.is_empty() {
         return;
     }
-    let token = std::env::var("PARINK_WEB_TOKEN").unwrap_or_default();
+    let token = std::env::var("PARINK_WEB_TOKEN")
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    // `/api/invoke` 能读库、写文件，等于把整个客户端开放出去：只允许「回环地址 + 可留空令牌」，
+    // 非回环地址必须配令牌，否则拒绝启动。
+    if token.is_empty() && !is_loopback(&addr) {
+        eprintln!("[web] {addr} 不是回环地址且未设置 PARINK_WEB_TOKEN，拒绝启动（会把库和文件操作暴露到网络）");
+        return;
+    }
     let dist = std::env::var("PARINK_WEB_DIST")
         .ok()
         .map(PathBuf::from)
@@ -90,6 +99,18 @@ pub fn start(app: tauri::AppHandle) {
             }
         });
     });
+}
+
+/// 监听地址是否只对本机开放（`127.0.0.1:*`、`[::1]:*`、`localhost:*`）。
+fn is_loopback(addr: &str) -> bool {
+    let host = match addr.rsplit_once(':') {
+        Some((host, _port)) => host.trim_start_matches('[').trim_end_matches(']'),
+        None => addr,
+    };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    }
 }
 
 fn default_dist() -> PathBuf {
@@ -460,5 +481,16 @@ mod tests {
             content_type_for(Path::new("a/data.bin")),
             "application/octet-stream"
         );
+    }
+
+    /// 只有回环地址才允许留空令牌；其余地址必须配令牌，否则拒绝启动。
+    #[test]
+    fn only_loopback_addresses_may_skip_the_token() {
+        assert!(is_loopback("127.0.0.1:17650"));
+        assert!(is_loopback("localhost:17650"));
+        assert!(is_loopback("[::1]:17650"));
+        assert!(!is_loopback("0.0.0.0:17650"));
+        assert!(!is_loopback("192.168.1.10:17650"));
+        assert!(!is_loopback("[::]:17650"));
     }
 }

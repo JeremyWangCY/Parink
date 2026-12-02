@@ -18,7 +18,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB_RS = os.path.join(ROOT, "desktop", "src-tauri", "src", "lib.rs")
@@ -250,10 +253,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true", help="只校验生成结果是否最新")
     options = parser.parse_args()
-    rendered = render()
+    rendered = format_source(render())
     if options.check:
         current = open(OUT_RS, encoding="utf-8").read() if os.path.exists(OUT_RS) else ""
-        if current != rendered:
+        # 两遍都过 rustfmt：生成器自己写出的文本与 `cargo fmt` 之后的文件才对得上，
+        # 否则每次 `--check` 都会误报过期（守关实测踩过）。
+        if format_source(current) != rendered:
             print("webserve_dispatch.rs 已过期，请运行 python scripts/gen_web_dispatch.py")
             return 1
         print("webserve_dispatch.rs 是最新的")
@@ -262,6 +267,24 @@ def main() -> int:
         handle.write(rendered)
     print(f"已生成 {os.path.relpath(OUT_RS, ROOT)}（{rendered.count('=> {')} 条命令）")
     return 0
+
+
+def format_source(text: str) -> str:
+    """用 rustfmt 规范化源码；找不到 rustfmt 或格式化失败时原样返回。"""
+    rustfmt = shutil.which("rustfmt")
+    if not rustfmt or not text.strip():
+        return text
+    # 走 stdin：给文件参数时 rustfmt 会在输出开头加一行 `路径:` 头，直接写回文件会污染源码。
+    result = subprocess.run(
+        [rustfmt, "--edition", "2021"],
+        input=text,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if result.returncode == 0 and result.stdout:
+        return result.stdout
+    return text
 
 
 if __name__ == "__main__":
