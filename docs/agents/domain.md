@@ -16,8 +16,8 @@ This repo is **single-context**:
 
 ```
 /
-├── GLOSSARY.md          ← not created yet; /domain-modeling writes it when terms settle
-├── docs/adr/            ← not created yet
+├── GLOSSARY.md          ← created; 会话/素材/记忆/交互四组术语，每条带实现文件
+├── docs/adr/            ← not created yet（只有真正做过的取舍才写，别为凑齐而写）
 ├── core/                ← Rust domain core
 └── desktop/             ← Tauri 2 + React client (desktop + Android)
 ```

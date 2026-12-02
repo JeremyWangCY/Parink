@@ -25,11 +25,11 @@ cd desktop && npm ci && npm run tauri dev
 
 ### 构建、链接与跨端环境
 - **Windows 资源链接**：`desktop/src-tauri/build.rs` 仅输出 `cargo:rustc-link-search=native=<OUT_DIR>`，由 `src/lib.rs` 中 `#[cfg(all(windows, test))] #[link(name = "resource", kind = "static")]` 仅供单测链接——既避免 MSVC `bin` 重复链接 `resource.lib` 触发 `CVT1100/LNK1123`，又兼容 `windows-gnu` 的 `libresource.a`。
-- **全量验证覆盖 `bin`**：改动 Rust 依赖、构建脚本或发版前，跑完整 `cargo test --workspace` 与 `cargo build -p gorp-desktop`（单跑 `--lib` 会漏掉 `bin` 链接错误）。本机默认带 `CARGO_NET_OFFLINE=true`、`CARGO_BUILD_JOBS=2`、`CARGO_PROFILE_RELEASE_LTO=false`。
+- **全量验证覆盖 `bin`**：改动 Rust 依赖、构建脚本或发版前，跑完整 `cargo test --workspace` 与 `cargo build -p parink-desktop`（单跑 `--lib` 会漏掉 `bin` 链接错误）。本机默认带 `CARGO_NET_OFFLINE=true`、`CARGO_BUILD_JOBS=2`、`CARGO_PROFILE_RELEASE_LTO=false`。
 - **Android 构建**：`desktop/src-tauri/Cargo.toml` 平时保持 `crate-type = ["rlib"]`；构建 APK 时临时改为 `["staticlib", "cdylib", "rlib"]` 并在构建后还原，产物用 `aapt2 dump badging` 核验 `application-label` 与 `versionName`。
 
 ### 备份、存储与并发安全（`core/` & `desktop/src-tauri/`）
-- **恢复先落回滚再持锁替换**：全量/分项恢复先将 `gorp.db*` 与全部数据目录（`cards`、`worldbooks`、`setups`、`illustrations`、`images`、`scripts`）备份至 `rollback/`，再经 `Store::lock_restore()` / `with_closed_connection()` 持锁完成关库 → 替换 → 重开，避免并发命令访问空 `:memory:` 库或中途失败丢库。
+- **恢复先落回滚再持锁替换**：全量/分项恢复先将 `gorp.db*` 与全部数据目录（`cards`、`worldbooks`、`setups`、`illustrations`、`images`、`scripts`）备份至 `rollback/`，再经 `Store::lock_restore()` / `with_closed_connection()` 持锁完成关库 → 替换 → 重开，避免并发命令访问空 `:memory:` 库或中途失败丢库。`gorp.db*` 是**沿用历史磁盘文件名**的兼容锚点，不是漏改，原因见 [docs/architecture/desktop-first.md](docs/architecture/desktop-first.md)。
 - **路径与 Android URI**：ZIP 解压统一走 `safe_archive_relative`（拒绝 `\`、`:`、`..` 与非 `Normal` 组件防 Windows Zip Slip）；临时目录用 RAII `tempfile::Builder::new().tempdir()` 而非 `std::env::temp_dir()`；Android 导出/导入经 `tauri_plugin_fs` 兼容 `content://` URI；密钥脱敏统一走 `sanitize_setting`。
 - **互斥锁恢复**：生产路径使用 `Store::lock_conn()` 或 `unwrap_or_else(|e| e.into_inner())` 替代直接 `.lock().unwrap()`。
 
