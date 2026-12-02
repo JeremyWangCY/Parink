@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { LoaderCircle } from './icons';
+import { Import, LoaderCircle, MessageSquare } from './icons';
 import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 import { api } from '../lib/api';
 import { shouldAutoScroll } from '../lib/generation';
@@ -80,6 +80,9 @@ interface Props {
   onFrameSetMessage?: (index: number, text?: string, swipe?: number) => void;
   onFrameMutated?: () => void;
   notify?: (message: string) => void;
+  /** 空态入口：新建对话 / 导入角色卡（走查 P1-4，空态必须至少两个可点入口）。 */
+  onNewChat?: () => void;
+  onImportCard?: () => void;
 }
 
 export function ChatView(props: Props) {
@@ -422,7 +425,22 @@ export function ChatView(props: Props) {
     [],
   );
 
-  if (!props.chat || !props.card) return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}><div className="empty-orbit">G</div><h1>选择一个对话</h1></main>;
+  if (!props.chat || !props.card) {
+    // 空态是全应用面积最大的留白，必须至少两个可点入口（走查 P1-4）。
+    // 入口始终可点：没选卡时由 App 给「先选一张角色卡」的提示，避免空态出现死按钮。
+    const canNewChat = Boolean(props.onNewChat);
+    return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}>
+      <div className="empty-orbit" aria-hidden="true"><MessageSquare size={20} /></div>
+      <h1>选一张角色卡，或从一段对话继续</h1>
+      <p>左侧选好角色卡后即可开新对话；已有对话在「对话」分区里。</p>
+      <div className="empty-actions">
+        <button className="primary" disabled={!canNewChat} onClick={() => props.onNewChat?.()}>新建对话</button>
+        <button className="secondary" disabled={!props.onImportCard} onClick={() => props.onImportCard?.()}>
+          <Import size={14} />导入角色卡
+        </button>
+      </div>
+    </main>;
+  }
   const submit = () => {
     const text = draft.trim();
     if (!text || !props.profileId || props.busy) return;

@@ -21,6 +21,9 @@ const SECTIONS: { id: SidebarSection; label: string; Icon: typeof MessageSquare 
 ];
 
 interface Props {
+  /** 受控分区：主区要跟着分区换，状态提到 App 里。 */
+  section?: SidebarSection;
+  onSectionChange?: (next: SidebarSection) => void;
   cards: CardSummary[];
   covers: Record<string, string>;
   chats: ChatSummary[];
@@ -49,7 +52,8 @@ interface Props {
 export function Sidebar(props: Props) {
   const confirm = useConfirm();
   // 与移动端底栏一致：开机落在「角色卡」库，对话列表在「对话」分区。
-  const [section, setSection] = useState<SidebarSection>('cards');
+  const [localSection, setLocalSection] = useState<SidebarSection>('cards');
+  const section = props.section ?? localSection;
   const [query, setQuery] = useState('');
   const [localChats, setLocalChats] = useState<ChatSummary[]>(props.chats);
   const [recent, setRecent] = useState<ChatSummary[]>([]);
@@ -124,7 +128,8 @@ export function Sidebar(props: Props) {
   const resumeChat = recent.length ? [...recent].sort((a, b) => b.updatedAt - a.updatedAt)[0] : localChats[0] ?? null;
 
   const switchSection = (next: SidebarSection) => {
-    setSection(next);
+    setLocalSection(next);
+    props.onSectionChange?.(next);
     setQuery('');
     setRowError('');
     setRenamingId(null);

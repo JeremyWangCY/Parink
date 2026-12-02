@@ -256,7 +256,7 @@ describe('桌面端四分区侧栏：切分区不动当前对话', () => {
     vi.clearAllMocks();
   });
 
-  it('对话保持打开，正文消息不丢', async () => {
+  it('切分区时主区跟着换，切回对话正文不丢', async () => {
     const { doc, body } = installMiniDom();
     const container = doc.createElement('div');
     body.appendChild(container);
@@ -273,12 +273,19 @@ describe('桌面端四分区侧栏：切分区不动当前对话', () => {
     await flush();
     expect(container.textContent).toContain('夜雨倾盆。');
 
-    for (const section of ['bench', 'books', 'cards', 'chats']) {
+    // 工作台 / 世界书：主区必须换成分区入口页，对话不再留在画布上（走查 P1-1）
+    for (const section of ['bench', 'books']) {
       act(() => { tab(container, section).click(); });
       await flush();
-      expect(container.querySelector('.composer textarea')).not.toBeNull();
-      expect(container.textContent).toContain('夜雨倾盆。');
+      expect(container.querySelector('.zone-home')).not.toBeNull();
+      expect(container.querySelector('.composer textarea')).toBeNull();
     }
+
+    // 切回对话：对话仍在，正文和输入框都回来
+    act(() => { tab(container, 'chats').click(); });
+    await flush();
+    expect(container.querySelector('.composer textarea')).not.toBeNull();
+    expect(container.textContent).toContain('夜雨倾盆。');
 
     act(() => root.unmount());
   });

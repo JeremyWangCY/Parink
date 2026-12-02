@@ -4,6 +4,8 @@ import { ChevronLeft, Database, MoreVertical, X } from './components/icons';
 import { TopBar } from './components/TopBar';
 import { WindowGrips } from './components/WindowGrips';
 import { Sidebar } from './components/Sidebar';
+import type { SidebarSection } from './components/Sidebar';
+import { ZoneHome } from './components/ZoneHome';
 import { MobileLibrary } from './components/MobileLibrary';
 import { ChatView } from './components/ChatView';
 import { Inspector } from './components/Inspector';
@@ -120,6 +122,8 @@ function AppContent() {
   const [worldbooksRevision, setWorldbooksRevision] = useState(0);
   const [frameContext, setFrameContext] = useState<FrameContext | null>(null);
   const [notice, setNotice] = useState('');
+  // 侧栏分区是主区的唯一真相：切到工作台/世界书时主区必须跟着换（走查 P1-1）。
+  const [sidebarSection, setSidebarSection] = useState<SidebarSection>('cards');
   useEffect(() => {
     if (!notice) return;
     // 错误类提示保留直到手动关闭（符合 #138），普通状态反馈 4 秒后自动收起（符合 #82）
@@ -774,6 +778,8 @@ function AppContent() {
       }}
       onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
       notify={setNotice}
+      onNewChat={() => { if (selectedCard) void newChat(); else setNotice('先在左侧选择一张角色卡'); }}
+      onImportCard={() => void importCard()}
     />
   );
 
@@ -907,6 +913,7 @@ function AppContent() {
     ) : (
     <div className={`app-shell ${immersed ? 'immersed' : ''}`}>
       <TopBar chat={chat} card={card} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
+        zone={sidebarSection}
         reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={toggleImmersed}
         onOpenSettings={() => openSettings()} galleryOpen={galleryOpen} onToggleGallery={toggleGallery}
         searchOpen={searchOpen} onToggleSearch={toggleSearch}
@@ -916,6 +923,7 @@ function AppContent() {
         onFork={() => void fork()} onExport={exportChat} onExportNovel={openNovelExport} />
       <div className="app-body">
       <Sidebar cards={cards} covers={covers} chats={chats} selectedCardId={selectedCard?.id ?? null} currentChatId={chat?.id ?? null}
+        section={sidebarSection} onSectionChange={setSidebarSection}
         onSelectCard={(next) => void selectCard(next)} onSelectChat={(next) => void openChat(next)} onImport={importCard}
         onImportChat={importChat} onNewChat={() => void newChat()} onDeleteCard={(target) => void deleteCard(target)}
         onOpenSettings={() => openSettings()}
@@ -926,7 +934,14 @@ function AppContent() {
         onChatsChanged={() => { if (selectedCard) void refreshChats(selectedCard.id); }}
         onCurrentChatDeleted={() => { activeChatId.current = null; setChat(null); setMessages([]); setGeneration(null); setIllustrations([]); }}
         notify={setNotice} />
-      {chatView}
+      {sidebarSection === 'bench' || sidebarSection === 'books' ? (
+        <ZoneHome
+          zone={sidebarSection}
+          cards={cards}
+          onOpenWorkbench={(target) => setWorkbenchId(target.id)}
+          onOpenWorldbooks={() => openWorldbooks()}
+        />
+      ) : chatView}
       <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => openWorldbooks()} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} onDiceOutcome={(text) => setExternalDiceOutcome({ id: Date.now(), text })} />
       {inspectorDialog && chat && <Inspector dialogView={inspectorDialog} onCloseDialog={() => setInspectorDialog(null)} chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setInspectorDialog(null); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setInspectorDialog(null); openWorldbooks(); }} />}
       </div>
@@ -1082,4 +1097,3 @@ function AppContent() {
     {notice && <div className="toast"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15} /></button></div>}
   </>;
 }
-

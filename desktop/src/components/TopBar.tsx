@@ -10,6 +10,8 @@ import { SliderField } from './SliderField';
 import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
+  /** 当前侧栏分区；主区跟着分区换时顶栏标题必须一起换（走查 P1-1）。 */
+  zone?: 'chats' | 'cards' | 'bench' | 'books';
   chat: ChatSummary | null;
   card: CharacterCard | null;
   profiles: ModelProfile[];
@@ -35,6 +37,25 @@ interface Props {
   onFork: () => void;
   onExport: () => void;
   onExportNovel: () => void;
+}
+
+type ContextProps = Pick<Props, 'zone' | 'chat' | 'card'>;
+
+/** 主标题只放名词（分区名 / 会话名 / 角色名），动作提示不进标题（走查 P1-5）。 */
+function contextTitle({ zone, chat, card }: ContextProps): string {
+  if (zone === 'bench') return '工作台';
+  if (zone === 'books') return '世界书';
+  if (chat) return chat.title;
+  if (card) return card.name;
+  return zone === 'cards' ? '角色卡' : '对话';
+}
+
+/** 第二行只放状态（角色 · 楼层），不放动词短语。 */
+function contextSubtitle({ zone, chat, card }: ContextProps): string {
+  if (zone === 'bench') return card ? card.name : '初始化与验收';
+  if (zone === 'books') return '跨卡共用的设定资料';
+  if (card && chat) return `${card.name} · ${chat.floors} 楼`;
+  return card ? '未选择对话' : '未选择角色卡';
 }
 
 /** 全宽全局顶栏：左侧品牌、中间当前卡/对话、右侧模型与低频工具。 */
@@ -90,8 +111,8 @@ export function TopBar(props: Props) {
       <div><strong>Parink</strong><small>桌面写作台</small></div>
     </div>
     <div className="topbar-context" {...uia(UIA_IDS.topbar.context)} data-tauri-drag-region>
-      <strong>{props.chat?.title ?? (props.card ? `${props.card.name} · 选择对话` : '选择角色卡开始')}</strong>
-      <span>{props.card ? `${props.card.name}${props.chat ? ` · ${props.chat.floors} 楼` : ''}` : '未选择对话'}</span>
+      <strong>{contextTitle(props)}</strong>
+      <span>{contextSubtitle(props)}</span>
     </div>
     <div className="topbar-actions">
       <div className="model-anchor topbar-model" ref={modelRef}>

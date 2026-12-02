@@ -59,8 +59,9 @@
 .swipe-control { display: flex; align-items: center; gap: 3px; color: var(--faint); font-size: var(--fs-help); }
 .swipe-control button { width: 23px; height: 21px; display: grid; place-items: center; padding: 0; color: var(--muted); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; }
 .actions-menu { position: relative; display: inline-flex; align-items: center; }
-.actions-menu > .icon-button { width: 28px; height: 28px; }
-.actions-menu-popover { position: absolute; top: 24px; right: 0; z-index: 30; width: 168px; padding: 6px; background: #2b2520; border: 1px solid #4a3b2f; border-radius: 10px; box-shadow: 0 4px 16px #00000033; }
+/* 更多操作是次级操作总入口，热区按 44 给；图标仍是 14，视觉不变（0.4 走查 P1-3 剩余项）。 */
+.actions-menu > .icon-button { width: 44px; height: 44px; }
+.actions-menu-popover { position: absolute; top: calc(100% - 4px); right: 0; z-index: 30; width: 168px; padding: 6px; background: #2b2520; border: 1px solid #4a3b2f; border-radius: 10px; box-shadow: 0 4px 16px #00000033; }
 .actions-menu-item { width: 100%; display: inline-flex; align-items: center; gap: 8px; padding: 8px 9px; color: var(--text); background: transparent; border: 0; border-radius: 6px; text-align: left; font-size: var(--fs-help); }
 .actions-menu-item:hover { background: var(--hover); }
 .actions-menu-item:disabled { opacity: .38; }
@@ -82,7 +83,42 @@
 .stop-button { min-height: 31px; color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); font-size: var(--fs-help); }
 .composer-error { margin-bottom: 8px; }
 .chat-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; text-align: center; }
-.empty-orbit { width: 66px; height: 66px; display: grid; place-items: center; margin-bottom: 26px; color: var(--muted); border: 1px solid #6d5340; border-radius: 50%; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: var(--fs-display);; }
+.chat-empty .empty-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.chat-empty .empty-actions button { min-height: 40px; padding: 0 16px; }
+
+/* 分区入口页：侧栏切到工作台/世界书时主区必须跟着换（走查 P1-1） */
+.zone-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 32px;
+  overflow-y: auto;
+  text-align: center;
+  color: var(--muted);
+}
+.zone-home h1 { margin: 4px 0 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; }
+.zone-home p { max-width: 420px; margin: 0; font-size: var(--fs-body); line-height: 1.8; }
+.zone-home .primary { min-height: 40px; padding: 0 16px; margin-top: 6px; }
+.zone-home-list { display: flex; flex-direction: column; gap: 8px; width: min(420px, 100%); margin-top: 8px; }
+.zone-home-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+.zone-home-card:hover { background: var(--hover); border-color: var(--line); }
+.zone-home-card strong { font-size: var(--fs-body); font-weight: 600; }
+.zone-home-card small { color: var(--faint); font-size: var(--fs-help); }
+.empty-orbit { width: 66px; height: 66px; display: grid; place-items: center; margin-bottom: 20px; color: var(--muted); border: 1px solid var(--line); border-radius: 50%; }
 .eyebrow { color: var(--muted); font-size: var(--fs-help); font-weight: 600; letter-spacing: .2em; }
 .chat-empty h1 { margin: 12px 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: var(--fs-title); font-weight: 400; }
 .chat-empty p { max-width: 400px; color: var(--muted); font-size: var(--fs-body); line-height: 1.8; }
