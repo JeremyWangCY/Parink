@@ -387,12 +387,34 @@ fn fill_prompt(
         _ => String::new(),
     };
     let option_check_block = build_option_check_block(sheets, data, dice_enabled);
+    // 空表必须建档：常规填表没有「重填」那句话，模型会只写「本轮有变化」的表，
+    // 结果主角信息/重要角色表/物品装备表/势力从第一层空到第十层（十楼实测踩到）。
+    let empty_note = {
+        let mut names: Vec<&str> = Vec::new();
+        for sheet in sheets {
+            let Ok(schema) = sheet.schema() else {
+                continue;
+            };
+            if data.get(&schema.table).is_none_or(Vec::is_empty) {
+                names.push(sheet.name.as_str());
+            }
+        }
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\n【空表建档】以下表当前为空，本轮必须各写一条 INSERT 建立首行（主角信息表 row_id=1，其余按各表主键规则）；正文没提到的字段按各表规则写「未提及」或默认值，不得因为「本轮没有变化」就跳过：{}",
+                names.join("、")
+            )
+        }
+    };
     format!(
-        "{}{}\n\n【表格规则】\n{}{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
+        "{}{}\n\n【表格规则】\n{}{}{}{}\n\n【当前表格】\n{}{}\n\n【新正文】\n{}{}{}\n\n只输出 SQL（INSERT / UPDATE / DELETE / INSERT OR REPLACE），每条以分号结尾，放在 <tableEdit></tableEdit> 里；没有需要改的就输出空的 <tableEdit></tableEdit>。",
         parink_core::writing::UPDATE,
         guidance_block,
         parink_core::sheets::rules(sheets),
         option_check_block,
+        empty_note,
         recap_note,
         parink_core::sheets::for_update(sheets, data),
         prev_block,
@@ -928,9 +950,37 @@ pub(crate) async fn fill_sheet_sql_with_config(
         request.push_str(&skills_note);
     }
     let request = vec![PromptMessage::user(request)];
-    let reply = stream_model(config, &request, CancellationToken::new(), |_| {})
+    // 填表必须看得见 `finish_reason`：被截断的响应以前会被 SQL 校验报成「引号没闭合」，
+    // 让人误以为模型写坏了。截断就放大输出上限重试一次，仍截断就明确报截断。
+    let mut attempt = config.clone();
+    let mut outcome = parink_core::llm::stream_with_tools(
+        &attempt,
+        &request,
+        &[],
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .map_err(text)?;
+    if outcome.finish_reason.eq_ignore_ascii_case("length") {
+        attempt.max_tokens = attempt.max_tokens.saturating_mul(2).min(65_536);
+        outcome = parink_core::llm::stream_with_tools(
+            &attempt,
+            &request,
+            &[],
+            CancellationToken::new(),
+            |_| {},
+        )
         .await
         .map_err(text)?;
+        if outcome.finish_reason.eq_ignore_ascii_case("length") {
+            return Err(format!(
+                "填表响应被截断（finish_reason=length，max_tokens={}），放大输出上限重试一次仍不完整；请调大该模型的输出上限或减少本轮到期的表",
+                attempt.max_tokens
+            ));
+        }
+    }
+    let reply = outcome.text;
     let sql = parink_core::sheets::extract_sql(&reply).unwrap_or_default();
     let applied = parink_core::sheets::apply_sql(sheets, data, &sql);
     Ok((sql, applied, Usage::default()))

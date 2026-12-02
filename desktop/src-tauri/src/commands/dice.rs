@@ -6,7 +6,7 @@ use super::generate::emit;
 use super::stringify;
 use crate::AppState;
 
-pub(super) fn check_note(sheets: &[Sheet]) -> String {
+pub(crate) fn check_note(sheets: &[Sheet]) -> String {
     let attrs = crate::extras::check_attributes(sheets);
     let attr_list = attrs.join("、");
     format!(

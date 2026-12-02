@@ -240,6 +240,47 @@ mod round_d_tests {
         assert!(!prompt.contains("【这一段剧情"));
     }
 
+    /// 十楼实测：常规填表只列「当前表格」，模型就当空表没事可做，主角信息从第 1 层空到第 10 层。
+    /// 常规路径必须明确要求空表建档，已有数据的表不再点名。
+    #[test]
+    fn fill_prompt_demands_first_row_for_empty_tables() {
+        let hero = empty_sheet("protagonist_info", "主角信息");
+        let npc = empty_sheet("important_npc", "重要角色表");
+        let chronicle = empty_sheet("chronicle", "纪要表");
+        let sheets = vec![hero, npc, chronicle];
+        let mut data = TableData::new();
+        data.insert(
+            "chronicle".into(),
+            vec![std::collections::BTreeMap::from([(
+                "summary".to_string(),
+                "旧纪要".to_string(),
+            )])],
+        );
+        let prompt = fill_prompt(
+            "",
+            &sheets,
+            &data,
+            None,
+            "正文。",
+            &[],
+            None,
+            None,
+            true,
+        );
+        assert!(prompt.contains("【空表建档】"), "缺少空表建档要求：{prompt}");
+        assert!(prompt.contains("主角信息"));
+        assert!(prompt.contains("重要角色表"));
+        let block = prompt
+            .split("【空表建档】")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default();
+        assert!(
+            !block.contains("纪要表"),
+            "已有数据的表不该被点名：{block}"
+        );
+    }
+
     #[test]
     fn recap_sheets_honors_card_frequency_overrides() {
         let mut recap = empty_sheet("chronicle", "纪要表");
