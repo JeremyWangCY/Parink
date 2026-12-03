@@ -9,10 +9,8 @@ export function isWebBridge(): boolean {
 }
 
 function webToken(): string {
-  const fromQuery = new URLSearchParams(window.location.search).get('token');
-  if (fromQuery) return fromQuery;
-  // 页面由 web 桥注入的令牌：直接打开 http://127.0.0.1:port/ 也能用。
-  return (window as unknown as { __PARINK_TOKEN__?: string }).__PARINK_TOKEN__ ?? '';
+  // 首次通过 /?token=... 打开时带上查询参数令牌；后续同源请求与 SSE 由服务端下发的 HttpOnly Cookie 鉴权。
+  return new URLSearchParams(window.location.search).get('token') ?? '';
 }
 
 let bridgeEvents: EventSource | null = null;

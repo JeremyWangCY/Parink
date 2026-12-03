@@ -23,6 +23,26 @@ function inBrowserPreview(): boolean {
   return isBrowserPreview() && import.meta.env.MODE !== 'test';
 }
 
+function inWebBridgeWithoutTauri(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { __PARINK_WEB__?: boolean; __TAURI_INTERNALS__?: unknown };
+  return Boolean(win.__PARINK_WEB__) && !win.__TAURI_INTERNALS__;
+}
+
+export const WEB_BRIDGE_FILE_DIALOG_NOTICE = '浏览器模式暂不支持系统文件对话框，请在桌面端窗口操作';
+
+function notifyWebBridgeUnsupported(): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    const event = typeof CustomEvent === 'function'
+      ? new CustomEvent('parink:notice', { detail: WEB_BRIDGE_FILE_DIALOG_NOTICE })
+      : ({ type: 'parink:notice', detail: WEB_BRIDGE_FILE_DIALOG_NOTICE } as unknown as Event);
+    window.dispatchEvent(event);
+  } catch {
+    // 忽略受限环境下的事件派发异常
+  }
+}
+
 const PREVIEW_DIR = 'preview';
 
 function previewPath(defaultPath?: string): string {
@@ -32,6 +52,10 @@ function previewPath(defaultPath?: string): string {
 
 export async function saveDialog(options?: SaveDialogOptions): Promise<string | null> {
   if (inBrowserPreview()) return previewPath(options?.defaultPath);
+  if (inWebBridgeWithoutTauri()) {
+    notifyWebBridgeUnsupported();
+    return null;
+  }
   return tauriSave(options);
 }
 
@@ -42,5 +66,9 @@ export async function pickFile<T extends OpenDialogOptions>(
 ): Promise<OpenDialogReturn<T>> {
   // 预览下没有真实文件系统：返回 null 等价于用户取消，调用方本来就有这条分支。
   if (inBrowserPreview()) return null as OpenDialogReturn<T>;
+  if (inWebBridgeWithoutTauri()) {
+    notifyWebBridgeUnsupported();
+    return null as OpenDialogReturn<T>;
+  }
   return tauriOpen(options);
 }

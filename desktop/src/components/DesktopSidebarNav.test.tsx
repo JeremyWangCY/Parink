@@ -223,6 +223,61 @@ describe('桌面端四分区侧栏（对齐移动端底栏）', () => {
 
     act(() => root.unmount());
   });
+
+  it('外部删除角色卡或跨卡新建对话后，切回「对话」分区自动刷新跨卡 recent 且不残留幽灵行', async () => {
+    const card2Chat: ChatSummary = {
+      id: 'chat-2', cardId: 'card-2', title: '白塔档案', openingId: 'primary',
+      createdAt: 2, updatedAt: 20, preview: '推门', floors: 1,
+    };
+    const card1ForkedChat: ChatSummary = {
+      id: 'chat-3', cardId: 'card-1', title: '夜雨分支', openingId: 'primary',
+      createdAt: 3, updatedAt: 30, preview: '分支', floors: 2,
+    };
+    apiMocks.recentChats.mockResolvedValueOnce([seedChat, card2Chat]);
+
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+
+    const renderWith = (overrides: Partial<SidebarProps>) => {
+      act(() => {
+        root.render(<ConfirmProvider><Sidebar {...sidebarProps(overrides)} /></ConfirmProvider>);
+      });
+    };
+
+    // 1. 首次进入「对话」分区加载两张卡的最近对话
+    renderWith({ section: 'chats', cards: [seedCardSummary, otherCardSummary], chats: [seedChat] });
+    await flush();
+    expect(apiMocks.recentChats).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('夜雨酒馆');
+    expect(container.textContent).toContain('白塔档案');
+
+    // 2. 切到「角色卡」分区并外部删除 card-2，再切回「对话」分区：白塔档案必须消失，不得残留幽灵行
+    renderWith({ section: 'cards', cards: [seedCardSummary], chats: [seedChat] });
+    await flush();
+    apiMocks.recentChats.mockResolvedValueOnce([seedChat]);
+    renderWith({ section: 'chats', cards: [seedCardSummary], chats: [seedChat] });
+    await flush();
+    expect(apiMocks.recentChats).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('夜雨酒馆');
+    expect(container.textContent).not.toContain('白塔档案');
+
+    // 3. 在 card-1 外部新建/分支 chat-3 后切换 currentChatId 与选中卡，切回「对话」分区应重新拉取并显示 chat-3
+    apiMocks.recentChats.mockResolvedValueOnce([card1ForkedChat, seedChat]);
+    renderWith({
+      section: 'chats',
+      cards: [seedCardSummary, otherCardSummary],
+      selectedCardId: 'card-2',
+      currentChatId: 'chat-3',
+      chats: [],
+    });
+    await flush();
+    expect(apiMocks.recentChats).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toContain('夜雨分支');
+
+    act(() => root.unmount());
+  });
 });
 
 describe('桌面端四分区侧栏：切分区不动当前对话', () => {

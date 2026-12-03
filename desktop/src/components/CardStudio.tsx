@@ -3,7 +3,7 @@ import { BookOpen, Braces, Code2, SlidersHorizontal, UserRound, X } from './icon
 import { pickFile, saveDialog } from '../lib/fileDialog';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
-import { useBackHandler } from '../lib/backStack';
+import { useBackHandler, useEscapeKey } from '../lib/backStack';
 import { filterWorldEntries, parseBinding, toggleAdditional, type WorldEntryFilter } from '../lib/worldbook';
 import type {
   CardSettings,
@@ -85,13 +85,15 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
   const [worldFilter, setWorldFilter] = useState<WorldEntryFilter>('all');
   const filteredEntries = useMemo(() => filterWorldEntries(entries, worldSearch, worldFilter), [entries, worldSearch, worldFilter]);
 
-  useBackHandler(open, () => {
+  const handleBack = () => {
     if (isMobile) {
       if (mobilePage === 'models') { setMobilePage('settings'); return; }
       if (mobilePage !== 'root') { setMobilePage('root'); return; }
     }
     onClose();
-  });
+  };
+  useBackHandler(open, handleBack);
+  useEscapeKey(open, handleBack);
 
   useEffect(() => {
     if (!open || !cardId) return;

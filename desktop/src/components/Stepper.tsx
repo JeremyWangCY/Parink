@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useEscapeKey } from '../lib/backStack';
 import { Minus, Plus } from './icons';
 
 interface Props {
@@ -32,6 +33,9 @@ export function Stepper({
   useEffect(() => {
     if (disabled) setDraft(null);
   }, [disabled]);
+
+  // 编辑草稿期间压入 Esc 栈顶，先撤销输入而不误关外层模态面板。
+  useEscapeKey(!disabled && draft !== null, () => setDraft(null));
 
   const clamp = (next: number) => {
     const rounded = Number.isInteger(step) ? Math.round(next) : Math.round(next * 100) / 100;
@@ -86,8 +90,9 @@ export function Stepper({
             if (event.key === 'Enter') {
               event.preventDefault();
               commitDraft(draft ?? String(safe));
-            } else if (event.key === 'Escape') {
+            } else if (event.key === 'Escape' && draft !== null) {
               event.preventDefault();
+              event.stopPropagation();
               setDraft(null);
             } else if (event.key === 'ArrowUp') {
               event.preventDefault();

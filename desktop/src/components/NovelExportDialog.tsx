@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
+import { useModalDialog } from '../lib/backStack';
 import { BookOpen, LoaderCircle } from './icons';
 import { Switch } from './Switch';
 
@@ -30,9 +31,13 @@ export function NovelExportDialog({
   const titleId = useId();
   const [compress, setCompress] = useState(true);
   const [keepChoices, setKeepChoices] = useState(true);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+
+  const { dismiss } = useModalDialog(dialogRef, open, onClose, {
+    initialFocusRef: cancelRef,
+    lightDismiss: true,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -44,18 +49,8 @@ export function NovelExportDialog({
         if (live) setKeepChoices((bundle.epub_keep_choices ?? '').trim() !== 'false');
       })
       .catch(() => undefined);
-    cancelRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       live = false;
-      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);
 
@@ -71,27 +66,30 @@ export function NovelExportDialog({
   if (!open) return null;
 
   const node = (
-    <div className="confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="novel-export-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <header className="confirm-header">
-          <h2 id={titleId}>导出小说 EPUB</h2>
-        </header>
-        <p className="novel-export-source">{chatTitle}</p>
-        <div className="novel-export-rows">
-          <div className="novel-export-row"><span>章节划分</span><b>按纪要表分章，无纪要约 4500 字/章</b></div>
-          <div className="novel-export-row"><span>封面与插图</span><b>角色卡封面与本对话插图内嵌</b></div>
-          <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并压缩体积</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
-          <label className="switch-row"><span><strong>保留选项与判定</strong><small>每层正文后附候选行动、本轮所选与检定结果</small></span><Switch label="EPUB 导出保留选项与判定" checked={keepChoices} onChange={toggleKeepChoices} /></label>
-        </div>
-        <footer className="confirm-actions">
-          <button ref={cancelRef} type="button" className="secondary" onClick={onClose}>取消</button>
-          <button type="button" className="primary" disabled={busy} onClick={onExport}>
-            {busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}
-            {busy ? '导出中…' : '导出'}
-          </button>
-        </footer>
-      </section>
-    </div>
+    <dialog
+      ref={dialogRef}
+      className="novel-export-dialog"
+      aria-labelledby={titleId}
+      {...({ closedby: 'any' } as Record<string, string>)}
+    >
+      <header className="confirm-header">
+        <h2 id={titleId}>导出小说 EPUB</h2>
+      </header>
+      <p className="novel-export-source">{chatTitle}</p>
+      <div className="novel-export-rows">
+        <div className="novel-export-row"><span>章节划分</span><b>按纪要表分章，无纪要约 4500 字/章</b></div>
+        <div className="novel-export-row"><span>封面与插图</span><b>角色卡封面与本对话插图内嵌</b></div>
+        <label className="switch-row"><span><strong>压缩图片</strong><small>去除 PNG 元数据并压缩体积</small></span><Switch label="EPUB 导出压缩图片" checked={compress} onChange={toggleCompress} /></label>
+        <label className="switch-row"><span><strong>保留选项与判定</strong><small>每层正文后附候选行动、本轮所选与检定结果</small></span><Switch label="EPUB 导出保留选项与判定" checked={keepChoices} onChange={toggleKeepChoices} /></label>
+      </div>
+      <footer className="confirm-actions">
+        <button ref={cancelRef} type="button" className="secondary" onClick={dismiss}>取消</button>
+        <button type="button" className="primary" disabled={busy} onClick={onExport}>
+          {busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}
+          {busy ? '导出中…' : '导出'}
+        </button>
+      </footer>
+    </dialog>
   );
 
   if (typeof document !== 'undefined' && document.body) return createPortal(node, document.body);

@@ -8,6 +8,7 @@ import type {
   ChatSummary,
   DiceCheck,
   DocumentSummary,
+  ExportReport,
   FrameContext,
   GalleryGroup,
   Illustration,
@@ -492,6 +493,10 @@ interface PreviewCommandMap {
   export_runtime_logs: number;
   list_rollback_snapshots: RollbackSnapshotSummary[];
   inspect_backup: BackupPreview;
+  export_backup: number;
+  export_selected_bundle: ExportReport;
+  export_novel: number;
+  export_chat: void;
   data_directory: string;
   plugin_result: void;
 }
@@ -821,6 +826,28 @@ const previewHandlers: PreviewHandlerMap = {
     messages: DEMO_MESSAGES.length,
     replacedChats: 0,
   }),
+  export_backup: () => 65536,
+  export_selected_bundle: (args) => {
+    const sel = isRecord(args?.selection) ? args.selection : {};
+    const section = (selected: boolean, entries: number, bytes: number) =>
+      selected ? { selected: true, entries, bytes } : { selected: false, entries: 0, bytes: 0 };
+    const settings = section(Boolean(sel.settings), 12, 4096);
+    const texts = section(Boolean(sel.texts), DEMO_CHATS.length + DEMO_MESSAGES.length, 16384);
+    const illustrations = section(Boolean(sel.illustrations), 2, 32768);
+    const api = section(Boolean(sel.api), DEMO_PROFILES.length, 2048);
+    const cards = section(Boolean(sel.cards), DEMO_CARDS.length, 8192);
+    return {
+      settings,
+      texts,
+      illustrations,
+      api,
+      cards,
+      entries: settings.entries + texts.entries + illustrations.entries + api.entries + cards.entries,
+      bytes: settings.bytes + texts.bytes + illustrations.bytes + api.bytes + cards.bytes,
+    };
+  },
+  export_novel: () => Math.max(1, DEMO_MESSAGES.filter((m) => m.role === 'assistant').length),
+  export_chat: () => undefined,
   data_directory: () => 'C:\\Users\\Demo\\AppData\\Roaming\\dev.parink.app',
   plugin_result: () => undefined,
 };

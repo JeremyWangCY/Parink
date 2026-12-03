@@ -107,4 +107,39 @@ describe('backStack (Android/Mobile LIFO system back)', () => {
     pressEsc();
     expect(calls).toEqual(['settings', 'chat']);
   });
+
+  it('Esc yields when event is already defaultPrevented or a native modal <dialog> is open', () => {
+    const calls: string[] = [];
+    const offSettings = pushEscapeHandler(() => calls.push('settings'));
+
+    const preventedEvent = {
+      key: 'Escape',
+      defaultPrevented: true,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+    for (const fn of listeners.get('keydown') ?? []) {
+      (fn as unknown as (evt: typeof preventedEvent) => void)(preventedEvent);
+    }
+    expect(calls).toEqual([]);
+
+    vi.stubGlobal('document', {
+      querySelector: (sel: string) => (sel === 'dialog:modal' ? ({ tagName: 'DIALOG' }) : null),
+    });
+    const modalEvent = {
+      key: 'Escape',
+      defaultPrevented: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+    for (const fn of listeners.get('keydown') ?? []) {
+      (fn as unknown as (evt: typeof modalEvent) => void)(modalEvent);
+    }
+    expect(calls).toEqual([]);
+    expect(modalEvent.preventDefault).not.toHaveBeenCalled();
+
+    offSettings();
+  });
 });

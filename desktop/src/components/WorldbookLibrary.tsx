@@ -6,7 +6,7 @@ import { Segmented } from './Segmented';
 import { StatusLight } from './StatusLight';
 import { api } from '../lib/api';
 import { useMobile } from '../lib/useMobile';
-import { useBackHandler } from '../lib/backStack';
+import { useBackHandler, useEscapeKey } from '../lib/backStack';
 import { WorldEntryFields } from './WorldEntryFields';
 import {
   addWorldEntry, boundUsageCards, deleteWorldEntry, duplicateWorldEntry, emptyWorldEntry,
@@ -73,7 +73,7 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
     }
   }, [open, initialBookName]);
 
-  useBackHandler(open, () => {
+  const handleBack = () => {
     if (isMobile && mobileStep === 'detail') {
       setMobileStep('entries');
     } else if (isMobile && mobileStep === 'entries' && !initialBookName) {
@@ -81,7 +81,9 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
     } else {
       onClose();
     }
-  });
+  };
+  useBackHandler(open, handleBack);
+  useEscapeKey(open, handleBack);
 
   const loadUsage = async (name: string) => {
     setUsage(await api.worldbookUsage(name));

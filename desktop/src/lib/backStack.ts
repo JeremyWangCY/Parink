@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 
 interface BackEntry {
   id: number;
@@ -10,7 +10,7 @@ let nextId = 1;
 let sentinelActive = false;
 let ignoringPop = false;
 let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
-let initialized = false;
+let initializedWindow: Window | null = null;
 
 function hasHistoryApi(): boolean {
   return (
@@ -22,8 +22,9 @@ function hasHistoryApi(): boolean {
 }
 
 function ensureInitialized() {
-  if (initialized || !hasHistoryApi()) return;
-  initialized = true;
+  if (!hasHistoryApi() || initializedWindow === window) return;
+  initializedWindow?.removeEventListener?.('popstate', handlePopState);
+  initializedWindow = window;
   window.addEventListener('popstate', handlePopState);
 }
 
@@ -108,10 +109,35 @@ interface EscapeEntry {
 }
 
 const escapeStack: EscapeEntry[] = [];
-let escapeBound = false;
+let escapeBoundWindow: Window | null = null;
+
+export function supportsNativeDialogModal(): boolean {
+  return (
+    typeof HTMLDialogElement !== 'undefined'
+    && typeof HTMLDialogElement.prototype.showModal === 'function'
+  );
+}
+
+export function supportsDialogClosedBy(): boolean {
+  return (
+    typeof HTMLDialogElement !== 'undefined'
+    && 'closedBy' in HTMLDialogElement.prototype
+  );
+}
+
+function hasOpenNativeModalDialog(): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
+  try {
+    return document.querySelector('dialog:modal') !== null;
+  } catch {
+    return false;
+  }
+}
 
 function handleEscapeKey(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  // Top-layer native modal <dialog> (opened via showModal()) handles Escape via its native cancel event.
+  if (hasOpenNativeModalDialog()) return;
   const top = escapeStack[escapeStack.length - 1];
   if (!top) return;
   // 只让最上层面板关闭，避免一次 Esc 连关两层；同时压住全局监听。
@@ -122,9 +148,10 @@ function handleEscapeKey(event: KeyboardEvent) {
 }
 
 function bindEscapeListener() {
-  if (escapeBound || !hasHistoryApi()) return;
+  if (!hasHistoryApi() || escapeBoundWindow === window) return;
+  escapeBoundWindow?.removeEventListener?.('keydown', handleEscapeKey, true);
   window.addEventListener('keydown', handleEscapeKey, true);
-  escapeBound = true;
+  escapeBoundWindow = window;
 }
 
 /**
@@ -152,17 +179,168 @@ export function useEscapeKey(active: boolean, onEscape: () => void): void {
   }, [active]);
 }
 
+interface ModalDialogOptions {
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  lightDismiss?: boolean;
+}
+
+/**
+ * 原生 `<dialog>` 模态协调 Hook：
+ * - 浏览器支持 `showModal()` 时走 top-layer 原生模态（含 `cancel`/`close`、`closedby="any"` 与焦点归还），
+ *   仅在 `<dialog>` 冒泡阶段阻止 Esc 穿透到 App 级全局监听；
+ * - 缺少 `closedBy` 的旧引擎/Safari/测试环境补 pointerdown+pointerup 外部点击轻关闭；
+ * - 缺少 `showModal()` 的单测环境（MiniDom/jsdom）平滑降级到 `open` 属性 + `useEscapeKey` + 手动焦点归还；
+ * - 始终接入 `useBackHandler` 以维持移动端多级 `history.back()` 栈。
+ */
+export function useModalDialog(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  open: boolean,
+  onDismiss: () => void,
+  options: ModalDialogOptions = {},
+): { closeDialog: () => void; dismiss: () => void } {
+  const { initialFocusRef, lightDismiss = true } = options;
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const closingProgrammaticallyRef = useRef(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const nativeModal = supportsNativeDialogModal();
+
+  const closeDialog = () => {
+    const dialog = dialogRef.current;
+    if (dialog) {
+      if (typeof dialog.close === 'function') {
+        if (dialog.open) {
+          // HTML 规范中原生 close 事件按异步任务派发，不能在 finally 同步清空，
+          // 交由 onCloseEvent 消费（或在下次重新打开时重置），避免连续开关误触发 onDismiss。
+          closingProgrammaticallyRef.current = true;
+          dialog.close();
+        }
+      } else {
+        dialog.removeAttribute('open');
+      }
+      if ('returnValue' in dialog) {
+        dialog.returnValue = '';
+      }
+    }
+    if (!nativeModal && previousFocusRef.current) {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      prev.focus?.();
+    }
+  };
+
+  const dismiss = () => {
+    closeDialog();
+    onDismissRef.current();
+  };
+
+  useBackHandler(open, dismiss);
+  useEscapeKey(open && !nativeModal, dismiss);
+
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    previousFocusRef.current = typeof document !== 'undefined'
+      ? (document.activeElement as HTMLElement | null)
+      : null;
+
+    closingProgrammaticallyRef.current = false;
+    const canShowModal = typeof dialog.showModal === 'function';
+    if (canShowModal) {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    initialFocusRef?.current?.focus?.();
+
+    const onCancelEvent = (event: Event) => {
+      event.preventDefault();
+      dismiss();
+    };
+    const onCloseEvent = () => {
+      if ('returnValue' in dialog) dialog.returnValue = '';
+      if (closingProgrammaticallyRef.current) {
+        closingProgrammaticallyRef.current = false;
+        return;
+      }
+      if (!nativeModal && previousFocusRef.current) {
+        const prev = previousFocusRef.current;
+        previousFocusRef.current = null;
+        prev.focus?.();
+      }
+      onDismissRef.current();
+    };
+    const onDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        // 阻止 Esc 冒泡到 App 全局监听，同时不调用 preventDefault，保留浏览器原生 CloseWatcher。
+        event.stopPropagation();
+      }
+    };
+
+    dialog.addEventListener('cancel', onCancelEvent);
+    dialog.addEventListener('close', onCloseEvent);
+    if (canShowModal) {
+      dialog.addEventListener('keydown', onDialogKeyDown);
+    }
+
+    const usePointerFallback = lightDismiss && !supportsDialogClosedBy();
+    let pressedOutside = false;
+    const isOutside = (event: PointerEvent) => {
+      if (event.target !== dialog) return false;
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left
+        || event.clientX > rect.right
+        || event.clientY < rect.top
+        || event.clientY > rect.bottom
+      );
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      const shouldClose = pressedOutside && isOutside(event);
+      pressedOutside = false;
+      if (shouldClose) dismiss();
+    };
+    if (usePointerFallback) {
+      dialog.addEventListener('pointerdown', onPointerDown);
+      dialog.addEventListener('pointerup', onPointerUp);
+    }
+
+    return () => {
+      dialog.removeEventListener('cancel', onCancelEvent);
+      dialog.removeEventListener('close', onCloseEvent);
+      if (canShowModal) {
+        dialog.removeEventListener('keydown', onDialogKeyDown);
+      }
+      if (usePointerFallback) {
+        dialog.removeEventListener('pointerdown', onPointerDown);
+        dialog.removeEventListener('pointerup', onPointerUp);
+      }
+      closeDialog();
+    };
+  }, [open, lightDismiss]);
+
+  return { closeDialog, dismiss };
+}
+
 /** 仅用于单测重置内部状态。 */
 export function __resetBackStackForTest(): void {
   stack.length = 0;
   escapeStack.length = 0;
-  if (escapeBound && typeof window !== 'undefined') {
-    window.removeEventListener?.('keydown', handleEscapeKey, true);
+  if (escapeBoundWindow) {
+    escapeBoundWindow.removeEventListener?.('keydown', handleEscapeKey, true);
+    escapeBoundWindow = null;
   }
-  escapeBound = false;
+  if (initializedWindow) {
+    initializedWindow.removeEventListener?.('popstate', handlePopState);
+    initializedWindow = null;
+  }
   sentinelActive = false;
   ignoringPop = false;
-  initialized = false;
   if (cleanupTimer !== null) {
     clearTimeout(cleanupTimer);
     cleanupTimer = null;

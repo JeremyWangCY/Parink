@@ -67,10 +67,26 @@ export function Sidebar(props: Props) {
 
   useEffect(() => { setLocalChats(props.chats); }, [props.chats]);
 
-  // 跨卡最近对话：进入「对话」分区时拉一次，本组件改动对话后再拉一次（recentNonce 自增）。
+  const cardById = useMemo(() => new Map(props.cards.map((item) => [item.id, item])), [props.cards]);
+
+  // 角色卡被外部删除时立即剔除其残留最近对话，避免在「对话」分区或继续上次入口出现幽灵行。
+  useEffect(() => {
+    setRecent((current) => {
+      const next = current.filter((chat) => cardById.has(chat.cardId));
+      return next.length === current.length ? current : next;
+    });
+  }, [cardById]);
+
+  // 跨卡最近对话：进入「对话」分区时拉取；本组件改动、角色卡增删、外部新建/分支/切换对话后自动失效重拉。
   const [recentNonce, setRecentNonce] = useState(0);
-  const [loadedRecentNonce, setLoadedRecentNonce] = useState(-1);
-  const recentStale = section === 'chats' && loadedRecentNonce !== recentNonce;
+  const [loadedRecentKey, setLoadedRecentKey] = useState<string | null>(null);
+  const externalChatsSignature = useMemo(() => {
+    const cardIds = props.cards.map((c) => c.id).join(',');
+    const chatSig = props.chats.map((c) => `${c.id}:${c.updatedAt}:${c.title}`).join(',');
+    return `${cardIds}|${chatSig}|${props.currentChatId ?? ''}`;
+  }, [props.cards, props.chats, props.currentChatId]);
+  const currentRecentKey = `${recentNonce}|${externalChatsSignature}`;
+  const recentStale = section === 'chats' && loadedRecentKey !== currentRecentKey;
   useEffect(() => {
     if (!recentStale || typeof api.recentChats !== 'function') return;
     let alive = true;
@@ -79,13 +95,13 @@ export function Sidebar(props: Props) {
         const next = await api.recentChats();
         if (!alive) return;
         setRecent(next);
-        setLoadedRecentNonce(recentNonce);
+        setLoadedRecentKey(currentRecentKey);
       } catch (reason) {
         if (alive) setRowError(`读取对话失败：${String(reason)}`);
       }
     })();
     return () => { alive = false; };
-  }, [recentStale, recentNonce]);
+  }, [recentStale, currentRecentKey]);
 
   // 世界书列表：进入分区时拉一次；本分区改动或上层刷新出新的 revision 后重拉（loadedBooksRevision 充当缓存键）。
   const [loadedBooksRevision, setLoadedBooksRevision] = useState(-1);
@@ -108,7 +124,6 @@ export function Sidebar(props: Props) {
   }, [booksStale, booksRevision]);
   const invalidateBooks = () => setLoadedBooksRevision(-1);
 
-  const cardById = useMemo(() => new Map(props.cards.map((item) => [item.id, item])), [props.cards]);
   const q = query.trim().toLowerCase();
 
   const cards = useMemo(

@@ -7,6 +7,7 @@ import {
 import type { CharacterCard, ChatSummary, ModelProfile } from '../types';
 import { Switch } from './Switch';
 import { SliderField } from './SliderField';
+import { isSubmitEnter } from '../lib/ime';
 import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
@@ -123,7 +124,7 @@ export function TopBar(props: Props) {
           if (filteredProfiles.length === 0) return;
           if (event.key === 'ArrowDown') { event.preventDefault(); setModelActiveIndex((i) => (i + 1) % filteredProfiles.length); }
           else if (event.key === 'ArrowUp') { event.preventDefault(); setModelActiveIndex((i) => (i - 1 + filteredProfiles.length) % filteredProfiles.length); }
-          else if (event.key === 'Enter' && (event.target as HTMLElement)?.tagName === 'INPUT') {
+          else if (isSubmitEnter(event) && (event.target as HTMLElement)?.tagName === 'INPUT') {
             const chosen = filteredProfiles[modelActiveIndex];
             if (chosen) { event.preventDefault(); props.onProfileChange(chosen.id); setModelOpen(false); modelTriggerRef.current?.focus(); }
           }

@@ -469,6 +469,7 @@
   .mobile-card-tile-actions .icon-button {
     /* 热区就是按钮本身 44×44，视觉小片交给 ::before，量 rect 能直接量到 44 */
     position: relative;
+    isolation: isolate;
     width: 44px;
     height: 44px;
     background: transparent;
@@ -477,6 +478,7 @@
   .mobile-card-tile-actions .icon-button::before {
     content: "";
     position: absolute;
+    z-index: -1;
     inset: 8px;
     border-radius: 7px;
     background: color-mix(in srgb, var(--panel) 88%, transparent);
@@ -1035,7 +1037,7 @@
   /* 阅读页纵向比例（走查 P1-9）：输入区目标 ≤220，正文区拿回空间 */
   .composer-wrap {
     padding-top: 6px;
-    padding-bottom: 10px;
+    padding-bottom: calc(10px + var(--mobile-safe-bottom));
   }
   .composer textarea {
     min-height: 68px;

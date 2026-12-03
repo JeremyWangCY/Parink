@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle } from './icons';
-import { useBackHandler } from '../lib/backStack';
+import { supportsNativeDialogModal, useModalDialog } from '../lib/backStack';
 
 export interface ConfirmOptions {
   title?: string;
@@ -17,7 +17,7 @@ interface ConfirmDialogProps extends ConfirmOptions {
   onCancel: () => void;
 }
 
-/** 统一应用内确认弹窗：默认聚焦取消，Escape / 点击遮罩均安全取消。 */
+/** 统一应用内确认弹窗：原生 <dialog> showModal 顶层栈，默认聚焦取消，Escape / 点击遮罩均安全取消。 */
 export function ConfirmDialog({
   open,
   title,
@@ -30,48 +30,42 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const titleId = useId();
   const descId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const onCancelRef = useRef(onCancel);
-  onCancelRef.current = onCancel;
-  useBackHandler(open, () => onCancelRef.current());
 
+  const { closeDialog, dismiss } = useModalDialog(dialogRef, open, onCancel, {
+    initialFocusRef: cancelRef,
+    lightDismiss: true,
+  });
+
+  // 仅在缺少原生 showModal() 的环境（如 MiniDom/jsdom 单测）保留两按钮 Tab 循环兜底；
+  // 真浏览器下由原生 <dialog> showModal() 提供焦点围栏。
   useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
-    cancelRef.current?.focus();
+    if (!open || supportsNativeDialogModal()) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancelRef.current();
-      } else if (event.key === 'Tab') {
-        const active = document.activeElement;
-        if (event.shiftKey) {
-          if (active === cancelRef.current) {
-            event.preventDefault();
-            confirmRef.current?.focus();
-          } else if (active === confirmRef.current) {
-            event.preventDefault();
-            cancelRef.current?.focus();
-          }
-        } else {
-          if (active === confirmRef.current) {
-            event.preventDefault();
-            cancelRef.current?.focus();
-          } else if (active === cancelRef.current) {
-            event.preventDefault();
-            confirmRef.current?.focus();
-          }
+      if (event.key !== 'Tab') return;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === cancelRef.current) {
+          event.preventDefault();
+          confirmRef.current?.focus();
+        } else if (active === confirmRef.current) {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        }
+      } else {
+        if (active === confirmRef.current) {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        } else if (active === cancelRef.current) {
+          event.preventDefault();
+          confirmRef.current?.focus();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      previousFocusRef.current?.focus?.();
-    };
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open]);
 
   if (!open) return null;
@@ -80,45 +74,42 @@ export function ConfirmDialog({
   const confirmText = confirmLabel ?? (tone === 'danger' ? '确认删除' : '继续');
 
   const node = (
-    <div
-      className="confirm-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onCancel();
-      }}
+    <dialog
+      ref={dialogRef}
+      className={`confirm-dialog ${tone}`}
+      role="alertdialog"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      {...({ closedby: 'any' } as Record<string, string>)}
     >
-      <section
-        className={`confirm-dialog ${tone}`}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descId}
-      >
-        <header className="confirm-header">
-          {tone === 'danger' && <span className="confirm-icon" aria-hidden="true"><AlertTriangle size={18} /></span>}
-          <h2 id={titleId}>{heading}</h2>
-        </header>
-        <p id={descId} className="confirm-message">{message}</p>
-        <footer className="confirm-actions">
-          <button
-            ref={cancelRef}
-            type="button"
-            className="secondary confirm-cancel"
-            data-default-action="cancel"
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            className={tone === 'danger' ? 'confirm-danger' : 'primary'}
-            onClick={onConfirm}
-          >
-            {confirmText}
-          </button>
-        </footer>
-      </section>
-    </div>
+      <header className="confirm-header">
+        {tone === 'danger' && <span className="confirm-icon" aria-hidden="true"><AlertTriangle size={18} /></span>}
+        <h2 id={titleId}>{heading}</h2>
+      </header>
+      <p id={descId} className="confirm-message">{message}</p>
+      <footer className="confirm-actions">
+        <button
+          ref={cancelRef}
+          type="button"
+          className="secondary confirm-cancel"
+          data-default-action="cancel"
+          onClick={dismiss}
+        >
+          {cancelLabel}
+        </button>
+        <button
+          ref={confirmRef}
+          type="button"
+          className={tone === 'danger' ? 'confirm-danger' : 'primary'}
+          onClick={() => {
+            closeDialog();
+            onConfirm();
+          }}
+        >
+          {confirmText}
+        </button>
+      </footer>
+    </dialog>
   );
 
   if (typeof document !== 'undefined' && document.body) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useEscapeKey } from '../lib/backStack';
 import { Check, ChevronDown } from './icons';
 
 export interface SelectOption {
@@ -111,6 +112,9 @@ export function Select({
       triggerRef.current?.focus();
     }
   }, []);
+
+  // 注册在 Esc 栈顶，避免所在模态面板（SettingsCenter / StageDrawer 等）先一步吞掉 Esc 关闭整页。
+  useEscapeKey(open, () => closeMenu(true));
 
   const selectAt = useCallback((index: number) => {
     const opt = options[index];

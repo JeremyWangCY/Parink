@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { previewInvoke } from './previewMock';
-import type { BackupPreview, WorldbookBinding, WorldbookUsage } from '../types';
+import type { BackupPreview, ExportReport, WorldbookBinding, WorldbookUsage } from '../types';
 
 it('shows the worldbook primary card and reflects changes to additional bindings', async () => {
   const name = '旧城雨夜设定集';
@@ -29,4 +29,25 @@ it('returns a structured BackupPreview for inspect_backup in preview mode', asyn
   expect(preview.cards).toBeGreaterThan(0);
   expect(preview.chats).toBeGreaterThan(0);
   expect(preview.messages).toBeGreaterThan(0);
+});
+
+it('returns structured mock results for export_selected_bundle, export_novel, and export_backup', async () => {
+  const report = await previewInvoke<ExportReport>('export_selected_bundle', {
+    path: 'preview/export.zip',
+    selection: { settings: true, texts: true, illustrations: false, api: false, cards: true },
+  });
+  expect(report).not.toBeNull();
+  expect(report.settings.selected).toBe(true);
+  expect(report.illustrations.selected).toBe(false);
+  expect(report.illustrations.entries).toBe(0);
+  expect(report.entries).toBe(report.settings.entries + report.texts.entries + report.cards.entries);
+  expect(report.bytes).toBeGreaterThan(0);
+
+  const chapters = await previewInvoke<number>('export_novel', { chatId: 'demo-chat-1', path: 'preview/demo.epub' });
+  expect(typeof chapters).toBe('number');
+  expect(chapters).toBeGreaterThan(0);
+
+  const backupBytes = await previewInvoke<number>('export_backup', { path: 'preview/backup.zip' });
+  expect(typeof backupBytes).toBe('number');
+  expect(backupBytes).toBeGreaterThan(0);
 });

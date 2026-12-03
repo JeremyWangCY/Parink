@@ -10,7 +10,7 @@ import { MobileLibrary } from './components/MobileLibrary';
 import { ChatView } from './components/ChatView';
 import { Inspector } from './components/Inspector';
 import { useMobile } from './lib/useMobile';
-import { useBackHandler } from './lib/backStack';
+import { useBackHandler, useEscapeKey } from './lib/backStack';
 import { useAppOverlays } from './hooks/useAppOverlays';
 import { WorldbookLibrary } from './components/WorldbookLibrary';
 import { StoryPanel } from './components/StoryPanel';
@@ -145,30 +145,51 @@ function AppContent() {
   const [reading, setReading] = useState<{ fontSize: number; lineHeight: number; serif?: boolean }>({ fontSize: 16, lineHeight: 1.75, serif: false });
   const [novelExportBusy, setNovelExportBusy] = useState(false);
 
-  // Android / 移动端系统返回栈：按层级顺序注册，最晚打开的浮层最先响应返回
-  useBackHandler(isMobile && mobileRoute === 'chat', () => {
-    closeMobileChatOverlays();
-    setMobileRoute('library');
-  });
-  useBackHandler(galleryOpen, () => setGalleryOpen(false));
-  useBackHandler(searchOpen, () => setSearchOpen(false));
-  useBackHandler(mobileInspectorOpen, () => setMobileInspectorOpen(false));
-  useBackHandler(mobileChatMenuOpen, () => setMobileChatMenuOpen(false));
-  useBackHandler(Boolean(workbenchId), () => setWorkbenchId(null));
-  useBackHandler(storyOpen, () => setStoryOpen(false));
-  useBackHandler(diceOpen, () => setDiceOpen(false));
-  useBackHandler(pluginSheetOpen, () => setPluginSheetOpen(false));
-  useBackHandler(stageOpen, closeStage);
-  useBackHandler(debugMessageId !== null, () => setDebugMessageId(null));
-  useBackHandler(novelExportOpen, () => setNovelExportOpen(false));
-  useBackHandler(Boolean(reviewRecord), () => setReviewRecord(null));
-  useBackHandler(openingPicker, () => {
+  // Android / 移动端系统返回栈与桌面端 Esc 栈成对注册：最晚打开的浮层最先响应
+  const closeOpeningOrPreview = () => {
     if (previewOpeningIndex !== null) {
       setPreviewOpeningIndex(null);
     } else {
       closeOpeningPicker();
     }
+  };
+  useBackHandler(isMobile && mobileRoute === 'chat', () => {
+    closeMobileChatOverlays();
+    setMobileRoute('library');
   });
+  useBackHandler(galleryOpen, () => setGalleryOpen(false));
+  useEscapeKey(galleryOpen, () => setGalleryOpen(false));
+  useBackHandler(searchOpen, () => setSearchOpen(false));
+  useBackHandler(mobileInspectorOpen, () => setMobileInspectorOpen(false));
+  useEscapeKey(mobileInspectorOpen, () => setMobileInspectorOpen(false));
+  useBackHandler(mobileChatMenuOpen, () => setMobileChatMenuOpen(false));
+  useEscapeKey(mobileChatMenuOpen, () => setMobileChatMenuOpen(false));
+  useBackHandler(Boolean(workbenchId), () => setWorkbenchId(null));
+  useBackHandler(storyOpen, () => setStoryOpen(false));
+  useEscapeKey(storyOpen, () => setStoryOpen(false));
+  useBackHandler(diceOpen, () => setDiceOpen(false));
+  useEscapeKey(diceOpen, () => setDiceOpen(false));
+  useBackHandler(pluginSheetOpen, () => setPluginSheetOpen(false));
+  useEscapeKey(pluginSheetOpen, () => setPluginSheetOpen(false));
+  useBackHandler(stageOpen, closeStage);
+  useBackHandler(Boolean(inspectorDialog), () => setInspectorDialog(null));
+  useEscapeKey(Boolean(inspectorDialog), () => setInspectorDialog(null));
+  useBackHandler(debugMessageId !== null, () => setDebugMessageId(null));
+  useEscapeKey(debugMessageId !== null, () => setDebugMessageId(null));
+  useBackHandler(novelExportOpen, () => setNovelExportOpen(false));
+  useBackHandler(Boolean(reviewRecord), () => setReviewRecord(null));
+  useEscapeKey(Boolean(reviewRecord), () => setReviewRecord(null));
+  useBackHandler(openingPicker, closeOpeningOrPreview);
+  useEscapeKey(openingPicker, closeOpeningOrPreview);
+
+  useEffect(() => {
+    const onNotice = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (typeof detail === 'string' && detail) setNotice(detail);
+    };
+    window.addEventListener('parink:notice', onNotice);
+    return () => window.removeEventListener('parink:notice', onNotice);
+  }, []);
   const changeReading = useCallback((next: { fontSize: number; lineHeight: number; serif?: boolean }) => {
     setReading(next);
     void api.settingSet('reading_font_size', String(next.fontSize)).catch(() => undefined);

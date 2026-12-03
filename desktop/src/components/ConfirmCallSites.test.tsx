@@ -82,6 +82,11 @@ import { readChatDraft, writeChatDraft } from '../lib/chatDraft';
 import { WorldbookLibrary } from './WorldbookLibrary';
 import { NovelExportDialog } from './NovelExportDialog';
 import { SettingsCenter } from './SettingsCenter';
+import { StageDrawer } from './StageDrawer';
+import { Select } from './Select';
+import { Stepper } from './Stepper';
+import { TopBar } from './TopBar';
+import { useEscapeKey } from '../lib/backStack';
 import type { CardSummary, CharacterCard, ChatSummary, Illustration, Message, ModelProfile } from '../types';
 import { installMiniDom } from '../test/setupDom';
 
@@ -328,9 +333,11 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     // Path 3: App.forkFrom
     act(() => { container.querySelector('#message-102 button[aria-label="更多操作"]').click(); });
     act(() => { container.querySelectorAll('.actions-menu-item').find((b: any) => b.textContent.includes('创建分支')).click(); });
-    assertConfirmCancelDefault(doc, '创建分支');
-    const backdrop = doc.querySelector('.confirm-backdrop');
-    act(() => { backdrop.dispatchEvent({ type: 'mousedown', target: backdrop }); });
+    const { dialog: forkDialog } = assertConfirmCancelDefault(doc, '创建分支');
+    act(() => {
+      forkDialog.dispatchEvent({ type: 'pointerdown', target: forkDialog, clientX: 10, clientY: 10 });
+      forkDialog.dispatchEvent({ type: 'pointerup', target: forkDialog, clientX: 10, clientY: 10 });
+    });
     await flush();
     expect(apiMocks.forkChat).not.toHaveBeenCalled();
 
@@ -544,9 +551,11 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
 
     act(() => { container.querySelector('[title="删除世界书"]').click(); });
-    assertConfirmCancelDefault(doc, '删除世界书');
-    const backdrop = doc.querySelector('.confirm-backdrop');
-    act(() => { backdrop.dispatchEvent({ type: 'mousedown', target: backdrop }); });
+    const { dialog: wbDialog } = assertConfirmCancelDefault(doc, '删除世界书');
+    act(() => {
+      wbDialog.dispatchEvent({ type: 'pointerdown', target: wbDialog, clientX: 10, clientY: 10 });
+      wbDialog.dispatchEvent({ type: 'pointerup', target: wbDialog, clientX: 10, clientY: 10 });
+    });
     await flush();
     expect(apiMocks.deleteWorldbook).not.toHaveBeenCalled();
 
@@ -896,5 +905,299 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     expect(await mountAndRead({ epub_compress_images: ' false ' })).toBe('false');
     // 旧库 / 从没改过：与后端 unwrap_or(true) 对齐，显示「开」。
     expect(await mountAndRead({})).toBe('true');
+  });
+
+  it('15. 叠层弹窗 Esc 隔离：SettingsCenter + ConfirmDialog 叠放时 Esc 只关 ConfirmDialog', async () => {
+    const { doc, win, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    apiMocks.listPresets.mockResolvedValue([
+      { name: '默认预设', active: true, enabled: 1, total: 1, updatedAt: 1 },
+    ]);
+    apiMocks.presetDetail.mockResolvedValue({
+      name: '默认预设',
+      prompts: [],
+      sampling: {},
+      raw: {},
+    });
+    const onCloseSettings = vi.fn();
+    const appBubble = vi.fn();
+    win.addEventListener('keydown', appBubble);
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <SettingsCenter
+            open
+            initialTab="presets"
+            profiles={[seedProfile]}
+            chatId={null}
+            profileId="prof-1"
+            onProfileChange={() => undefined}
+            onClose={onCloseSettings}
+            onSavedProfile={() => undefined}
+            onProfilesChanged={() => undefined}
+            notify={() => undefined}
+          />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+
+    // 在 SettingsCenter 内触发删除预设确认弹窗
+    const deletePresetBtn = container.querySelector('button[aria-label="删除"]');
+    expect(deletePresetBtn).not.toBeNull();
+    act(() => { deletePresetBtn.click(); });
+    await flush();
+    expect(doc.querySelector('dialog.confirm-dialog')).not.toBeNull();
+
+    // 第一次 Esc：只关闭 ConfirmDialog，不关闭底层 SettingsCenter，也不穿透到 App
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(doc.querySelector('dialog.confirm-dialog')).toBeNull();
+    expect(onCloseSettings).not.toHaveBeenCalled();
+    expect(appBubble).not.toHaveBeenCalled();
+
+    // 第二次 Esc：现在 SettingsCenter 位于栈顶，才关闭 SettingsCenter
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(onCloseSettings).toHaveBeenCalledTimes(1);
+
+    win.removeEventListener('keydown', appBubble);
+    act(() => { root.unmount(); });
+  });
+
+  it('16. 叠层弹窗 Esc 隔离：StageDrawer + NovelExportDialog 叠放时 Esc 只关 NovelExportDialog', async () => {
+    const { doc, win, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    const onCloseDrawer = vi.fn();
+    const onCloseExport = vi.fn();
+    const appBubble = vi.fn();
+    win.addEventListener('keydown', appBubble);
+
+    const renderStacked = (exportOpen: boolean) => {
+      act(() => {
+        root.render(
+          <ConfirmProvider>
+            <StageDrawer
+              open
+              chat={seedChat}
+              card={seedCard}
+              messages={seedMessages}
+              generation={null}
+              profiles={[seedProfile]}
+              profileId="prof-1"
+              onProfileChange={() => undefined}
+              memoryOptions={[]}
+              onSaveVariables={async () => undefined}
+              onOpenCardStudio={() => undefined}
+              onOpenWorldbooks={() => undefined}
+              onOpenStory={() => undefined}
+              onOpenDice={() => undefined}
+              onOpenSearch={() => undefined}
+              onOpenGallery={() => undefined}
+              onOpenPlugins={() => undefined}
+              onOpenSettings={() => undefined}
+              onFork={() => undefined}
+              onExportChat={() => undefined}
+              onExportNovel={() => undefined}
+              onCardUpdated={async () => undefined}
+              onDiceOutcome={() => undefined}
+              onFillDraft={() => undefined}
+              onClose={onCloseDrawer}
+              notify={() => undefined}
+            />
+            <NovelExportDialog
+              open={exportOpen}
+              chatTitle={seedChat.title}
+              busy={false}
+              onClose={onCloseExport}
+              onExport={() => undefined}
+            />
+          </ConfirmProvider>,
+        );
+      });
+    };
+
+    renderStacked(true);
+    await flush();
+    expect(doc.querySelector('dialog.novel-export-dialog')).not.toBeNull();
+
+    // 第一次 Esc：只关闭 NovelExportDialog，不关闭 StageDrawer
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(onCloseExport).toHaveBeenCalledTimes(1);
+    expect(onCloseDrawer).not.toHaveBeenCalled();
+    expect(appBubble).not.toHaveBeenCalled();
+
+    // NovelExportDialog 关闭后，第二次 Esc 关闭 StageDrawer
+    renderStacked(false);
+    await flush();
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(onCloseDrawer).toHaveBeenCalledTimes(1);
+
+    win.removeEventListener('keydown', appBubble);
+    act(() => { root.unmount(); });
+  });
+
+  it('17. 模态内展开的 Select 与编辑中的 Stepper：Esc 先关控件本身，不误关外层模态', async () => {
+    const { doc, win, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    const onCloseModal = vi.fn();
+
+    function ModalWithControls() {
+      useEscapeKey(true, onCloseModal);
+      return (
+        <div className="test-modal">
+          <Select
+            value="openai"
+            ariaLabel="协议"
+            options={[
+              { value: 'openai', label: 'OpenAI' },
+              { value: 'gemini', label: 'Gemini' },
+            ]}
+            onChange={() => undefined}
+          />
+          <Stepper value={20} min={1} max={100} ariaLabel="步数" onChange={() => undefined} />
+        </div>
+      );
+    }
+
+    act(() => { root.render(<ModalWithControls />); });
+    await flush();
+
+    // (a) 打开 Select 下拉 -> Esc 关闭 Select 下拉，外层模态保持打开
+    const trigger = container.querySelector('[role="combobox"]');
+    act(() => { trigger.click(); });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(doc.querySelector('[role="listbox"]')).not.toBeNull();
+
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(doc.querySelector('[role="listbox"]')).toBeNull();
+    expect(onCloseModal).not.toHaveBeenCalled();
+
+    // (b) Stepper 聚焦输入草稿 -> Esc 撤销草稿，外层模态保持打开
+    const input = container.querySelector('.stepper-input');
+    act(() => { input.dispatchEvent({ type: 'focusin', bubbles: true, target: input }); });
+    const protoDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value');
+    act(() => {
+      if (protoDesc?.set) protoDesc.set.call(input, '999');
+      else input.value = '999';
+      input.dispatchEvent({ type: 'input', bubbles: true, target: input });
+      input.dispatchEvent({ type: 'change', bubbles: true, target: input });
+    });
+    expect(input.value).toBe('999');
+
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(input.value).toBe('20');
+    expect(onCloseModal).not.toHaveBeenCalled();
+
+    // (c) 再次 Esc（此时无展开 Select、无编辑中 Stepper）-> 关闭外层模态
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(onCloseModal).toHaveBeenCalledTimes(1);
+
+    act(() => { root.unmount(); });
+  });
+
+  it('18. TopBar 模型搜索输入法组词中 Enter 不提前选中模型，正常 Enter 选中', async () => {
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    const onProfileChange = vi.fn();
+    const secondProfile: ModelProfile = { ...seedProfile, id: 'prof-2', name: '备用模型', model: 'gpt-4.1' };
+
+    act(() => {
+      root.render(
+        <TopBar
+          chat={seedChat}
+          card={seedCard}
+          profiles={[seedProfile, secondProfile]}
+          profileId="prof-1"
+          onProfileChange={onProfileChange}
+          reading={{ fontSize: 16, lineHeight: 1.7 }}
+          onReadingChange={() => undefined}
+          immersed={false}
+          onToggleImmersed={() => undefined}
+          onOpenSettings={() => undefined}
+          galleryOpen={false}
+          onToggleGallery={() => undefined}
+          searchOpen={false}
+          onToggleSearch={() => undefined}
+          onOpenWorkbench={() => undefined}
+          onOpenStory={() => undefined}
+          onOpenDice={() => undefined}
+          onFork={() => undefined}
+          onExport={() => undefined}
+          onExportNovel={() => undefined}
+        />,
+      );
+    });
+    await flush();
+
+    // 打开模型选择浮层
+    act(() => { container.querySelector('.model-trigger').click(); });
+    const searchInput = container.querySelector('.model-search');
+    expect(searchInput).not.toBeNull();
+
+    // 中文输入法组词中按 Enter (isComposing: true / keyCode: 229) 不应选中并关闭浮层
+    act(() => {
+      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true, bubbles: true, target: searchInput });
+    });
+    expect(onProfileChange).not.toHaveBeenCalled();
+    expect(container.querySelector('.model-popover')).not.toBeNull();
+
+    act(() => {
+      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', keyCode: 229, bubbles: true, target: searchInput });
+    });
+    expect(onProfileChange).not.toHaveBeenCalled();
+    expect(container.querySelector('.model-popover')).not.toBeNull();
+
+    // 正常按 Enter 选中当前高亮模型并关闭浮层
+    act(() => {
+      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: false, keyCode: 13, bubbles: true, target: searchInput });
+    });
+    expect(onProfileChange).toHaveBeenCalledWith('prof-1');
+    expect(container.querySelector('.model-popover')).toBeNull();
+
+    act(() => { root.unmount(); });
+  });
+
+  it('19. WorldbookLibrary 挂载 useEscapeKey，桌面端按 Esc 可关闭且不穿透', async () => {
+    const { doc, win, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+    apiMocks.listWorldbooks.mockResolvedValue([{ name: 'lore', entries: 1, updatedAt: 1 }]);
+    const onClose = vi.fn();
+    const appBubble = vi.fn();
+    win.addEventListener('keydown', appBubble);
+
+    act(() => {
+      root.render(
+        <ConfirmProvider>
+          <WorldbookLibrary open={true} onClose={onClose} notify={() => undefined} />
+        </ConfirmProvider>,
+      );
+    });
+    await flush();
+
+    act(() => { win.dispatchEvent({ type: 'keydown', key: 'Escape' }); });
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(appBubble).not.toHaveBeenCalled();
+
+    win.removeEventListener('keydown', appBubble);
+    act(() => { root.unmount(); });
   });
 });
