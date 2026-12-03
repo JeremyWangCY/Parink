@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="350" viewBox="0 0 1200 350" role="img" aria-labelledby="t d">
+  <title id="t">Parink — a local-first interactive fiction and roleplay client</title>
+  <desc id="d">Parink app mark and positioning on the left, with character card, world book, and MVU record-table tiles on the right.</desc>
+
+  <defs>
+    <clipPath id="frame"><rect x="1" y="1" width="1198" height="348" rx="24"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="350" fill="#faf7f0"/>
+    <rect x="0" y="0" width="1200" height="6" fill="#2d6a4f"/>
+    <circle cx="1120" cy="286" r="132" fill="#2d6a4f" fill-opacity="0.05"/>
+
+    <g transform="translate(64 46)">
+      <g transform="scale(0.115)">
+        <rect width="1024" height="1024" rx="228" fill="#171A14"/>
+        <g transform="translate(512 512) scale(4.0) translate(-128 -128)">
+          <path fill="#B5CDA5" d="M 50 30 H 76 V 226 H 50 Z M 76 30 A 76 76 0 0 1 76 182 L 76 156 A 50 50 0 0 0 76 56 Z"/>
+          <circle cx="184" cy="206" r="17" fill="#D6B47A"/>
+        </g>
+      </g>
+
+      <text x="0" y="200" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="62" font-weight="800" letter-spacing="-1.8" fill="#24201a">Parink</text>
+      <rect x="0" y="218" width="72" height="5" rx="2.5" fill="#2d6a4f"/>
+      <text x="0" y="252" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="20" font-weight="500" fill="#5c5347">A local-first interactive fiction and roleplay client.</text>
+
+      <g transform="translate(0 274)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">
+        <rect x="0" y="0" width="86" height="32" rx="16" fill="#2d6a4f"/>
+        <text x="43" y="21" text-anchor="middle" fill="#ffffff">Cards</text>
+        <rect x="98" y="0" width="124" height="32" rx="16" fill="#ffffff" stroke="#d9d2c4" stroke-width="1.4"/>
+        <text x="160" y="21" text-anchor="middle" fill="#5c5347">World books</text>
+        <rect x="234" y="0" width="86" height="32" rx="16" fill="#ffffff" stroke="#d9d2c4" stroke-width="1.4"/>
+        <text x="277" y="21" text-anchor="middle" fill="#5c5347">Bench</text>
+        <rect x="332" y="0" width="72" height="32" rx="16" fill="#ffffff" stroke="#d9d2c4" stroke-width="1.4"/>
+        <text x="368" y="21" text-anchor="middle" fill="#5c5347">MVU</text>
+      </g>
+    </g>
+
+    <!-- 右侧：三块能力示意 -->
+    <g transform="translate(636 46)">
+      <!-- 角色卡 -->
+      <rect x="0" y="0" width="156" height="196" rx="14" fill="#ffffff" stroke="#e6dfd1" stroke-width="1.5"/>
+      <rect x="14" y="14" width="128" height="94" rx="9" fill="#efe9dc"/>
+      <circle cx="78" cy="58" r="22" fill="#d9d2c4"/>
+      <rect x="14" y="120" width="90" height="9" rx="4.5" fill="#d9d2c4"/>
+      <rect x="14" y="138" width="118" height="7" rx="3.5" fill="#ebe5d8"/>
+      <rect x="14" y="153" width="72" height="7" rx="3.5" fill="#ebe5d8"/>
+      <rect x="14" y="170" width="52" height="14" rx="7" fill="#e3efe8"/>
+      <text x="40" y="181" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700" fill="#2d6a4f">V2</text>
+
+      <!-- 世界书 -->
+      <rect x="172" y="0" width="156" height="196" rx="14" fill="#ffffff" stroke="#e6dfd1" stroke-width="1.5"/>
+      <rect x="186" y="16" width="128" height="12" rx="6" fill="#d9d2c4"/>
+      <rect x="186" y="36" width="106" height="12" rx="6" fill="#ebe5d8"/>
+      <rect x="186" y="56" width="118" height="12" rx="6" fill="#ebe5d8"/>
+      <rect x="186" y="76" width="86" height="12" rx="6" fill="#ebe5d8"/>
+      <rect x="186" y="96" width="112" height="12" rx="6" fill="#ebe5d8"/>
+      <rect x="186" y="124" width="128" height="1.5" fill="#efe9dc"/>
+      <rect x="186" y="138" width="64" height="18" rx="9" fill="#e3efe8"/>
+      <text x="218" y="151" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700" fill="#2d6a4f">Trig</text>
+      <rect x="258" y="138" width="56" height="18" rx="9" fill="#f6f2e8"/>
+      <text x="286" y="151" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700" fill="#5c5347">Hold</text>
+      <rect x="186" y="166" width="128" height="14" rx="7" fill="#f6f2e8"/>
+
+      <!-- 记录表 / MVU -->
+      <rect x="344" y="0" width="156" height="196" rx="14" fill="#ffffff" stroke="#e6dfd1" stroke-width="1.5"/>
+      <text x="358" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#8a7f6c">MVU</text>
+      <rect x="358" y="44" width="128" height="30" rx="8" fill="#f6f2e8"/>
+      <text x="368" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#5c5347">Affinity</text>
+      <text x="476" y="64" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#24201a">48</text>
+      <rect x="358" y="82" width="128" height="30" rx="8" fill="#f6f2e8"/>
+      <text x="368" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#5c5347">Trust</text>
+      <text x="476" y="102" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#24201a">44</text>
+      <rect x="358" y="120" width="128" height="30" rx="8" fill="#f6f2e8"/>
+      <text x="368" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#5c5347">Place</text>
+      <rect x="358" y="158" width="128" height="24" rx="8" fill="#e3efe8"/>
+      <text x="422" y="174" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#2d6a4f">Save</text>
+    </g>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="348" rx="24" fill="none" stroke="#e6dfd1" stroke-width="2"/>
+</svg>
+
