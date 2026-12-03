@@ -37,7 +37,7 @@ describe('UIA automation identifiers (#23)', () => {
 
   it('covers all six core desktop surfaces with UIA hooks', () => {
     const surfaceContracts: Array<[string, string, string[]]> = [
-      ['TopBar.tsx', topBarSource, ['UIA_IDS.topbar.root', 'UIA_IDS.topbar.modelTrigger', 'UIA_IDS.topbar.settings', 'UIA_IDS.topbar.winClose']],
+      ['TopBar.tsx', topBarSource, ['UIA_IDS.topbar.root', 'UIA_IDS.topbar.readingTrigger', 'UIA_IDS.topbar.moreTrigger', 'UIA_IDS.topbar.settings', 'UIA_IDS.topbar.winClose']],
       ['Sidebar.tsx', sidebarSource, ['UIA_IDS.sidebar.root', 'UIA_IDS.sidebar.newChat', 'UIA_IDS.sidebar.importCard', 'UIA_IDS.sidebar.cards']],
       ['ChatView.tsx', chatViewSource, ['UIA_IDS.chat.root', 'UIA_IDS.chat.empty', 'UIA_IDS.chat.messages', 'UIA_IDS.chat.composer', 'UIA_IDS.chat.send']],
       ['Inspector.tsx', inspectorSource, ['UIA_IDS.inspector.root', 'UIA_IDS.inspector.tabs', 'UIA_IDS.inspector.tabPrefix', 'UIA_IDS.inspector.settleMvu']],

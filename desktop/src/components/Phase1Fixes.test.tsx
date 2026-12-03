@@ -54,8 +54,7 @@ import { ConfirmProvider } from './ConfirmDialog';
 import { ChatView } from './ChatView';
 import { Inspector } from './Inspector';
 import { MobilePluginBridge } from './MobilePluginBridge';
-import { TopBar } from './TopBar';
-import type { CharacterCard, ChatSummary, Message, ModelProfile } from '../types';
+import type { CharacterCard, ChatSummary, Message } from '../types';
 import { installMiniDom } from '../test/setupDom';
 
 
@@ -310,85 +309,6 @@ describe('Phase 1 P0 前端修复回归', () => {
 
     expect(hoisted.directCoreInvoke).not.toHaveBeenCalled();
     expect(hoisted.apiMocks.pluginResult).toHaveBeenCalledWith('job-1', null, expect.stringContaining('500'));
-
-    act(() => { root.unmount(); });
-  });
-
-  it('TopBar 在 profiles 异步到达后同步刷新过滤列表与高亮索引', async () => {
-    const { doc, body } = installMiniDom();
-    const container = doc.createElement('div');
-    body.appendChild(container);
-    const root = createRoot(container);
-
-    const p1: ModelProfile = {
-      id: 'p1', name: '模型一', kind: 'openai', endpoint: '', model: 'gpt-4o',
-      temperature: 0.7, maxTokens: 4096, updatedAt: 1,
-    };
-    const p2: ModelProfile = {
-      id: 'p2', name: '模型二', kind: 'claude', endpoint: '', model: 'claude-3-7',
-      temperature: 0.7, maxTokens: 4096, updatedAt: 2,
-    };
-
-    act(() => {
-      root.render(
-        <TopBar
-          chat={chat}
-          card={card}
-          profiles={[]}
-          profileId="p2"
-          onProfileChange={() => undefined}
-          reading={{ fontSize: 16, lineHeight: 1.7 }}
-          onReadingChange={() => undefined}
-          immersed={false}
-          onToggleImmersed={() => undefined}
-          onOpenSettings={() => undefined}
-          galleryOpen={false}
-          onToggleGallery={() => undefined}
-          searchOpen={false}
-          onToggleSearch={() => undefined}
-          onOpenWorkbench={() => undefined}
-          onOpenStory={() => undefined}
-          onOpenDice={() => undefined}
-          onFork={() => undefined}
-          onExport={() => undefined}
-          onExportNovel={() => undefined}
-        />,
-      );
-    });
-
-    const trigger = container.querySelector('#parink-topbar-model-trigger');
-    act(() => { trigger.click(); });
-
-    act(() => {
-      root.render(
-        <TopBar
-          chat={chat}
-          card={card}
-          profiles={[p1, p2]}
-          profileId="p2"
-          onProfileChange={() => undefined}
-          reading={{ fontSize: 16, lineHeight: 1.7 }}
-          onReadingChange={() => undefined}
-          immersed={false}
-          onToggleImmersed={() => undefined}
-          onOpenSettings={() => undefined}
-          galleryOpen={false}
-          onToggleGallery={() => undefined}
-          searchOpen={false}
-          onToggleSearch={() => undefined}
-          onOpenWorkbench={() => undefined}
-          onOpenStory={() => undefined}
-          onOpenDice={() => undefined}
-          onFork={() => undefined}
-          onExport={() => undefined}
-          onExportNovel={() => undefined}
-        />,
-      );
-    });
-
-    const options = container.querySelectorAll('.model-option');
-    expect(options.length).toBe(2);
-    expect(options[1].getAttribute('class')).toContain('active');
 
     act(() => { root.unmount(); });
   });

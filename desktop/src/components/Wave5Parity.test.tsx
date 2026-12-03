@@ -250,9 +250,6 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
           <TopBar
             chat={chat}
             card={card}
-            profiles={[profile]}
-            profileId="prof-1"
-            onProfileChange={() => undefined}
             reading={{ fontSize: 16, lineHeight: 1.75, serif: false }}
             onReadingChange={onReadingChange}
             immersed={false}

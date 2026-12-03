@@ -483,10 +483,6 @@ export function MobileLibrary(props: Props) {
                 <span>关于与更新</span>
               </button>
             </nav>
-            <footer className="mobile-drawer-footer">
-              <span className="status-dot" />
-              <span>{/Android/i.test(navigator.userAgent) ? 'Android' : 'Mobile'} · Rust Core</span>
-            </footer>
           </aside>
         </div>
       )}

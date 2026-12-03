@@ -1109,71 +1109,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     act(() => { root.unmount(); });
   });
 
-  it('18. TopBar 模型搜索输入法组词中 Enter 不提前选中模型，正常 Enter 选中', async () => {
-    const { doc, body } = installMiniDom();
-    const container = doc.createElement('div');
-    body.appendChild(container);
-    const root = createRoot(container);
-    const onProfileChange = vi.fn();
-    const secondProfile: ModelProfile = { ...seedProfile, id: 'prof-2', name: '备用模型', model: 'gpt-4.1' };
-
-    act(() => {
-      root.render(
-        <TopBar
-          chat={seedChat}
-          card={seedCard}
-          profiles={[seedProfile, secondProfile]}
-          profileId="prof-1"
-          onProfileChange={onProfileChange}
-          reading={{ fontSize: 16, lineHeight: 1.7 }}
-          onReadingChange={() => undefined}
-          immersed={false}
-          onToggleImmersed={() => undefined}
-          onOpenSettings={() => undefined}
-          galleryOpen={false}
-          onToggleGallery={() => undefined}
-          searchOpen={false}
-          onToggleSearch={() => undefined}
-          onOpenWorkbench={() => undefined}
-          onOpenStory={() => undefined}
-          onOpenDice={() => undefined}
-          onFork={() => undefined}
-          onExport={() => undefined}
-          onExportNovel={() => undefined}
-        />,
-      );
-    });
-    await flush();
-
-    // 打开模型选择浮层
-    act(() => { container.querySelector('.model-trigger').click(); });
-    const searchInput = container.querySelector('.model-search');
-    expect(searchInput).not.toBeNull();
-
-    // 中文输入法组词中按 Enter (isComposing: true / keyCode: 229) 不应选中并关闭浮层
-    act(() => {
-      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true, bubbles: true, target: searchInput });
-    });
-    expect(onProfileChange).not.toHaveBeenCalled();
-    expect(container.querySelector('.model-popover')).not.toBeNull();
-
-    act(() => {
-      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', keyCode: 229, bubbles: true, target: searchInput });
-    });
-    expect(onProfileChange).not.toHaveBeenCalled();
-    expect(container.querySelector('.model-popover')).not.toBeNull();
-
-    // 正常按 Enter 选中当前高亮模型并关闭浮层
-    act(() => {
-      searchInput.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: false, keyCode: 13, bubbles: true, target: searchInput });
-    });
-    expect(onProfileChange).toHaveBeenCalledWith('prof-1');
-    expect(container.querySelector('.model-popover')).toBeNull();
-
-    act(() => { root.unmount(); });
-  });
-
-  it('19. WorldbookLibrary 挂载 useEscapeKey，桌面端按 Esc 可关闭且不穿透', async () => {
+  it('18. WorldbookLibrary 挂载 useEscapeKey，桌面端按 Esc 可关闭且不穿透', async () => {
     const { doc, win, body } = installMiniDom();
     const container = doc.createElement('div');
     body.appendChild(container);
@@ -1201,7 +1137,7 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     act(() => { root.unmount(); });
   });
 
-  it('20. TopBar 最大化按钮支持在最大化与还原图标/标题之间切换', async () => {
+  it('19. TopBar 精简顶栏：无全局模型下拉与废话副标题，最大化按钮空心线框并支持最大化/还原切换', async () => {
     const { doc, body } = installMiniDom();
     const container = doc.createElement('div');
     body.appendChild(container);
@@ -1212,9 +1148,6 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
         <TopBar
           chat={seedChat}
           card={seedCard}
-          profiles={[seedProfile]}
-          profileId="prof-1"
-          onProfileChange={() => undefined}
           reading={{ fontSize: 16, lineHeight: 1.7 }}
           onReadingChange={() => undefined}
           immersed={false}
@@ -1235,9 +1168,13 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     });
     await flush();
 
+    expect(container.querySelector('.model-trigger')).toBeNull();
+    expect(container.textContent).not.toContain('桌面写作台');
+
     const maxBtn = container.querySelector('[data-testid="parink-topbar-win-max"]');
     expect(maxBtn).not.toBeNull();
     expect(maxBtn.getAttribute('title')).toBe('最大化');
+    expect(maxBtn.querySelector('svg')?.getAttribute('fill')).toBe('none');
 
     act(() => { maxBtn.click(); });
     await flush();

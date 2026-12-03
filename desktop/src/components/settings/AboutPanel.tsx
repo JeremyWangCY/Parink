@@ -61,8 +61,7 @@ export function AboutPanel({
           )}
         </div>
         <div className="diagnostic-card">
-          <h4>运行信息</h4>
-          <p>核心：Rust / SQLite WAL</p>
+          <h4>数据目录</h4>
           <div className="backup-actions">
             <button className="secondary" onClick={() => void api.dataDirectory().then((path) => notify(`数据目录：${path}`)).catch((reason) => notify(String(reason)))}>
               <RefreshCw size={14} />查看数据目录

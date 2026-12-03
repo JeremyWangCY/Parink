@@ -419,7 +419,6 @@ export function Sidebar(props: Props) {
     </div>
     <div className="sidebar-foot">
       <button className="sidebar-settings" {...uia(UIA_IDS.sidebar.settings, '设置与 API Key')} onClick={props.onOpenSettings}><Settings2 size={15} />设置与 API Key</button>
-      <div className="sidebar-footer"><span className="status-dot" />{/Android/i.test(navigator.userAgent) ? 'Android' : /Mac/i.test(navigator.userAgent) ? 'macOS' : /Linux/i.test(navigator.userAgent) ? 'Linux' : 'Windows'} · Rust Core</div>
     </div>
   </aside>;
 }

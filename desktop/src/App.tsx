@@ -974,7 +974,7 @@ function AppContent() {
       </div>
     ) : (
     <div className={`app-shell ${immersed ? 'immersed' : ''}`}>
-      <TopBar chat={chat} card={card} profiles={profiles} profileId={profileId} onProfileChange={chooseProfile}
+      <TopBar chat={chat} card={card}
         zone={sidebarSection}
         reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={toggleImmersed}
         onOpenSettings={() => openSettings()} galleryOpen={galleryOpen} onToggleGallery={toggleGallery}
