@@ -9,7 +9,6 @@
 .full { width: 100%; margin-top: 8px; }
 .muted { color: var(--muted); }
 .small { font-size: var(--fs-help); }
-.info-note { margin-top: 18px; padding: 12px; color: var(--muted); background: var(--raised); border-left: 3px solid var(--accent); font-size: var(--fs-help); line-height: 1.7; }
 .prose-panel h3 { margin: 8px 0 15px; font-family: var(--font-ui); font-size: var(--fs-title); font-weight: 400; }
 .prose-panel h4 { margin: 22px 0 8px; color: var(--muted); font-size: var(--fs-help); }
 .prose-panel p { color: var(--muted); font-size: var(--fs-body); line-height: 1.9; white-space: pre-wrap; }
@@ -532,7 +531,6 @@
 }
 .inspector-content { flex: 1 1 auto; min-height: 0; height: auto; overflow-x: hidden; overflow-y: auto; padding: 14px; }
 .code-editor { height: 150px; min-height: 96px; }
-.info-note { display: none; }
 /* 设置模型页：先选类型，再填地址与 Key。 */
 .settings-kind-tabs { display: flex; gap: 4px; padding: 14px 18px 0; border-bottom: 1px solid var(--line); }
 .settings-kind-tabs button { height: 32px; padding: 0 16px; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; font-size: var(--fs-body); }
@@ -894,14 +892,6 @@ html[data-theme="light"] .inspector-tabs {
   color: var(--text);
   font-size: var(--fs-help);
   line-height: 1.6;
-}
-
-.info-note {
-  background: var(--raised);
-  border: 1px solid var(--soft-line);
-  border-left: 3px solid var(--accent);
-  border-radius: 0 8px 8px 0;
-  color: var(--muted);
 }
 
 .run-state {

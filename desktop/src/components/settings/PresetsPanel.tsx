@@ -49,7 +49,7 @@ export function PresetsPanel({
           {presets.length === 0 && (
             <div className="empty-state">
               <ScrollText size={28} />
-              <p>暂无预设，请导入 SillyTavern 对话补全预设 JSON。</p>
+              <p>暂无预设</p>
             </div>
           )}
           {presets.map((item) => (
@@ -72,7 +72,7 @@ export function PresetsPanel({
                 <header className="editor-head">
                   <div>
                     <h3>{preset.name}</h3>
-                    <p>{preset.prompts.length} 条，{preset.prompts.filter((item) => item.enabled).length} 条启用。点击条目切换启用，上下按钮调整顺序。</p>
+                    <p>{preset.prompts.length} 条 · {preset.prompts.filter((item) => item.enabled).length} 条启用</p>
                   </div>
                   <div className="tiny-actions">
                     <button onClick={() => setRawMode((value) => !value)}>{rawMode ? '结构化' : '原始 JSON'}</button>
@@ -81,7 +81,6 @@ export function PresetsPanel({
                 </header>
                 {rawMode ? (
                   <div className="raw-preset">
-                    <p className="muted small">直接编辑 SillyTavern 预设 JSON 原文（支持 regex_scripts、extensions、prompt_order 等字段），保存后将重新解析。</p>
                     <textarea
                       className="code-editor raw"
                       value={raw}

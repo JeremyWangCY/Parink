@@ -300,7 +300,6 @@ export function CardSettingsTab({
         {writingCatalog.length > 0 && (
           <>
             <h3>分阶段写作 Skill</h3>
-            <p className="muted">未单独指定时跟随全局设置；一旦多选覆盖，仅当前卡对应阶段按此处勾选生效。</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {stageModelKeys.map(({ key, label }) => {
                 const override = settings.stageSkills?.[key];

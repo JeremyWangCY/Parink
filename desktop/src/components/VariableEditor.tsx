@@ -107,7 +107,7 @@ export function VariableEditor({ value, baseline, onChange }: Props) {
           />
         </>
       ) : parsed.totalCount === 0 ? (
-        <div className="sheet-empty-card">当前楼层暂无 MVU 变量；可点击下方「按 MVU 规则二次结算」或切到原始 JSON 手动写入。</div>
+        <div className="sheet-empty-card">暂无变量</div>
       ) : (
         <>
           <div className="var-search-box">

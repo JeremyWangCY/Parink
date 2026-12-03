@@ -42,7 +42,7 @@ export function StoryPanel({ open, chatId, onClose, notify }: Props) {
         </section>
         <section><header><ListChecks size={16} /><h3>可选行动</h3></header><textarea rows={7} value={story.options.join('\n')} onChange={(event) => setStory({ ...story, options: event.target.value.split('\n').filter((line) => line.trim()) })} placeholder="每行一项，生成时仅作参考" /></section>
         <section style={{ gridColumn: '1 / -1' }}>
-          <header><Lightbulb size={16} /><h3>Agent 伏笔表（自动随楼层增删回滚）</h3><button onClick={() => setPlotThreads([...plotThreads, { id: (plotThreads.reduce((max, item) => Math.max(max, item.id), 0)) + 1, text: '', opened: 1, payoff: '', closed: null }])}><Plus size={14} />添加</button></header>
+          <header><Lightbulb size={16} /><h3>伏笔表</h3><button onClick={() => setPlotThreads([...plotThreads, { id: (plotThreads.reduce((max, item) => Math.max(max, item.id), 0)) + 1, text: '', opened: 1, payoff: '', closed: null }])}><Plus size={14} />添加</button></header>
           {plotThreads.map((item, index) => (
             <article key={item.id}>
               <div className="story-row">

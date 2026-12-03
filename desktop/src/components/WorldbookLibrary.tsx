@@ -337,7 +337,7 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
             </div>
           )}
           {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
-          {!detail && <div className="card-studio-scroll"><div className="empty-state"><BookOpen size={34} /><h3>世界书库</h3><p>新建、导入或选择世界书</p></div></div>}
+          {!detail && <div className="card-studio-scroll"><div className="empty-state"><BookOpen size={34} /><h3>世界书库</h3></div></div>}
           {detail && tab === 'entries' && <div className="world-editor" style={isMobile ? { gridTemplateColumns: '1fr' } : undefined}>
             {showListCol && (
               <div className="card-studio-scroll">
@@ -394,7 +394,7 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
                   <button className="danger-button" onClick={removeEntry}><Trash2 size={14} />删除条目</button>
                   {isMobile && <button className="primary" style={{ marginLeft: 'auto' }} disabled={busy} onClick={() => void saveBook()}><Save size={14} />保存</button>}
                 </div>
-              </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3><p>新增条目或导入 JSON</p></div>}</div>
+              </> : <div className="empty-state"><BookOpen size={34} /><h3>世界书为空</h3></div>}</div>
             )}
           </div>}
           {detail && tab === 'bindings' && <div className="card-studio-scroll worldbook-bindings">
@@ -411,7 +411,6 @@ export function WorldbookLibrary({ open, initialBookName, onBooksChanged, onClos
                   value: card.cardId,
                   label: card.cardName,
                   meta: `主世界书：${card.primaryName}`,
-                  description: card.primary ? '当前为主世界书' : '选择后挂载为附加世界书',
                   badge: card.primary ? '主世界书' : card.additional ? '附加世界书' : '未绑定',
                   disabled: card.primary,
                   footer: (card.primary || card.additional) ? (

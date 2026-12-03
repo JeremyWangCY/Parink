@@ -7,17 +7,13 @@ export function InventoryPanel({ inventory }: { inventory: Inventory | null }) {
     return (
       <div className="empty-state">
         <h3>暂无盘点结果</h3>
-        <p>点击「一键初始化」，由程序统计角色卡部件与协议标记。</p>
       </div>
     );
   }
   return (
     <section className="workbench-panel">
       <header>
-        <div>
-          <h3>盘点</h3>
-          <p className="muted">本地统计（不调用模型）：角色卡规格、部件清单与正则输出标记。</p>
-        </div>
+        <h3>盘点</h3>
       </header>
       <div className="sheet-plan-list">
         {inventory.facts.map((fact, index) => (
@@ -90,7 +86,6 @@ export function ReadAnalyzePanel({
         title="结构分析"
         value={profile.analysis}
         onChange={(value) => onChange({ analysis: value })}
-        hint="精读卡片后整合成的结构分析，作为后续改造的共同背景。"
         onRun={onRun}
         busy={busy}
       />
@@ -109,7 +104,7 @@ export function ReadAnalyzePanel({
           />
         </label>
         <div>
-          <span className="eyebrow">验收项（固定项 + 模型追加项，只读）</span>
+          <span className="eyebrow">验收项</span>
           <ul className="verify-list">
             {FIXED_ACCEPT_TITLES.map((title) => (
               <article key={title} className="pass">
@@ -151,10 +146,7 @@ function GuideEditor({ profile, onChange }: { profile: CardProfile; onChange: (n
   return (
     <section className="workbench-panel">
       <header>
-        <div>
-          <h3>阶段要求</h3>
-          <p className="muted">分别注入构思、正文与填表阶段的系统提示词。</p>
-        </div>
+        <h3>阶段要求</h3>
       </header>
       {([
         ['plan', '构思阶段'],
@@ -174,10 +166,7 @@ function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (nex
   return (
     <section className="workbench-panel">
       <header>
-        <div>
-          <h3>记录表（只读）</h3>
-          <p className="muted">角色卡工作台不生成也不修改记录表；表格定制请到「表格」标签的「一键定制表格」</p>
-        </div>
+        <h3>记录表（只读）</h3>
       </header>
       {profile?.sheets?.length ? (
         <div className="sheet-plan-list">
@@ -192,7 +181,7 @@ function SheetPlan({ profile, onChange }: { profile: CardProfile; onChange: (nex
       ) : (
         <div className="empty-state">
           <h3>本卡无专属记录表</h3>
-          <p>当前沿用全局表格模板。要定制记录表，请到「表格」标签运行「一键定制表格」。</p>
+          <p>沿用全局表格模板</p>
         </div>
       )}
       {profile?.sheets?.length ? (
@@ -244,10 +233,7 @@ export function BookPanel({
   return (
     <section className="workbench-panel">
       <header>
-        <div>
-          <h3>世界书改动</h3>
-          <p className="muted">条目改写、停用、新增与关键词调整（无变更时为空数组）。</p>
-        </div>
+        <h3>世界书改动</h3>
         <button className="secondary" disabled={busy} onClick={onRun}>
           {busy ? <LoaderCircle size={14} className="spin" /> : <BookOpen size={14} />}
           重新检查世界书
@@ -264,7 +250,6 @@ export function BookPanel({
       ) : (
         <div className="empty-state">
           <h3>暂无世界书变更</h3>
-          <p>运行当前步骤由模型检查世界书；无需调整时输出空数组。</p>
         </div>
       )}
     </section>
@@ -286,10 +271,7 @@ export function RegexOpeningPanel({
     <>
       <section className="workbench-panel">
         <header>
-          <div>
-            <h3>正则适配</h3>
-            <p className="muted">不修改聊天预设；兼容旧标签的正则需同时匹配新旧格式。</p>
-          </div>
+          <h3>正则适配</h3>
           <button className="secondary" disabled={busy} onClick={onRun}>
             {busy ? <LoaderCircle size={14} className="spin" /> : <FileJson size={14} />}
             重新生成正则适配
@@ -304,12 +286,11 @@ export function RegexOpeningPanel({
             ))}
           </div>
         ) : (
-          <p className="muted">沿用原卡正则。</p>
+          <p className="muted">沿用原卡正则</p>
         )}
       </section>
       <section className="workbench-panel">
-        <h3>开场白（原样保留）</h3>
-        <p className="muted">开场白文本与标签一律保持原卡原样，旧标签兼容由上方正则兜底。</p>
+        <h3>开场白</h3>
         <div className="opening-preview">
           {openings.map(([id, text]) => (
             <article key={id}>
@@ -400,7 +381,6 @@ export function VerifyList({
       ) : (
         <div className="empty-state">
           <h3>暂无验收结果</h3>
-          <p>先完成读卡分析与阶段要求，再运行验收修正。</p>
         </div>
       )}
     </section>

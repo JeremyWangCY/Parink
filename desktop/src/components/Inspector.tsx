@@ -217,7 +217,6 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
       <button className="primary full" {...uia(UIA_IDS.inspector.saveVariables, '保存变量')} disabled={!last} onClick={() => void onSaveVariables(last!.id, variables).then(() => setNotice('已保存')).catch((error) => setNotice(String(error)))}><Save size={15} />保存变量</button>
       <button className="secondary full" {...uia(UIA_IDS.inspector.settleMvu, '按 MVU 规则二次结算')} disabled={!last || settling} onClick={() => void settle()}>{settling ? <RefreshCw size={14} className="spin" /> : <Activity size={14} />}按 MVU 规则二次结算</button>
       {notice && <p className="muted small">{notice}</p>}
-      <div className="info-note">变量与当前正文版本关联，切换版本时将恢复对应快照；无内联补丁时可手动二次结算。</div>
     </div>}
     {tab === 'table' && <div className="inspector-content">
       <div className="panel-heading"><span>当前对话记录表</span><span>{tables.length} 表</span></div>
@@ -241,7 +240,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
           />
         </div>
       )}
-      {tables.length === 0 && <div className="empty-panel"><Database size={20} /><p>请先在设置中心 → 表格导入模板。</p></div>}
+      {tables.length === 0 && <div className="empty-panel"><Database size={20} /><p>暂无表格模板</p></div>}
       {tables.filter((s) => activeTable === '__all__' || (s.schema?.table ?? s.name) === activeTable).map((sheet) => {
         const key = sheet.schema?.table ?? sheet.name;
         const rows = tableData[key] ?? [];
@@ -261,7 +260,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
           )}
           <div className="sheet-card-list">
             {ordered.length === 0 ? (
-              <div className="sheet-empty-card">{rows.length === 0 ? '空表 · 等待模型填表或展开下方 SQL 手动写入' : `没有匹配「${sheetQuery}」的行`}</div>
+              <div className="sheet-empty-card">{rows.length === 0 ? '暂无数据' : `没有匹配「${sheetQuery}」的行`}</div>
             ) : ordered.map(({ row, index }) => {
               const cols = resolveSheetColumns(sheet, row);
               const titleCol = cols.find((c) => c.name !== 'row_id') ?? cols[0];
@@ -427,7 +426,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     </div>}
     {tab === 'prompt' && <div className="inspector-content">
       <div className="panel-heading"><span>最终提示词</span><span>{preview?.tokens ?? 0} tokens</span></div>
-      {!preview && <div className="empty-panel"><FileText size={20} /><p>选择对话后可预览最终发送内容。</p></div>}
+      {!preview && <div className="empty-panel"><FileText size={20} /><p>暂无提示词预览</p></div>}
       {preview && <>
         <div className="prompt-meta">
           <span>消息 {preview.messages.length}</span>
@@ -476,7 +475,7 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
     </div>}
     {tab === 'run' && <div className="inspector-content">
       <div className={`run-state ${generation?.phase ?? 'idle'}`}><span className="status-dot" /><div><strong>{generation?.phase === 'running' ? '正在生成' : generation?.phase === 'error' ? '生成失败' : generation?.phase === 'cancelled' ? '已停止' : '等待指令'}</strong><span>{generation?.generationId.slice(0, 8) ?? '无活动任务'}</span></div></div>
-      <dl className="run-details"><div><dt>正文字符</dt><dd>{generation?.text.length ?? 0}</dd></div><div><dt>协议</dt><dd>SSE 流式</dd></div><div><dt>提示词历史</dt><dd>完整历史（不随分页裁剪）</dd></div><div><dt>状态处理</dt><dd>MVU + 记录表</dd></div></dl>
+      <dl className="run-details"><div><dt>正文字符</dt><dd>{generation?.text.length ?? 0}</dd></div></dl>
       <div className="panel-heading"><span>本轮用量</span><button onClick={() => { if (chat) void api.usageStats(chat.id).then(setUsage).catch(() => setUsage(null)); }}><RefreshCw size={12} />刷新</button></div>
       {!usage || usage.rounds.length === 0 || !usageSummaryStats ? <p className="muted small">暂无用量记录</p> : <>
         <dl className="run-details">

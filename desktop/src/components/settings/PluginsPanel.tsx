@@ -179,7 +179,6 @@ parink.on('prompt', function (turn) {
                 />
                 <button type="button" className="plugin-collapsible-title" onClick={() => setExpandedPluginId(expanded ? null : item.id)}>
                   <strong>{item.name}</strong>
-                  <small>{expanded ? '收起配置' : '展开配置'}</small>
                 </button>
                 {expanded ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
               </div>
@@ -212,7 +211,6 @@ parink.on('prompt', function (turn) {
                 <Plug size={16} className="muted" />
                 <button type="button" className="plugin-collapsible-title" onClick={() => setShowEditor((v) => !v)}>
                   <strong>示例：自定义提示词钩子插件</strong>
-                  <small>点击查看扩展接口与示例脚本（默认未安装任何第三方插件）</small>
                 </button>
                 {showEditor ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
               </div>

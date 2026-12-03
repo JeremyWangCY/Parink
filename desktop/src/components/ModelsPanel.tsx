@@ -392,22 +392,18 @@ export function ModelsPanel({ initialKind, profiles, settings, saveSetting, noti
           <button type="button" className="wizard-type-card" onClick={() => pickWizardCategory('text')}>
             <KeyRound size={22} />
             <strong>文本对话模型</strong>
-            <small>OpenAI 兼容 / Claude / Gemini / DeepSeek</small>
           </button>
           <button type="button" className="wizard-type-card" onClick={() => pickWizardCategory('image')}>
             <Palette size={22} />
             <strong>生图服务</strong>
-            <small>NovelAI / OpenAI / Gemini / SD / ComfyUI</small>
           </button>
           <button type="button" className="wizard-type-card" onClick={() => pickWizardCategory('tts')}>
             <Volume2 size={22} />
             <strong>语音服务（TTS）</strong>
-            <small>OpenAI / ElevenLabs / 兼容语音接口</small>
           </button>
           <button type="button" className="wizard-type-card" onClick={() => pickWizardCategory('retrieval')}>
             <Search size={22} />
             <strong>向量 / 重排模型</strong>
-            <small>Embedding 与 Rerank 检索增强</small>
           </button>
         </div>
       </section>

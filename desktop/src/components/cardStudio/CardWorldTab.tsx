@@ -152,7 +152,7 @@ export function CardWorldTab({
             <span>{bookBinding.additional.length} 本附加</span>
           </div>
           <p className="muted small">
-            主世界书：<strong>{primaryName(bookBinding, card)}</strong>（默认取卡内置世界书名，空时用卡名）
+            主世界书：<strong>{primaryName(bookBinding, card)}</strong>
           </p>
           {worldbooks.length > 0 ? (
             <MultiSelect
@@ -173,7 +173,7 @@ export function CardWorldTab({
               onChange={(_nextValues, name) => onToggleBinding(name)}
             />
           ) : (
-            <p className="muted small">世界书库暂无独立世界书，可在侧栏打开世界书库创建。</p>
+            <p className="muted small">暂无独立世界书</p>
           )}
           {onOpenWorldbooks && (
             <button className="secondary full" onClick={onOpenWorldbooks}>

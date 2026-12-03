@@ -455,7 +455,6 @@ export function SheetWorkbenchBody({
         {!sheetDraft ? (
           <div className="empty-state">
             <h3>表格工作台</h3>
-            <p>选择基础表格模板，按需挂接参考角色卡或世界书，点击顶部「一键定制表格」生成专属记录表。</p>
           </div>
         ) : (
           <section className="workbench-panel">

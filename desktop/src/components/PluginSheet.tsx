@@ -66,10 +66,7 @@ export function PluginSheet({ open, chatId, profileId, plugins, onClose }: Props
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="modal-dialog plugin-sheet-dialog" role="dialog" aria-modal="true" aria-label="插件面板">
         <header className="modal-header">
-          <div>
-            <h2>插件面板</h2>
-            <small>与已启用的 UI 插件实时交互</small>
-          </div>
+          <h2>插件面板</h2>
           <button className="icon-button" aria-label="关闭插件面板" onClick={onClose}><X size={16} /></button>
         </header>
         {plugins.length > 1 && (

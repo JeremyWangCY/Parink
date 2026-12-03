@@ -47,12 +47,12 @@ function contextTitle({ zone, chat, card }: ContextProps): string {
   return zone === 'cards' ? '角色卡' : '对话';
 }
 
-/** 第二行只放状态（角色 · 楼层），不放动词短语。 */
+/** 第二行只放有效状态（角色 · 楼层 / 工作台所选角色），无内容时不渲染。 */
 function contextSubtitle({ zone, chat, card }: ContextProps): string {
-  if (zone === 'bench') return card ? card.name : '初始化与验收';
-  if (zone === 'books') return '跨卡共用的设定资料';
+  if (zone === 'bench') return card ? card.name : '';
+  if (zone === 'books') return '';
   if (card && chat) return `${card.name} · ${chat.floors} 楼`;
-  return card ? '未选择对话' : '未选择角色卡';
+  return '';
 }
 
 /** 全宽全局顶栏：左侧品牌、中间当前卡/对话、右侧工具与贴边窗口按钮。 */
@@ -126,6 +126,7 @@ export function TopBar(props: Props) {
 
   const closeMenus = () => { setReadingOpen(false); setMoreOpen(false); };
   const hasChat = Boolean(props.chat);
+  const subtitle = contextSubtitle(props);
   const ImmersedIcon = props.immersed ? Minimize2 : Maximize2;
 
   return <header className="app-topbar" {...uia(UIA_IDS.topbar.root, '顶栏')} data-tauri-drag-region>
@@ -135,13 +136,13 @@ export function TopBar(props: Props) {
     </div>
     <div className="topbar-context" {...uia(UIA_IDS.topbar.context)} data-tauri-drag-region>
       <strong>{contextTitle(props)}</strong>
-      <span>{contextSubtitle(props)}</span>
+      {subtitle && <span>{subtitle}</span>}
     </div>
     <div className="topbar-actions">
       <div className="reading-anchor" ref={readingRef}>
         <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" {...uia(UIA_IDS.topbar.readingTrigger, '阅读排版')} aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setMoreOpen(false); }}><Type size={16} /></button>
         {readingOpen && <section className="reading-popover topbar-popover" {...uia(UIA_IDS.topbar.readingPopover, '阅读排版面板')}>
-          <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
+          <header><strong>阅读排版</strong><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <div className="reading-slider"><SliderField label="正文字号" min={12} max={24} step={1} value={props.reading.fontSize} displayValue={`${props.reading.fontSize}px`} minLabel="12px" maxLabel="24px" onChange={(fontSize) => props.onReadingChange({ ...props.reading, fontSize })} /></div>
           <div className="reading-slider"><SliderField label="行高" min={1.2} max={2.4} step={0.1} value={props.reading.lineHeight} displayValue={props.reading.lineHeight.toFixed(1)} minLabel="1.2" maxLabel="2.4" onChange={(lineHeight) => props.onReadingChange({ ...props.reading, lineHeight })} /></div>
           <label className="switch-row"><strong>宋体排版</strong><Switch label="宋体排版" checked={Boolean(props.reading.serif)} onChange={(serif) => props.onReadingChange({ ...props.reading, serif })} /></label>
@@ -152,20 +153,20 @@ export function TopBar(props: Props) {
       <div className="topbar-more" ref={moreRef}>
         <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" {...uia(UIA_IDS.topbar.moreTrigger, '更多工具')} aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setReadingOpen(false); }}><SlidersHorizontal size={16} /></button>
         {moreOpen && <section className="topbar-menu" {...uia(UIA_IDS.topbar.moreMenu, '更多工具菜单')}>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span><small>正文关键词</small></button>
-          <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span><small>本对话</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenWorkbench(); }} disabled={!props.card}><BookOpen size={15} /><span>角色卡工作台</span><small>初始化与验收</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenStory(); }} disabled={!hasChat}><Clapperboard size={15} /><span>剧情工具</span><small>分镜与梗概</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenDice(); }} disabled={!hasChat}><Dices size={15} /><span>骰盘</span><small>检定记录</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPlugins?.(); }} disabled={!hasChat || !props.hasUiPlugins}><Plug size={15} /><span>插件面板</span><small>交互扩展</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenCardSettings?.(); }} disabled={!props.card}><BookOpen size={15} /><span>卡片设置</span><small>篇幅与人称</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPromptView?.(); }} disabled={!hasChat}><FileText size={15} /><span>最终提示词</span><small>完整上下文</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenRunView?.(); }} disabled={!hasChat}><Activity size={15} /><span>运行与用量</span><small>阶段耗时</small></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span></button>
+          <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenWorkbench(); }} disabled={!props.card}><BookOpen size={15} /><span>角色卡工作台</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenStory(); }} disabled={!hasChat}><Clapperboard size={15} /><span>剧情工具</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenDice(); }} disabled={!hasChat}><Dices size={15} /><span>骰盘</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPlugins?.(); }} disabled={!hasChat || !props.hasUiPlugins}><Plug size={15} /><span>插件面板</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenCardSettings?.(); }} disabled={!props.card}><BookOpen size={15} /><span>卡片设置</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPromptView?.(); }} disabled={!hasChat}><FileText size={15} /><span>最终提示词</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenRunView?.(); }} disabled={!hasChat}><Activity size={15} /><span>运行与用量</span></button>
           <div className="topbar-menu-sep" />
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleImmersed(); }}><ImmersedIcon size={15} /><span>{props.immersed ? '退出阅读模式' : '阅读模式'}</span><small>隐藏左右栏</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onFork(); }} disabled={!hasChat}><GitBranch size={15} /><span>创建分支</span><small>复制楼层</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExport(); }} disabled={!hasChat}><Download size={15} /><span>导出 JSONL</span><small>完整对话</small></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExportNovel(); }} disabled={!hasChat}><FileText size={15} /><span>导出小说 EPUB</span><small>按楼层成章</small></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleImmersed(); }}><ImmersedIcon size={15} /><span>{props.immersed ? '退出阅读模式' : '阅读模式'}</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onFork(); }} disabled={!hasChat}><GitBranch size={15} /><span>创建分支</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExport(); }} disabled={!hasChat}><Download size={15} /><span>导出 JSONL</span></button>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExportNovel(); }} disabled={!hasChat}><FileText size={15} /><span>导出小说 EPUB</span></button>
         </section>}
       </div>
       <button className="icon-button" title="设置与 API Key" {...uia(UIA_IDS.topbar.settings, '设置与 API Key')} onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={16} /></button>

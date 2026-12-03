@@ -9,7 +9,6 @@ interface ChatComposerProps {
   card: CharacterCard;
   profileId: string;
   busy: boolean;
-  isMobile: boolean;
   generation: GenerationEvent | null;
   speechError: string;
   lastMessage?: Message;
@@ -45,7 +44,6 @@ export function ChatComposer({
   card,
   profileId,
   busy,
-  isMobile,
   generation,
   speechError,
   lastMessage,
@@ -221,7 +219,7 @@ export function ChatComposer({
               onSubmit();
             }
           }}
-          placeholder={profileId ? (isMobile ? '输入你的行动或对白…' : '输入你的行动或对白…  Ctrl + Enter 发送') : '请先在右上角选择或配置模型'}
+          placeholder={profileId ? '输入你的行动或对白…' : '请先在设置中心配置模型'}
           disabled={busy}
           rows={2}
         />
@@ -246,7 +244,7 @@ export function ChatComposer({
               +
             </button>
           )}
-          <span>{isMobile ? `${draft.length} 字` : `${draft.length} 字 · Enter 换行 · Ctrl + Enter 发送`}</span>
+          <span>{`${draft.length} 字`}</span>
           {busy ? (
             <button className="stop-button" {...stopUia} onClick={() => void onStop()}>
               <Square size={14} fill="currentColor" />停止并保留

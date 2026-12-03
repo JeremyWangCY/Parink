@@ -370,15 +370,18 @@ export function Sidebar(props: Props) {
         </button>}
         <div className="section-label"><span>角色卡</span><span>{cards.length}</span></div>
         <div className="card-list" {...uia(UIA_IDS.sidebar.cards, '角色卡列表')}>
-          {cards.map((card) => <div key={card.id} className={`card-row ${card.id === props.selectedCardId ? 'selected' : ''}`}>
-            <button className="card-main" onClick={() => props.onSelectCard(card)}>
-              <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
-              <span className="card-copy"><strong>{card.name}</strong><small>{card.creator || '未知作者'} · {card.tags.slice(0, 2).join(' / ') || '未分类'}</small></span>
-            </button>
-            <button className="row-action edit" aria-label={`编辑 ${card.name}`} title="编辑角色档案、世界书与正则" onClick={() => props.onEditCard(card)}><Settings2 size={14} /></button>
-            <button className="row-action" aria-label={`删除 ${card.name}`} title="删除角色卡及其对话" onClick={() => props.onDeleteCard(card)}><Trash2 size={14} /></button>
-          </div>)}
-          {!cards.length && emptyState(BookOpen, props.cards.length ? '没有匹配的角色卡' : '导入一张 SillyTavern 角色卡开始', !props.cards.length && <button className="secondary" onClick={() => void props.onImport()}><Import size={15} />导入角色卡</button>)}
+          {cards.map((card) => {
+            const meta = [card.creator, card.tags.slice(0, 2).join(' / ')].filter(Boolean).join(' · ');
+            return <div key={card.id} className={`card-row ${card.id === props.selectedCardId ? 'selected' : ''}`}>
+              <button className="card-main" onClick={() => props.onSelectCard(card)}>
+                <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
+                <span className="card-copy"><strong>{card.name}</strong>{meta && <small>{meta}</small>}</span>
+              </button>
+              <button className="row-action edit" aria-label={`编辑 ${card.name}`} title="编辑角色档案、世界书与正则" onClick={() => props.onEditCard(card)}><Settings2 size={14} /></button>
+              <button className="row-action" aria-label={`删除 ${card.name}`} title="删除角色卡及其对话" onClick={() => props.onDeleteCard(card)}><Trash2 size={14} /></button>
+            </div>;
+          })}
+          {!cards.length && emptyState(BookOpen, props.cards.length ? '没有匹配的角色卡' : '暂无角色卡', !props.cards.length && <button className="secondary" onClick={() => void props.onImport()}><Import size={15} />导入角色卡</button>)}
         </div>
       </>}
 
@@ -392,7 +395,7 @@ export function Sidebar(props: Props) {
           {props.cards.map((card) => <div key={card.id} className="card-row">
             <button className="card-main" onClick={() => props.onOpenWorkbench(card)}>
               <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
-              <span className="card-copy"><strong>{card.name}</strong><small>{card.creator || '未知作者'}</small></span>
+              <span className="card-copy"><strong>{card.name}</strong>{card.creator && <small>{card.creator}</small>}</span>
             </button>
             <button type="button" className="pill" aria-label={`打开 ${card.name} 工作台`} onClick={() => props.onOpenWorkbench(card)}>工作台</button>
           </div>)}

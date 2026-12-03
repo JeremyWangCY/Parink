@@ -432,7 +432,6 @@ export function ChatView(props: Props) {
     return <main className="chat-empty" {...uia(UIA_IDS.chat.empty, '空对话状态')}>
       <div className="empty-orbit" aria-hidden="true"><MessageSquare size={20} /></div>
       <h1>选一张角色卡，或从一段对话继续</h1>
-      <p>左侧选好角色卡后即可开新对话；已有对话在「对话」分区里。</p>
       <div className="empty-actions">
         <button className="primary" disabled={!canNewChat} onClick={() => props.onNewChat?.()}>新建对话</button>
         <button className="secondary" disabled={!props.onImportCard} onClick={() => props.onImportCard?.()}>
@@ -600,7 +599,7 @@ export function ChatView(props: Props) {
       }} />}
     <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; lastVerticalScrollAtRef.current = Date.now(); stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
       <div ref={topSentinelRef} className="history-sentinel" aria-hidden="true" />
-      <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void loadOlderWithAnchor()} disabled={!canLoadOlder || loadingOlder}><span>{loadingOlder ? '加载中…' : '加载更早楼层'}</span></button><span>界面分页读取 · 提示词仍使用完整历史</span></div>
+      <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void loadOlderWithAnchor()} disabled={!canLoadOlder || loadingOlder}><span>{loadingOlder ? '加载中…' : '加载更早楼层'}</span></button></div>
       {props.messages.map((message, messageIndex) => {
         const replaced = props.regeneratingId === message.id && props.generation?.text;
         const content = replaced ? props.generation!.text : message.content;
@@ -682,7 +681,6 @@ export function ChatView(props: Props) {
       card={props.card}
       profileId={props.profileId}
       busy={props.busy}
-      isMobile={isMobile}
       generation={props.generation}
       speechError={speechError}
       lastMessage={lastMessage}

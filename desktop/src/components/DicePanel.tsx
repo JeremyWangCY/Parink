@@ -329,11 +329,9 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
                 <small>骰面 [{check.rolls.join(', ')}] · 保留 [{check.kept.join(', ')}] · 修正 {check.modifier >= 0 ? '+' : ''}{check.modifier}</small>
               </div>
             )}
-            <div className="dice-tip">
-              {acuState?.hasTables
-                ? `属性书来源（记录表优先、MVU 补充）：${acuState.describe}`
-                : '掷出的结果会作为【本轮掷骰】注入下一轮正文提示词（只消费一次），记录表无数据时可在下方填显式目标值。'}
-            </div>
+            {acuState?.hasTables && (
+              <div className="dice-tip">{acuState.describe}</div>
+            )}
           </div>
         )}
 
@@ -341,8 +339,8 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
           <div className="dice-body">
             <div className="dice-controls">
               <label>
-                骰子表达式（如 2d6+1d4+3、4d6kh3、d%、4dF）
-                <input value={formula} onChange={(event) => setFormula(event.target.value)} onKeyDown={(event) => { if (isSubmitEnter(event)) void runFormula(); }} />
+                骰子表达式
+                <input value={formula} placeholder="2d6+3 / 4d6kh3 / d%" onChange={(event) => setFormula(event.target.value)} onKeyDown={(event) => { if (isSubmitEnter(event)) void runFormula(); }} />
               </label>
               <button className="primary" disabled={busy || !formula.trim()} onClick={() => void runFormula()}>
                 {busy ? <LoaderCircle size={15} className="spin" /> : <Dices size={15} />}掷骰
@@ -365,10 +363,10 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
 
         {tab === 'suggest' && (
           <div className="dice-body">
-            <h3>检定建议（来自记录表）</h3>
+            <h3>检定建议</h3>
             {suggestMsg && <div className="dice-tip">{suggestMsg}</div>}
             {!acuState || acuState.suggestions.length === 0 ? (
-              <p className="muted">当前记录表暂无「检定建议」条目。</p>
+              <p className="muted">暂无检定建议</p>
             ) : (
               <div className="dice-log">
                 {acuState.suggestions.map((item, idx) => (
@@ -388,9 +386,9 @@ export function DicePanel({ open, chatId, onClose, notify, onFillDraft, bodyOpti
               </div>
             )}
 
-            <h3 style={{ marginTop: 16 }}>行动选项（正文 + 选项表 / 交互列）</h3>
+            <h3 style={{ marginTop: 16 }}>行动选项</h3>
             {mergedOptions.length === 0 ? (
-              <p className="muted">当前没有候选行动：正文没给 &lt;options&gt;，记录表里也没有选项表 / 交互列。</p>
+              <p className="muted">暂无候选行动</p>
             ) : (
               <div className="dice-quick">
                 {mergedOptions.map((opt) => (

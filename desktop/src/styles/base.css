@@ -23,13 +23,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .topbar-actions .icon-button { width: 32px; height: 32px; }
 .topbar-popover { top: 40px; right: 0; left: auto; }
 .topbar-more { position: relative; }
-.topbar-menu { position: absolute; top: 40px; right: 0; z-index: 40; width: 250px; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); }
-.topbar-menu-item { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 9px; color: var(--text); background: transparent; border: 0; border-radius: var(--radius-sm); text-align: left; }
+.topbar-menu { position: absolute; top: 40px; right: 0; z-index: 40; width: 204px; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); }
+.topbar-menu-item { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 9px; color: var(--text); background: transparent; border: 0; border-radius: var(--radius-sm); text-align: left; }
 .topbar-menu-item:hover { background: var(--hover); }
 .topbar-menu-item:active:not(:disabled) { background: var(--active-bg); transform: scale(0.99); }
 .topbar-menu-item:disabled { opacity: .38; }
 .topbar-menu-item span { font-size: var(--fs-body); }
-.topbar-menu-item small { color: var(--faint); font-size: var(--fs-help); }
 .topbar-menu-sep { height: 1px; margin: 4px 6px; background: var(--soft-line); }
 .topbar-window-controls { display: flex; align-items: stretch; height: 100%; gap: 0; margin-left: 8px; padding-left: 0; border-left: 1px solid var(--soft-line); }
 .topbar-window-btn { width: 46px; height: 100%; display: grid; place-items: center; color: var(--muted); background: transparent; border: 0; border-radius: 0; }
@@ -187,7 +186,6 @@ html[data-theme="light"] .dice-tabs button.active { background: var(--accent-sof
 html[data-theme="light"] .service-model-list button.active { background: var(--accent-soft); color: var(--text); }
 html[data-theme="light"] .metric-grid > div,
 html[data-theme="light"] .entry-list > div,
-html[data-theme="light"] .info-note,
 html[data-theme="light"] .reading-preview,
 html[data-theme="light"] .drawer-preview,
 html[data-theme="light"] .drawer-empty,

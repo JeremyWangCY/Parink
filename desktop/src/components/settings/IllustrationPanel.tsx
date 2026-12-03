@@ -312,8 +312,8 @@ export function IllustrationPanel({
                   ]} /></label>
                 </div>
                 <div className="form-grid two">
-                  <label className="switch-row"><span><strong>自动质量词</strong><small>追加 very aesthetic, masterpiece, no text</small></span><Switch label="自动质量词" checked={slot.qualityToggle !== false} onChange={(checked) => void updateSlot({ qualityToggle: checked })} /></label>
-                  <label className="switch-row"><span><strong>Variety+</strong><small>增强构图多样性</small></span><Switch label="Variety+" checked={Boolean(slot.varietyPlus)} onChange={(checked) => void updateSlot({ varietyPlus: checked })} /></label>
+                  <label className="switch-row"><strong>自动质量词</strong><Switch label="自动质量词" checked={slot.qualityToggle !== false} onChange={(checked) => void updateSlot({ qualityToggle: checked })} /></label>
+                  <label className="switch-row"><strong>Variety+</strong><Switch label="Variety+" checked={Boolean(slot.varietyPlus)} onChange={(checked) => void updateSlot({ varietyPlus: checked })} /></label>
                 </div>
               </>
             ) : params.sampling && (
@@ -407,7 +407,6 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState<{ chatId: string; id: string; source: string; prompt: string } | null>(null);
   const imageServices = parseMedia(settings.image_services);
-  const selectedImage = imageServices.find((service) => service.id === (settings.image_service_id ?? imageServices[0]?.id)) ?? imageServices[0];
 
   const reloadIndependent = async () => { setItems(await api.listGallery()); };
   const reloadGroups = async () => { setGroups(await api.listAllIllustrations()); };
@@ -480,7 +479,6 @@ function GalleryPanel({ settings, saveSetting, notify }: { settings: Record<stri
           { value: '', label: '使用模型页默认服务' },
           ...imageServices.map((service) => ({ value: service.id, label: `${service.name} · ${service.model}` })),
         ]} /></label>
-        <p className="security-note">当前服务：<code>{selectedImage ? `${selectedImage.name} · ${selectedImage.model}` : '未登记'}</code>；风格：<code>{selectedImage?.style || '未设置'}</code>；尺寸：<code>{selectedImage?.size || '默认'}</code>。</p>
         <div className="gallery-composer"><textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面主体、场景、构图与光线。" /><button className="primary" disabled={busy || !prompt.trim()} onClick={() => void generate()}>{busy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{busy ? '生成中…' : '生成并入库'}</button></div>
       </div>
       <h3 style={{ margin: '18px 0 0' }}>独立生成图（{items.length}）</h3>

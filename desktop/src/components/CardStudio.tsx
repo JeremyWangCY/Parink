@@ -364,7 +364,7 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
       <section className="card-studio" role="dialog" aria-modal="true" aria-label="角色卡编辑">
         {navOpen && <div className="card-studio-nav-backdrop" onClick={() => setNavOpen(false)} />}
         <aside className={`card-studio-rail${navOpen ? ' open' : ''}`}>
-          <header><h1>{card.name}</h1><p>{card.creator || '未知作者'} · {card.spec.toUpperCase()}</p></header>
+          <header><h1>{card.name}</h1><p>{[card.creator, card.spec.toUpperCase()].filter(Boolean).join(' · ')}</p></header>
           <nav>
             <button className={tab === 'profile' ? 'active' : ''} onClick={() => switchTab('profile')}><UserRound size={16} /><span>档案</span></button>
             <button className={tab === 'settings' ? 'active' : ''} onClick={() => switchTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>

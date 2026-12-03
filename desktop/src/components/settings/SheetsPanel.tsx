@@ -46,7 +46,7 @@ export function SheetsPanel({
           {chatId && <button type="button" className="secondary" onClick={() => void onRefreshData()}><RefreshCw size={15} />刷新当前对话数据</button>}
         </div>
         {list.length === 0 ? (
-          <div className="empty-state"><Database size={30} /><p>暂无表格模板，可导入自定义 JSON 模板。</p></div>
+          <div className="empty-state"><Database size={30} /><p>暂无表格模板</p></div>
         ) : (
           <div className="model-overview-list">
             {list.map((item) => (

@@ -861,8 +861,10 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     await flush();
     const dialog = doc.querySelector('.novel-export-dialog');
     expect(dialog).not.toBeNull();
-    expect(dialog.textContent).toContain('章节划分');
+    expect(dialog.textContent).toContain('夜雨酒馆');
     expect(dialog.textContent).toContain('压缩图片');
+    expect(dialog.textContent).toContain('保留选项与判定');
+    expect(dialog.textContent).not.toContain('章节划分');
     const toggle = epubSwitchesIn(dialog)[0];
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     act(() => { toggle.click(); });
@@ -1170,6 +1172,24 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
 
     expect(container.querySelector('.model-trigger')).toBeNull();
     expect(container.textContent).not.toContain('桌面写作台');
+    expect(container.textContent).not.toContain('未选择对话');
+    expect(container.textContent).not.toContain('未选择角色卡');
+
+    const moreBtn = container.querySelector('[data-testid="parink-topbar-more-trigger"]');
+    expect(moreBtn).not.toBeNull();
+    act(() => { moreBtn.click(); });
+    await flush();
+    const moreMenu = container.querySelector('[data-testid="parink-topbar-more-menu"]');
+    expect(moreMenu).not.toBeNull();
+    expect(moreMenu.querySelectorAll('small').length).toBe(0);
+
+    const readingBtn = container.querySelector('[data-testid="parink-topbar-reading-trigger"]');
+    expect(readingBtn).not.toBeNull();
+    act(() => { readingBtn.click(); });
+    await flush();
+    const readingPopover = container.querySelector('[data-testid="parink-topbar-reading-popover"]');
+    expect(readingPopover).not.toBeNull();
+    expect(readingPopover.textContent).not.toContain('即时生效');
 
     const maxBtn = container.querySelector('[data-testid="parink-topbar-win-max"]');
     expect(maxBtn).not.toBeNull();

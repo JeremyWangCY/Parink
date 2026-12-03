@@ -72,10 +72,7 @@ export function DebugDialog({ open, chatId, messageId, profileId, onClose, onApp
     <div className="review-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !running) onClose(); }}>
       <section className="review-dialog" role="dialog" aria-label="游玩调试">
         <header>
-          <div>
-            <h2>游玩调试</h2>
-            <p>只读排查这一楼的原文、显示渲染、变量快照、请求上下文与正则规则。</p>
-          </div>
+          <h2>游玩调试</h2>
           <button className="icon-button" disabled={running} onClick={onClose} aria-label="关闭"><X size={18} /></button>
         </header>
         <div className="settings-form" style={{ padding: '16px 18px', overflowY: 'auto' }}>
