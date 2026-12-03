@@ -92,6 +92,7 @@ icons-before-*/
 docs/research/
 
 # 本地实测临时目录（十楼 live 用例的库副本与 TEMP 落点）
+.tmp/
 .tmp-test/
 .tmp-t3/
 .ny-eval-store*/
