@@ -15,6 +15,9 @@ mod plugin;
 mod plugin_api;
 mod sandbox;
 mod secrets;
+// 托盘只在桌面端存在：tauri 的 menu / tray 模块本身就被 #[cfg(desktop)] 关掉，
+// 无条件声明会让 android target 直接编译失败。调用点（下方两处）本来就在 #[cfg(desktop)] 块里。
+#[cfg(desktop)]
 mod tray;
 mod webserve;
 mod webserve_dispatch;
