@@ -29,6 +29,7 @@
 ### Fixed
 
 - 移动左侧抽屉与对话详情抽屉按 Esc 关不掉（只挂了返回键）
+- 卡片消息面板两侧露白边：卡片内容自带 `max-width` 居中、iframe 与 body 本就透明，露的是面板自己的底色（1440 下左右各空 65px）。面板底色改透明、去掉边框与圆角，桌面端卡片两侧不再露白底
 - 浏览器预览（`?preview=1`）下点导出/备份报 `Cannot read properties of undefined (reading 'invoke')`，面板弹不出来；新增 `lib/fileDialog.ts` 统一入口，真实桌面端仍走原生对话框
 - 中文输入法拼音选字时的 Enter 被当成提交（6 处）
 - 工作台分区里「工作台」pill 看着能点其实没反应
