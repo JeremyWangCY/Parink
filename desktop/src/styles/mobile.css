@@ -1011,6 +1011,16 @@
   .stage-action-grid button {
     min-height: 44px;
   }
+  /* 对话详情抽屉（走查 dd58599 真机 FAIL）：关闭钮 34×34、三个标签 40 高、「当前模型」
+     下拉 32 高，都低于 44。.stage-drawer-head 此前没进 206 行那条 44px 兜底。 */
+  .stage-drawer-head .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .stage-drawer-tabs button,
+  .stage-drawer-body .parink-select-trigger {
+    min-height: 44px;
+  }
   /* 阅读页的主操作：发送、候选行动整行 */
   .composer button.send-button,
   .composer button.stop-button {
