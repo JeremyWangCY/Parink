@@ -1200,4 +1200,53 @@ describe('所有 confirm() 调用路径的隔离单测（取消默认/安全关�
     win.removeEventListener('keydown', appBubble);
     act(() => { root.unmount(); });
   });
+
+  it('20. TopBar 最大化按钮支持在最大化与还原图标/标题之间切换', async () => {
+    const { doc, body } = installMiniDom();
+    const container = doc.createElement('div');
+    body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <TopBar
+          chat={seedChat}
+          card={seedCard}
+          profiles={[seedProfile]}
+          profileId="prof-1"
+          onProfileChange={() => undefined}
+          reading={{ fontSize: 16, lineHeight: 1.7 }}
+          onReadingChange={() => undefined}
+          immersed={false}
+          onToggleImmersed={() => undefined}
+          onOpenSettings={() => undefined}
+          galleryOpen={false}
+          onToggleGallery={() => undefined}
+          searchOpen={false}
+          onToggleSearch={() => undefined}
+          onOpenWorkbench={() => undefined}
+          onOpenStory={() => undefined}
+          onOpenDice={() => undefined}
+          onFork={() => undefined}
+          onExport={() => undefined}
+          onExportNovel={() => undefined}
+        />,
+      );
+    });
+    await flush();
+
+    const maxBtn = container.querySelector('[data-testid="parink-topbar-win-max"]');
+    expect(maxBtn).not.toBeNull();
+    expect(maxBtn.getAttribute('title')).toBe('最大化');
+
+    act(() => { maxBtn.click(); });
+    await flush();
+    expect(maxBtn.getAttribute('title')).toBe('还原');
+
+    act(() => { maxBtn.click(); });
+    await flush();
+    expect(maxBtn.getAttribute('title')).toBe('最大化');
+
+    act(() => { root.unmount(); });
+  });
 });

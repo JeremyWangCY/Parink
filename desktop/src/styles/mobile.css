@@ -346,9 +346,14 @@
     gap: 3px;
     padding: 4px 0;
     border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-help);
+  }
+  .mobile-bottom-nav button:active {
+    background: var(--active-bg);
+    transform: scale(0.96);
   }
   .mobile-nav-pill {
     display: inline-flex;
@@ -357,7 +362,7 @@
     width: 48px;
     height: 28px;
     border-radius: 999px;
-    transition: background .15s ease, color .15s ease;
+    transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
   }
   .mobile-bottom-nav button.active {
     color: var(--accent);
@@ -380,6 +385,10 @@
     border: 1px solid var(--line);
     color: var(--muted);
   }
+  .mobile-search-box:focus-within {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
   .mobile-search-box input {
     flex: 1;
     min-width: 0;
@@ -388,7 +397,11 @@
     background: transparent;
     color: var(--text);
     font-size: var(--fs-body);
-    outline: none;
+  }
+  .mobile-search-box input:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+    border-radius: var(--radius-sm);
   }
 
   .mobile-empty-home {
@@ -419,9 +432,12 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    height: 42px;
+    min-height: 44px;
     border-radius: var(--radius-md);
     font-size: var(--fs-body);
+  }
+  .mobile-empty-actions button:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .mobile-card-grid {
@@ -433,11 +449,15 @@
     display: flex;
     flex-direction: column;
     background: var(--panel);
-    border: 1px solid var(--soft-line);
+    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     overflow: hidden;
     box-shadow: var(--shadow-sm);
     cursor: pointer;
+    transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+  }
+  .mobile-card-tile:active {
+    transform: scale(0.98);
   }
   .mobile-card-tile.active {
     border-color: var(--accent-border);
@@ -539,6 +559,9 @@
     color: var(--text);
     text-align: left;
   }
+  .mobile-chat-row:active {
+    background: var(--active-bg);
+  }
   .mobile-chat-row:last-child { border-bottom: 0; }
   .mobile-book-create {
     display: flex;
@@ -548,7 +571,7 @@
   .mobile-book-create input {
     flex: 1;
     min-width: 0;
-    height: 40px;
+    height: 44px;
     padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
@@ -557,10 +580,13 @@
     font-size: var(--fs-body);
   }
   .mobile-book-create button {
-    height: 40px;
+    height: 44px;
     padding: 0 14px;
     white-space: nowrap;
     flex: 0 0 auto;
+  }
+  .mobile-book-create button:active:not(:disabled) {
+    transform: scale(0.97);
   }
   .mobile-book-row {
     display: flex;
@@ -820,12 +846,16 @@
     margin-top: 4px;
   }
   .mobile-card-hero-actions button {
-    height: 30px;
-    padding: 0 10px;
+    min-height: 44px;
+    padding: 0 12px;
     font-size: var(--fs-help);
     display: inline-flex;
     align-items: center;
     gap: 5px;
+  }
+  .mobile-card-hero-actions button:active:not(:disabled) {
+    background: var(--active-bg);
+    transform: scale(0.97);
   }
   .k-group {
     margin: 10px 16px;

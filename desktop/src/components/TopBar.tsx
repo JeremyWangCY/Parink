@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
-  Activity, BookOpen, Check, ChevronDown, Clapperboard, Dices, Download, FileText, GitBranch,
+  Activity, BookOpen, Check, ChevronDown, Clapperboard, Copy, Dices, Download, FileText, GitBranch,
   Images, Maximize2, Minimize2, Minus, Plug, Search, Settings2, SlidersHorizontal, Square, Type, X,
 } from './icons';
 import type { CharacterCard, ChatSummary, ModelProfile } from '../types';
@@ -64,6 +64,7 @@ export function TopBar(props: Props) {
   const [modelOpen, setModelOpen] = useState(false);
   const [readingOpen, setReadingOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const [modelQuery, setModelQuery] = useState('');
   const [modelActiveIndex, setModelActiveIndex] = useState(0);
   const modelRef = useRef<HTMLDivElement>(null);
@@ -72,6 +73,47 @@ export function TopBar(props: Props) {
   const readingTriggerRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    try {
+      const win = getCurrentWindow();
+      const syncMaximized = () => {
+        if (typeof win.isMaximized !== 'function') return;
+        void win.isMaximized().then((next) => {
+          if (!disposed) setMaximized(Boolean(next));
+        }).catch(() => undefined);
+      };
+      syncMaximized();
+      if (typeof win.onResized === 'function') {
+        void win.onResized(syncMaximized).then((dispose) => {
+          if (disposed) dispose();
+          else unlisten = dispose;
+        }).catch(() => undefined);
+      }
+    } catch {
+      // 浏览器预览或单测下忽略 Tauri 窗口状态查询
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const toggleWindowMaximize = () => {
+    try {
+      const win = getCurrentWindow();
+      void Promise.resolve(win.toggleMaximize()).then(() => {
+        if (typeof win.isMaximized === 'function') {
+          return win.isMaximized().then((next) => setMaximized(Boolean(next)));
+        }
+        setMaximized((prev) => !prev);
+      }).catch(() => undefined);
+    } catch {
+      setMaximized((prev) => !prev);
+    }
+  };
 
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
@@ -142,7 +184,7 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="reading-anchor" ref={readingRef}>
-        <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" {...uia(UIA_IDS.topbar.readingTrigger, '阅读排版')} aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={17} /></button>
+        <button ref={readingTriggerRef} className={`icon-button ${readingOpen ? 'active' : ''}`} title="阅读排版" {...uia(UIA_IDS.topbar.readingTrigger, '阅读排版')} aria-expanded={readingOpen} onClick={() => { setReadingOpen((value) => !value); setModelOpen(false); setMoreOpen(false); }}><Type size={16} /></button>
         {readingOpen && <section className="reading-popover topbar-popover" {...uia(UIA_IDS.topbar.readingPopover, '阅读排版面板')}>
           <header><div><strong>阅读排版</strong><small>即时生效并同步至通用设置</small></div><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <div className="reading-slider"><SliderField label="正文字号" min={12} max={24} step={1} value={props.reading.fontSize} displayValue={`${props.reading.fontSize}px`} minLabel="12px" maxLabel="24px" onChange={(fontSize) => props.onReadingChange({ ...props.reading, fontSize })} /></div>
@@ -153,7 +195,7 @@ export function TopBar(props: Props) {
         </section>}
       </div>
       <div className="topbar-more" ref={moreRef}>
-        <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" {...uia(UIA_IDS.topbar.moreTrigger, '更多工具')} aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={17} /></button>
+        <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" {...uia(UIA_IDS.topbar.moreTrigger, '更多工具')} aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setModelOpen(false); setReadingOpen(false); }}><SlidersHorizontal size={16} /></button>
         {moreOpen && <section className="topbar-menu" {...uia(UIA_IDS.topbar.moreMenu, '更多工具菜单')}>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span><small>正文关键词</small></button>
           <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span><small>本对话</small></button>
@@ -171,10 +213,10 @@ export function TopBar(props: Props) {
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExportNovel(); }} disabled={!hasChat}><FileText size={15} /><span>导出小说 EPUB</span><small>按楼层成章</small></button>
         </section>}
       </div>
-      <button className="icon-button" title="设置与 API Key" {...uia(UIA_IDS.topbar.settings, '设置与 API Key')} onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={18} /></button>
+      <button className="icon-button" title="设置与 API Key" {...uia(UIA_IDS.topbar.settings, '设置与 API Key')} onClick={() => { closeMenus(); props.onOpenSettings(); }}><Settings2 size={16} /></button>
       <div className="topbar-window-controls">
         <button className="topbar-window-btn" title="最小化" {...uia(UIA_IDS.topbar.winMinimize, '最小化')} onClick={() => void getCurrentWindow().minimize()}><Minus size={14} /></button>
-        <button className="topbar-window-btn" title="最大化" {...uia(UIA_IDS.topbar.winMaximize, '最大化')} onClick={() => void getCurrentWindow().toggleMaximize()}><Square size={12} /></button>
+        <button className="topbar-window-btn" title={maximized ? '还原' : '最大化'} {...uia(UIA_IDS.topbar.winMaximize, maximized ? '还原' : '最大化')} onClick={toggleWindowMaximize}>{maximized ? <Copy size={14} /> : <Square size={14} />}</button>
         <button className="topbar-window-btn close" title="关闭" {...uia(UIA_IDS.topbar.winClose, '关闭')} onClick={() => void getCurrentWindow().close()}><X size={14} /></button>
       </div>
     </div>

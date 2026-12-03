@@ -366,12 +366,46 @@ function AppContent() {
     };
   }, [chat?.id]);
 
-  const keyStateRef = useRef({ chat, busy, immersed, fork: () => undefined as void });
+  const keyStateRef = useRef({
+    chat,
+    selectedCard,
+    busy,
+    immersed,
+    fork: () => undefined as void,
+    newChat: () => undefined as void,
+  });
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
       const state = keyStateRef.current;
-      if (event.ctrlKey && event.key === ',') { event.preventDefault(); openSettings(); }
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b' && state.chat && !state.busy) { event.preventDefault(); state.fork(); }
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (mod && event.key === ',') { event.preventDefault(); openSettings(); return; }
+      if (mod && event.shiftKey && key === 'b' && state.chat && !state.busy) { event.preventDefault(); state.fork(); return; }
+      if (mod && !event.shiftKey && !event.altKey && key === 'n' && state.selectedCard && !state.busy) {
+        event.preventDefault();
+        state.newChat();
+        return;
+      }
+      if (mod && !event.shiftKey && !event.altKey && key === 'f') {
+        event.preventDefault();
+        if (state.chat) {
+          setSearchOpen(true);
+          requestAnimationFrame(() => {
+            (document.querySelector('.floor-search input') as HTMLElement | null)?.focus?.();
+          });
+        } else {
+          const sidebarInput = document.querySelector('.search-field input') as HTMLElement | null;
+          if (sidebarInput) {
+            sidebarInput.focus();
+          } else {
+            setSidebarSection('cards');
+            requestAnimationFrame(() => {
+              (document.querySelector('.search-field input') as HTMLElement | null)?.focus?.();
+            });
+          }
+        }
+        return;
+      }
       if (event.key === 'Escape' && state.immersed) { event.preventDefault(); setImmersed(false); return; }
       if (event.key === 'Escape' && state.busy && generatingChatId.current) void api.stopGeneration(generatingChatId.current);
     };
@@ -559,7 +593,14 @@ function AppContent() {
     try { const created = await api.forkChat(chat.id); await refreshChats(chat.cardId); await openChat(created); setNotice('分支已创建，完整历史已复制'); }
     catch (error) { setNotice(String(error)); }
   };
-  keyStateRef.current = { chat, busy, immersed, fork: () => void fork() };
+  keyStateRef.current = {
+    chat,
+    selectedCard,
+    busy,
+    immersed,
+    fork: () => void fork(),
+    newChat: () => void newChat(),
+  };
   const editMessage = async (messageId: number, content: string) => {
     const updated = await api.updateMessageContent(messageId, content);
     setMessages((current) => current.map((message) => message.id === updated.id ? updated : message));
