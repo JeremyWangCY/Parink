@@ -756,6 +756,24 @@ fn turn_of(seq: i32) -> i32 {
     (seq.max(0) + 1) / 2
 }
 
+/// 计算自上次填表楼层 `last_filled` 到当前 `floor` 经过的回合数：
+/// 取 `seq` 折算回合差与 `messages` 中实际新增 `assistant` 消息数的较大值，
+/// 既兼容只含稀疏消息的旧快照，也避免无开场白/连续「继续」导致相邻两条 assistant
+/// （如 `seq=1` → `seq=2`）算出 `since == 0` 而跳过周期表或 `floor_every > 1`。
+fn turns_since(messages: &[Message], last_filled: i32, floor: i32) -> u32 {
+    if floor <= last_filled {
+        return 0;
+    }
+    let by_seq = (turn_of(floor) - turn_of(last_filled)).max(0) as u32;
+    let by_assistant = messages
+        .iter()
+        .filter(|message| {
+            message.role == "assistant" && message.seq > last_filled && message.seq <= floor
+        })
+        .count() as u32;
+    by_seq.max(by_assistant)
+}
+
 pub(super) fn due_sheet(
     sheet: &Sheet,
     memory: &ChatMemory,
@@ -765,7 +783,7 @@ pub(super) fn due_sheet(
     floor_every: u32,
 ) -> bool {
     let last_filled = last_filled_floor(memory, messages, sheet);
-    let since = (turn_of(floor) - turn_of(last_filled)).max(0) as u32;
+    let since = turns_since(messages, last_filled, floor);
     let override_frequency = settings.frequency_override(&sheet.name);
     sheets::due(
         sheet,
@@ -2134,4 +2152,58 @@ pub(super) fn finish_turn(
     memory.put_tables_with_filled(message.id, applied.data, filled);
     features::save_memory(store, chat_id, &memory)?;
     Ok(message)
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+
+    fn assistant_msg(id: i64, seq: i32) -> Message {
+        Message {
+            id,
+            chat_id: "c1".into(),
+            seq,
+            role: "assistant".into(),
+            content: "正文".into(),
+            created_at: 0,
+            variables: None,
+            swipes: None,
+            swipe_id: 0,
+        }
+    }
+
+    #[test]
+    fn consecutive_assistant_turns_without_opening_advance_since_and_trigger_due_sheets() {
+        // 无开场白场景：seq=1 为首条 assistant，seq=2/3/4/5 为连续「继续」assistant。
+        // 此前 `turn_of(2) - turn_of(1) == 0` 会让 `floor_every > 1` 与周期表跳过。
+        let messages = vec![
+            assistant_msg(10, 1),
+            assistant_msg(20, 2),
+            assistant_msg(30, 3),
+            assistant_msg(40, 4),
+            assistant_msg(50, 5),
+        ];
+        assert_eq!(turns_since(&messages, 1, 2), 1);
+        assert_eq!(turns_since(&messages, 1, 3), 2);
+        assert_eq!(turns_since(&messages, 0, 5), 5);
+        assert_eq!(turns_since(&messages, 2, 2), 0);
+
+        let mut memory = ChatMemory::default();
+        let actor = sheets::empty_sheet("actors", "角色表");
+        let mut recap = sheets::empty_sheet("chronicle", "纪要表");
+        recap.periodic = true;
+        recap.frequency = 5;
+        let settings = CardSettings::default();
+
+        // 在 seq=1 填过一次角色表；当 floor_every=2 时，seq=2 距上次 1 层未到期，seq=3 距上次 2 层必须到期。
+        let mut data = sheets::TableData::new();
+        data.insert("actors".into(), Vec::new());
+        memory.put_tables_with_filled(10, data, vec![actor.name.clone()]);
+        assert!(!due_sheet(&actor, &memory, &messages, 2, &settings, 2));
+        assert!(due_sheet(&actor, &memory, &messages, 3, &settings, 2));
+
+        // 纪要表每 5 层一次：连续 5 条 assistant 后在第 5 条（seq=5）必须到期，第 4 条未到期。
+        assert!(!due_sheet(&recap, &memory, &messages, 4, &settings, 1));
+        assert!(due_sheet(&recap, &memory, &messages, 5, &settings, 1));
+    }
 }

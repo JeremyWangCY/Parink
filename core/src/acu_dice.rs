@@ -1422,25 +1422,40 @@ pub fn merge_options(body: &[String], from_tables: &[String], limit: usize) -> V
     out.into_iter().collect()
 }
 
-/// 候选行动的展示标签：带检定时把「判什么属性 + 难度」并进同一行，
-/// 让玩家和导出的书都能一眼看出这条要判什么。没有检定的行动原样返回。
+/// 候选行动的展示标签：复用 [`parse_command`] 解析骰子命令，把「判什么属性 + 难度」
+/// （或对抗属性）并进同一行，让玩家和导出的书都能一眼看出这条要判什么。
+/// 空 `display` 返回空串，避免拼出孤立的「（检定 属性·普通）」。
 pub fn option_label(display: &str, dice_command: &str) -> String {
     let text = display.trim();
-    let Some(rest) = dice_command.trim().strip_prefix("检定") else {
-        return text.to_owned();
-    };
-    let mut parts = rest.split_whitespace();
-    let attribute = parts.next().unwrap_or_default().trim();
-    if attribute.is_empty() {
-        return text.to_owned();
+    if text.is_empty() {
+        return String::new();
     }
-    let mut difficulty = "普通";
-    for part in parts {
-        if let Some(level) = part.strip_prefix("难度=") {
-            difficulty = level;
+    match parse_command(dice_command) {
+        Ok(DiceCommand::Check {
+            attribute,
+            difficulty,
+            ..
+        }) if !attribute.trim().is_empty() => {
+            let level = difficulty
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("普通");
+            format!("{text}（检定 {}·{level}）", attribute.trim())
         }
+        Ok(DiceCommand::Contest {
+            left_attribute,
+            right_attribute,
+            ..
+        }) if !left_attribute.trim().is_empty() && !right_attribute.trim().is_empty() => {
+            format!(
+                "{text}（对抗 {} vs {}）",
+                left_attribute.trim(),
+                right_attribute.trim()
+            )
+        }
+        _ => text.to_owned(),
     }
-    format!("{text}（检定 {attribute}·{difficulty}）")
 }
 
 pub fn table_chips(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<String> {
@@ -1455,22 +1470,17 @@ pub fn table_chips(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<Stri
     merge_options(&[], &items, limit)
 }
 
-/// 导出用候选行动：检定建议表优先（带「检定 属性·难度」标注），没有就退回通用 chips。
+/// 导出用候选行动：复用 [`suggestions`] 识别检定建议表（含自定义表名/列名）并附加
+/// 「检定 属性·难度」标注，没有时退回通用 [`table_chips`]。
 pub fn choice_labels(sheets: &[Sheet], data: &TableData, limit: usize) -> Vec<String> {
-    let mut out: Vec<String> = data
-        .get("check_suggestions")
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| {
-                    let display = row.get("display_text")?;
-                    let dice = row.get("dice_command").map(String::as_str).unwrap_or("");
-                    let label = option_label(display, dice);
-                    (!label.trim().is_empty()).then_some(label)
-                })
-                .collect()
+    let items: Vec<String> = suggestions(sheets, data, limit.saturating_mul(2).max(12))
+        .into_iter()
+        .filter_map(|item| {
+            let label = option_label(&item.display, &item.command);
+            (!label.trim().is_empty()).then_some(label)
         })
-        .unwrap_or_default();
-    out.truncate(limit);
+        .collect();
+    let out = merge_options(&[], &items, limit);
     if out.is_empty() {
         table_chips(sheets, data, limit)
     } else {
@@ -2758,7 +2768,57 @@ mod tests {
             option_label("攀上屋顶", "检定 敏捷 难度=困难"),
             "攀上屋顶（检定 敏捷·困难）"
         );
+        assert_eq!(
+            option_label("搜查角落", "检定 艾拉 侦查 难度=困难"),
+            "搜查角落（检定 侦查·困难）"
+        );
+        assert_eq!(
+            option_label("压制守卫", "对抗 艾拉 力量 vs 守卫 力量"),
+            "压制守卫（对抗 力量 vs 力量）"
+        );
+        assert_eq!(option_label("", "检定 侦查 难度=困难"), "");
+        assert_eq!(option_label("   ", "检定 感知"), "");
         assert_eq!(option_label("  打量四周  ", "无"), "打量四周");
+    }
+
+    #[test]
+    fn choice_labels_reuses_suggestions_for_custom_check_sheet_and_falls_back() {
+        // 自定义表名/列名的检定建议表（非硬编码 check_suggestions / display_text / dice_command）
+        let (sheets, mut data) = sample_sheets();
+        // sample_sheets 的检定建议表名为 `checks`，列名为 `display` / `command`
+        let labels = choice_labels(&sheets, &data, 4);
+        assert_eq!(
+            labels,
+            vec!["观察门锁（检定 侦查·困难）".to_owned(), "硬闯".to_owned()]
+        );
+
+        // 带角色名的检定命令不会把角色名当属性；空展示文本行会被跳过而不拼出孤立括号。
+        data.insert(
+            "checks".into(),
+            vec![
+                BTreeMap::from([
+                    ("row_id".into(), "1".into()),
+                    ("display".into(), "   ".into()),
+                    ("command".into(), "检定 艾拉 侦查".into()),
+                ]),
+                BTreeMap::from([
+                    ("row_id".into(), "2".into()),
+                    ("display".into(), "细看门锁".into()),
+                    ("command".into(), "检定 艾拉 侦查 难度=困难".into()),
+                ]),
+            ],
+        );
+        assert_eq!(
+            choice_labels(&sheets, &data, 4),
+            vec!["细看门锁（检定 侦查·困难）".to_owned()]
+        );
+
+        // 检定建议表为空时退回通用 table_chips（选项表）
+        data.remove("checks");
+        assert_eq!(
+            choice_labels(&sheets, &data, 4),
+            vec!["推开木门".to_owned()]
+        );
     }
 
     #[test]

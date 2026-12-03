@@ -910,6 +910,18 @@ pub fn restore_review(
     Ok(message)
 }
 
+/// 判断各模型提供商的截断结束原因：
+/// OpenAI Chat Completions (`length`)、Claude (`max_tokens`)、
+/// Gemini (`MAX_TOKENS`) 与 OpenAI Responses API (`max_output_tokens`)。
+pub(crate) fn is_length_finish_reason(reason: Option<&str>) -> bool {
+    let Some(reason) = reason.map(str::trim).filter(|text| !text.is_empty()) else {
+        return false;
+    };
+    reason.eq_ignore_ascii_case("length")
+        || reason.eq_ignore_ascii_case("max_tokens")
+        || reason.eq_ignore_ascii_case("max_output_tokens")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill_sheet_sql_with_config(
     store: &parink_core::Store,
@@ -964,7 +976,7 @@ pub(crate) async fn fill_sheet_sql_with_config(
     .map_err(text)?;
     // 截断重试的用量一起累计，别把第一次的费用丢掉。
     let mut usage = outcome.usage;
-    if outcome.finish_reason.eq_ignore_ascii_case("length") {
+    if is_length_finish_reason(Some(outcome.finish_reason.as_str())) {
         attempt.max_tokens = attempt.max_tokens.saturating_mul(2).min(65_536);
         outcome = parink_core::llm::stream_with_tools(
             &attempt,
@@ -978,9 +990,10 @@ pub(crate) async fn fill_sheet_sql_with_config(
         usage.input += outcome.usage.input;
         usage.output += outcome.usage.output;
         usage.cached += outcome.usage.cached;
-        if outcome.finish_reason.eq_ignore_ascii_case("length") {
+        if is_length_finish_reason(Some(outcome.finish_reason.as_str())) {
             return Err(format!(
-                "填表响应被截断（finish_reason=length，max_tokens={}），放大输出上限重试一次仍不完整；请调大该模型的输出上限或减少本轮到期的表",
+                "填表响应被截断（finish_reason={}，max_tokens={}），放大输出上限重试一次仍不完整；请调大该模型的输出上限或减少本轮到期的表",
+                outcome.finish_reason.trim(),
                 attempt.max_tokens
             ));
         }
@@ -1288,9 +1301,21 @@ pub async fn refill_sheet(
 pub(crate) fn chronicle_chapters_of(
     memory: &ChatMemory,
 ) -> Vec<parink_core::novel::ChronicleChapter> {
-    let mut chapters: Vec<parink_core::novel::ChronicleChapter> = Vec::new();
-    let mut seen = 0usize;
-    for snapshot in &memory.tables {
+    #[derive(Clone, PartialEq, Eq)]
+    enum RowKey {
+        Id(String),
+        Index(usize),
+    }
+
+    let mut snapshot_order: Vec<usize> = (0..memory.tables.len()).collect();
+    snapshot_order.sort_by_key(|&idx| memory.tables[idx].at);
+
+    // 跟踪每个当前存活纪要行的首次出现楼层 `first_at` 与最新标题：
+    // - 后续快照修改同一行标题时，保留首次出现的章节边界 `at`，同时采用最新标题；
+    // - 行被删除后不再保留为幽灵边界；删除后再新增行（即使总行数未超过历史峰值）也会正常记录新 `at`。
+    let mut active: Vec<(RowKey, i64, String)> = Vec::new();
+    for idx in snapshot_order {
+        let snapshot = &memory.tables[idx];
         let rows = snapshot
             .data
             .get("chronicle")
@@ -1299,24 +1324,38 @@ pub(crate) fn chronicle_chapters_of(
         let Some(rows) = rows else {
             continue;
         };
-        if rows.len() <= seen {
-            continue;
-        }
-        for row in rows.iter().skip(seen) {
+        let mut next: Vec<(RowKey, i64, String)> = Vec::with_capacity(rows.len());
+        for (row_idx, row) in rows.iter().enumerate() {
+            let key = row
+                .get(parink_core::sheets::ROW_ID)
+                .map(|id| id.trim())
+                .filter(|id| !id.is_empty())
+                .map(|id| RowKey::Id(id.to_owned()))
+                .unwrap_or(RowKey::Index(row_idx));
             let title = row
                 .get("summary")
                 .or_else(|| row.get("概览"))
-                .map(|text| text.trim())
-                .filter(|text| !text.is_empty());
-            if let Some(title) = title {
-                chapters.push(parink_core::novel::ChronicleChapter {
-                    title: title.to_owned(),
-                    at: Some(snapshot.at),
-                });
-            }
+                .map(|text| text.trim().to_owned())
+                .unwrap_or_default();
+            let first_at = active
+                .iter()
+                .find(|(existing_key, _, _)| existing_key == &key)
+                .map(|(_, at, _)| *at)
+                .unwrap_or(snapshot.at);
+            next.push((key, first_at, title));
         }
-        seen = rows.len();
+        active = next;
     }
+
+    let mut chapters: Vec<parink_core::novel::ChronicleChapter> = active
+        .into_iter()
+        .filter(|(_, _, title)| !title.is_empty())
+        .map(|(_, at, title)| parink_core::novel::ChronicleChapter {
+            title,
+            at: Some(at),
+        })
+        .collect();
+    chapters.sort_by_key(|chapter| chapter.at);
     chapters
 }
 
@@ -2700,6 +2739,130 @@ pub(crate) fn resolve_recall(
         }
     }
     (summaries, lines, unknown)
+}
+
+#[cfg(test)]
+mod finish_and_chronicle_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn chronicle_row(id: Option<&str>, summary: &str) -> parink_core::sheets::Row {
+        let mut row = BTreeMap::new();
+        if let Some(id) = id {
+            row.insert(parink_core::sheets::ROW_ID.to_owned(), id.to_owned());
+        }
+        row.insert("summary".to_owned(), summary.to_owned());
+        row
+    }
+
+    fn snapshot_with_chronicle(
+        memory: &mut ChatMemory,
+        at: i64,
+        rows: Vec<parink_core::sheets::Row>,
+    ) {
+        let mut data: TableData = BTreeMap::new();
+        data.insert("chronicle".to_owned(), rows);
+        memory.put_tables(at, data);
+    }
+
+    #[test]
+    fn is_length_finish_reason_matches_all_provider_truncation_codes() {
+        assert!(is_length_finish_reason(Some("length")));
+        assert!(is_length_finish_reason(Some("LENGTH")));
+        assert!(is_length_finish_reason(Some("max_tokens")));
+        assert!(is_length_finish_reason(Some("MAX_TOKENS")));
+        assert!(is_length_finish_reason(Some("max_output_tokens")));
+        assert!(is_length_finish_reason(Some("  Max_Output_Tokens  ")));
+    }
+
+    #[test]
+    fn is_length_finish_reason_rejects_non_truncation_and_none() {
+        assert!(!is_length_finish_reason(Some("stop")));
+        assert!(!is_length_finish_reason(Some("end_turn")));
+        assert!(!is_length_finish_reason(Some("content_filter")));
+        assert!(!is_length_finish_reason(Some("")));
+        assert!(!is_length_finish_reason(Some("   ")));
+        assert!(!is_length_finish_reason(None));
+    }
+
+    #[test]
+    fn chronicle_chapters_of_picks_up_edited_titles_and_post_deletion_inserts() {
+        let mut memory = ChatMemory::default();
+        snapshot_with_chronicle(
+            &mut memory,
+            10,
+            vec![
+                chronicle_row(Some("1"), "初版第一章"),
+                chronicle_row(Some("2"), "误填章节"),
+            ],
+        );
+        // 第 15 楼删掉误填行，并修订第一章标题。
+        snapshot_with_chronicle(
+            &mut memory,
+            15,
+            vec![chronicle_row(Some("1"), "修订后第一章")],
+        );
+        // 第 20 楼新增第二章：此时总行数回到 2（不大于历史峰值 2），必须正常识别。
+        snapshot_with_chronicle(
+            &mut memory,
+            20,
+            vec![
+                chronicle_row(Some("1"), "修订后第一章"),
+                chronicle_row(Some("3"), "真正的第二章"),
+            ],
+        );
+
+        let chapters = chronicle_chapters_of(&memory);
+        assert_eq!(
+            chapters,
+            vec![
+                parink_core::novel::ChronicleChapter {
+                    title: "修订后第一章".into(),
+                    at: Some(10),
+                },
+                parink_core::novel::ChronicleChapter {
+                    title: "真正的第二章".into(),
+                    at: Some(20),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn chronicle_chapters_of_handles_same_snapshot_delete_and_insert() {
+        let mut memory = ChatMemory::default();
+        snapshot_with_chronicle(
+            &mut memory,
+            10,
+            vec![
+                chronicle_row(Some("1"), "第一章"),
+                chronicle_row(Some("2"), "废弃第二章"),
+            ],
+        );
+        snapshot_with_chronicle(
+            &mut memory,
+            20,
+            vec![
+                chronicle_row(Some("1"), "第一章"),
+                chronicle_row(Some("3"), "替换后第二章"),
+            ],
+        );
+
+        let chapters = chronicle_chapters_of(&memory);
+        assert_eq!(
+            chapters,
+            vec![
+                parink_core::novel::ChronicleChapter {
+                    title: "第一章".into(),
+                    at: Some(10),
+                },
+                parink_core::novel::ChronicleChapter {
+                    title: "替换后第二章".into(),
+                    at: Some(20),
+                },
+            ]
+        );
+    }
 }
 
 include!("extras_tests.rs");

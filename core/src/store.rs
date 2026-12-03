@@ -35,6 +35,8 @@ const SHEET_KIND: &str = "sheet";
 pub const DEFAULT_SHEET_NAME: &str = "默认表格";
 /// 首启播种标记：存在即视为已播种过，重启不复活被删的默认表。
 const DEFAULT_SHEETS_SEED_KEY: &str = "default_sheets_seeded";
+/// 老库默认模板调度字段一次性迁移标记：完成后不再于后续启动覆写用户的自定义频率。
+const DEFAULT_SHEET_SCHEDULE_MIGRATED_KEY: &str = "default_sheet_schedule_migrated";
 
 impl Store {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
@@ -335,12 +337,17 @@ impl Store {
         Ok(true)
     }
 
-    /// 补齐老库默认模板的调度字段。
+    /// 补齐老库默认模板的调度字段（一次性迁移）。
     ///
     /// 早期版本导入模板时没读 `updateFrequency`，存下来的每张表都是
     /// `periodic=false, frequency=-1`，于是纪要表被当成「每层都填」。
-    /// 这里只修**DDL 与内置模板一致**（用户没改过）的表，改过的一律不碰。
+    /// 仅对尚未跑过迁移的库执行一次，且只修**DDL 与内置模板一致**且仍停留在
+    /// 老版哨兵值（`!periodic && frequency < 0`）的表；用户通过
+    /// `update_sheet_frequency` 或编辑 DDL 改过的配置一律保留。
     pub fn refresh_default_sheet_schedule(&self) -> Result<bool> {
+        if self.setting(DEFAULT_SHEET_SCHEDULE_MIGRATED_KEY)?.is_some() {
+            return Ok(false);
+        }
         let Some(text) = self.doc_get(SHEET_KIND, DEFAULT_SHEET_NAME)? else {
             return Ok(false);
         };
@@ -354,7 +361,12 @@ impl Store {
             if sheet.ddl.trim() != default.ddl.trim() {
                 continue; // 用户改过这张表，保持原样
             }
-            if sheet.periodic != default.periodic || sheet.frequency != default.frequency {
+            // 只迁移老版未解析 updateFrequency 留下的哨兵（periodic=false, frequency=-1）；
+            // 用户自定义频率（含 0 表示清除固定间隔、或任意正整数）绝不覆盖。
+            if !sheet.periodic
+                && sheet.frequency < 0
+                && (sheet.periodic != default.periodic || sheet.frequency != default.frequency)
+            {
                 sheet.periodic = default.periodic;
                 sheet.frequency = default.frequency;
                 changed = true;
@@ -364,6 +376,7 @@ impl Store {
             let data = serde_json::to_string(&sheets)?;
             self.doc_put(SHEET_KIND, DEFAULT_SHEET_NAME, DEFAULT_SHEET_NAME, &data)?;
         }
+        self.set_setting(DEFAULT_SHEET_SCHEDULE_MIGRATED_KEY, Some("1"))?;
         Ok(changed)
     }
 
@@ -2403,6 +2416,103 @@ mod tests {
             .find(|sheet| sheet.name.contains("纪要"))
             .unwrap();
         assert!(!chronicle.periodic, "用户改过 DDL 的表不能被覆盖");
+    }
+
+    #[test]
+    fn refresh_default_sheet_schedule_preserves_user_customized_frequency() {
+        // 1) 尚未迁移的老库里用户已经手工改过频率（DDL 未改），首次执行也不得覆写。
+        let dir_pre = tempfile::tempdir().unwrap();
+        let store_pre = Store::open(dir_pre.path()).unwrap();
+        store_pre.ensure_default_sheets().unwrap();
+        let text = store_pre.doc_get("sheet", "默认表格").unwrap().unwrap();
+        let mut sheets: Vec<Sheet> = serde_json::from_str(&text).unwrap();
+        for sheet in &mut sheets {
+            if sheet.name.contains("纪要") {
+                // 模拟 update_sheet_frequency(..., 0)：关闭周期调度
+                sheet.periodic = false;
+                sheet.frequency = 0;
+            } else if sheet.name == "重要角色表" {
+                // 模拟 update_sheet_frequency(..., 3)：改为每 3 层填一次
+                sheet.periodic = true;
+                sheet.frequency = 3;
+            }
+        }
+        store_pre
+            .doc_put(
+                "sheet",
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&sheets).unwrap(),
+            )
+            .unwrap();
+
+        assert!(!store_pre.refresh_default_sheet_schedule().unwrap());
+        let after_pre: Vec<Sheet> =
+            serde_json::from_str(&store_pre.doc_get("sheet", "默认表格").unwrap().unwrap())
+                .unwrap();
+        let chronicle = after_pre
+            .iter()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .unwrap();
+        assert!(!chronicle.periodic);
+        assert_eq!(chronicle.frequency, 0);
+        let actors = after_pre
+            .iter()
+            .find(|sheet| sheet.name == "重要角色表")
+            .unwrap();
+        assert!(actors.periodic);
+        assert_eq!(actors.frequency, 3);
+
+        // 2) 老库完成一次性迁移后，用户再改频率，后续启动再调用 refresh 绝不覆写。
+        let dir_post = tempfile::tempdir().unwrap();
+        let store_post = Store::open(dir_post.path()).unwrap();
+        store_post.ensure_default_sheets().unwrap();
+        let mut legacy: Vec<Sheet> =
+            serde_json::from_str(&store_post.doc_get("sheet", "默认表格").unwrap().unwrap())
+                .unwrap();
+        for sheet in &mut legacy {
+            sheet.periodic = false;
+            sheet.frequency = -1;
+        }
+        store_post
+            .doc_put(
+                "sheet",
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&legacy).unwrap(),
+            )
+            .unwrap();
+        assert!(store_post.refresh_default_sheet_schedule().unwrap());
+
+        let mut edited: Vec<Sheet> =
+            serde_json::from_str(&store_post.doc_get("sheet", "默认表格").unwrap().unwrap())
+                .unwrap();
+        let chronicle = edited
+            .iter_mut()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .unwrap();
+        chronicle.periodic = true;
+        chronicle.frequency = 10;
+        store_post
+            .doc_put(
+                "sheet",
+                "默认表格",
+                "默认表格",
+                &serde_json::to_string(&edited).unwrap(),
+            )
+            .unwrap();
+
+        // 模拟后续启动再次调用
+        assert!(!store_post.refresh_default_sheet_schedule().unwrap());
+        let final_sheets: Vec<Sheet> =
+            serde_json::from_str(&store_post.doc_get("sheet", "默认表格").unwrap().unwrap())
+                .unwrap();
+        let chronicle = final_sheets
+            .iter()
+            .find(|sheet| sheet.name.contains("纪要"))
+            .unwrap();
+        assert!(chronicle.periodic);
+        assert_eq!(chronicle.frequency, 10);
     }
 
     #[test]

@@ -63,22 +63,29 @@ fn require_env_path(name: &str) -> Option<std::path::PathBuf> {
 }
 
 fn dragon_raja_test_store() -> Option<(Store, std::path::PathBuf)> {
-    let raw = ["PARINK_TEST_DRAGON_DIR", "PARINK_DRAGON_TEST_DIR"]
+    let found = ["PARINK_TEST_DRAGON_DIR", "PARINK_DRAGON_TEST_DIR"]
         .into_iter()
         .find_map(|name| {
             std::env::var(name)
                 .ok()
                 .filter(|val| !val.trim().is_empty())
+                .map(|val| (name, val))
         });
-    let Some(raw) = raw else {
+    let Some((name, raw)) = found else {
         println!("SKIP: PARINK_TEST_DRAGON_DIR (or PARINK_DRAGON_TEST_DIR) not set");
         return None;
     };
     let path = std::path::PathBuf::from(raw.trim());
-    if !path.is_dir() {
-        println!("SKIP: dragon test directory missing: {}", path.display());
-        return None;
-    }
+    assert!(
+        path.exists(),
+        "{name} points to a nonexistent path: {}",
+        path.display()
+    );
+    assert!(
+        path.is_dir(),
+        "{name} must point to a directory, got: {}",
+        path.display()
+    );
     assert!(path.starts_with(std::env::temp_dir()));
     Some((Store::open(&path).unwrap(), path))
 }

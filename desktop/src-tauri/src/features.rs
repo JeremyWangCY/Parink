@@ -32,7 +32,7 @@ fn now_ms() -> i64 {
 ///
 /// 新增「前端可读的设置项」时必须同时加进本表，否则写入正常落库、读回恒为 `None`，
 /// 界面就会一直显示默认值（`epub_compress_images` 曾因此漏登记）。
-pub const SETTINGS_BUNDLE_KEYS: [&str; 41] = [
+pub const SETTINGS_BUNDLE_KEYS: [&str; 42] = [
     "active_preset",
     "active_sheet",
     "active_style",
@@ -41,6 +41,7 @@ pub const SETTINGS_BUNDLE_KEYS: [&str; 41] = [
     "theme",
     "reading_font_size",
     "reading_line_height",
+    "reading_serif",
     "memory_enabled",
     "table_enabled",
     "mvu_enabled",
@@ -1183,6 +1184,19 @@ mod tests {
             bundle.get("epub_keep_choices").map(String::as_str),
             Some("false"),
             "epub_keep_choices 未登记进 settings_bundle 白名单"
+        );
+    }
+
+    #[test]
+    fn settings_bundle_reads_back_reading_serif() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        store.set_setting("reading_serif", Some("true")).unwrap();
+        let bundle = settings_bundle_from_store(&store).unwrap();
+        assert_eq!(
+            bundle.get("reading_serif").map(String::as_str),
+            Some("true"),
+            "reading_serif 未登记进 settings_bundle 白名单"
         );
     }
 

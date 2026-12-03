@@ -128,7 +128,7 @@ struct StoryTextRegexes {
     outer_meta: Vec<Regex>,
     contents_block: Regex,
     hidden_blocks: Vec<Regex>,
-    options_block: Regex,
+    options_blocks: Vec<Regex>,
     option_tag: Regex,
     option_close: Regex,
     option_prefix: Regex,
@@ -138,6 +138,7 @@ struct StoryTextRegexes {
     now_plot: Regex,
     plot_markup: Regex,
     dice_prefix: Regex,
+    dice_roll_expr: Regex,
     speaker_prefix: Regex,
     multi_blank: Regex,
 }
@@ -210,6 +211,19 @@ fn story_text_regexes() -> &'static StoryTextRegexes {
         .map(tag_block)
         .collect();
 
+        let paired_block = |tag: &str| {
+            Regex::new(&format!(
+                r"(?is)<{}(?:\s[^<>]*)?>([\s\S]*?)</{}\s*>",
+                regex::escape(tag),
+                regex::escape(tag)
+            ))
+            .expect("valid static paired block regex")
+        };
+        let options_blocks = ["options", "choices", "act_options", "actions", "choice"]
+            .into_iter()
+            .map(paired_block)
+            .collect();
+
         StoryTextRegexes {
             strip_blocks,
             outer_meta,
@@ -218,10 +232,7 @@ fn story_text_regexes() -> &'static StoryTextRegexes {
             )
             .expect("valid contents regex"),
             hidden_blocks,
-            options_block: Regex::new(
-                r"(?is)<(?:options|choice|choices|act_options|actions)(?:\s[^<>]*)?>([\s\S]*?)</(?:options|choice|choices|act_options|actions)\s*>",
-            )
-            .expect("valid options_block regex"),
+            options_blocks,
             option_tag: Regex::new(r"(?is)</?(?:option|choice)(?:\s[^<>]*)?>")
                 .expect("valid option_tag regex"),
             option_close: Regex::new(r"(?is)</(?:option|choice)\s*>")
@@ -244,6 +255,7 @@ fn story_text_regexes() -> &'static StoryTextRegexes {
             )
             .expect("valid plot_markup regex"),
             dice_prefix: Regex::new(r"^【检定结果：[^】]*】\s*").expect("valid dice regex"),
+            dice_roll_expr: Regex::new(r"(?i)\bd\d{1,3}\s*=").expect("valid dice_roll_expr regex"),
             speaker_prefix: Regex::new(r#"^\{([^{}\r\n]{1,20})\}\s*([「“"『])"#)
                 .expect("valid speaker regex"),
             multi_blank: Regex::new(r"\n{3,}").expect("valid multi_blank regex"),
@@ -331,15 +343,22 @@ fn cut_option_tips(text: &str) -> String {
 /// `tips:` 说明截掉。与前端 `parseReplyTags` 的选项清洗保持一致：去重、丢弃超过 120 字的碎块、最多 6 条。
 pub fn reply_options(raw: &str) -> Vec<String> {
     let re = story_text_regexes();
+    // 每个外层标签各自成对匹配，并取文中最早出现的块；避免 `<options>` 内嵌 `<choice>` 时
+    // 在第一个 `</choice>` 处被提前截断。
     let Some(inner) = re
-        .options_block
-        .captures(raw)
-        .and_then(|capture| capture.get(1))
+        .options_blocks
+        .iter()
+        .filter_map(|pat| {
+            pat.captures(raw)
+                .and_then(|capture| Some((capture.get(0)?.start(), capture.get(1)?.as_str())))
+        })
+        .min_by_key(|(start, _)| *start)
+        .map(|(_, body)| body)
     else {
         return Vec::new();
     };
     let mut options: Vec<String> = Vec::new();
-    for segment in re.option_close.split(inner.as_str()) {
+    for segment in re.option_close.split(inner) {
         for line in segment.split(['\n', '\r']) {
             let without_tags = re.option_tag.replace_all(line, "");
             let stripped = re
@@ -362,11 +381,48 @@ pub fn reply_options(raw: &str) -> Vec<String> {
     options
 }
 
-/// 用户消息压成一行（导出「本轮选择」时用）。
+/// 归一化玩家消息换行（保留 `\n\n` 段落分隔，供 [`split_picked`] 拆分 UI 追加的检定结果）。
 fn user_choice_text(raw: &str) -> Option<String> {
-    let text = raw.replace(['\n', '\r'], " ");
-    let text = text.trim();
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let text = normalized.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn flatten_one_line(raw: &str) -> String {
+    raw.split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn looks_like_dice_outcome(tail: &str) -> bool {
+    let trimmed = tail.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with("【检定结果")
+        || trimmed.starts_with("（检定")
+        || trimmed.starts_with("(检定")
+        || trimmed.starts_with("（判定")
+        || trimmed.starts_with("(判定")
+        || trimmed.starts_with("检定：")
+        || trimmed.starts_with("检定:")
+        || trimmed.starts_with("判定：")
+        || trimmed.starts_with("判定:")
+        || trimmed.starts_with("对抗检定：")
+        || trimmed.starts_with("对抗检定:")
+        || trimmed.contains("不用掷骰")
+        || trimmed.contains("不掷骰")
+    {
+        return true;
+    }
+    let has_roll = story_text_regexes().dice_roll_expr.is_match(trimmed);
+    has_roll
+        && (trimmed.contains('≤')
+            || trimmed.contains('≥')
+            || trimmed.contains('→')
+            || trimmed.contains("目标值"))
 }
 
 /// 「路线选择」抬头。选项**逐条单独成行**：四条挤在一个段落里时，
@@ -382,33 +438,73 @@ fn numbered_options(choices: &FloorChoices) -> Vec<String> {
         .collect()
 }
 
-/// 拆开「本轮选择」里的检定前缀：玩家选的是行动，检定只是它的结果，
-/// 挤在一行会读成「选了一个检定结果」。
+/// 拆开「本轮选择」里的检定记录：兼容两类来源——
+/// 1. 历史/脚本前缀格式：`【检定结果】（…）<行动>` 或 `【检定结果：…】<行动>`；
+/// 2. 桌面端真实发送格式：`"<行动>\n\n<检定结果>"`（`ChatView.tsx` 拼接 `pendingDiceOutcome`）。
 fn split_picked(text: &str) -> (String, Option<String>) {
-    let trimmed = text.trim();
-    let Some(rest) = trimmed.strip_prefix("【检定结果】") else {
-        return (trimmed.to_owned(), None);
-    };
-    let rest = rest.trim();
-    // 检定结果是「（检定：…）」这种括号段，后面才是行动文本。
-    let dice_end = rest.find('）').map(|index| index + '）'.len_utf8());
-    match dice_end {
-        Some(end) if rest.starts_with('（') => (
-            rest[end..].trim().to_owned(),
-            Some(unwrap_dice(&rest[..end])),
-        ),
-        _ => (rest.to_owned(), None),
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed = normalized.trim();
+    if let Some(rest) = trimmed.strip_prefix("【检定结果】") {
+        let rest = rest.trim();
+        // 检定结果是「（检定：…）」这种括号段，后面才是行动文本。
+        let dice_end = rest.find('）').map(|index| index + '）'.len_utf8());
+        return match dice_end {
+            Some(end) if rest.starts_with('（') => (
+                flatten_one_line(&rest[end..]),
+                Some(unwrap_dice(&rest[..end])),
+            ),
+            _ => (flatten_one_line(rest), None),
+        };
     }
+    if let Some(rest) = trimmed
+        .strip_prefix("【检定结果：")
+        .or_else(|| trimmed.strip_prefix("【检定结果:"))
+    {
+        if let Some(end) = rest.find('】') {
+            let dice = unwrap_dice(&rest[..end]);
+            let picked = flatten_one_line(&rest[end + '】'.len_utf8()..]);
+            if !picked.is_empty() && !dice.is_empty() {
+                return (picked, Some(dice));
+            }
+        }
+    }
+    if let Some((head, tail)) = trimmed.rsplit_once("\n\n") {
+        let head = head.trim();
+        let tail = tail.trim();
+        if !head.is_empty() && looks_like_dice_outcome(tail) {
+            let dice = unwrap_dice(tail);
+            if !dice.is_empty() {
+                return (flatten_one_line(head), Some(dice));
+            }
+        }
+    }
+    (flatten_one_line(trimmed), None)
 }
 
 /// 骰子文本自带「（检定：…）」外壳，渲染时还会再加一次「检定：」前缀。
 /// 这里先脱掉外壳与内层前缀，避免出现「检定：（检定：力量 …）」的双前缀。
 fn unwrap_dice(raw: &str) -> String {
-    let mut text = raw.trim();
-    if let Some(inner) = text.strip_prefix('（').and_then(|it| it.strip_suffix('）')) {
+    let flat = flatten_one_line(raw);
+    let mut text = flat.trim();
+    if let Some(rest) = text.strip_prefix("【检定结果】") {
+        text = rest.trim();
+    }
+    if let Some(inner) = text
+        .strip_prefix('（')
+        .and_then(|it| it.strip_suffix('）'))
+        .or_else(|| text.strip_prefix('(').and_then(|it| it.strip_suffix(')')))
+        .or_else(|| text.strip_prefix('【').and_then(|it| it.strip_suffix('】')))
+    {
         text = inner.trim();
     }
-    for prefix in ["检定结果：", "检定：", "检定:", "判定：", "判定:"] {
+    for prefix in [
+        "检定结果：",
+        "检定结果:",
+        "检定：",
+        "检定:",
+        "判定：",
+        "判定:",
+    ] {
         if let Some(inner) = text.strip_prefix(prefix) {
             return inner.trim().to_owned();
         }
@@ -613,24 +709,58 @@ pub fn chapters_with_options(messages: &[Message], options: &ExportOptions<'_>) 
         let mut marker = 0usize;
         let mut matched = 0usize;
         for turn in &turns {
-            let mut closing: Option<String> = None;
-            while let Some(chapter) = options.chronicle_chapters.get(marker) {
-                match chapter.at {
-                    Some(at) if turn.iter().any(|floor| floor.message_id == Some(at)) => {
-                        closing = Some(chapter.title.clone());
-                        marker += 1;
-                        matched += 1;
-                        break;
+            let turn_min = turn.iter().filter_map(|floor| floor.message_id).min();
+            let turn_max = turn.iter().filter_map(|floor| floor.message_id).max();
+
+            // 若纪要行的 `at` 指向已删除或因无正文而被跳过的楼层（`at < turn_min`），
+            // 先把此前攒下的楼层按该边界收章并推进 `marker`，避免卡死后续所有章节。
+            if let Some(min_id) = turn_min {
+                let mut prior_closing: Option<String> = None;
+                while let Some(chapter) = options.chronicle_chapters.get(marker) {
+                    match chapter.at {
+                        Some(at) if at < min_id => {
+                            if !chapter.title.trim().is_empty() || prior_closing.is_none() {
+                                prior_closing = Some(chapter.title.clone());
+                            }
+                            marker += 1;
+                        }
+                        Some(_) => break,
+                        // 老数据没有消息 id，这一行无法定位，跳过。
+                        None => marker += 1,
                     }
-                    // 这一行的 `at` 在后面的回合里，先攒着。
-                    Some(_) => break,
-                    // 老数据没有消息 id，这一行无法定位，跳过。
-                    None => marker += 1,
+                }
+                if let Some(title) = prior_closing {
+                    if !pending.is_empty() {
+                        buckets.push((Some(title), std::mem::take(&mut pending)));
+                        matched += 1;
+                    }
                 }
             }
+
             pending.extend(turn.iter().cloned());
-            if let Some(title) = closing {
-                buckets.push((Some(title), std::mem::take(&mut pending)));
+
+            // 同一快照可能写入多条纪要（共享同一 `at`），连续消费所有 `at <= turn_max`
+            // 的条目并取该边界的最新非空标题，避免第二条把 `marker` 永久卡死。
+            if let Some(max_id) = turn_max {
+                let mut closing: Option<String> = None;
+                while let Some(chapter) = options.chronicle_chapters.get(marker) {
+                    match chapter.at {
+                        Some(at) if at <= max_id => {
+                            if !chapter.title.trim().is_empty() || closing.is_none() {
+                                closing = Some(chapter.title.clone());
+                            }
+                            marker += 1;
+                        }
+                        // 这一行的 `at` 在后面的回合里，先攒着。
+                        Some(_) => break,
+                        // 老数据没有消息 id，这一行无法定位，跳过。
+                        None => marker += 1,
+                    }
+                }
+                if let Some(title) = closing {
+                    buckets.push((Some(title), std::mem::take(&mut pending)));
+                    matched += 1;
+                }
             }
         }
         // 最后一个纪要行之后还有楼层：单独收成一章，不硬塞进上一章的区间。
@@ -1310,6 +1440,87 @@ mod tests {
     }
 
     #[test]
+    fn chronicle_handles_duplicate_at_without_stalling_later_chapters() {
+        let messages = vec![
+            message(1, "user", "推进1"),
+            message(2, "assistant", "<contents>第一层正文。</contents>"),
+            message(3, "user", "推进2"),
+            message(4, "assistant", "<contents>第二层正文。</contents>"),
+            message(5, "user", "推进3"),
+            message(6, "assistant", "<contents>第三层正文。</contents>"),
+        ];
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_chapters: vec![
+                ChronicleChapter {
+                    title: "同楼旧纪要".into(),
+                    at: Some(2),
+                },
+                ChronicleChapter {
+                    title: "同楼定稿纪要".into(),
+                    at: Some(2),
+                },
+                ChronicleChapter {
+                    title: "后半段剧情".into(),
+                    at: Some(6),
+                },
+            ],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2, "共享同一 at 的纪要不应卡死后续章节");
+        assert_eq!(book[0].title, "第一章 同楼定稿纪要");
+        assert_eq!(book[0].floors.len(), 1);
+        assert!(book[0].floors[0].text.contains("第一层正文"));
+        assert_eq!(book[1].title, "第二章 后半段剧情");
+        assert_eq!(book[1].floors.len(), 2);
+        assert!(book[1].floors[0].text.contains("第二层正文"));
+        assert!(book[1].floors[1].text.contains("第三层正文"));
+    }
+
+    #[test]
+    fn chronicle_advances_past_missing_and_empty_prose_floors() {
+        let messages = vec![
+            message(3, "user", "推进1"),
+            message(4, "assistant", "<contents>第一段正文。</contents>"),
+            // id=6 无正文（仅协议块），导出时会被跳过；同时 id=2 模拟已被删除的首楼。
+            message(5, "user", "推进2"),
+            message(6, "assistant", "<status>HP=100</status>"),
+            message(7, "user", "推进3"),
+            message(8, "assistant", "<contents>第二段正文甲。</contents>"),
+            message(9, "user", "推进4"),
+            message(10, "assistant", "<contents>第二段正文乙。</contents>"),
+        ];
+        let opts = ExportOptions {
+            mode: NovelMode::PureNovel,
+            chronicle_chapters: vec![
+                ChronicleChapter {
+                    title: "已删首楼纪要".into(),
+                    at: Some(2),
+                },
+                ChronicleChapter {
+                    title: "空正文楼层纪要".into(),
+                    at: Some(6),
+                },
+                ChronicleChapter {
+                    title: "后续正常章节".into(),
+                    at: Some(10),
+                },
+            ],
+            ..Default::default()
+        };
+        let book = chapters_with_options(&messages, &opts);
+        assert_eq!(book.len(), 2, "跳过缺失/空正文楼层后后续章节应正常切分");
+        assert_eq!(book[0].title, "第一章 空正文楼层纪要");
+        assert_eq!(book[0].floors.len(), 1);
+        assert!(book[0].floors[0].text.contains("第一段正文"));
+        assert_eq!(book[1].title, "第二章 后续正常章节");
+        assert_eq!(book[1].floors.len(), 2);
+        assert!(book[1].floors[0].text.contains("第二段正文甲"));
+        assert!(book[1].floors[1].text.contains("第二段正文乙"));
+    }
+
+    #[test]
     fn story_text_extracts_dragon_raja_prose_without_routing_metadata() {
         let raw = "<contents><story>这一幕</story><next>下一幕</next><time>今日</time><now_plot><scene location=\"西廊\">灯灭了。</scene>\n\n她推开门。</now_plot></contents><JSONPatch>[]</JSONPatch>";
         assert_eq!(story_text(raw), "灯灭了。\n\n她推开门。");
@@ -1643,5 +1854,75 @@ mod tests {
         assert!(!txt.contains("彩蛋"), "details 彩蛋应继续被剥掉");
         assert!(!txt.contains("UpdateVariable"), "变量块应继续被剥掉");
         assert!(txt.contains("→ 本轮选择：我推门进屋"));
+    }
+
+    #[test]
+    fn reply_options_does_not_truncate_nested_choice_subtags() {
+        let raw = "<contents>岔路口。</contents><options><choice>向左走</choice><choice>向右走</choice><choice>留在原地</choice></options>";
+        assert_eq!(
+            reply_options(raw),
+            vec![
+                "向左走".to_owned(),
+                "向右走".to_owned(),
+                "留在原地".to_owned(),
+            ]
+        );
+        // 顶层裸 `<choice>` 容器仍能正常解析。
+        let standalone = "<contents>岔路口。</contents><choice>1. 翻墙\n2. 敲门</choice>";
+        assert_eq!(
+            reply_options(standalone),
+            vec!["翻墙".to_owned(), "敲门".to_owned()]
+        );
+    }
+
+    #[test]
+    fn export_splits_ui_chat_action_and_dice_outcome_paragraphs() {
+        // 真实 UI（ChatView.tsx）发送 `<action>\n\n<diceOutcome>`，导出应拆出 `检定：` 行。
+        let messages = vec![
+            message(1, "user", "开始"),
+            message(
+                2,
+                "assistant",
+                "<contents>档案室一片漆黑。</contents><options><choice>摸黑找开关</choice><choice>借月光检查桌面</choice></options>",
+            ),
+            message(
+                3,
+                "user",
+                "借月光检查桌面\n\n艾拉·侦查：d100=24 ≤ 50，成功\n目标值 50（角色表）",
+            ),
+            message(
+                4,
+                "assistant",
+                "<contents>你摸到一本泛黄的笔记本。</contents><options>1. 翻开查看\n2. 收进包里</options>",
+            ),
+            message(
+                5,
+                "user",
+                "翻开查看\n\n（检定：感知 d100=18 / 困难 ≤25 → 困难成功）",
+            ),
+            message(
+                6,
+                "assistant",
+                "<contents>纸页间夹着一张门禁卡。</contents><options>1. 拿走\n2. 拍照</options>",
+            ),
+            // 普通两段玩家行动（不含检定结果）不得误拆成 `检定：` 行。
+            message(7, "user", "我先拍了照。\n\n然后把门禁卡原样放回。"),
+        ];
+        let txt = export_txt(&messages, &ExportOptions::default());
+        assert!(
+            txt.contains(
+                "→ 本轮选择：借月光检查桌面\n检定：艾拉·侦查：d100=24 ≤ 50，成功 目标值 50（角色表）\n"
+            ),
+            "AcuDice 检定结果未拆出：\n{txt}"
+        );
+        assert!(
+            txt.contains("→ 本轮选择：翻开查看\n检定：感知 d100=18 / 困难 ≤25 → 困难成功\n"),
+            "DicePanel 检定结果未拆出：\n{txt}"
+        );
+        assert!(
+            txt.contains("→ 本轮选择：我先拍了照。 然后把门禁卡原样放回。\n"),
+            "普通多段输入不应被误拆：\n{txt}"
+        );
+        assert_eq!(txt.matches("\n检定：").count(), 2, "只应拆出 2 条检定行");
     }
 }

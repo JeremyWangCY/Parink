@@ -689,11 +689,52 @@ pub fn fixed_accept_titles() -> Vec<String> {
 
 /// 追加项是否要求正文标签「content 与 contents 双兼容」。
 /// 标签协议唯一为 `<contents>`，旧标签兼容只允许作为正则兜底规则存在；
-/// 只提到旧标签（如“未见 `<content>` 旧标签”）属于正常核查，不算双兼容要求。
+/// 只提到旧标签（如“未见 `<content>` 旧标签”）或单协议迁移/替换要求
+/// （如“将旧标签 `<content>` 替换为 `<contents>`”）属于正常核查，不算双兼容要求。
 pub(crate) fn requires_dual_content_tags(text: &str) -> bool {
     let legacy = text.contains("<content>") || text.contains("</content>");
     let modern = text.contains("<contents>") || text.contains("</contents>");
-    legacy && modern
+    if !(legacy && modern) {
+        return false;
+    }
+    let lower = text.to_lowercase();
+    let explicit_dual = ["双兼容", "双标签", "同时支持", "同时兼容", "共存", "并行"]
+        .iter()
+        .any(|cue| lower.contains(cue));
+    if explicit_dual {
+        return true;
+    }
+    let migration_or_ban = [
+        "替换",
+        "改为",
+        "改成",
+        "改用",
+        "迁移",
+        "切换",
+        "转换",
+        "升级为",
+        "统一为",
+        "取代",
+        "弃用",
+        "废弃",
+        "移除",
+        "删除",
+        "去掉",
+        "清除",
+        "禁止",
+        "不得",
+        "不要",
+        "不可",
+        "不能",
+        "只用",
+        "仅用",
+        "仅保留",
+        "唯一",
+        "replace",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue));
+    !migration_or_ban
 }
 
 /// 校验模型提议的追加验收项：固定清单之外最多 8 条；模糊、超范围、重复项拒绝并记录原因。
@@ -812,4 +853,31 @@ pub fn lock_accept_checklist(profile: &mut CardProfile) -> AcceptVerdict {
     profile.accept_added = verdict.accepted.clone();
     profile.accept_rejected = verdict.rejected.clone();
     verdict
+}
+
+#[cfg(test)]
+mod dual_tag_tests {
+    use super::requires_dual_content_tags;
+
+    #[test]
+    fn allows_single_protocol_migration_wording_while_rejecting_dual_compat() {
+        assert!(!requires_dual_content_tags(
+            "将旧标签 <content> 替换为 <contents>"
+        ));
+        assert!(!requires_dual_content_tags(
+            "阶段要求不得残留 <content>，正文统一改为 <contents>"
+        ));
+        assert!(!requires_dual_content_tags(
+            "移除旧 </content> 并仅用 </contents> 闭合正文"
+        ));
+        assert!(requires_dual_content_tags(
+            "阶段要求与正则都要兼容 <content> 与 <contents> 双标签"
+        ));
+        assert!(requires_dual_content_tags(
+            "同时支持 <content> 和 <contents> 两种正文标签"
+        ));
+        assert!(requires_dual_content_tags(
+            "正则需兼容 <content> 与 <contents>"
+        ));
+    }
 }
