@@ -3,7 +3,7 @@ import { previewInvoke } from './previewMock';
 import type { BackupPreview, ExportReport, WorldbookBinding, WorldbookUsage } from '../types';
 
 it('shows the worldbook primary card and reflects changes to additional bindings', async () => {
-  const name = '旧城雨夜设定集';
+  const name = '阿卡姆 · 1925 设定集';
   const primary = 'demo-card-1';
   const additional = 'demo-card-2';
   const original = await previewInvoke<WorldbookBinding>('get_worldbook_binding', { cardId: additional });
