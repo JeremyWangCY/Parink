@@ -272,7 +272,7 @@ describe('Wave 2 parity UI surfaces', () => {
     );
     const nameInput = container
       .querySelectorAll('input')
-      .find((i: any) => i.getAttribute('placeholder')?.includes('雨夜描写'));
+      .find((i: any) => i.getAttribute('placeholder')?.includes('调查节奏'));
     expect(nameInput.value).toBe('冷雨白描');
 
     act(() => { root.unmount(); });

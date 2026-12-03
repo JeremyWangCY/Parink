@@ -370,7 +370,7 @@ export function IllustrationPanel({
             /></label>
             {selectedMatch && !selectedMatch.available && selectedMatch.reason && <small className="muted">{selectedMatch.reason}</small>}
             <div className="form-grid two">
-              <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雨夜霓虹" /></label>
+              <label>预设名称<input value={styleName} onChange={(event) => setStyleName(event.target.value)} placeholder="例如：雾港夜景" /></label>
               <label>归属后端<Segmented value={styleFamily} ariaLabel="归属后端" onChange={(val) => setStyleFamily(val as ImageFamily)} options={[
                 { value: 'novelai', label: 'NovelAI' },
                 { value: 'sd', label: 'SD / ComfyUI' },

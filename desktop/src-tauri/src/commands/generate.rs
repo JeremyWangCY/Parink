@@ -229,7 +229,7 @@ pub(crate) fn build_agent_tools(
         tools.push(AgentTool {
             spec: ToolSpec {
                 name: "read_variables".into(),
-                description: "查当前的变量（MVU 的 stat_data，上一轮结算后的值，只读）。不给 path 列出顶层；path 用点分隔逐层展开，如 角色.艾拉.好感度。".into(),
+                description: "查当前的变量（MVU 的 stat_data，上一轮结算后的值，只读）。不给 path 列出顶层；path 用点分隔逐层展开，如 角色.艾德里安.理智。".into(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {

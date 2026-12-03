@@ -239,7 +239,7 @@ export function PersonaPanel({ settings, saveSetting, notify }: Props) {
             <input
               value={current.name}
               onChange={(event) => updateCurrent({ name: event.target.value })}
-              placeholder="例如：林深 / 你"
+              placeholder="例如：调查员 / 你"
             />
           </label>
           <label>

@@ -149,7 +149,7 @@ const DEMO_CHATS: ChatSummary[] = [
     cardId: 'demo-card-1',
     title: '雾港灯塔的第一夜',
     openingId: 'primary',
-    preview: '她把伞靠在门边，指尖还沾着雨水……',
+    preview: '守夜人失踪三天，灯却还在转……',
     createdAt: Date.now() - 7200_000,
     updatedAt: Date.now() - 120_000,
     floors: 4,
@@ -644,7 +644,7 @@ const previewHandlers: PreviewHandlerMap = {
       webUsed,
       usedSkills: kind === 'card' ? ['card-design', 'opening-craft'] : ['worldbook-design'],
       entries,
-      cardRaw: kind === 'card' ? { spec: 'chara_card_v2', spec_version: '2.0', data: { name, description: `${name} 角色设定`, personality: '冷静克制', scenario: '初遇舞台', first_mes: '雨幕低垂，远处的铜钟敲响第三声。他将半枚旧徽章推过木桌，停在灯光边缘，静静等待着来人的回应。', tags: ['工作台新建'] } } : null,
+      cardRaw: kind === 'card' ? { spec: 'chara_card_v2', spec_version: '2.0', data: { name, description: `${name} 角色设定`, personality: '冷静克制', scenario: '雾港码头 · 委托交接', first_mes: '雾从海面漫上码头，灯塔的探照灯第三次停在错误的方位。他把委托书推到桌沿，等你先开口。', tags: ['工作台新建'] } } : null,
     };
   },
   import_card: (args) => {
@@ -787,18 +787,18 @@ const previewHandlers: PreviewHandlerMap = {
       tokensOut: isErr ? 340 : 1120,
       httpStatus: isErr ? null : 200,
       inputText: isErr
-        ? "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '林砚';"
+        ? "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '艾德里安';"
         : '[#1 system | 2410 chars]\n你是互动叙事导演……\n\n[#2 user | 42 chars]\n登上灯塔外梯，借雾色细察齿轮箱的改装痕迹。',
       outputText: isErr
         ? 'SQLite error: no such column: mood_state'
-        : '<contents>细雨顺着檐角滑落，柜台深处那道微不可察的刻痕在煤油灯光下泛起暗色……</contents>',
+        : '<contents>灯室的铁梯在雾里泛着凉，齿轮箱外壳那道新划痕顺着油污走向，一路指向锁死的检修口……</contents>',
       errorCode: isErr ? 'SQL_ERROR' : null,
       errorMessage: isErr ? 'SQLite error: no such column: mood_state' : null,
       errorAnalysis: isErr ? {
         code: 'SQL_ERROR',
         title: 'SQL / 记录表执行错误',
         rootCause: '记录表 SQL 语法错误、列名与当前表结构不一致，或违反主键/唯一约束。',
-        locationHint: "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '林砚';",
+        locationHint: "UPDATE 主角 SET mood_state = '警惕' WHERE 姓名 = '艾德里安';",
         suggestion: '查看「输入」页中的 SQL 语句与实际表列名是否一致，或在工作台「表格」页核对 DDL 定义。',
         retryable: true,
       } : null,

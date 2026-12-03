@@ -60,7 +60,7 @@ export function attrTierLabel(rawValue: string): string {
 }
 
 /**
- * 识别「键:值」型短字段（如 `人际关系` 的 `沈砚:旧识兼债主`、`持有物品` 的 `黄铜怀表:1`），
+ * 识别「键:值」型短字段（如 `人际关系` 的 `薇拉:委托关系`、`持有物品` 的 `航海日志:1`），
  * 返回可逐项编辑的键值对；时刻（16:30）、日期或含换行的长文本一律判为非键值字段。
  */
 export function parsePairField(raw: string): AttrPair[] | null {

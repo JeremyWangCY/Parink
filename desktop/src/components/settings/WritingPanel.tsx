@@ -127,7 +127,7 @@ export function WritingPanel({
           </div>
         )}
         <div className="form-grid two">
-          <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：雨夜描写" /></label>
+          <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：调查节奏" /></label>
           <label>阶段<Select value={stage} ariaLabel="Skill 阶段" onChange={setStage} options={stageOrder.map((id) => ({ value: id, label: stageLabels[id] }))} /></label>
         </div>
         <label>说明<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="适用场景" /></label>
