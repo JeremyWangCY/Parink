@@ -7,7 +7,7 @@
 ## 0. 前置
 
 ```powershell
-cd C:\Users\Laptop\Desktop\AI\Parink\desktop
+cd <仓库根>\desktop
 npm run dev -- --port 5174        # 后台起；5173/5174 被占就换 5175，并在记录里写明实际端口
 # 等到端口通，再确认返回 200：
 Invoke-WebRequest http://localhost:5174/?preview=1 -UseBasicParsing | Select-Object StatusCode
@@ -326,7 +326,7 @@ await page.evaluate(() => {
 // round-NN.mjs —— 每轮一个新文件，别改旧文件
 const task = await taskSpace(9);                 // 换成本轮打印的 spaceId
 const page = task.page("p1");
-const SHOT = "C:/Users/Laptop/Desktop/AI/Parink/private/ui-shot-2026-12-02/";
+const SHOT = "<仓库根>/private/ui-shot-2026-12-02/";   // 换成本机截图输出目录（绝对路径）
 
 await page.cdp("Emulation.setDeviceMetricsOverride",
   { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
