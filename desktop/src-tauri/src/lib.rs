@@ -15,11 +15,13 @@ mod plugin;
 mod plugin_api;
 mod sandbox;
 mod secrets;
-// 托盘只在桌面端存在：tauri 的 menu / tray 模块本身就被 #[cfg(desktop)] 关掉，
-// 无条件声明会让 android target 直接编译失败。调用点（下方两处）本来就在 #[cfg(desktop)] 块里。
+// 托盘与本机 web 桥只在桌面端存在：tauri 的 menu / tray 模块在移动端被 #[cfg(desktop)] 关掉，
+// webserve::start 也只在 #[cfg(desktop)] 调用，统一门控避免 Android 目标编译死代码。
 #[cfg(desktop)]
 mod tray;
+#[cfg(desktop)]
 mod webserve;
+#[cfg(desktop)]
 mod webserve_dispatch;
 mod webtools;
 mod workbench;
@@ -136,12 +138,16 @@ pub fn run() {
             webserve::start(app.handle().clone());
             #[cfg(desktop)]
             {
-                // 关窗缩到托盘：网页版要一直能用，就不能跟着窗口一起退出。
-                if let Some(window) = app.get_webview_window("main") {
-                    tray::hide_on_close(&window);
-                }
-                if let Err(error) = tray::setup(app.handle()) {
-                    eprintln!("tray unavailable: {error}");
+                // 仅在托盘创建成功时才拦截关窗缩到托盘；托盘不可用时保持正常关窗退出，避免进程孤立。
+                match tray::setup(app.handle()) {
+                    Ok(()) => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            tray::hide_on_close(&window);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("tray unavailable: {error}");
+                    }
                 }
             }
             #[cfg(desktop)]

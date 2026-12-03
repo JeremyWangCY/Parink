@@ -30,6 +30,26 @@ OUT_RS = os.path.join(ROOT, "desktop", "src-tauri", "src", "webserve_dispatch.rs
 SPECIAL_STATE = ("State<'",)
 SPECIAL_APP = ("AppHandle",)
 
+# 仅限隐藏沙箱窗口 / 移动端插件沙箱与宿主通信的内部桥命令，严禁通过 HTTP web 桥暴露。
+EXCLUDED_COMMANDS = frozenset(
+    {
+        "sandbox_ready",
+        "sandbox_debug",
+        "template_result",
+        "plugin_result",
+        "plugin_requests",
+    }
+)
+
+
+def is_excluded_command(path: str) -> bool:
+    name = path.split("::")[-1]
+    return (
+        path.startswith("sandbox::")
+        or name in EXCLUDED_COMMANDS
+        or name.startswith("sandbox_bridge_")
+    )
+
 
 def handler_items() -> list[str]:
     text = open(LIB_RS, encoding="utf-8").read()
@@ -39,7 +59,7 @@ def handler_items() -> list[str]:
     items = []
     for raw in body.group(1).split("\n"):
         item = raw.strip().rstrip(",")
-        if "::" in item:
+        if "::" in item and not is_excluded_command(item):
             items.append(item)
     return items
 

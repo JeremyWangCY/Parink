@@ -1341,34 +1341,6 @@ pub async fn dispatch(app: &tauri::AppHandle, cmd: &str, args: &Value) -> Result
                 .map_err(|error| error.to_string())?;
             to_value(())
         }
-        "sandbox_ready" => {
-            let state = app.state::<crate::AppState>();
-            crate::sandbox::sandbox_ready(state);
-            to_value(())
-        }
-        "sandbox_debug" => {
-            let p_text = arg(args, "text", "text")?;
-            crate::sandbox::sandbox_debug(p_text);
-            to_value(())
-        }
-        "template_result" => {
-            let state = app.state::<crate::AppState>();
-            let p_id = arg(args, "id", "id")?;
-            let p_result = arg(args, "result", "result")?;
-            let p_error = arg(args, "error", "error")?;
-            crate::sandbox::template_result(p_id, p_result, p_error, state)
-                .map_err(|error| error.to_string())?;
-            to_value(())
-        }
-        "plugin_result" => {
-            let state = app.state::<crate::AppState>();
-            let p_id = arg(args, "id", "id")?;
-            let p_result = arg(args, "result", "result")?;
-            let p_error = arg(args, "error", "error")?;
-            crate::sandbox::plugin_result(p_id, p_result, p_error, state)
-                .map_err(|error| error.to_string())?;
-            to_value(())
-        }
         "plugin_run" => {
             let state = app.state::<crate::AppState>();
             let p_plugin_id = arg(args, "pluginId", "plugin_id")?;
@@ -1381,23 +1353,6 @@ pub async fn dispatch(app: &tauri::AppHandle, cmd: &str, args: &Value) -> Result
                 p_payload,
                 p_profile_id,
                 app.clone(),
-                state,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            to_value(out)
-        }
-        "plugin_requests" => {
-            let state = app.state::<crate::AppState>();
-            let p_id = arg(args, "id", "id")?;
-            let p_requests = arg(args, "requests", "requests")?;
-            let p_policy = arg(args, "policy", "policy")?;
-            let p_profile_id = arg(args, "profileId", "profile_id")?;
-            let out = crate::plugin::host::plugin_requests(
-                p_id,
-                p_requests,
-                p_policy,
-                p_profile_id,
                 state,
             )
             .await
