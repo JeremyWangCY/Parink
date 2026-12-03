@@ -151,8 +151,11 @@
 .message-content.html-inline a { color: var(--muted); }
 .message-content.html-inline pre { overflow-x: auto; padding: 10px; background: #211b17; border: 1px solid #453a2e; border-radius: 5px; font-size: var(--fs-help); white-space: pre-wrap; }
 .message-content.html-inline code { padding: 1px 5px; background: var(--raised); border: 1px solid var(--soft-line); border-radius: 4px; font-size: var(--fs-help); }
-.message-content.html-panel { position: relative; margin-top: 8px; overflow: hidden; background: #211b17; border: 1px solid #453a2e; border-radius: 8px; }
-.message-content.html-panel iframe { width: 100%; height: 460px; display: block; border: 0; background: #fff; }
+/* 卡片面板不留底色、边框与圆角：卡片内容常带 max-width 居中，两侧空出来的部分由外层容器画色会变成白边。
+   底色透明后露出消息列自己的底色（chat-workspace），卡片与外框自然齐平（走查：白边问题）。
+   圆角一并去掉：无边框无底色时它不产生视觉，只留下 overflow:hidden 把满宽卡片的四角削掉。 */
+.message-content.html-panel { position: relative; margin-top: 8px; background: transparent; border: 0; border-radius: 0; }
+.message-content.html-panel iframe { width: 100%; height: 460px; display: block; border: 0; }
 .message-content.html-panel.expanded iframe { height: min(780px, calc(100vh - 160px)); }
 .panel-expand { position: absolute; right: 8px; top: 8px; padding: 4px 7px; color: #f3e7d6; background: #26272a; border: 1px solid #453a2e; border-radius: 4px; font-size: var(--fs-help); opacity: .7; }
 .panel-expand:hover { opacity: 1; }
