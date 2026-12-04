@@ -841,7 +841,6 @@ function AppContent() {
       onFrameMutated={() => { void Promise.all([reloadMessages(), refreshFrameContext()]); }}
       notify={setNotice}
       onNewChat={() => { if (selectedCard) void newChat(); else setNotice('先在左侧选择一张角色卡'); }}
-      onImportCard={() => void importCard()}
     />
   );
 
@@ -915,7 +914,10 @@ function AppContent() {
               >
                 <ChevronLeft size={20} />
               </button>
-              <span className="mobile-chat-title">{card?.name || selectedCard?.name || '对话'}</span>
+              <span className="mobile-chat-title">
+                <strong>{chat?.title || card?.name || selectedCard?.name || '对话'}</strong>
+                {chat && card && <small>{card.name} · {chat.floors} 楼</small>}
+              </span>
               <div className="mobile-appbar-actions">
                 <button
                   type="button"
@@ -938,21 +940,23 @@ function AppContent() {
                 <>
                   <div className="mobile-menu-backdrop" onClick={() => setMobileChatMenuOpen(false)} />
                   <div className="mobile-chat-menu" role="menu">
+                    <div className="mobile-chat-menu-group">内容</div>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setMobileInspectorOpen(true); }}>变量与表格</button>
-                    {selectedCard && (
-                      <button type="button" onClick={() => { setMobileChatMenuOpen(false); setCardStudioId(selectedCard.id); }}>卡级设置</button>
-                    )}
-                    <hr />
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setSearchOpen(true); }}>搜索正文</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); setGalleryOpen(true); }}>插图库</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); toggleImmersed(); }}>{immersed ? '退出阅读模式' : '阅读模式'}</button>
+                    {selectedCard && (
+                      <>
+                        <div className="mobile-chat-menu-group">卡级</div>
+                        <button type="button" onClick={() => { setMobileChatMenuOpen(false); setCardStudioId(selectedCard.id); }}>卡级设置</button>
+                      </>
+                    )}
                     {uiPlugins.length > 0 && (
                       <button type="button" onClick={() => { setMobileChatMenuOpen(false); setPluginSheetOpen(true); }}>插件面板</button>
                     )}
-                    <hr />
+                    <div className="mobile-chat-menu-group">全局</div>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); void fork(); }}>创建分支</button>
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); void exportChat(); }}>导出对话</button>
-                    <hr />
                     <button type="button" onClick={() => { setMobileChatMenuOpen(false); openSettings(); }}>全局设置</button>
                   </div>
                 </>
@@ -975,7 +979,7 @@ function AppContent() {
     ) : (
     <div className={`app-shell ${immersed ? 'immersed' : ''}`}>
       <TopBar chat={chat} card={card}
-        zone={sidebarSection}
+        zone={sidebarSection} cardCount={cards.length}
         reading={reading} onReadingChange={changeReading} immersed={immersed} onToggleImmersed={toggleImmersed}
         onOpenSettings={() => openSettings()} galleryOpen={galleryOpen} onToggleGallery={toggleGallery}
         searchOpen={searchOpen} onToggleSearch={toggleSearch}
@@ -1000,11 +1004,9 @@ function AppContent() {
         <ZoneHome
           zone={sidebarSection}
           cards={cards}
-          onOpenWorkbench={(target) => setWorkbenchId(target.id)}
-          onOpenWorldbooks={() => openWorldbooks()}
         />
       ) : chatView}
-      <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => openWorldbooks()} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} onDiceOutcome={(text) => setExternalDiceOutcome({ id: Date.now(), text })} />
+       {chat && <Inspector chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => selectedCard && setCardStudioId(selectedCard.id)} onOpenWorldbooks={() => openWorldbooks()} onCardUpdated={async () => { if (chat) setCard(await api.readCard(chat.cardId)); }} onDiceOutcome={(text) => setExternalDiceOutcome({ id: Date.now(), text })} />}
       {inspectorDialog && chat && <Inspector dialogView={inspectorDialog} onCloseDialog={() => setInspectorDialog(null)} chat={chat} card={card} messages={messages} generation={generation} profileId={profileId} onSaveVariables={saveVariables} onOpenCardStudio={() => { setInspectorDialog(null); if (selectedCard) setCardStudioId(selectedCard.id); }} onOpenWorldbooks={() => { setInspectorDialog(null); openWorldbooks(); }} />}
       </div>
     </div>

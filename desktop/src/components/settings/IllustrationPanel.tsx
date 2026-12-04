@@ -266,8 +266,9 @@ export function IllustrationPanel({
           <div className="settings-form">
             <div className="toolbar-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                <Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} />
+                {/* 标签在左、开关在右，与通用页/插件页的开关行一致；原来开关在文字左侧，方向反了 */}
                 <strong>启用插图</strong>
+                <Switch label="启用插图" checked={settings.illustration_enabled === 'true'} onChange={(checked) => void saveSetting('illustration_enabled', checked ? 'true' : 'false')} />
               </div>
               <button type="button" className="secondary" onClick={onOpenModels}><KeyRound size={14} />管理生图服务 →</button>
             </div>

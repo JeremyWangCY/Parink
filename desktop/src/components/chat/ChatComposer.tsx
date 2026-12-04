@@ -101,8 +101,7 @@ export function ChatComposer({
       {speechError && <div className="error-banner composer-error">朗读：{speechError}</div>}
 
       {showOptions && (
-        <div className="option-chips">
-          <span className="option-chips-label">候选行动</span>
+        <div className="option-chips" aria-label="候选行动">
           {visibleTableOpts.map((item, index) => {
             const hasRoll = Boolean(item.command?.trim() && item.command.trim() !== '无' && item.fixed !== '无' && !item.error);
             const isHard = /困难|极难|极限/.test(`${item.caption} ${item.command}`);
@@ -208,21 +207,46 @@ export function ChatComposer({
             </button>
           </div>
         )}
-        <textarea
-          ref={composerRef}
-          {...composerUia}
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (isSubmitEnter(event) && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
-              onSubmit();
-            }
-          }}
-          placeholder={profileId ? '输入你的行动或对白…' : '请先在设置中心配置模型'}
-          disabled={busy}
-          rows={2}
-        />
+        <div className="composer-main">
+          {pluginTools.length > 0 && (
+            <button
+              type="button"
+              className={`icon-button composer-tool-btn${toolsDrawerOpen ? ' active' : ''}`}
+              aria-label="插件工具"
+              disabled={busy}
+              onClick={onToggleToolsDrawer}
+            >
+              +
+            </button>
+          )}
+          <textarea
+            ref={composerRef}
+            {...composerUia}
+            value={draft}
+            onChange={(event) => onDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (isSubmitEnter(event) && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                onSubmit();
+              }
+            }}
+            placeholder={profileId ? '输入你的行动或对白…' : '请先在设置中心配置模型'}
+            disabled={busy}
+            rows={1}
+          />
+          <div className="composer-actions">
+            {draft.length > 0 && <span className="composer-count">{`${draft.length} 字`}</span>}
+            {busy ? (
+              <button className="stop-button" {...stopUia} onClick={() => void onStop()}>
+                <Square size={14} fill="currentColor" />停止并保留
+              </button>
+            ) : (
+              <button className="send-button" {...sendUia} disabled={!draft.trim() || !profileId} onClick={onSubmit}>
+                <Send size={15} />发送
+              </button>
+            )}
+          </div>
+        </div>
         {pendingDiceOutcome && showDiceOutcome && !busy && (
           <div className="composer-dice-note" role="status" aria-live="polite">
             <Dices size={12} />
@@ -232,29 +256,6 @@ export function ChatComposer({
             </button>
           </div>
         )}
-        <div className="composer-bottom">
-          {pluginTools.length > 0 && (
-            <button
-              type="button"
-              className={`icon-button${toolsDrawerOpen ? ' active' : ''}`}
-              aria-label="插件工具"
-              disabled={busy}
-              onClick={onToggleToolsDrawer}
-            >
-              +
-            </button>
-          )}
-          <span>{`${draft.length} 字`}</span>
-          {busy ? (
-            <button className="stop-button" {...stopUia} onClick={() => void onStop()}>
-              <Square size={14} fill="currentColor" />停止并保留
-            </button>
-          ) : (
-            <button className="send-button" {...sendUia} disabled={!draft.trim() || !profileId} onClick={onSubmit}>
-              <Send size={16} />发送
-            </button>
-          )}
-        </div>
       </div>
     </div>
   );

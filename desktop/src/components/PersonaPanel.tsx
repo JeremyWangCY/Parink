@@ -178,7 +178,7 @@ export function PersonaPanel({ settings, saveSetting, notify }: Props) {
                       {item.name || '未命名人设'}
                       {isActive && <span className="pill" style={{ marginLeft: 6 }}>当前使用</span>}
                     </strong>
-                    <small>{item.description.trim().slice(0, 40) || '暂无设定'}</small>
+                    {item.description.trim() && <small>{item.description.trim().slice(0, 40)}</small>}
                   </span>
                 </button>
                 <div className="persona-row-actions">
@@ -224,9 +224,7 @@ export function PersonaPanel({ settings, saveSetting, notify }: Props) {
               {current.avatar ? <img src={current.avatar} alt={current.name} /> : (current.name.trim()[0] || <UserRound size={24} />)}
             </span>
             <div className="persona-avatar-actions">
-              <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>
-                <ImageUp size={14} />{current.avatar ? '更换头像' : '上传头像'}
-              </button>
+              <div className="persona-avatar-upload"><button type="button" className="secondary" onClick={() => fileRef.current?.click()}><ImageUp size={14} />{current.avatar ? '更换头像' : '上传头像'}</button><small>JPG/PNG，建议 1:1</small></div>
               {current.avatar && (
                 <button type="button" className="tiny" onClick={() => updateCurrent({ avatar: undefined })}>
                   <X size={13} />清除

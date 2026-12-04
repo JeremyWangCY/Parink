@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-  BookOpen, ChevronRight, Import, Info, KeyRound, Layers, Menu, MessageSquare, Pencil, Plus, Search, Settings2, Terminal, Trash2, Upload, Wand2, X,
+  BookOpen, ChevronRight, Import, Info, Layers, Menu, MessageSquare, Pencil, Plus, Search, Settings2, Terminal, Trash2, Upload, Wand2, X,
 } from './icons';
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
@@ -41,6 +41,7 @@ export function MobileLibrary(props: Props) {
   // 内联「世界书」一级页状态
   const [books, setBooks] = useState<WorldbookSummary[]>([]);
   const [newBookName, setNewBookName] = useState('');
+  const [bookCreateOpen, setBookCreateOpen] = useState(false);
   const [booksBusy, setBooksBusy] = useState(false);
   const [booksError, setBooksError] = useState('');
   const bookFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -207,7 +208,7 @@ export function MobileLibrary(props: Props) {
           </button>
           <span className="mobile-brand">
             <strong style={{ fontSize: 'var(--fs-display)', letterSpacing: '-0.01em' }}>{title}</strong>
-            {countBadge && <small className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-help)' }}>{countBadge}</small>}
+            {countBadge && <small className="mobile-brand-count">{countBadge}</small>}
           </span>
         </div>
         <div className="mobile-appbar-actions">
@@ -225,6 +226,21 @@ export function MobileLibrary(props: Props) {
               onClick={() => bookFileInputRef.current?.click()}
             >
               <Upload size={19} />
+            </button>
+          )}
+          {homeTab === 'chats' && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="新建对话"
+              title="新建对话"
+              onClick={() => {
+                const target = props.selectedCardId ? cardById.get(props.selectedCardId) : props.cards[0];
+                if (target) props.onNewChat(target);
+                else setHomeTab('cards');
+              }}
+            >
+              <Plus size={19} />
             </button>
           )}
         </div>
@@ -287,6 +303,7 @@ export function MobileLibrary(props: Props) {
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="搜索角色卡或标签"
                 />
+                {query && <button type="button" className="icon-button" aria-label="清空搜索" onClick={() => setQuery('')}><X size={15} /></button>}
               </div>
             )}
 
@@ -303,7 +320,7 @@ export function MobileLibrary(props: Props) {
                   </button>
                 </div>
               </div>
-            ) : (
+            ) : filtered.length ? (
               <div className="mobile-card-grid">
                 {filtered.map((item) => {
                   const cover = props.covers[item.id];
@@ -335,7 +352,7 @@ export function MobileLibrary(props: Props) {
                   );
                 })}
               </div>
-            )}
+            ) : <div className="mobile-empty-home mobile-search-empty"><Search size={30} /><strong>没有匹配的角色卡</strong><button type="button" className="secondary" onClick={() => setQuery('')}>清空搜索</button></div>}
           </>
         )}
 
@@ -352,32 +369,26 @@ export function MobileLibrary(props: Props) {
             </div>
           ) : (
             <div className="mobile-chat-list">
-              {props.cards.map((item) => (
-                <button key={item.id} type="button" className="mobile-chat-row" onClick={() => props.onOpenWorkbench(item)}>
-                  <span className="mobile-chat-row-main">
-                    <strong>{item.name}</strong>
-                    {item.creator && <small>{item.creator}</small>}
-                  </span>
-                  <span className="pill">工作台</span>
-                </button>
-              ))}
+                {props.cards.map((item) => <button key={item.id} type="button" className="mobile-chat-row" onClick={() => props.onOpenWorkbench(item)}><span className="mobile-chat-row-main"><strong>{item.name}</strong>{item.tags.length > 0 && <small>{item.tags.slice(0, 2).join(' / ')}</small>}</span><ChevronRight size={16} className="muted" /></button>)}
             </div>
           )
         )}
 
         {homeTab === 'books' && (
           <>
-            <div className="mobile-book-create">
+            {bookCreateOpen ? <div className="mobile-book-create">
               <input
                 value={newBookName}
                 onChange={(event) => setNewBookName(event.target.value)}
                 onKeyDown={(event) => { if (isSubmitEnter(event)) void createBook(); }}
-                placeholder="新世界书名字"
+                placeholder="世界书名称"
+                aria-label="世界书名称"
               />
               <button type="button" className="primary" disabled={booksBusy} onClick={() => void createBook()}>
-                <Plus size={15} />新建
+                <Plus size={15} />创建
               </button>
-            </div>
+              <button type="button" className="icon-button" aria-label="取消新建" onClick={() => { setBookCreateOpen(false); setNewBookName(''); }}><X size={16} /></button>
+            </div> : <div className="mobile-book-toolbar"><button type="button" className="secondary" disabled={booksBusy} onClick={() => setBookCreateOpen(true)}><Plus size={15} />新建世界书</button></div>}
             {booksError && (
               <p className="error-banner" style={{ margin: 0 }}>
                 {booksError}
@@ -464,10 +475,6 @@ export function MobileLibrary(props: Props) {
               <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings(null))}>
                 <Settings2 size={18} />
                 <span>设置中心</span>
-              </button>
-              <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(() => props.onOpenSettings('models'))}>
-                <KeyRound size={18} />
-                <span>模型与 API Key</span>
               </button>
               <button type="button" className="mobile-drawer-item" onClick={() => openFromDrawer(props.onImport)}>
                 <Import size={18} />

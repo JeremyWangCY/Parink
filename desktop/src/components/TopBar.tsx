@@ -5,13 +5,13 @@ import {
   Images, Maximize2, Minimize2, Minus, Plug, Search, Settings2, SlidersHorizontal, Square, Type, X,
 } from './icons';
 import type { CharacterCard, ChatSummary } from '../types';
-import { Switch } from './Switch';
 import { SliderField } from './SliderField';
 import { uia, UIA_IDS } from '../lib/uia';
 
 interface Props {
   /** 当前侧栏分区；主区跟着分区换时顶栏标题必须一起换（走查 P1-1）。 */
   zone?: 'chats' | 'cards' | 'bench' | 'books';
+  cardCount?: number;
   chat: ChatSummary | null;
   card: CharacterCard | null;
   reading: { fontSize: number; lineHeight: number; serif?: boolean };
@@ -36,15 +36,17 @@ interface Props {
   onExportNovel: () => void;
 }
 
-type ContextProps = Pick<Props, 'zone' | 'chat' | 'card'>;
+type ContextProps = Pick<Props, 'zone' | 'chat' | 'card'> & { cardCount?: number };
 
 /** 主标题只放名词（分区名 / 会话名 / 角色名），动作提示不进标题（走查 P1-5）。 */
-function contextTitle({ zone, chat, card }: ContextProps): string {
-  if (zone === 'bench') return '工作台';
+function contextTitle({ zone, chat, card, cardCount }: ContextProps): string {
+  const n = typeof cardCount === 'number' ? cardCount : null;
+  if (zone === 'bench') return n === null ? '工作台' : `工作台 · ${n}`;
   if (zone === 'books') return '世界书';
   if (chat) return chat.title;
   if (card) return card.name;
-  return zone === 'cards' ? '角色卡' : '对话';
+  if (zone === 'cards') return n === null ? '角色卡' : `角色卡 · ${n}`;
+  return '对话';
 }
 
 /** 第二行只放有效状态（角色 · 楼层 / 工作台所选角色），无内容时不渲染。 */
@@ -130,10 +132,7 @@ export function TopBar(props: Props) {
   const ImmersedIcon = props.immersed ? Minimize2 : Maximize2;
 
   return <header className="app-topbar" {...uia(UIA_IDS.topbar.root, '顶栏')} data-tauri-drag-region>
-    <div className="topbar-brand" {...uia(UIA_IDS.topbar.brand)} data-tauri-drag-region>
-      <span className="brand-mark">P</span>
-      <strong>Parink</strong>
-    </div>
+    {/* 顶栏左位直接交给当前分区标题：不再放「P Parink」品牌字标 */}
     <div className="topbar-context" {...uia(UIA_IDS.topbar.context)} data-tauri-drag-region>
       <strong>{contextTitle(props)}</strong>
       {subtitle && <span>{subtitle}</span>}
@@ -145,26 +144,27 @@ export function TopBar(props: Props) {
           <header><strong>阅读排版</strong><button className="icon-button" onClick={() => setReadingOpen(false)} aria-label="关闭阅读排版"><X size={14} /></button></header>
           <div className="reading-slider"><SliderField label="正文字号" min={12} max={24} step={1} value={props.reading.fontSize} displayValue={`${props.reading.fontSize}px`} minLabel="12px" maxLabel="24px" onChange={(fontSize) => props.onReadingChange({ ...props.reading, fontSize })} /></div>
           <div className="reading-slider"><SliderField label="行高" min={1.2} max={2.4} step={0.1} value={props.reading.lineHeight} displayValue={props.reading.lineHeight.toFixed(1)} minLabel="1.2" maxLabel="2.4" onChange={(lineHeight) => props.onReadingChange({ ...props.reading, lineHeight })} /></div>
-          <label className="switch-row"><strong>宋体排版</strong><Switch label="宋体排版" checked={Boolean(props.reading.serif)} onChange={(serif) => props.onReadingChange({ ...props.reading, serif })} /></label>
-          <p className="reading-preview" style={{ fontSize: `${props.reading.fontSize}px`, lineHeight: props.reading.lineHeight, fontFamily: props.reading.serif ? '"Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif' : undefined }}>他把航海日志翻到最后一页，纸背透出一行被反复描过的铅笔字：一个方位，一个日期，和三个被划掉的名字。</p>
-          <footer><button className="secondary" onClick={() => props.onReadingChange({ fontSize: 16, lineHeight: 1.7, serif: false })}>恢复默认</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.min(24, props.reading.fontSize + 1) })}>A+</button><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: Math.max(12, props.reading.fontSize - 1) })}>A−</button></footer>
+          <footer><button className="secondary" onClick={() => props.onReadingChange({ ...props.reading, fontSize: 16, lineHeight: 1.7 })}>重置字号与行高</button></footer>
         </section>}
       </div>
       <div className="topbar-more" ref={moreRef}>
         <button ref={moreTriggerRef} className={`icon-button ${moreOpen ? 'active' : ''}`} title="更多工具" {...uia(UIA_IDS.topbar.moreTrigger, '更多工具')} aria-expanded={moreOpen} onClick={() => { setMoreOpen((value) => !value); setReadingOpen(false); }}><SlidersHorizontal size={16} /></button>
         {moreOpen && <section className="topbar-menu" {...uia(UIA_IDS.topbar.moreMenu, '更多工具菜单')}>
+          <div className="topbar-menu-group">内容</div>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleSearch(); }} disabled={!hasChat}><Search size={15} /><span>搜索楼层</span></button>
           <button className={`topbar-menu-item ${props.galleryOpen ? 'active' : ''}`} onClick={() => { closeMenus(); props.onToggleGallery(); }} disabled={!hasChat}><Images size={15} /><span>插图库</span></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenWorkbench(); }} disabled={!props.card}><BookOpen size={15} /><span>角色卡工作台</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenStory(); }} disabled={!hasChat}><Clapperboard size={15} /><span>剧情工具</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenDice(); }} disabled={!hasChat}><Dices size={15} /><span>骰盘</span></button>
-          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPlugins?.(); }} disabled={!hasChat || !props.hasUiPlugins}><Plug size={15} /><span>插件面板</span></button>
+          <div className="topbar-menu-group">工坊</div>
+          <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenWorkbench(); }} disabled={!props.card}><BookOpen size={15} /><span>角色卡工作台</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenCardSettings?.(); }} disabled={!props.card}><BookOpen size={15} /><span>卡片设置</span></button>
+          {props.hasUiPlugins && <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPlugins?.(); }} disabled={!hasChat}><Plug size={15} /><span>插件面板</span></button>}
+          <div className="topbar-menu-group">视图</div>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenPromptView?.(); }} disabled={!hasChat}><FileText size={15} /><span>最终提示词</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onOpenRunView?.(); }} disabled={!hasChat}><Activity size={15} /><span>运行与用量</span></button>
-          <div className="topbar-menu-sep" />
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onToggleImmersed(); }}><ImmersedIcon size={15} /><span>{props.immersed ? '退出阅读模式' : '阅读模式'}</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onFork(); }} disabled={!hasChat}><GitBranch size={15} /><span>创建分支</span></button>
+          <div className="topbar-menu-group">导出</div>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExport(); }} disabled={!hasChat}><Download size={15} /><span>导出 JSONL</span></button>
           <button className="topbar-menu-item" onClick={() => { closeMenus(); props.onExportNovel(); }} disabled={!hasChat}><FileText size={15} /><span>导出小说 EPUB</span></button>
         </section>}

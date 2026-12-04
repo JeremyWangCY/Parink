@@ -132,9 +132,11 @@ describe('MobileLibrary 移动端主界面', () => {
     expect(apiMocks.listWorldbooks).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('旧城设定');
 
+    const openCreate = container.querySelector('.mobile-book-toolbar button');
+    act(() => { openCreate.click(); });
     const newBookInput = container.querySelector('.mobile-book-create input');
     setMiniInputValue(newBookInput, '新世界观');
-    const createBtn = container.querySelectorAll('button').find((b: any) => b.textContent.includes('新建'));
+    const createBtn = container.querySelectorAll('button').find((b: any) => b.textContent.includes('创建'));
     act(() => { createBtn.click(); });
     await flushPromises();
     expect(apiMocks.writeWorldbook).toHaveBeenCalledWith('新世界观', []);

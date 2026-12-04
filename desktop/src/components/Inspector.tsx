@@ -207,8 +207,8 @@ export function Inspector({ chat, card, messages, generation, profileId, onSaveV
 
   const content = <>
     {tab === 'state' && <div className="inspector-content" {...uia(UIA_IDS.inspector.content, '检查器内容')}>
-      <div className="metric-grid"><div><strong>{chat?.floors ?? 0}</strong><span>楼层</span></div><div><strong>{card?.book?.entries.length ?? 0}</strong><span>世界书</span></div></div>
-      <div className="panel-heading"><span>当前楼变量快照</span><span>{last ? `#${last.seq}` : '—'}</span></div>
+      <div className="metric-summary"><span>{chat?.floors ?? 0} 楼层</span><span>{card?.book?.entries.length ?? 0} 世界书</span></div>
+      <div className="panel-heading"><span>当前楼变量快照</span><span>{last ? `第 ${last.seq} 楼` : '—'}</span></div>
       <VariableEditor
         value={variables}
         baseline={last?.variables ?? '{}'}

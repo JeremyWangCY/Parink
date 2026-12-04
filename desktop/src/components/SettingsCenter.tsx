@@ -44,6 +44,7 @@ interface Props {
 type Tab = 'models' | 'presets' | 'sheets' | 'illustration' | 'writing' | 'plugins' | 'user' | 'general' | 'backup' | 'usage' | 'about' | 'logs';
 
 const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
+  { id: 'general', label: '通用', icon: Settings2 },
   { id: 'models', label: '模型', icon: KeyRound },
   { id: 'presets', label: '预设', icon: ScrollText },
   { id: 'sheets', label: '表格', icon: Database },
@@ -51,7 +52,6 @@ const tabs: { id: Tab; label: string; icon: typeof KeyRound }[] = [
   { id: 'writing', label: '写作', icon: Wand2 },
   { id: 'plugins', label: '插件', icon: Plug },
   { id: 'user', label: '人设', icon: UserRound },
-  { id: 'general', label: '通用', icon: Settings2 },
   { id: 'backup', label: '备份与导出', icon: Save },
   { id: 'usage', label: '用量', icon: Activity },
   { id: 'about', label: '关于', icon: Info },
@@ -291,7 +291,6 @@ export function SettingsCenter({ open, initialTab, profiles, chatId, profileId, 
         <aside className="settings-rail">
           <header><h1>设置中心</h1></header>
           <nav role="tablist" {...uia(UIA_IDS.settings.nav, '设置导航')}>{tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} {...uia(`${UIA_IDS.settings.tabPrefix}${id}`, label)} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} /><strong>{label}</strong></button>)}</nav>
-          <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
         </aside>
       )}
       {isMobile && mobilePage === null ? (

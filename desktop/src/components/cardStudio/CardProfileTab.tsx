@@ -12,7 +12,7 @@ export function CardProfileTab({
   return (
     <div className="card-studio-scroll two-column">
       <div className="settings-form">
-        <h3>基础档案</h3>
+        <h3>卡片字段</h3>
         <div className="form-grid two">
           <label>
             名字
@@ -55,13 +55,13 @@ export function CardProfileTab({
             />
           </label>
         </div>
-        <button className="primary" onClick={onSave}>
+        <button className="primary card-studio-save" onClick={onSave}>
           <Save size={15} />
           保存档案
         </button>
       </div>
       <div className="settings-form">
-        <h3>对话指令</h3>
+        <h3>提示词</h3>
         <label>
           主开场白
           <textarea

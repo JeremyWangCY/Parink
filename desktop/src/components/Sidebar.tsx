@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
-  BookOpen, Check, Import, Layers, MessageSquare, Pencil, Plus, Search, Settings2, Trash2, Upload, Wand2, X,
+  BookOpen, Check, ChevronRight, Import, Layers, MessageSquare, Pencil, Plus, Search, Settings2, Trash2, Upload, Wand2, X,
 } from './icons';
 import { useConfirm } from './ConfirmDialog';
 import { api } from '../lib/api';
@@ -62,6 +62,7 @@ export function Sidebar(props: Props) {
   const [rowError, setRowError] = useState('');
   const [books, setBooks] = useState<WorldbookSummary[]>([]);
   const [newBookName, setNewBookName] = useState('');
+  const [bookCreateOpen, setBookCreateOpen] = useState(false);
   const [booksBusy, setBooksBusy] = useState(false);
   const bookFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -276,7 +277,7 @@ export function Sidebar(props: Props) {
     const { onImportChat } = props;
     if (section === 'chats') {
       return <div className="sidebar-actions">
-        <button className="primary" {...uia(UIA_IDS.sidebar.newChat, '新建对话')} onClick={props.onNewChat} disabled={!props.selectedCardId}><Plus size={16} />新建对话</button>
+        <button className="primary" {...uia(UIA_IDS.sidebar.newChat, '新建对话')} onClick={props.onNewChat} disabled={!props.selectedCardId} title={props.selectedCardId ? undefined : '先在左侧选择一张角色卡'}><Plus size={16} />新建对话</button>
         {onImportChat && (
           <button className="icon-button" aria-label="导入 JSONL 对话" title="导入 JSONL 对话" disabled={!props.selectedCardId} onClick={() => void onImportChat()}><Import size={16} /></button>
         )}
@@ -284,20 +285,30 @@ export function Sidebar(props: Props) {
     }
     if (section === 'cards') {
       return <div className="sidebar-actions">
-        <button className="primary" {...uia(UIA_IDS.sidebar.importCard, '导入角色卡')} onClick={() => void props.onImport()}><Import size={16} />导入角色卡</button>
+        <button className="secondary" {...uia(UIA_IDS.sidebar.importCard, '导入角色卡')} onClick={() => void props.onImport()}><Import size={16} />导入角色卡</button>
       </div>;
     }
     if (section === 'books') {
-      return <div className="sidebar-book-create">
-        <input
-          value={newBookName}
-          onChange={(event) => setNewBookName(event.target.value)}
-          onKeyDown={(event) => { if (isSubmitEnter(event)) void createBook(); }}
-          placeholder="新世界书名字"
-          aria-label="新世界书名字"
-        />
-        <button className="primary" disabled={booksBusy} onClick={() => void createBook()}><Plus size={15} />新建</button>
-      </div>;
+      return bookCreateOpen
+        ? <div className="sidebar-book-create">
+          <input
+            autoFocus
+            value={newBookName}
+            onChange={(event) => setNewBookName(event.target.value)}
+            onKeyDown={(event) => {
+              if (isSubmitEnter(event)) void createBook();
+              if (event.key === 'Escape') { setBookCreateOpen(false); setNewBookName(''); }
+            }}
+            placeholder="世界书名称"
+            aria-label="新世界书名字"
+          />
+          <button className="primary" disabled={booksBusy} onClick={() => void createBook()}><Plus size={15} />创建</button>
+          <button className="secondary" onClick={() => { setBookCreateOpen(false); setNewBookName(''); }}>取消</button>
+        </div>
+        : <div className="sidebar-actions">
+          <button className="secondary" disabled={booksBusy} onClick={() => setBookCreateOpen(true)}><Plus size={15} />新建世界书</button>
+          <button className="icon-button" aria-label="导入世界书 JSON" title="导入世界书 JSON" disabled={booksBusy} onClick={() => bookFileRef.current?.click()}><Upload size={16} /></button>
+        </div>;
     }
     return null;
   })();
@@ -355,8 +366,8 @@ export function Sidebar(props: Props) {
                   <span className="chat-row-copy"><strong>{chat.title}</strong><small>{owner ? `${owner.name} · ${chat.floors} 楼` : `${chat.floors} 楼`}</small></span>
                 </button>
                 <div className="chat-row-actions">
-                  <button className="row-action edit" style={{ display: 'grid' }} title="重命名对话" onClick={() => startRename(chat)}><Pencil size={14} /></button>
-                  <button className="row-action" style={{ display: 'grid' }} title="删除对话及其全部消息" onClick={() => void removeChat(chat)}><Trash2 size={14} /></button>
+                  <button className="row-action edit" style={{ display: 'grid' }} aria-label={`重命名对话 ${chat.title}`} title="重命名对话" onClick={() => startRename(chat)}><Pencil size={14} /></button>
+                  <button className="row-action" style={{ display: 'grid' }} aria-label={`删除对话 ${chat.title}`} title="删除对话及其全部消息" onClick={() => void removeChat(chat)}><Trash2 size={14} /></button>
                 </div>
               </>}
             </div>;
@@ -381,7 +392,13 @@ export function Sidebar(props: Props) {
               <button className="row-action" aria-label={`删除 ${card.name}`} title="删除角色卡及其对话" onClick={() => props.onDeleteCard(card)}><Trash2 size={14} /></button>
             </div>;
           })}
-          {!cards.length && emptyState(BookOpen, props.cards.length ? '没有匹配的角色卡' : '暂无角色卡', !props.cards.length && <button className="secondary" onClick={() => void props.onImport()}><Import size={15} />导入角色卡</button>)}
+          {!cards.length && emptyState(
+            BookOpen,
+            props.cards.length ? '没有匹配的角色卡' : '暂无角色卡',
+            props.cards.length
+              ? <button className="secondary" onClick={() => setQuery('')}>清空搜索</button>
+              : <button className="secondary" onClick={() => void props.onImport()}><Import size={15} />导入角色卡</button>,
+          )}
         </div>
       </>}
 
@@ -392,30 +409,32 @@ export function Sidebar(props: Props) {
             <button className="primary" onClick={() => void props.onImport()}><Import size={15} />导入角色卡</button>
             <button className="secondary" onClick={() => switchSection('cards')}>去角色卡</button>
           </>)}
-          {props.cards.map((card) => <div key={card.id} className="card-row">
-            <button className="card-main" onClick={() => props.onOpenWorkbench(card)}>
-              <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
-              <span className="card-copy"><strong>{card.name}</strong>{card.creator && <small>{card.creator}</small>}</span>
-            </button>
-            <button type="button" className="pill" aria-label={`打开 ${card.name} 工作台`} onClick={() => props.onOpenWorkbench(card)}>工作台</button>
-          </div>)}
+          {props.cards.map((card) => {
+            const meta = card.tags.slice(0, 2).join(' / ');
+            return <div key={card.id} className="card-row">
+              <button className="card-main" onClick={() => props.onOpenWorkbench(card)}>
+                <span className="card-avatar">{props.covers[card.id] ? <img src={props.covers[card.id]} alt="" /> : card.name.slice(0, 1)}</span>
+                <span className="card-copy"><strong>{card.name}</strong>{meta && <small>{meta}</small>}</span>
+              </button>
+              <ChevronRight size={16} className="muted" />
+            </div>;
+          })}
         </div>
       </>}
 
       {section === 'books' && <>
         <input ref={bookFileRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={(event) => void importBookJson(event)} />
-        <div className="sidebar-actions" style={{ padding: '0 12px 8px' }}>
-          <button className="secondary" style={{ flex: 1 }} disabled={booksBusy} onClick={() => bookFileRef.current?.click()}><Upload size={15} />导入 JSON</button>
-        </div>
         <div className="section-label"><span>世界书</span><span>{books.length}</span></div>
         <div className="card-list" {...uia(UIA_IDS.sidebar.books, '世界书列表')}>
-          {books.length === 0 && emptyState(BookOpen, '暂无世界书', <button className="primary" disabled={booksBusy} onClick={() => bookFileRef.current?.click()}><Upload size={15} />导入世界书 JSON</button>)}
+          {books.length === 0 && emptyState(BookOpen, '暂无世界书', <button className="secondary" disabled={booksBusy} onClick={() => bookFileRef.current?.click()}><Upload size={15} />导入世界书 JSON</button>)}
           {books.map((book) => <div key={book.name} className="card-row">
             <button className="card-main" onClick={() => props.onOpenWorldbook(book.name)}>
               <BookOpen size={15} />
-              <span className="card-copy"><strong>{book.name}</strong><small>{book.entries} 条</small></span>
+              <span className="card-copy"><strong>{book.name}</strong></span>
+              <small className="mono card-row-count">{book.entries} 条</small>
             </button>
-            <button className="row-action" style={{ display: 'grid' }} aria-label={`删除世界书 ${book.name}`} title={`删除世界书 ${book.name}`} disabled={booksBusy} onClick={() => void deleteBook(book.name)}><Trash2 size={14} /></button>
+            <ChevronRight size={16} className="muted" />
+            <button className="row-action" aria-label={`删除世界书 ${book.name}`} title={`删除世界书 ${book.name}`} disabled={booksBusy} onClick={() => void deleteBook(book.name)}><Trash2 size={14} /></button>
           </div>)}
         </div>
       </>}

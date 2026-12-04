@@ -169,19 +169,23 @@ parink.on('prompt', function (turn) {
           const state = enabledMap[item.id];
           const expanded = expandedPluginId === item.id;
           return (
-            <div key={item.id} className="plugin-collapsible-card">
-              <div className="plugin-collapsible-head">
-                <Switch
-                  className="prompt-switch"
-                  label={`启用 ${item.name}`}
-                  checked={state === true}
-                  onChange={(checked) => void toggleEnabled(item, checked)}
-                />
-                <button type="button" className="plugin-collapsible-title" onClick={() => setExpandedPluginId(expanded ? null : item.id)}>
-                  <strong>{item.name}</strong>
-                </button>
-                {expanded ? <ChevronDown size={15} className="muted" /> : <ChevronRight size={15} className="muted" />}
-              </div>
+            <div key={item.id} className="switch-row plugin-switch-row">
+              {/* 名称本身是配置展开入口（点名称不误触开关）；开关在最右，与上面两行同形 */}
+              <button
+                type="button"
+                className="plugin-collapsible-title plugin-switch-label"
+                aria-expanded={expanded}
+                onClick={() => setExpandedPluginId(expanded ? null : item.id)}
+              >
+                <strong>{item.name}</strong>
+                {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </button>
+              <Switch
+                className="prompt-switch"
+                label={`启用 ${item.name}`}
+                checked={state === true}
+                onChange={(checked) => void toggleEnabled(item, checked)}
+              />
               {expanded && <WebSearchPluginConfig enabled={state} notify={notify} />}
             </div>
           );

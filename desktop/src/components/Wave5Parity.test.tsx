@@ -321,12 +321,12 @@ describe('Wave 5 Kotlin->Rust Final Parity', () => {
     const workspace = container.querySelector('.chat-workspace');
     expect(workspace.style.getPropertyValue('--reading-font-family')).toContain('Serif');
 
-    // 打开 TopBar 阅读排版，点击「宋体排版」开关
+    // 字体开关统一归口设置中心；阅读浮层只负责字号和行高。
     const readingBtn = container.querySelector('[aria-label="阅读排版"]') ?? container.querySelector('[title="阅读排版"]');
     act(() => { readingBtn.click(); });
-    const serifSwitch = container.querySelector('[aria-label="宋体排版"]');
-    act(() => { serifSwitch.click(); });
-    expect(onReadingChange).toHaveBeenCalledWith({ fontSize: 16, lineHeight: 1.75, serif: true });
+    expect(container.querySelector('[aria-label="宋体排版"]')).toBeNull();
+    const fontSizeSlider = container.querySelector('.reading-popover input[type="range"]');
+    expect(fontSizeSlider).not.toBeNull();
 
     // 验证 IllustrationDrawer 版本切换 + 重画 + 设当前 + 删除确认
     expect(container.textContent).toContain('第 2 / 2 版');

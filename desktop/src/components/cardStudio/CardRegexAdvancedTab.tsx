@@ -1,4 +1,5 @@
 import { Save } from '../icons';
+import { useMemo } from 'react';
 
 export function CardRegexTab({
   regexJson,
@@ -9,12 +10,13 @@ export function CardRegexTab({
   onChange: (value: string) => void;
   onSave: () => void;
 }) {
+  const valid = useMemo(() => { try { JSON.parse(regexJson); return true; } catch { return false; } }, [regexJson]);
   return (
     <div className="card-studio-scroll">
       <div className="settings-form">
-        <h3>卡内正则脚本</h3>
+        <h3>正则脚本</h3>
         <label>
-          regex_scripts JSON
+          正则脚本 JSON
           <textarea
             className="code-input"
             rows={22}
@@ -23,7 +25,8 @@ export function CardRegexTab({
             spellCheck={false}
           />
         </label>
-        <button className="primary" onClick={onSave}>
+        {!valid && <p className="error-banner">JSON 格式无效</p>}
+        <button className="primary" disabled={!valid} onClick={onSave}>
           <Save size={15} />
           保存正则脚本
         </button>
@@ -41,21 +44,23 @@ export function CardAdvancedTab({
   onChange: (value: string) => void;
   onSave: () => void;
 }) {
+  const valid = useMemo(() => { try { JSON.parse(advanced); return true; } catch { return false; } }, [advanced]);
   return (
     <div className="card-studio-scroll">
       <div className="settings-form">
-        <h3>extensions</h3>
+        <h3>扩展</h3>
         <label>
           扩展 JSON
           <textarea
             className="code-input"
-            rows={24}
+            rows={10}
             value={advanced}
             onChange={(event) => onChange(event.target.value)}
             spellCheck={false}
           />
         </label>
-        <button className="primary" onClick={onSave}>
+        {!valid && <p className="error-banner">JSON 格式无效</p>}
+        <button className="primary" disabled={!valid} onClick={onSave}>
           <Save size={15} />
           保存扩展
         </button>

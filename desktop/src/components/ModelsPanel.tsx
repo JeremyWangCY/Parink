@@ -334,12 +334,10 @@ export function ModelsPanel({ initialKind, profiles, settings, saveSetting, noti
               return (
                 <button key={`t:${item.id}`} type="button" className="model-overview-card" onClick={() => openEditProfile(item)}>
                   <div className="model-overview-main">
-                    <div className="model-overview-title">
-                      <span className="pill">{isRetrieval ? (item.kind === 'embedding' ? '向量' : '重排') : '文本'}</span>
-                      <strong>{item.name || item.model}</strong>
-                    </div>
-                    <small className="mono">{[item.serviceName, item.model || item.kind].filter(Boolean).join(' · ')}</small>
+                    <strong>{item.name || item.model}</strong>
+                    <small>{[item.serviceName, item.model || item.kind].filter(Boolean).join(' · ')}</small>
                   </div>
+                  <span className="pill">{isRetrieval ? (item.kind === 'embedding' ? '向量' : '重排') : '文本'}</span>
                   <ChevronRight size={16} className="muted" />
                 </button>
               );

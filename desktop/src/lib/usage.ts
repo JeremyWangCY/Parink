@@ -38,24 +38,26 @@ const STAGE_LABELS: Record<string, string> = {
   probe: '测试',
 };
 
-const STAGE_COLORS: Record<string, string> = {
-  plan: '#60a5fa',
-  write: '#c08457',
-  review: '#a78bfa',
-  tables: '#34d399',
-  summary: '#fbbf24',
-  memory: '#38bdf8',
-  mvu: '#f472b6',
-  illustrate: '#fb7185',
-  other: '#94a3b8',
+/** 阶段色走单一主色的明度梯度，避免引入全站其它地方不出现的孤立色系。 */
+const STAGE_ALPHA: Record<string, number> = {
+  plan: 0.45,
+  write: 1,
+  review: 0.7,
+  tables: 0.85,
+  summary: 0.55,
+  memory: 0.35,
+  mvu: 0.62,
+  illustrate: 0.78,
+  other: 0.25,
 };
+
+export function stageColor(stage: string): string {
+  const alpha = STAGE_ALPHA[stage] ?? 0.25;
+  return `color-mix(in srgb, var(--accent) ${Math.round(alpha * 100)}%, var(--raised))`;
+}
 
 export function stageLabel(stage: string): string {
   return STAGE_LABELS[stage] ?? (stage || '其他');
-}
-
-export function stageColor(stage: string): string {
-  return STAGE_COLORS[stage] ?? '#94a3b8';
 }
 
 export function priceForModel(model: string): ModelPrice | null {
@@ -79,7 +81,6 @@ export function estimateCostUsd(model: string, input: number, cached: number, ou
 
 export function formatCostUsd(usd: number): string {
   if (!Number.isFinite(usd) || usd <= 0) return '';
-  if (usd < 0.01) return `约 ${(usd * 100).toFixed(2)}¢`;
   return `约 $${usd.toFixed(3)}`;
 }
 

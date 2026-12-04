@@ -77,6 +77,7 @@ export function ExportPanel({
           label,
         }))}
         onChange={(_nextValues, changedKey, checked) => toggle(changedKey as keyof ExportSelection, checked)}
+        variant="compact"
       />
       <div className="backup-actions" style={{ marginTop: 10 }}>
         <button onClick={() => void exportSelected()} disabled={!anySelected || busy}>
@@ -97,6 +98,7 @@ export function ExportPanel({
         label,
       }))}
       onChange={(_nextValues, changedKey, checked) => toggle(changedKey as keyof ExportSelection, checked)}
+      variant="compact"
     />
     <div className="backup-actions">
       <button onClick={() => void exportSelected()} disabled={!anySelected || busy}>

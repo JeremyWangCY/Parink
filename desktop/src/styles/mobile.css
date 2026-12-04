@@ -178,10 +178,12 @@
     margin: 0;
     font-size: var(--fs-title);
     font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
+  .mobile-chat-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .mobile-chat-title strong,
+  .mobile-chat-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-chat-title strong { font-size: var(--fs-body); font-weight: 600; }
+  .mobile-chat-title small { color: var(--faint); font-size: var(--fs-help); font-weight: 400; }
   .mobile-appbar-spacer {
     width: 34px;
     flex: 0 0 34px;
@@ -194,9 +196,20 @@
   }
   .mobile-brand {
     display: inline-flex;
+    /* center 而非 baseline：标题 16px、计数 11px，baseline 对齐会把计数压到标题下沿以下 7px */
     align-items: center;
-    gap: 9px;
+    gap: 6px;
     font-size: var(--fs-title);
+  }
+  .mobile-brand-count {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--raised);
+    border: 1px solid var(--soft-line);
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
   }
   .mobile-appbar-actions {
     display: inline-flex;
@@ -390,7 +403,8 @@
     box-shadow: none;
     background: transparent;
     color: var(--text);
-    font-size: var(--fs-body);
+    /* 16px 是 iOS 的硬门槛：低于它聚焦时会自动放大整页 */
+    font-size: 16px;
   }
   .mobile-search-box input:focus,
   .mobile-search-box input:focus-visible {
@@ -459,13 +473,14 @@
   }
   .mobile-card-cover {
     position: relative;
-    aspect-ratio: 3 / 4;
+    aspect-ratio: 4 / 5;
+    max-height: 168px;
     background: var(--raised);
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--muted);
-    font-size: var(--fs-display);
+    font-size: 20px;
     font-weight: 600;
     overflow: hidden;
   }
@@ -509,8 +524,8 @@
     font-size: var(--fs-body);
     font-weight: 600;
     white-space: nowrap;
-    overflow: hidden;
     text-overflow: ellipsis;
+    overflow: hidden;
   }
   .mobile-card-meta small {
     color: var(--muted);
@@ -563,6 +578,10 @@
     align-items: center;
     gap: 8px;
   }
+  .mobile-book-toolbar { display: flex; padding: 0 0 8px; }
+  .mobile-book-toolbar button { min-height: 44px; }
+  .mobile-search-empty { min-height: 220px; flex: none; }
+  .mobile-search-box:focus-within { background: var(--input-bg); }
   .mobile-book-create input {
     flex: 1;
     min-width: 0;
@@ -982,7 +1001,7 @@
     top: calc(var(--mobile-safe-top) + 48px);
     right: 12px;
     z-index: 45;
-    min-width: 164px;
+    min-width: 180px;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
@@ -990,6 +1009,11 @@
     padding: 4px 0;
     display: flex;
     flex-direction: column;
+  }
+  .mobile-chat-menu-group {
+    padding: 6px 14px 2px;
+    color: var(--faint);
+    font-size: var(--fs-help);
   }
   .mobile-chat-menu button {
     width: 100%;
@@ -1034,6 +1058,7 @@
   .mobile-book-create .primary {
     min-height: 44px;
   }
+  .mobile-search-box .icon-button { width: 36px; height: 36px; flex: 0 0 36px; }
   .novel-export-dialog .confirm-actions button,
   .stage-action-grid button {
     min-height: 44px;
@@ -1053,8 +1078,24 @@
   .composer button.stop-button {
     min-height: 44px;
   }
-  .option-chips:not(.script-buttons) .option-chip {
-    min-height: 44px;
+  /* 移动端同样单卡细线竖排：横滑会把长选项藏起来，触屏没有 hover 提示 */
+  .option-chips:not(.script-buttons):not(.plugin-composer-actions) {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    margin-bottom: 6px;
+    overflow: hidden;
+    padding: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .option-chips:not(.script-buttons):not(.plugin-composer-actions) .option-chip {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 38px;
+    padding: 7px 11px;
+    max-width: none;
   }
   .history-actions button {
     min-height: 44px;
@@ -1062,11 +1103,15 @@
   /* 阅读页纵向比例（走查 P1-9）：输入区目标 ≤220，正文区拿回空间 */
   .composer-wrap {
     padding-top: 6px;
-    padding-bottom: calc(10px + var(--mobile-safe-bottom));
+    padding-bottom: calc(8px + var(--mobile-safe-bottom));
+  }
+  .composer-main {
+    padding: 4px 5px 4px 12px;
   }
   .composer textarea {
-    min-height: 68px;
-    max-height: 132px;
+    min-height: 38px;
+    max-height: 120px;
+    padding: 8px 0;
   }
   .messages {
     padding-bottom: 16px;

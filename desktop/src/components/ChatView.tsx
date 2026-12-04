@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Import, LoaderCircle, MessageSquare } from './icons';
+import { LoaderCircle, MessageSquare } from './icons';
 import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 import { api } from '../lib/api';
 import { shouldAutoScroll } from '../lib/generation';
@@ -80,9 +80,8 @@ interface Props {
   onFrameSetMessage?: (index: number, text?: string, swipe?: number) => void;
   onFrameMutated?: () => void;
   notify?: (message: string) => void;
-  /** 空态入口：新建对话 / 导入角色卡（走查 P1-4，空态必须至少两个可点入口）。 */
+  /** 空态的新建对话入口。 */
   onNewChat?: () => void;
-  onImportCard?: () => void;
 }
 
 export function ChatView(props: Props) {
@@ -434,9 +433,6 @@ export function ChatView(props: Props) {
       <h1>选一张角色卡，或从一段对话继续</h1>
       <div className="empty-actions">
         <button className="primary" disabled={!canNewChat} onClick={() => props.onNewChat?.()}>新建对话</button>
-        <button className="secondary" disabled={!props.onImportCard} onClick={() => props.onImportCard?.()}>
-          <Import size={14} />导入角色卡
-        </button>
       </div>
     </main>;
   }

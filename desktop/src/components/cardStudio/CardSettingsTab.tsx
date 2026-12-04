@@ -174,7 +174,7 @@ export function CardSettingsTab({
                 value={settings.wordsMin ?? ''}
                 onChange={(event) => onSetNumber('wordsMin', event.target.value)}
               />
-              <span>—</span>
+              <span>至</span>
               <input
                 type="number"
                 min="0"
@@ -187,8 +187,8 @@ export function CardSettingsTab({
             </div>
           </label>
         </div>
-        <label>
-          叙述人称
+        <label className="field-inline">
+          <span>叙述人称</span>
           <Segmented
             value={settings.person === 'first' ? 'first' : 'third'}
             ariaLabel="叙述人称"
@@ -199,8 +199,8 @@ export function CardSettingsTab({
             ]}
           />
         </label>
-        <label>
-          AI 抢话
+        <label className="field-inline">
+          <span>AI 抢话</span>
           <Segmented
             value={settings.hijack ?? 'forbid'}
             ariaLabel="AI 抢话"
@@ -211,8 +211,8 @@ export function CardSettingsTab({
             ]}
           />
         </label>
-        <label>
-          转述输入
+        <label className="field-inline">
+          <span>转述输入</span>
           <Segmented
             value={settings.paraphrase ?? 'forbid'}
             ariaLabel="转述输入"
@@ -225,6 +225,7 @@ export function CardSettingsTab({
             ]}
           />
         </label>
+        <div className="settings-subhead">功能开关</div>
         <label className="switch-row">
           <strong>卡/预设选项</strong>
           <Switch
@@ -271,26 +272,27 @@ export function CardSettingsTab({
             />
           </label>
         )}
-        <h3>分阶段模型</h3>
-        <div className="form-grid two">
-          {stageModelKeys.map(({ key, label }) => (
-            <label key={key}>
-              {label}阶段模型
-              <Select
-                value={settings.stageModels?.[key] ?? ''}
-                ariaLabel={`${label}阶段模型`}
-                onChange={(val) => onSetStageModel(key, val)}
-                options={[
-                  { value: '', label: `当前模型（${activeModelShort}）` },
-                  ...profiles.map((profile) => ({
-                    value: profile.id,
-                    label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
-                  })),
-                ]}
-              />
-            </label>
-          ))}
-        </div>
+        <details className="stage-model-details">
+          <summary>分阶段模型{stageModelKeys.some(({ key }) => settings.stageModels?.[key]) ? ' · 已自定义' : ` · 全部使用${activeModelShort}`}</summary>
+          <div className="form-grid two">
+            {stageModelKeys.map(({ key, label }) => (
+              <label key={key}>{label}阶段模型
+                <Select
+                  value={settings.stageModels?.[key] ?? ''}
+                  ariaLabel={`${label}阶段模型`}
+                  onChange={(val) => onSetStageModel(key, val)}
+                  options={[
+                    { value: '', label: `当前模型（${activeModelShort}）` },
+                    ...profiles.map((profile) => ({
+                      value: profile.id,
+                      label: `${profile.serviceName ? `${profile.serviceName} · ` : ''}${profile.model || profile.name}`,
+                    })),
+                  ]}
+                />
+              </label>
+            ))}
+          </div>
+        </details>
         {onOpenWorkbench && (
           <button type="button" className="secondary" onClick={onOpenWorkbench}>
             <Wand2 size={15} />

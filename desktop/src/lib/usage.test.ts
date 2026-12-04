@@ -10,11 +10,11 @@ describe('usage pricing and round stats parity', () => {
     expect(priceForModel('unknown-local-model')).toBeNull();
   });
 
-  it('computes USD cost and formats cents vs dollars like RoundStats.kt', () => {
+  it('computes USD cost and always formats a single $ unit', () => {
     const cost = estimateCostUsd('deepseek-chat', 1_000_000, 500_000, 100_000);
     expect(cost).not.toBeNull();
     expect(cost!).toBeCloseTo(0.28, 6);
-    expect(formatCostUsd(0.0042)).toBe('约 0.42¢');
+    expect(formatCostUsd(0.0042)).toBe('约 $0.004');
     expect(formatCostUsd(0.284)).toBe('约 $0.284');
     expect(formatCostUsd(0)).toBe('');
   });

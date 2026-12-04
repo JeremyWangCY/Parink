@@ -41,34 +41,40 @@ export function PresetsPanel({
   };
   return (
     <section className="settings-section preset-workspace">
-      <div className="toolbar-row">
-        <button onClick={onImport}><Plus size={15} />导入预设</button>
-      </div>
+      {/* 空态自己带主操作，顶部不再重复放一个「导入预设」 */}
+      {presets.length > 0 && (
+        <div className="toolbar-row">
+          <button onClick={onImport}><Plus size={15} />导入预设</button>
+        </div>
+      )}
       <div className="preset-layout">
-        <aside className="preset-list">
-          {presets.length === 0 && (
-            <div className="empty-state">
-              <ScrollText size={28} />
-              <p>暂无预设</p>
-            </div>
-          )}
-          {presets.map((item) => (
-            <article key={item.name} className={item.name === presetName ? 'active' : ''}>
-              <button className="preset-main" onClick={() => onChoose(item.name, true)}>
-                <span>{item.name}</span>
-                <small>{item.enabled}/{item.total} 条启用 · {new Date(item.updatedAt).toLocaleDateString()}</small>
-              </button>
-              <div className="tiny-actions">
-                <button onClick={() => onChoose(item.name, false)} aria-label="查看">查看</button>
-                <button onClick={() => onDelete(item.name)} aria-label="删除"><Trash2 size={13} /></button>
-              </div>
-            </article>
-          ))}
-        </aside>
-        {(preset || presets.length > 0) && (
-          <div className="preset-editor">
-            {preset ? (
-              <>
+        {presets.length === 0 ? (
+          /* 空态铺满整块工作区：以前只在 260px 左栏放一个小框，右侧 900px 全空 */
+          <div className="empty-state preset-empty">
+            <ScrollText size={32} />
+            <h3>暂无预设</h3>
+            <p>导入一份预设后，可在这里逐条开关、排序与调整采样参数。</p>
+            <button className="primary" onClick={onImport}><Plus size={15} />导入预设</button>
+          </div>
+        ) : (
+          <>
+            <aside className="preset-list">
+              {presets.map((item) => (
+                <article key={item.name} className={item.name === presetName ? 'active' : ''}>
+                  <button className="preset-main" onClick={() => onChoose(item.name, true)}>
+                    <span>{item.name}</span>
+                    <small>{item.enabled}/{item.total} 条启用 · {new Date(item.updatedAt).toLocaleDateString()}</small>
+                  </button>
+                  <div className="tiny-actions">
+                    <button onClick={() => onChoose(item.name, false)} aria-label="查看">查看</button>
+                    <button onClick={() => onDelete(item.name)} aria-label="删除"><Trash2 size={13} /></button>
+                  </div>
+                </article>
+              ))}
+            </aside>
+            <div className="preset-editor">
+              {preset ? (
+                <>
                 <header className="editor-head">
                   <div>
                     <h3>{preset.name}</h3>
@@ -162,10 +168,11 @@ export function PresetsPanel({
                   </>
                 )}
               </>
-            ) : (
-              <div className="empty-state"><ScrollText size={32} /><h3>未选择预设</h3></div>
-            )}
-          </div>
+              ) : (
+                <div className="empty-state"><ScrollText size={32} /><h3>未选择预设</h3></div>
+              )}
+            </div>
+          </>
         )}
       </div>
     </section>

@@ -366,16 +366,15 @@ export function CardStudio({ open, cardId, defaultProfileId, onClose, onChanged,
         <aside className={`card-studio-rail${navOpen ? ' open' : ''}`}>
           <header><h1>{card.name}</h1><p>{[card.creator, card.spec.toUpperCase()].filter(Boolean).join(' · ')}</p></header>
           <nav>
-            <button className={tab === 'profile' ? 'active' : ''} onClick={() => switchTab('profile')}><UserRound size={16} /><span>档案</span></button>
+            <button className={tab === 'profile' ? 'active' : ''} onClick={() => switchTab('profile')}><UserRound size={16} /><span>基础信息</span></button>
             <button className={tab === 'settings' ? 'active' : ''} onClick={() => switchTab('settings')}><SlidersHorizontal size={16} /><span>卡级设置</span></button>
             <button className={tab === 'world' ? 'active' : ''} onClick={() => switchTab('world')}><BookOpen size={16} /><span>世界书</span><small>{entries.length}</small></button>
             <button className={tab === 'regex' ? 'active' : ''} onClick={() => switchTab('regex')}><Code2 size={16} /><span>正则 / 脚本</span></button>
             <button className={tab === 'advanced' ? 'active' : ''} onClick={() => switchTab('advanced')}><Braces size={16} /><span>高级 JSON</span></button>
           </nav>
-          <footer><button onClick={onClose}><X size={15} />关闭</button></footer>
         </aside>
         <main className="card-studio-main">
-          <header className="settings-title"><div className="settings-title-left"><button type="button" className="icon-button mobile-drawer-trigger" aria-label="展开导航" onClick={() => setNavOpen((v) => !v)}><SlidersHorizontal size={17} /></button><h2>{tab === 'profile' ? '角色档案' : tab === 'settings' ? '卡级设置' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+          <header className="settings-title"><div className="settings-title-left"><button type="button" className="icon-button mobile-drawer-trigger" aria-label="展开导航" onClick={() => setNavOpen((v) => !v)}><SlidersHorizontal size={17} /></button><h2>{tab === 'profile' ? '基础信息' : tab === 'settings' ? '卡级设置' : tab === 'world' ? '世界书编辑器' : tab === 'regex' ? '正则与卡内脚本' : '扩展 JSON'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
           {error && <p className="error-banner">{error}<button onClick={() => setError('')}>×</button></p>}
           {tab === 'profile' && <CardProfileTab fields={fields} onChangeFields={setFields} onSave={() => void saveFields()} />}
           {tab === 'settings' && (

@@ -133,7 +133,7 @@ export function CardStudioMobileView({
         : mobilePage === 'models'
           ? '分阶段模型'
           : mobilePage === 'profile'
-            ? '角色档案'
+            ? '基础信息'
             : mobilePage === 'world'
               ? '世界书'
               : mobilePage === 'regex'
