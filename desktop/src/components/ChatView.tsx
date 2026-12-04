@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LoaderCircle, MessageSquare } from './icons';
 import type { AcuDiceSuggestion, CharacterCard, ChatSummary, FrameContext, GenerationEvent, Illustration, Message, ModelProfile, PluginContributionBundle, PluginSlotAction } from '../types';
 import { api } from '../lib/api';
-import { shouldAutoScroll } from '../lib/generation';
+import { nextAutoScroll } from '../lib/generation';
 import { readChatDraft, useChatDraft } from '../lib/chatDraft';
 import { weaveAnchoredIllustrations } from '../lib/illustrator';
 import { displayText, splitDisplaySegments } from '../lib/regex';
@@ -168,6 +168,17 @@ export function ChatView(props: Props) {
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // 程序化滚动（贴底跟随 / 打开对话跳到底）期间，中间 scroll 事件不能推翻贴底标记。
+  const programmaticScrollUntil = useRef(0);
+  const markProgrammaticScroll = (ms = 400) => {
+    programmaticScrollUntil.current = Date.now() + ms;
+  };
+  const scrollToBottom = (behavior: ScrollBehavior = 'instant') => {
+    const el = scroll.current;
+    if (!el) return;
+    markProgrammaticScroll();
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  };
   useEffect(() => {
     setScriptButtons([]);
     return () => stopAllFrameAudio();
@@ -188,7 +199,7 @@ export function ChatView(props: Props) {
     wasBusyRef.current = props.busy;
   }, [props.busy, props.messages.length, props.frameContext?.scripts.length]);
   useEffect(() => {
-    if (stick.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: props.generation?.phase === 'running' ? 'instant' : 'smooth' });
+    if (stick.current) scrollToBottom(props.generation?.phase === 'running' ? 'instant' : 'smooth');
   }, [props.messages.length, props.generation?.text, props.generation?.phase]);
   // 打开对话 / 首屏楼层到位时强制落到底部。旧的 stick 判断会被「楼层还没渲染完」时的高度抖动
   // 打成 false，于是停在列表上方的空白处（2026-11-20 实测：必须手动滚轮才看到正文）。
@@ -199,7 +210,9 @@ export function ChatView(props: Props) {
     if (pinnedChat.current === props.chat.id) return;
     pinnedChat.current = props.chat.id;
     stick.current = true;
-    const jump = () => { el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); };
+    // 首屏楼层是逐步撑开的（图片、脚本层 iframe、候选行动），跳一次之后高度还会长，
+    // 所以每次跳都刷新「程序化滚动」时间窗，让随后长出来的高度继续贴住底部。
+    const jump = () => { markProgrammaticScroll(1200); el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); };
     jump();
     // 测试用的迷你 DOM 没有 rAF/cAF，兼容一下就跳过二次校正。
     if (typeof requestAnimationFrame !== 'function') return;
@@ -210,7 +223,8 @@ export function ChatView(props: Props) {
   useEffect(() => {
     const el = scroll.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const keep = () => { if (stick.current) el.scrollTop = el.scrollHeight; };
+    // 高度被撑开时若仍贴底就继续贴住；这里的赋值同样是程序化滚动。
+    const keep = () => { if (stick.current) { markProgrammaticScroll(); el.scrollTop = el.scrollHeight; } };
     const observer = new ResizeObserver(keep);
     observer.observe(el);
     for (const child of Array.from(el.children)) {
@@ -590,10 +604,15 @@ export function ChatView(props: Props) {
         setHistoryTarget(null);
         requestAnimationFrame(() => {
           const el = scroll.current;
-          if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+          if (el) { markProgrammaticScroll(); el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); }
         });
       }} />}
-    <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => { const target = event.currentTarget; lastVerticalScrollAtRef.current = Date.now(); stick.current = shouldAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight); }}>
+    <div className="messages" {...uia(UIA_IDS.chat.messages, '消息列表')} ref={scroll} onScroll={(event) => {
+      const target = event.currentTarget;
+      lastVerticalScrollAtRef.current = Date.now();
+      const programmatic = Date.now() < programmaticScrollUntil.current;
+      stick.current = nextAutoScroll(target.scrollHeight - target.scrollTop - target.clientHeight, programmatic);
+    }}>
       <div ref={topSentinelRef} className="history-sentinel" aria-hidden="true" />
       <div className="history-actions"><button className="text-button" {...uia(UIA_IDS.chat.loadOlder, '加载更早楼层')} onClick={() => void loadOlderWithAnchor()} disabled={!canLoadOlder || loadingOlder}><span>{loadingOlder ? '加载中…' : '加载更早楼层'}</span></button></div>
       {props.messages.map((message, messageIndex) => {
