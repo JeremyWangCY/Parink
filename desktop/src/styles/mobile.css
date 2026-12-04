@@ -581,6 +581,8 @@
   .mobile-book-toolbar { display: flex; padding: 0 0 8px; }
   .mobile-book-toolbar button { min-height: 44px; }
   .mobile-search-empty { min-height: 220px; flex: none; }
+  /* 空态「清空搜索」也是主操作，热区补到 44（.secondary 全局只有 34） */
+  .mobile-search-empty .secondary { min-height: 44px; padding: 0 18px; }
   .mobile-search-box:focus-within { background: var(--input-bg); }
   .mobile-book-create input {
     flex: 1;
@@ -1058,7 +1060,8 @@
   .mobile-book-create .primary {
     min-height: 44px;
   }
-  .mobile-search-box .icon-button { width: 36px; height: 36px; flex: 0 0 36px; }
+  /* 清空搜索钮的触控热区也要 44：图标保持 15px，靠内边距撑热区 */
+  .mobile-search-box .icon-button { width: 44px; height: 44px; flex: 0 0 44px; }
   .novel-export-dialog .confirm-actions button,
   .stage-action-grid button {
     min-height: 44px;
@@ -1093,7 +1096,8 @@
   .option-chips:not(.script-buttons):not(.plugin-composer-actions) .option-chip {
     flex: 0 0 auto;
     width: 100%;
-    min-height: 38px;
+    /* 触控热区 44px 是硬要求，优先于「输入区 ≤220px」的高度目标 */
+    min-height: 44px;
     padding: 7px 11px;
     max-width: none;
   }
