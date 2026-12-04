@@ -151,7 +151,7 @@
   background: var(--raised);
   border: 1px solid var(--soft-line);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-help);
 }
 .empty-orbit { width: 66px; height: 66px; display: grid; place-items: center; margin-bottom: 20px; color: var(--muted); border: 1px solid var(--line); border-radius: 50%; }
 .eyebrow { color: var(--muted); font-size: var(--fs-help); font-weight: 600; letter-spacing: .2em; }
@@ -208,7 +208,7 @@
 /* ---- Candidate action chips ---- */
 .option-chips { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 0 8px; }
 .option-chips.script-buttons { flex-direction: row; flex-wrap: wrap; align-items: center; }
-.option-chips-label { flex: 0 0 auto; color: var(--faint); font-size: 11px; letter-spacing: 0; }
+.option-chips-label { flex: 0 0 auto; color: var(--faint); font-size: var(--fs-help); letter-spacing: 0; }
 /* 候选行动是「建议」不是输入框：单卡 1px 细线竖排，文字完整不截断，压缩高度给正文 */
 .option-chips:not(.script-buttons):not(.plugin-composer-actions) {
   flex-direction: column;

@@ -6,6 +6,9 @@
  * 这里卡住回归：`desktop/src/styles/*.css` 里不允许出现 `font-size: <数字>px`；
  * `desktop/src` 下的内联样式同理（阅读器字号是用户偏好，见 ALLOW）。
  *
+ * 极少数值不是 UI 层级，而是平台硬约束（如 iOS 聚焦放大门槛）或单点装饰字号，
+ * 用行尾 `font-scale-allow: 理由` 注释逐行豁免，不要整文件放行。
+ *
  * 用法：node scripts/check-font-scale.mjs
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -18,6 +21,9 @@ const src = `${desktop}src`;
 const ALLOW = ['App.tsx', 'TopBar.tsx'];
 
 const TOKENS = new Set(['--fs-display', '--fs-title', '--fs-body', '--fs-help']);
+
+/** 行级豁免标记：命中该标记的行不参与检查，必须写清理由。 */
+const LINE_ALLOW = /font-scale-allow:\s*\S/;
 
 const problems = [];
 
@@ -35,6 +41,7 @@ function check(path) {
   if (!isCss && (rel.includes('.test.') || ALLOW.some((name) => rel.endsWith(name)))) return;
   const lines = readFileSync(path, 'utf8').split(/\r?\n/);
   lines.forEach((line, index) => {
+    if (LINE_ALLOW.test(line)) return;
     const cssHit = line.match(/font-size:\s*([0-9.]+)px/g);
     const inlineHit = !isCss ? line.match(/fontSize:\s*['"]?([0-9.]+)/g) : null;
     const hits = cssHit ?? inlineHit;
