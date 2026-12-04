@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from 'react';
 import { Dices, LoaderCircle, RotateCcw, Send, Square, X } from '../icons';
 import type { UiaAttrs } from '../../lib/uia';
 import type { AcuDiceSuggestion, CharacterCard, GenerationEvent, Message, PluginContributionBundle, PluginSlotAction } from '../../types';
@@ -94,6 +94,20 @@ export function ChatComposer({
     .filter((b) => !b.disabledSlots.includes('composerTools') && b.contributes.composerTools.length > 0)
     .flatMap((b) => b.contributes.composerTools.map((tool) => ({ bundle: b, tool })))
     .slice(0, 8);
+
+  // 输入框按草稿内容长高（最多 max-height，之后自身滚动）。
+  // 固定 rows={1} 会让多行草稿被裁掉——29 字两行草稿实测被切掉 108px。
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    // 单测用的迷你 DOM 没有 getComputedStyle，跳过自适应即可。
+    if (typeof globalThis.getComputedStyle !== 'function') return;
+    el.style.height = 'auto';
+    const max = parseFloat(globalThis.getComputedStyle(el).maxHeight);
+    const next = Number.isFinite(max) ? Math.min(el.scrollHeight, max) : el.scrollHeight;
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > next + 1 ? 'auto' : 'hidden';
+  }, [draft, composerRef]);
 
   return (
     <div className="composer-wrap">
