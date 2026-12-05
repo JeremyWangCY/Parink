@@ -251,6 +251,7 @@ function AppContent() {
       const [nextCard, nextChats] = await Promise.all([api.readCard(next.id), api.listChats(next.id)]);
       if (selectionSeq.current !== seq) return;
       setCard(nextCard); setChats(nextChats);
+      return nextCard;
     } catch (error) {
       if (selectionSeq.current === seq) {
         setNotice(`无法加载角色卡：${String(error)}`);
@@ -461,17 +462,23 @@ function AppContent() {
     const next = await api.listCards(); setCards(next);
     if (selectedCard?.id === target.id) { ++selectionSeq.current; activeChatId.current = null; setSelectedCard(null); setCard(null); setChat(null); setChats([]); setMessages([]); setIllustrations([]); }
   };
-  const createChat = async (openingId?: string) => {
-    if (!selectedCard) return;
+  // 显式传卡：移动端「新建对话」要先 selectCard 再 newChat，而 newChat 是渲染期闭包，
+  // 捕获的 selectedCard 还是上一次渲染的 null（App.tsx onNewChat 处），直接调用会静默 return。
+  const createChat = async (openingId?: string, target?: CardSummary) => {
+    const targetCard = target ?? selectedCard;
+    if (!targetCard) return;
     try {
-      const created = await api.createChat(selectedCard.id, openingId);
-      closeOpeningPicker(); await refreshChats(selectedCard.id); await openChat(created);
+      const created = await api.createChat(targetCard.id, openingId);
+      closeOpeningPicker(); await refreshChats(targetCard.id); await openChat(created);
+      setMobileRoute('chat');
     } catch (error) { setNotice(String(error)); }
   };
-  const newChat = async () => {
-    if (!selectedCard) return;
-    const openings = card ? [{ id: 'primary', text: card.firstMes }, ...card.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()) : [];
-    if (openings.length > 1) openOpeningPicker(); else await createChat(openings[0]?.id);
+  const newChat = async (target?: CardSummary, detail?: CharacterCard | null) => {
+    const targetCard = target ?? selectedCard;
+    if (!targetCard) return;
+    const sourceCard = detail ?? card;
+    const openings = sourceCard ? [{ id: 'primary', text: sourceCard.firstMes }, ...sourceCard.alternateGreetings.map((text, index) => ({ id: `alternate:${index}`, text }))].filter((item) => item.text.trim()) : [];
+    if (openings.length > 1) openOpeningPicker(); else await createChat(openings[0]?.id, targetCard);
   };
   const runGeneration = async (input?: string, replaceMessageId?: number, note?: string, accepted?: () => void, resumeMessageId?: number) => {
     if (!chat || activeChatId.current !== chat.id || generatingChatId.current) return;
@@ -869,7 +876,10 @@ function AppContent() {
               void openChat(target).then(() => setMobileRoute('chat'));
             }}
             onNewChat={(target) => {
-              void selectCard(target).then(() => newChat()).then(() => setMobileRoute('chat'));
+              // selectCard 回填详情后显式交给 newChat：不能靠渲染期闭包里的 selectedCard / card。
+              void selectCard(target)
+                .then((detail) => newChat(target, detail))
+                .catch((reason) => setNotice(String(reason)));
             }}
             onOpenWorkbench={(target) => {
               setSelectedCard(target);
