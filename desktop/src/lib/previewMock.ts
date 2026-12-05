@@ -434,6 +434,11 @@ interface PreviewCommandMap {
   card_cover: string | null;
   read_card: CharacterCard;
   list_chats: ChatSummary[];
+  create_chat: ChatSummary;
+  rename_chat: void;
+  delete_chat: void;
+  delete_card: void;
+  fork_chat: ChatSummary;
   recent_chats: RecentChatPreview[];
   list_recent_chats: RecentChatPreview[];
   list_messages: Message[];
@@ -505,6 +510,9 @@ type PreviewHandlerMap = {
   [K in keyof PreviewCommandMap]: (args?: Record<string, unknown>) => PreviewCommandMap[K];
 };
 
+/** 只告警一次，避免走查时控制台被同一条刷屏。 */
+const warnedCommands = new Set<string>();
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -512,15 +520,111 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const recentChatsHandler = (): RecentChatPreview[] =>
   DEMO_CHATS.map((c) => ({
     ...c,
-    cardName: DEMO_CARDS[0].name,
-    preview: DEMO_MESSAGES.at(-1)?.content.slice(0, 60) ?? '',
+    cardName: DEMO_CARDS.find((card) => card.id === c.cardId)?.name ?? DEMO_CARDS[0].name,
+    preview: DEMO_MESSAGES.filter((m) => m.chatId === c.id).at(-1)?.content.slice(0, 60) ?? '',
   }));
+
+/**
+ * 与 Rust 端 `Store::create_chat` 对齐：取卡片开场白建对话，并把开场白写成 seq 0 的 opening 楼层。
+ * 浏览器预览下没有真 store，这里用内存数组模拟，这样「新建对话」不会返回 null 把调用方打崩。
+ */
+const demoCardOpenings = (): { id: string; text: string }[] => {
+  // read_card 在预览下统一返回 DEMO_CARD_DETAIL，这里必须用同一份数据，
+  // 否则「开场白选择器」显示的选项和 create_chat 认得的 id 会对不上。
+  const primary = DEMO_CARD_DETAIL.firstMes?.trim() ?? '';
+  const alternates = DEMO_CARD_DETAIL.alternateGreetings ?? [];
+  return [
+    { id: 'primary', text: primary },
+    ...alternates.map((text, index) => ({ id: `alternate:${index}`, text })),
+  ].filter((item) => item.text.length > 0);
+};
+
+const createChatHandler = (args?: Record<string, unknown>): ChatSummary => {
+  const cardId = String(args?.cardId ?? '');
+  const card = DEMO_CARDS.find((item) => item.id === cardId);
+  if (!card) throw new Error(`预览模式找不到角色卡：${cardId}`);
+  const openings = demoCardOpenings();
+  const requested = typeof args?.openingId === 'string' ? args.openingId : null;
+  const opening = openings.find((item) => item.id === requested) ?? openings[0] ?? null;
+  const now = Date.now();
+  const id = `demo-chat-${now.toString(36)}`;
+  const openingId = opening?.id ?? '';
+  const chat: ChatSummary = {
+    id,
+    cardId,
+    title: openingId.startsWith('alternate:') ? `${card.name} · 另一开场` : card.name,
+    openingId,
+    createdAt: now,
+    updatedAt: now,
+    preview: opening ? opening.text.slice(0, 60) : null,
+    floors: opening ? 1 : 0,
+  };
+  DEMO_CHATS.unshift(chat);
+  if (opening) {
+    DEMO_MESSAGES.push({
+      id: now, chatId: id, seq: 0, role: 'opening', content: opening.text,
+      createdAt: now, variables: null, swipes: null, swipeId: 0,
+    });
+  }
+  return chat;
+};
 
 const previewHandlers: PreviewHandlerMap = {
   list_cards: () => DEMO_CARDS,
   card_cover: () => null,
   read_card: () => DEMO_CARD_DETAIL,
-  list_chats: () => DEMO_CHATS,
+  list_chats: (args) => {
+    // 与 Rust 端一致：只返回这张卡的对话；预览里换卡后不会看到别的卡的楼层。
+    const cardId = typeof args?.cardId === 'string' ? args.cardId : null;
+    return cardId ? DEMO_CHATS.filter((chat) => chat.cardId === cardId) : DEMO_CHATS;
+  },
+  create_chat: createChatHandler,
+  rename_chat: (args) => {
+    const chat = DEMO_CHATS.find((item) => item.id === args?.id);
+    if (chat) {
+      chat.title = String(args?.title ?? chat.title);
+      chat.updatedAt = Date.now();
+    }
+  },
+  delete_chat: (args) => {
+    const index = DEMO_CHATS.findIndex((item) => item.id === args?.id);
+    if (index >= 0) {
+      const [removed] = DEMO_CHATS.splice(index, 1);
+      for (let i = DEMO_MESSAGES.length - 1; i >= 0; i -= 1) {
+        if (DEMO_MESSAGES[i].chatId === removed.id) DEMO_MESSAGES.splice(i, 1);
+      }
+    }
+  },
+  delete_card: (args) => {
+    const cardId = String(args?.id ?? '');
+    const index = DEMO_CARDS.findIndex((item) => item.id === cardId);
+    if (index >= 0) DEMO_CARDS.splice(index, 1);
+    for (let i = DEMO_CHATS.length - 1; i >= 0; i -= 1) {
+      if (DEMO_CHATS[i].cardId === cardId) DEMO_CHATS.splice(i, 1);
+    }
+  },
+  fork_chat: (args) => {
+    const source = DEMO_CHATS.find((item) => item.id === args?.chatId);
+    if (!source) throw new Error('预览模式找不到要分支的对话');
+    const throughSeq = typeof args?.throughSeq === 'number' ? args.throughSeq : null;
+    const now = Date.now();
+    const chat: ChatSummary = {
+      ...source,
+      id: `demo-chat-${now.toString(36)}`,
+      title: `${source.title} · 分支`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    DEMO_CHATS.unshift(chat);
+    const copied = DEMO_MESSAGES.filter(
+      (m) => m.chatId === source.id && (throughSeq === null || m.seq <= throughSeq),
+    );
+    for (const message of copied) {
+      DEMO_MESSAGES.push({ ...message, id: message.id + now % 100000, chatId: chat.id });
+    }
+    chat.floors = copied.length;
+    return chat;
+  },
   recent_chats: recentChatsHandler,
   list_recent_chats: recentChatsHandler,
   list_messages: (args) => {
@@ -856,6 +960,13 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
   const handler = (previewHandlers as Record<string, ((args?: Record<string, unknown>) => unknown) | undefined>)[cmd];
   if (handler) {
     return handler(args) as T;
+  }
+  // 预览只实现走查用到的命令。缺 handler 时静默返回 null 会让调用方拿 null 当对象用
+  // （2026-12-05 实测：create_chat 返回 null → openChat(null) 抛 reading 'id'），
+  // 所以这里留下一个可追踪的告警。
+  if (!warnedCommands.has(cmd)) {
+    warnedCommands.add(cmd);
+    console.warn(`[preview] 命令 ${cmd} 未在 previewMock 中实现，返回 null`);
   }
   return null as T;
 }
